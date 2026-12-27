@@ -22,9 +22,10 @@ trunk unless ``"absolute": true`` is given.
     {"year": 15, "type": "thin", "fraction": 0.3, "order": 2}
         Remove a random share of the branches of one branching order, to open the crown.
 
-After a cut, dormant buds near the wound are released: ``regrowth`` (default 3, coppice 6) new
-buds per cut, leaving the stub at ``regrowth_angle`` (a [low, high] range in degrees), which grow ``regrowth_vigor`` (default 2.0) times as fast as an ordinary shoot in their
-first year and then carry on as new leaders, the way real trees rebuild a crown.
+After a cut, dormant buds near the wound are released: ``regrowth`` new buds per cut (default 3,
+coppice 6, shape 2), leaving the stub at ``regrowth_angle`` (a [low, high] range in degrees). They
+grow ``regrowth_vigor`` (default 2.0, shape 1.5) times as fast as an ordinary shoot in their first
+year and then carry on as new leaders, the way real trees rebuild a crown.
 """
 
 from __future__ import annotations
@@ -48,6 +49,14 @@ def due(event: dict, age: int) -> bool:
     if until is not None and age > int(until):
         return False
     return (age - start) % int(every) == 0
+
+
+# buds released at each cut face, their vigor, and the range of angles they leave at, by kind of cut
+REGROWTH = {
+    "coppice": (6, 2.0, (40.0, 70.0)),
+    "shape": (2, 1.5, (20.0, 45.0)),
+    "top": (3, 2.0, (20.0, 45.0)),
+}
 
 
 def apply(tree, event: dict, topo) -> bool:
@@ -126,9 +135,11 @@ def apply(tree, event: dict, topo) -> bool:
     N.cut[stubs] = True
     if regrow:
         stubs = stubs[N.pos[stubs, 2] >= regrow_above]
-        wide = kind == "coppice"
-        _release_buds(tree, stubs, int(event.get("regrowth", 6 if wide else 3)), float(event.get("regrowth_vigor", 2.0)),
-                      event.get("regrowth_angle", (40.0, 70.0) if wide else (20.0, 45.0)))
+        # how a cut answers: a stool throws many wide shoots, a lopped limb a few strong ones, and a
+        # clipped surface only a pair of modest ones, or yearly clipping would double the twigs every year
+        count, vigor, angle = REGROWTH.get(kind, REGROWTH["top"])
+        _release_buds(tree, stubs, int(event.get("regrowth", count)), float(event.get("regrowth_vigor", vigor)),
+                      event.get("regrowth_angle", angle))
     return True
 
 

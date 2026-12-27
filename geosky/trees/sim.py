@@ -313,6 +313,21 @@ class Tree:
         gone = topo.descendants_of(cut)
         par = N.parent[gone]
         stubs = np.unique(par[(par >= 0) & ~gone[np.maximum(par, 0)]])
+        if p.weeping <= 0.0:
+            # A stub left pointing at the ground would grow down again and be cut again, and thicken
+            # into a hook. Take such a limb back to where it runs level, or to the fork it grew from.
+            children = np.bincount(N.parent[(N.parent >= 0) & ~gone], minlength=len(N))
+            rank = self._rank_order(topo)
+            front = stubs
+            for _ in range(400):
+                back = front[(children[front] == 0) & (N.heading[front, 2] < -0.2) & (rank[front] > 0) & (N.parent[front] > 0)]
+                if len(back) == 0:
+                    break
+                gone[back] = True
+                np.subtract.at(children, N.parent[back], 1)
+                front = np.unique(N.parent[back])
+            par = N.parent[gone]
+            stubs = np.unique(par[(par >= 0) & ~gone[np.maximum(par, 0)]])
         new_index = np.cumsum(~gone) - 1
         stubs = new_index[stubs]
         self._remove(gone)
@@ -388,12 +403,15 @@ class Tree:
 
         # terminal buds
         tips = np.nonzero(N.tip == 1)[0]
+        order = self._rank_order(topo)
         die = rng.random(len(tips)) < p.apical_death
         die &= (year - N.birth[tips]) >= 1
         die &= len(N) > 4
+        # A young trunk keeps its leader until it has made a clear stem, the way a nursery trains
+        # it. Losing the leader lower down would leave a crank in the bole for life.
+        die &= ~((order[tips] == 0) & (N.pos[tips, 2] - self.origin[2] < max(p.clear_trunk, 1.0) + 1.5))
         N.tip[tips[die]] = 2
         tips = tips[~die]
-        order = self._rank_order(topo)
         # leaders grow at the full rate of the species; only side branches differ from each other
         gene = np.where(order[tips] == 0, 1.0, N.gene[tips])
         length = p.shoot_length * np.minimum(v_term[tips], 1.0) * limits[tips] * gene + N.reserve[tips]
@@ -638,6 +656,11 @@ class Tree:
         # an established leader keeps its place more firmly in trees with strong apical control
         hold = 1.3 / max(self._side_vigor(), 0.2) ** 2
         score = np.where(topo.is_main, score * hold, score)
+        # Low on the trunk a living leader is never replaced: a side branch that took over there
+        # would leave a crank in the bole for life, and the old leader would be cleared away as a
+        # low branch.
+        low = (N.pos[:, 2] - self.origin[2]) < max(p.clear_trunk, 1.0) + 1.5
+        score = np.where(topo.is_main & (self._rank_order(topo) == 0) & low & (live > 0.5), score * 1e6, score)
         # a branch that hangs down never becomes the leader, however heavy it gets
         score = np.where(N.heading[:, 2] < -0.15, score * 0.02, score)
         main = topo.choose_main(score, np.ones(n, dtype=bool))

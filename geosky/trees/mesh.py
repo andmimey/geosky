@@ -262,6 +262,7 @@ class TwigPoints:
     light: np.ndarray      # (M,) sky exposure 0 to 1
     rand: np.ndarray       # (M,) random number 0 to 1
     length: np.ndarray     # (M,) for sleeves, the length of the shoot segment they cover (meters)
+    node: np.ndarray       # (M,) index of the skeleton node the twig sits on
 
     def __len__(self) -> int:
         return len(self.position)
@@ -332,4 +333,4 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
     light = sk.light[src]
     scale = np.clip(0.8 + 0.25 * rng.normal(size=m), 0.55, 1.35)
     return TwigPoints(position=position, forward=forward, up=up, scale=scale, kind=kind,
-                      light=light, rand=rng.random(m), length=length)
+                      light=light, rand=rng.random(m), length=length, node=src)
