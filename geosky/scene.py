@@ -45,6 +45,16 @@ def collection(name: str, parent: bpy.types.Collection | None = None) -> bpy.typ
     return coll
 
 
+# Cameras see this far, in meters. Terrain reaches 40 to 70 km.
+FAR = 200000.0
+
+
+def use_nodes(block) -> None:
+    """Switch a material or world to nodes. Blender 5 always uses them and warns about the switch."""
+    if bpy.app.version < (5, 0, 0):
+        block.use_nodes = True
+
+
 def set_sky(
     sun_elevation: float = 38.0,
     sun_azimuth: float = 135.0,
@@ -66,7 +76,7 @@ def set_sky(
     scene = bpy.context.scene
     world = scene.world or bpy.data.worlds.new("World")
     scene.world = world
-    world.use_nodes = True
+    use_nodes(world)
     nt = world.node_tree
     nt.nodes.clear()
     sky = nt.nodes.new("ShaderNodeTexSky")
@@ -82,6 +92,20 @@ def set_sky(
     bg = nt.nodes.new("ShaderNodeBackground")
     bg.inputs["Strength"].default_value = SKY_GAIN * strength
     out = nt.nodes.new("ShaderNodeOutputWorld")
+    # Below the horizon the sky texture is black, which shows as a dark line wherever a raised
+    # camera sees past the edge of the land. Look up the horizon color there instead.
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    split = nt.nodes.new("ShaderNodeSeparateXYZ")
+    lift = nt.nodes.new("ShaderNodeMath")
+    lift.operation = "MAXIMUM"
+    lift.inputs[1].default_value = 0.004
+    join = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(coord.outputs["Generated"], split.inputs[0])
+    nt.links.new(split.outputs["X"], join.inputs["X"])
+    nt.links.new(split.outputs["Y"], join.inputs["Y"])
+    nt.links.new(split.outputs["Z"], lift.inputs[0])
+    nt.links.new(lift.outputs[0], join.inputs["Z"])
+    nt.links.new(join.outputs[0], sky.inputs["Vector"])
     nt.links.new(sky.outputs[0], bg.inputs["Color"])
     nt.links.new(bg.outputs[0], out.inputs["Surface"])
 
@@ -154,7 +178,7 @@ def add_ground(size: float = 60000.0, color=(0.16, 0.19, 0.10), roughness: float
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
+    use_nodes(mat)
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = (*color, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
@@ -232,7 +256,7 @@ def frame(
     cam.lens = lens
     cam.sensor_fit = "AUTO"
     cam.clip_start = 0.05
-    cam.clip_end = 20000.0
+    cam.clip_end = FAR
     rx, ry = scene.render.resolution_x, scene.render.resolution_y
     aspect = rx / ry
     sensor = cam.sensor_width
@@ -291,7 +315,7 @@ def look_at(location, target, lens: float = 35.0, name: str = "camera", make_act
     cam_obj.data.lens = lens
     cam_obj.data.shift_x = cam_obj.data.shift_y = 0.0
     cam_obj.data.clip_start = 0.05
-    cam_obj.data.clip_end = 50000.0
+    cam_obj.data.clip_end = FAR
     cam_obj.location = Vector(location)
     cam_obj.rotation_euler = (Vector(target) - Vector(location)).to_track_quat("-Z", "Y").to_euler()
     if make_active:
@@ -321,7 +345,7 @@ def add_scale_figure(location=(0.0, 0.0, 0.0), height: float = 1.75, facing: flo
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
+    use_nodes(mat)
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = (0.30, 0.30, 0.30, 1.0)
     bsdf.inputs["Roughness"].default_value = 1.0

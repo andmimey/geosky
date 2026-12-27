@@ -286,7 +286,7 @@ def _show_obstacle(shape: dict) -> None:
     mat = bpy.data.materials.get("geosky_obstacle")
     if mat is None:
         mat = bpy.data.materials.new("geosky_obstacle")
-        mat.use_nodes = True
+        scene.use_nodes(mat)
         bsdf = mat.node_tree.nodes["Principled BSDF"]
         bsdf.inputs["Base Color"].default_value = (0.62, 0.6, 0.57, 1.0)
         bsdf.inputs["Roughness"].default_value = 0.85
