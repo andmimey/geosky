@@ -1,0 +1,647 @@
+"""Tree growth simulation.
+
+A tree is a set of nodes joined by parent links. Each simulated year:
+
+1. Light. Leaf area from every tree in the stand is binned into a shared light field, and
+   each bud reads how much sky it sees and from where.
+2. Shedding. Branches whose leaves sit in deep shade are dropped.
+3. Vigor. Each shoot tip gets vigor in proportion to the light it sees, reduced for every
+   step it sits below the trunk in the branching hierarchy (apical control).
+4. Bud fate. Tip buds may die; dormant side buds with enough vigor open.
+5. Shoots. Each growing bud adds nodes, steered by gravity, light and chance.
+6. Thickening. Radii follow the pipe model.
+7. Mechanics. Branches bend under the weight they have gained since last year, against
+   the stiffness of the wood they have now.
+8. Dominance. At every fork the stronger child becomes the continuation of the axis.
+
+Only numpy is needed, so the simulation runs outside Blender too.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .light import LightField
+from .params import TreeParams
+from .store import Store
+from .topology import Topology, path_sum
+
+GOLDEN_ANGLE = np.radians(137.50776)
+UP = np.array([0.0, 0.0, 1.0])
+
+NODE_FIELDS = {
+    "pos": (np.float64, (3,), 0.0),
+    "parent": (np.int64, (), -1),
+    "main": (np.int64, (), -1),
+    "birth": (np.int32, (), 0),
+    "radius": (np.float64, (), 0.0),
+    "heading": (np.float64, (3,), 0.0),
+    "ref": (np.float64, (3,), 0.0),
+    "phi": (np.float64, (), 0.0),
+    "tip": (np.int8, (), 0),          # 1: live terminal bud, 2: dead end
+    "reserve": (np.float64, (), 0.0),
+    "starve": (np.int16, (), 0),
+    "tip_starve": (np.int16, (), 0),
+    "tset": (np.float64, (3,), 0.0),
+    "light": (np.float64, (), 1.0),
+    "vigor": (np.float64, (), 0.0),
+    "cut": (np.bool_, (), False),
+}
+
+BUD_FIELDS = {
+    "node": (np.int64, (), -1),
+    "dir": (np.float64, (3,), 0.0),
+    "birth": (np.int32, (), 0),
+    "t": (np.float64, (), 1.0),
+}
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+
+def _perp(target: np.ndarray, heading: np.ndarray) -> np.ndarray:
+    """The part of ``target`` that is square to ``heading``."""
+    return target - (target * heading).sum(axis=-1, keepdims=True) * heading
+
+
+def _rotate(vectors: np.ndarray, rotvec: np.ndarray) -> np.ndarray:
+    """Rotate each vector by the matching rotation vector (axis times angle)."""
+    angle = np.linalg.norm(rotvec, axis=-1, keepdims=True)
+    axis = rotvec / np.maximum(angle, 1e-12)
+    c, s = np.cos(angle), np.sin(angle)
+    return vectors * c + np.cross(axis, vectors) * s + axis * (axis * vectors).sum(axis=-1, keepdims=True) * (1 - c)
+
+
+def _any_perpendicular(v: np.ndarray) -> np.ndarray:
+    helper = np.where(np.abs(v[..., 2:3]) < 0.9, UP, np.array([1.0, 0.0, 0.0]))
+    return _unit(np.cross(helper, v))
+
+
+@dataclass
+class Environment:
+    """What surrounds the trees: ground level, solid obstacles, forces."""
+
+    ground: float = 0.0
+    #: callables f(points) -> bool array, true where a point is inside something solid
+    solids: list = field(default_factory=list)
+    #: callables f(points) -> bool array, true where light is blocked (walls, buildings)
+    shades: list = field(default_factory=list)
+    #: callables f(points) -> vectors added to the growth direction, per meter
+    forces: list = field(default_factory=list)
+
+    def inside(self, points: np.ndarray) -> np.ndarray:
+        hit = np.zeros(len(points), dtype=bool)
+        for f in self.solids:
+            hit |= f(points)
+        return hit
+
+    def opaque(self, points: np.ndarray) -> np.ndarray:
+        hit = np.zeros(len(points), dtype=bool)
+        for f in self.shades:
+            hit |= f(points)
+        return hit
+
+    def force(self, points: np.ndarray) -> np.ndarray:
+        out = np.zeros_like(points)
+        for f in self.forces:
+            out += f(points)
+        return out
+
+
+class Tree:
+    """One growing tree."""
+
+    def __init__(self, params: TreeParams, seed: int = 0, origin=(0.0, 0.0, 0.0), planted: int = 0,
+                 env: Environment | None = None, name: str = "tree"):
+        self.p = params
+        self.name = name
+        self.rng = np.random.default_rng(seed)
+        self.seed = seed
+        self.origin = np.asarray(origin, dtype=np.float64)
+        self.planted = planted
+        self.env = env or Environment()
+        self.age = 0
+        self.nodes = Store(NODE_FIELDS)
+        self.buds = Store(BUD_FIELDS)
+        self.events: list = []
+        self.log: list[dict] = []
+        lean = self.rng.normal(0.0, 0.03, 3)
+        heading = _unit(UP + np.array([lean[0], lean[1], 0.0]))
+        self.nodes.add(1, pos=self.origin, heading=heading, ref=_any_perpendicular(heading),
+                       radius=params.tip_radius, tip=1, birth=planted, phi=self.rng.uniform(0, 2 * np.pi))
+
+    # ------------------------------------------------------------------ light
+    def leaf_points(self, year: int):
+        """Positions and optical areas of this tree's foliage, for the light field."""
+        N = self.nodes
+        seg = self._segment_lengths()
+        leafy = self._leafy(year - 1)
+        area = self.p.shade_cast * np.maximum(seg, np.where(N.tip == 1, self.p.node_spacing, 0.0))
+        return N.pos[leafy], area[leafy]
+
+    def _leafy(self, year: int) -> np.ndarray:
+        """Nodes that carry foliage in the summer of ``year``."""
+        N = self.nodes
+        return ((year - N.birth) < self.p.leaf_years) & (N.tip != 2) | (N.tip == 1)
+
+    def _segment_lengths(self) -> np.ndarray:
+        N = self.nodes
+        par = np.where(N.parent >= 0, N.parent, 0)
+        seg = np.linalg.norm(N.pos - N.pos[par], axis=1)
+        seg[N.parent < 0] = 0.0
+        return seg
+
+    # ------------------------------------------------------------------- step
+    def step(self, year: int, light: LightField) -> None:
+        """Grow one year."""
+        if year < self.planted:
+            return
+        p, N = self.p, self.nodes
+        topo = Topology(N.parent, N.main)
+        Q, L = light.sample(N.pos)
+        N.light = Q
+
+        if self._shed(year, topo, Q):
+            topo = Topology(N.parent, N.main)
+            Q, L = light.sample(N.pos)
+        for event in [e for e in self.events if e.get("year") == self.age]:
+            if self._apply_event(event, topo):
+                topo = Topology(N.parent, N.main)
+                Q, L = light.sample(N.pos)
+
+        v, v_term, bud_v = self._allocate(year, topo, Q)
+        N.vigor = v
+        growers = self._bud_fate(year, topo, Q, L, v_term, bud_v)
+        self._grow_shoots(year, growers, light)
+
+        topo = Topology(N.parent, N.main)
+        self._thicken(topo)
+        self._bend(year, topo)
+        self._dominance(topo)
+        self.age += 1
+        self.log.append({"age": self.age, "nodes": len(N), "tips": int((N.tip == 1).sum()),
+                         "height": float(N.pos[:, 2].max() - self.origin[2])})
+
+    # ---------------------------------------------------------------- shedding
+    def _shed(self, year: int, topo: Topology, Q: np.ndarray) -> bool:
+        p, N, B = self.p, self.nodes, self.buds
+        n = len(N)
+        if n < 3:
+            return False
+        # a shoot tip that stays below the light it needs dies back
+        tips = N.tip == 1
+        dark = tips & (Q < p.shed_threshold)
+        N.tip_starve = np.where(dark, N.tip_starve + 1, 0)
+        dying = dark & (N.tip_starve >= p.shed_patience)
+        dying[0] = False
+        N.tip[dying] = 2
+
+        leafy = self._leafy(year - 1)
+        gain = topo.subtree_sum(leafy * Q)
+        leaves = topo.subtree_sum(leafy.astype(np.float64))
+        has_bud = np.bincount(B.node, minlength=n) > 0 if len(B) else np.zeros(n, dtype=bool)
+        live = topo.subtree_sum(((N.tip == 1) | has_bud).astype(np.float64))
+        heads = topo.is_head
+        mean_light = gain / np.maximum(leaves, 1e-9)
+        starving = heads & (mean_light < p.shed_threshold)
+        N.starve = np.where(starving, N.starve + 1, 0)
+        drop = heads & (N.starve >= p.shed_patience)
+        # wood with no living tip or bud beyond it is dead and falls
+        drop |= (live < 0.5) & ((year - N.birth) >= 1)
+        if p.clear_trunk > 0.0:
+            height = float(N.pos[:, 2].max() - self.origin[2])
+            clear = min(p.clear_trunk, 0.45 * height)
+            par = np.where(N.parent >= 0, N.parent, 0)
+            on_trunk = topo.order[par] == 0
+            drop |= heads & on_trunk & ((N.pos[par, 2] - self.origin[2]) < clear)
+        drop[0] = False
+        if not drop.any():
+            return False
+        self._remove(topo.descendants_of(drop))
+        return True
+
+    def _remove(self, gone: np.ndarray) -> None:
+        """Delete nodes (whole subtrees) and everything attached to them."""
+        N, B = self.nodes, self.buds
+        gone = gone.copy()
+        gone[0] = False
+        remap = N.compact(~gone)
+        N.parent = np.where(N.parent >= 0, remap[np.maximum(N.parent, 0)], -1)
+        N.main = np.where(N.main >= 0, remap[np.maximum(N.main, 0)], -1)
+        if len(B):
+            new_node = remap[B.node]
+            keep = new_node >= 0
+            B.node = new_node
+            B.compact(keep)
+
+    # -------------------------------------------------------------- allocation
+    def _side_vigor(self) -> float:
+        p = self.p
+        c = p.side_vigor
+        if p.side_vigor_mature is not None:
+            t = min(self.age / max(p.maturity_age, 1e-6), 1.0)
+            c = c + (p.side_vigor_mature - c) * t
+        return c
+
+    def _allocate(self, year: int, topo: Topology, Q: np.ndarray):
+        """Vigor of every shoot tip and dormant bud.
+
+        A tip's vigor is the light it sees, scaled down once for every step it sits away from
+        the trunk in the branching hierarchy. Because the hierarchy follows the thickest path
+        at each fork, a side branch that outgrows its leader inherits the leader's vigor.
+        """
+        p, N, B = self.p, self.nodes, self.buds
+        c = self._side_vigor()
+        c2 = c if p.twig_vigor is None else p.twig_vigor
+        order = topo.order
+        rank = np.where(order == 0, 1.0, c * c2 ** np.maximum(order - 1, 0))
+        v_term = p.vigor * Q * rank
+        if len(B):
+            b_order = order[B.node] + 1
+            bud_v = p.vigor * Q[B.node] * c * c2 ** (b_order - 1)
+        else:
+            bud_v = np.zeros(0)
+        return v_term, v_term, bud_v
+
+    def _growth_limits(self, topo: Topology) -> np.ndarray:
+        """Slow-down of shoot growth with height and with distance from the root."""
+        p, N = self.p, self.nodes
+        height = N.pos[:, 2] - self.origin[2]
+        path = path_sum(N.parent, self._segment_lengths())
+        f_h = np.clip(1.0 - (np.maximum(height, 0.0) / p.max_height) ** 2, 0.0, 1.0)
+        f_r = 1.0 / (1.0 + (path / p.reach) ** 2)
+        return f_h * f_r
+
+    # ---------------------------------------------------------------- bud fate
+    def _bud_fate(self, year: int, topo: Topology, Q, L, v_term, bud_v) -> dict:
+        p, N, B, rng = self.p, self.nodes, self.buds, self.rng
+        limits = self._growth_limits(topo)
+        min_len = 0.6 * p.node_spacing
+
+        # terminal buds
+        tips = np.nonzero(N.tip == 1)[0]
+        die = rng.random(len(tips)) < p.apical_death
+        die &= (year - N.birth[tips]) >= 1
+        die &= len(N) > 4
+        N.tip[tips[die]] = 2
+        tips = tips[~die]
+        length = p.shoot_length * np.minimum(v_term[tips], 1.0) * limits[tips] + N.reserve[tips]
+        grow = length >= min_len
+        N.reserve[tips[~grow]] = length[~grow]
+        N.reserve[tips[grow]] = 0.0
+        t_idx = tips[grow]
+        g_node = [t_idx]
+        g_dir = [N.heading[t_idx]]
+        g_ref = [N.ref[t_idx]]
+        g_phi = [N.phi[t_idx]]
+        g_len = [length[grow]]
+        g_new = [np.zeros(len(t_idx), dtype=bool)]
+        g_order = [topo.order[t_idx]]
+
+        # dormant side buds
+        if len(B):
+            age = year - B.birth
+            expired = age > p.bud_life
+            a = p.acrotony
+            t = B.t
+            where = (1 - a) + a * t ** 2 if a >= 0 else (1 + a) - a * (1 - t) ** 2
+            chance = p.branch_chance * where * 0.5 ** np.maximum(age - 1, 0)
+            b_len = p.shoot_length * np.minimum(bud_v, 1.0) * limits[B.node] * (0.5 + 0.5 * where)
+            opens = (age >= 1) & ~expired & (Q[B.node] >= p.break_threshold) & (b_len >= min_len)
+            opens &= rng.random(len(B)) < chance
+            b_idx = np.nonzero(opens)[0]
+            if len(b_idx):
+                d = B.dir[b_idx]
+                g_node.append(B.node[b_idx])
+                g_dir.append(d)
+                flat = np.cross(UP, d)
+                bad = np.linalg.norm(flat, axis=1) < 1e-3
+                flat[bad] = _any_perpendicular(d[bad])
+                g_ref.append(_unit(flat))
+                phi0 = rng.uniform(0, 2 * np.pi, len(b_idx)) if p.phyllotaxis in ("spiral", "whorled") else np.zeros(len(b_idx))
+                g_phi.append(phi0)
+                g_len.append(b_len[b_idx])
+                g_new.append(np.ones(len(b_idx), dtype=bool))
+                g_order.append(topo.order[B.node[b_idx]] + 1)
+            B.compact(~(opens | expired))
+
+        cat = np.concatenate
+        return {"node": cat(g_node), "dir": cat(g_dir), "ref": cat(g_ref), "phi": cat(g_phi),
+                "length": cat(g_len), "new": cat(g_new), "order": cat(g_order)}
+
+    # ------------------------------------------------------------------ shoots
+    def _grow_shoots(self, year: int, g: dict, light: LightField) -> None:
+        p, N, B, rng, env = self.p, self.nodes, self.buds, self.rng, self.env
+        m = len(g["node"])
+        if m == 0:
+            return
+        n_seg = np.maximum(1, np.rint(g["length"] / p.node_spacing)).astype(np.int64)
+        seg = g["length"] / n_seg
+        cur = g["node"].copy()
+        start = g["node"].copy()
+        heading = g["dir"].copy()
+        ref = _unit(_perp(g["ref"], heading))
+        phi = g["phi"].copy()
+        order = g["order"]
+        grew = np.zeros(m, dtype=bool)
+        blocked = np.zeros(m, dtype=bool)
+        is_trunk = order == 0
+        k_up = np.where(is_trunk, p.leader_upward, p.upward)
+        theta0 = np.radians(p.branch_angle)
+        theta_sd = np.radians(p.branch_angle_variation)
+
+        for k in range(int(n_seg.max())):
+            act = np.nonzero((n_seg > k) & ~blocked)[0]
+            if len(act) == 0:
+                break
+            h = heading[act]
+            s = seg[act][:, None]
+            here = N.pos[cur[act]]
+            q, ldir = light.sample(here)
+            delta = k_up[act][:, None] * s * _perp(np.broadcast_to(UP, h.shape), h)
+            lnorm = np.linalg.norm(ldir, axis=1, keepdims=True)
+            delta += p.phototropism * s * (1.0 - q)[:, None] * _perp(ldir / np.maximum(lnorm, 1e-9), h)
+            if p.horizontal > 0.0:
+                flat = h * np.array([1.0, 1.0, 0.0])
+                fn = np.linalg.norm(flat, axis=1, keepdims=True)
+                level = np.where(fn > 1e-6, flat / np.maximum(fn, 1e-9), h)
+                delta += np.where(is_trunk[act][:, None], 0.0, p.horizontal * s * _perp(level, h))
+            if p.gnarl > 0.0:
+                delta += p.gnarl * np.sqrt(s) * _perp(rng.normal(0.0, 1.0, h.shape), h)
+            if env.forces:
+                delta += s * _perp(env.force(here), h)
+            d = _unit(h + delta)
+            new_pos = here + d * s
+            low = new_pos[:, 2] < env.ground + 0.03
+            if low.any():
+                d[low, 2] = np.abs(d[low, 2]) * 0.3 + 0.05
+                d[low] = _unit(d[low])
+                new_pos[low] = here[low] + d[low] * s[low]
+            if env.solids:
+                hit = env.inside(new_pos)
+                if hit.any():
+                    blocked[act[hit]] = True
+                    act, d, new_pos, s = act[~hit], d[~hit], new_pos[~hit], s[~hit]
+                    if len(act) == 0:
+                        continue
+            r = _unit(_perp(ref[act], d))
+            idx = N.add(len(act), pos=new_pos, parent=cur[act], birth=year, heading=d, ref=r,
+                        radius=p.tip_radius, light=1.0)
+            continuing = ~(g["new"][act] & (cur[act] == start[act]))
+            N.main[cur[act][continuing]] = idx[continuing]
+            N.tip[cur[act][continuing]] = 0
+            t_here = (k + 1) / n_seg[act]
+            self._make_buds(year, idx, d, r, phi, act, order[act], t_here, k == n_seg[act] - 1, theta0, theta_sd)
+            cur[act] = idx
+            heading[act] = d
+            ref[act] = r
+            grew[act] = True
+
+        N.tip[cur[grew]] = np.where(blocked[grew], 2, 1)
+        N.phi[cur[grew]] = phi[grew]
+        carried = grew & ~g["new"]
+        N.tip_starve[cur[carried]] = N.tip_starve[start[carried]]
+
+    def _make_buds(self, year, idx, d, r, phi, act, order, t_here, is_last, theta0, theta_sd) -> None:
+        """Place dormant side buds on the new nodes ``idx`` according to the phyllotaxis."""
+        p, B, rng = self.p, self.buds, self.rng
+        side = np.cross(d, r)
+        kind = p.phyllotaxis
+        if kind == "spiral":
+            phi[act] += GOLDEN_ANGLE
+            sets = [(np.arange(len(idx)), phi[act])]
+        elif kind == "distichous":
+            phi[act] += np.pi
+            sets = [(np.arange(len(idx)), phi[act])]
+        elif kind == "opposite":
+            phi[act] += np.pi / 2
+            sets = [(np.arange(len(idx)), phi[act]), (np.arange(len(idx)), phi[act] + np.pi)]
+        else:  # whorled
+            sets = []
+            phi[act] += GOLDEN_ANGLE
+            last = np.nonzero(is_last)[0]
+            counts = np.where(order[last] == 0, p.whorl_count, p.whorl_count_lateral)
+            for j in range(int(counts.max()) if len(last) else 0):
+                sel = last[counts > j]
+                base = phi[act][sel]
+                if True:
+                    # on side branches start the ring level, so that two buds sit left and right
+                    lateral = order[sel] > 0
+                    base = np.where(lateral, 0.0, base)
+                sets.append((sel, base + 2 * np.pi * j / counts[counts > j]))
+            if p.interwhorl > 0.0:
+                between = np.nonzero(~is_last & (rng.random(len(idx)) < p.interwhorl))[0]
+                sets.append((between, phi[act][between]))
+        for sel, angle in sets:
+            if len(sel) == 0:
+                continue
+            theta = theta0 + rng.normal(0.0, theta_sd, len(sel)) if theta_sd > 0 else np.full(len(sel), theta0)
+            theta = np.clip(theta, 0.1, 2.6)
+            dd, rr, ss = d[sel], r[sel], side[sel]
+            bud_dir = (np.cos(theta)[:, None] * dd
+                       + np.sin(theta)[:, None] * (np.cos(angle)[:, None] * rr + np.sin(angle)[:, None] * ss))
+            if p.lateral_planar > 0.0:
+                lateral = (order[sel] > 0)[:, None]
+                upish = _perp(np.broadcast_to(UP, dd.shape), dd)
+                un = np.linalg.norm(upish, axis=1, keepdims=True)
+                upish = upish / np.maximum(un, 1e-9)
+                flat = bud_dir - p.lateral_planar * (bud_dir * upish).sum(axis=1, keepdims=True) * upish
+                bud_dir = np.where(lateral & (un > 1e-3), flat, bud_dir)
+            B.add(len(sel), node=idx[sel], dir=_unit(bud_dir), birth=year, t=t_here[sel])
+
+    # --------------------------------------------------------------- thickness
+    def _thicken(self, topo: Topology) -> None:
+        p, N = self.p, self.nodes
+        a_tip = p.tip_radius ** p.pipe_exponent
+        seg = self._segment_lengths()
+        ends = topo.child_count == 0
+        area = topo.subtree_sum(ends * a_tip + p.taper * a_tip * seg)
+        N.radius = np.maximum(N.radius, area ** (1.0 / p.pipe_exponent))
+
+    # ----------------------------------------------------------------- bending
+    def _torque(self, topo: Topology, year: int) -> np.ndarray:
+        p, N = self.p, self.nodes
+        par = np.where(N.parent >= 0, N.parent, 0)
+        s = N.pos - N.pos[par]
+        s[N.parent < 0] = 0.0
+        length = np.linalg.norm(s, axis=1)
+        mass = p.wood_density * np.pi * N.radius ** 2 * length
+        mass += self._leafy(year) * p.leaf_load * np.maximum(length, np.where(N.tip == 1, p.node_spacing, 0.0))
+        m_sub = topo.subtree_sum(mass)
+        mp_sub = topo.subtree_sum(mass[:, None] * (N.pos - 0.5 * s))
+        lever = mp_sub - m_sub[:, None] * N.pos[par]
+        return np.cross(lever, np.array([0.0, 0.0, -9.81]))
+
+    def _bend(self, year: int, topo: Topology) -> None:
+        p, N, B = self.p, self.nodes, self.buds
+        if p.sag <= 0.0 or len(N) < 2:
+            return
+        parent = N.parent
+        par = np.where(parent >= 0, parent, 0)
+        for _ in range(2):
+            torque = self._torque(topo, year)
+            s = N.pos - N.pos[par]
+            s[parent < 0] = 0.0
+            length = np.linalg.norm(s, axis=1)
+            inertia = np.pi * N.radius ** 4 / 4.0
+            omega = 0.6 * p.sag * (torque - N.tset) * (length / (p.stiffness * 1e9 * inertia))[:, None]
+            omega *= np.where(topo.order == 0, p.trunk_sag, 1.0)[:, None]
+            mag = np.linalg.norm(omega, axis=1, keepdims=True)
+            omega *= np.minimum(1.0, 0.35 / np.maximum(mag, 1e-12))
+            omega[parent < 0] = 0.0
+            total = path_sum(parent, omega)
+            s_new = _rotate(s, total)
+            N.pos = N.pos[0] + path_sum(parent, s_new)
+            N.heading = _unit(_rotate(N.heading, total))
+            N.ref = _unit(_rotate(N.ref, total))
+            if len(B):
+                B.dir = _unit(_rotate(B.dir, total[B.node]))
+            N.tset = N.tset + (torque - N.tset) * 0.6
+        floor = self.env.ground + 0.02
+        low = (N.pos[:, 2] < floor) & (parent >= 0)
+        N.pos[low, 2] = floor
+        N.tset = self._torque(topo, year)
+
+    # --------------------------------------------------------------- dominance
+    def _dominance(self, topo: Topology) -> None:
+        p, N = self.p, self.nodes
+        n = len(N)
+        live = topo.subtree_sum((N.tip == 1).astype(np.float64))
+        score = N.radius ** p.pipe_exponent * np.where(live > 0.5, 1.0, 0.01)
+        # an established leader keeps its place more firmly in trees with strong apical control
+        hold = 1.3 / max(self._side_vigor(), 0.2) ** 2
+        score = np.where(topo.is_main, score * hold, score)
+        main = topo.choose_main(score, np.ones(n, dtype=bool))
+        N.main = main
+
+    # ------------------------------------------------------------------ events
+    def _apply_event(self, event: dict, topo: Topology) -> bool:
+        """Carry out a pruning event. Returns true if nodes were removed."""
+        from . import pruning
+        return pruning.apply(self, event, topo)
+
+    # ------------------------------------------------------------------ output
+    def skeleton(self) -> "Skeleton":
+        N = self.nodes
+        topo = Topology(N.parent, N.main)
+        return Skeleton(
+            pos=N.pos.copy(), parent=N.parent.copy(), main=N.main.copy(), radius=N.radius.copy(),
+            birth=N.birth.copy(), tip=N.tip.copy(), light=N.light.copy(), vigor=N.vigor.copy(),
+            heading=N.heading.copy(), order=topo.order, head=topo.head, index=topo.index,
+            is_main=topo.is_main, depth=topo.depth, child_count=topo.child_count,
+            age=self.age, year=self.planted + self.age, origin=self.origin.copy(), name=self.name,
+            leaf_years=self.p.leaf_years,
+        )
+
+
+@dataclass
+class Skeleton:
+    """A frozen copy of a tree's structure, ready for meshing and foliage."""
+
+    pos: np.ndarray
+    parent: np.ndarray
+    main: np.ndarray
+    radius: np.ndarray
+    birth: np.ndarray
+    tip: np.ndarray
+    light: np.ndarray
+    vigor: np.ndarray
+    heading: np.ndarray
+    order: np.ndarray
+    head: np.ndarray
+    index: np.ndarray
+    is_main: np.ndarray
+    depth: np.ndarray
+    child_count: np.ndarray
+    age: int
+    year: int
+    origin: np.ndarray
+    name: str = "tree"
+    leaf_years: int = 1
+
+    def __len__(self) -> int:
+        return len(self.pos)
+
+    def metrics(self) -> dict:
+        """Size figures a forester would quote."""
+        rel = self.pos - self.origin
+        height = float(rel[:, 2].max())
+        r_xy = np.linalg.norm(rel[:, :2], axis=1)
+        tips = self.child_count == 0
+        crown = rel[tips]
+        spread = float(np.percentile(np.linalg.norm(crown[:, :2], axis=1), 98) * 2) if len(crown) else 0.0
+        on_trunk = self.order == 0
+        trunk_h = rel[on_trunk, 2]
+        dbh = float(np.interp(1.3, trunk_h[np.argsort(trunk_h)], self.radius[on_trunk][np.argsort(trunk_h)]) * 2) if height > 1.3 else float(self.radius[0] * 2)
+        heads = (self.order == 1) & ~self.is_main
+        first_branch = float(rel[self.parent[heads], 2].min()) if heads.any() else height
+        return {
+            "age_years": int(self.age),
+            "height_m": round(height, 2),
+            "crown_width_m": round(spread, 2),
+            "trunk_diameter_cm": round(dbh * 100, 1),
+            "base_diameter_cm": round(float(self.radius[0]) * 200, 1),
+            "first_branch_height_m": round(first_branch, 2),
+            "nodes": int(len(self.pos)),
+            "branch_tips": int((self.tip == 1).sum()),
+            "max_order": int(self.order.max()),
+            "max_radius_from_trunk_m": round(float(r_xy.max()), 2),
+        }
+
+
+class Stand:
+    """Trees that grow together and shade each other."""
+
+    def __init__(self, trees: list[Tree], env: Environment | None = None, light_cell: float | None = None,
+                 sun_bias=None, direct_fraction: float = 0.0):
+        self.trees = trees
+        self.env = env or Environment()
+        for t in trees:
+            t.env = self.env
+        cell = light_cell or min(t.p.light_cell for t in trees)
+        self.light = LightField(cell=cell, sun_bias=sun_bias, direct_fraction=direct_fraction)
+        self.year = 0
+
+    def grow(self, years: int, on_year=None) -> None:
+        """Simulate ``years`` more years. ``on_year(stand, year)`` is called after each."""
+        blockers = self.env.opaque if self.env.shades else None
+        for _ in range(years):
+            pts, area = [], []
+            for t in self.trees:
+                if self.year >= t.planted:
+                    a, b = t.leaf_points(self.year)
+                    pts.append(a)
+                    area.append(b)
+            if pts:
+                self.light.build(np.concatenate(pts), np.concatenate(area), blockers=blockers)
+            for t in self.trees:
+                t.step(self.year, self.light)
+            self.year += 1
+            if on_year is not None:
+                on_year(self, self.year)
+
+
+def grow_tree(params: TreeParams, age: int, seed: int = 0, env: Environment | None = None,
+              events: list | None = None, snapshots=None) -> Tree | tuple:
+    """Grow a single tree in the open for ``age`` years.
+
+    With ``snapshots`` (a list of ages) the function also returns a dict of skeletons taken at
+    those ages, which gives the same tree at several stages of its life.
+    """
+    tree = Tree(params, seed=seed, env=env)
+    tree.events = list(events or [])
+    stand = Stand([tree], env=env)
+    if snapshots is None:
+        stand.grow(age)
+        return tree
+    shots = {}
+
+    def keep(st, year):
+        if year in snapshots:
+            shots[year] = tree.skeleton()
+
+    stand.grow(age, on_year=keep)
+    return tree, shots

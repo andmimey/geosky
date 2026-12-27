@@ -1,0 +1,88 @@
+"""Vectorized traversals of a tree stored as a parent array.
+
+Nodes are always stored so that a parent's index is lower than its children's. Sums toward
+the root run level by level; sums away from the root use pointer doubling, which needs only
+about log2(depth) passes.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def path_sum(parent: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """For every node, the sum of ``values`` over the node and all its ancestors."""
+    n = len(parent)
+    anc = np.empty(n + 1, dtype=np.int64)
+    anc[:n] = np.where(parent < 0, n, parent)
+    anc[n] = n
+    acc = np.zeros((n + 1, *values.shape[1:]), dtype=np.float64)
+    acc[:n] = values
+    while not np.all(anc[:n] == n):
+        acc = acc + acc[anc]
+        anc = anc[anc]
+    return acc[:n]
+
+
+class Topology:
+    """Derived structure of a node tree for one moment in time.
+
+    ``parent`` is the parent index (-1 at a root) and ``main`` the index of the child that
+    continues a node's axis (-1 if none). An axis is a chain of main children; its first node
+    is the axis head.
+    """
+
+    def __init__(self, parent: np.ndarray, main: np.ndarray):
+        n = len(parent)
+        self.n = n
+        self.parent = parent
+        self.main = main
+        self.depth = np.rint(path_sum(parent, np.ones(n))).astype(np.int64) - 1
+        order = np.argsort(self.depth, kind="stable")
+        counts = np.bincount(self.depth, minlength=1)
+        self.levels = np.split(order, np.cumsum(counts)[:-1])
+        has_parent = parent >= 0
+        safe_parent = np.where(has_parent, parent, 0)
+        #: true where a node continues its parent's axis
+        self.is_main = has_parent & (main[safe_parent] == np.arange(n))
+        #: true at the first node of every lateral axis (not the root)
+        self.is_head = has_parent & ~self.is_main
+        self.order = np.rint(path_sum(parent, self.is_head.astype(np.float64))).astype(np.int64)
+        jump = np.where(self.is_main, parent, np.arange(n))
+        while True:
+            nxt = jump[jump]
+            if np.array_equal(nxt, jump):
+                break
+            jump = nxt
+        #: index of the first node of the axis each node belongs to
+        self.head = jump
+        #: position of each node along its axis (0 at the head)
+        self.index = self.depth - self.depth[self.head]
+        self.child_count = np.bincount(parent[has_parent], minlength=n)
+
+    def subtree_sum(self, values: np.ndarray) -> np.ndarray:
+        """For every node, the sum of ``values`` over the node and all its descendants."""
+        acc = np.array(values, dtype=np.float64, copy=True)
+        parent = self.parent
+        for lvl in range(len(self.levels) - 1, 0, -1):
+            idx = self.levels[lvl]
+            np.add.at(acc, parent[idx], acc[idx])
+        return acc
+
+    def descendants_of(self, flags: np.ndarray) -> np.ndarray:
+        """True for flagged nodes and everything that grows from them."""
+        return path_sum(self.parent, flags.astype(np.float64)) > 0.5
+
+    def choose_main(self, score: np.ndarray, eligible: np.ndarray) -> np.ndarray:
+        """Pick, for every node, the eligible child with the highest score (-1 if none)."""
+        n = self.n
+        idx = np.nonzero(eligible & (self.parent >= 0))[0]
+        main = np.full(n, -1, dtype=np.int64)
+        if len(idx) == 0:
+            return main
+        par = self.parent[idx]
+        order = np.lexsort((score[idx], par))
+        par_sorted = par[order]
+        last = np.nonzero(np.r_[par_sorted[1:] != par_sorted[:-1], True])[0]
+        main[par_sorted[last]] = idx[order][last]
+        return main
