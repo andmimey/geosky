@@ -288,11 +288,21 @@ def sphere_distance(spheres: np.ndarray, grid: Grid, reach: float, blend: float 
 
 
 def ellipsoid_distance(points: np.ndarray, center, radii) -> np.ndarray:
-    """Approximate signed distance to an ellipsoid (close to exact near its skin)."""
-    q = (points - np.asarray(center, np.float32)) / np.asarray(radii, np.float32)
-    k0 = np.linalg.norm(q, axis=1)
-    k1 = np.linalg.norm(q / np.asarray(radii, np.float32), axis=1)
-    return k0 * (k0 - 1.0) / np.maximum(k1, 1e-9)
+    """Approximate signed distance to an upright ellipsoid, close to exact near its skin.
+
+    The usual first-order formula reads far too short beside the rim of a flat lens, so the result
+    is kept at or above the distance to the lens's footprint and to its top and bottom planes.
+    """
+    radii = np.asarray(radii, np.float32)
+    offset = points - np.asarray(center, np.float32)
+
+    def first_order(p: np.ndarray, r: np.ndarray) -> np.ndarray:
+        k0 = np.linalg.norm(p / r, axis=1)
+        return k0 * (k0 - 1.0) / np.maximum(np.linalg.norm(p / (r * r), axis=1), 1e-9)
+
+    body = first_order(offset, radii)
+    footprint = first_order(offset[:, :2], radii[:2])
+    return np.maximum(body, np.maximum(footprint, np.abs(offset[:, 2]) - radii[2]))
 
 
 def heap_cloud(size, resolution: int, seed: int, *, towers: int = 7, dome: float = 0.6, lean=(0.0, 0.0),
@@ -318,9 +328,10 @@ def heap_cloud(size, resolution: int, seed: int, *, towers: int = 7, dome: float
         everything = np.concatenate([everything, level])
 
     amp = 0.42 * puffiness * billow
-    reach = 1.6 * amp + scale * (0.04 + 0.08 * edge_softness) + 3 * voxel
-    lo = (everything[:, :3] - everything[:, 3:]).min(0) - reach
-    hi = (everything[:, :3] + everything[:, 3:]).max(0) + reach
+    reach = 1.6 * amp + scale * (0.10 + 0.08 * edge_softness) + 3 * voxel
+    pad = reach + 0.05 * scale + 2 * voxel          # blending the parts moves the skin out a little
+    lo = (everything[:, :3] - everything[:, 3:]).min(0) - pad
+    hi = (everything[:, :3] + everything[:, 3:]).max(0) + pad
     lo[2] = -0.10 * min(h, scale) - 3 * voxel
     # A lens at the condensation level ties the feet of the turrets together into one flat base.
     foot = 0.5 * np.array([0.90 * w, 0.90 * d, 0.20 * scale])
@@ -330,8 +341,9 @@ def heap_cloud(size, resolution: int, seed: int, *, towers: int = 7, dome: float
         drift = 0.25 * np.sign(lean) * half[:2]
         center = np.array([lean[0] * h + drift[0], lean[1] * h + drift[1], h - half[2]])
         lenses.append((center, half, 0.06 * h))
-        lo[:2] = np.minimum(lo[:2], (center - half)[:2] - reach)
-        hi = np.maximum(hi, center + half + reach)
+    for center, radii, _ in lenses:
+        lo[:2] = np.minimum(lo[:2], (np.asarray(center) - radii)[:2] - pad)
+        hi = np.maximum(hi, np.asarray(center) + radii + pad)
     grid = Grid(lo.astype(np.float32), voxel, tuple(int(math.ceil(v)) + 1 for v in (hi - lo) / voxel))
 
     # The sphere union has no fine detail, so half resolution is enough for it.
@@ -362,6 +374,9 @@ def heap_cloud(size, resolution: int, seed: int, *, towers: int = 7, dome: float
     skin = np.flatnonzero((np.maximum(dist, floor) > -(reach + k_base)) & (floor < k_base + 0.1 * scale))
     detail = _skin(band[skin], pts[skin], dist[skin], floor[skin], rel_h[skin], grid, scale, billow, k_base, rng,
                    puffiness, edge_softness, wispiness, anvil)
+    # Noise can now and then push the skin past the distance that was worked out; fade it out there
+    # so that it never ends in a flat cut.
+    detail *= 1.0 - smoothstep(dist[skin], 0.70 * reach, 0.96 * reach)
     out[band[skin]] = detail * water[skin]
     return trim(np.clip(out, 0.0, 2.0).reshape(grid.shape), grid)
 

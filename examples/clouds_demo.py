@@ -20,6 +20,7 @@ from geosky import render, scene
 from geosky.sky import clouds
 
 # Clouds are the brightest thing in the picture, so they set the exposure: sunlit crowns near white.
+# A view may set its own; with the sun behind the cloud the sky is brighter and needs less.
 EXPOSURE = 0.8
 
 # Each view: cloud specs, seed, sun (elevation, azimuth), camera (location, target, lens), aspect ratio.
@@ -31,11 +32,11 @@ VIEWS = {
     },
     "congestus": {
         "specs": [{"preset": "congestus", "resolution": 340}], "seed": 3, "sun": (35, 115),
-        "camera": ((0, -8000, 1.7), (150, 0, 2000), 85), "aspect": 4 / 5,
+        "camera": ((0, -8000, 1.7), (150, 0, 2000), 64), "aspect": 4 / 3,
     },
     "silver_lining": {
         "specs": [{"preset": "mediocris", "resolution": 300}], "seed": 2, "sun": (24, 18),
-        "camera": ((0, -5000, 1.7), (0, 0, 1380), 105), "aspect": 4 / 3,
+        "camera": ((0, -5000, 1.7), (0, 0, 1380), 105), "aspect": 4 / 3, "exposure": 0.4,
     },
     "field": {
         "specs": [{"preset": "cumulus_field"}], "seed": 1, "sun": (38, 120),
@@ -70,7 +71,7 @@ def shoot(name: str, view: dict, out: str, final: bool, threads: int) -> str:
     height = round(width / view["aspect"])
     if height > width:
         width, height = round(width * view["aspect"]), width
-    render.configure(resolution=(width, height), samples=96 if final else 24, threads=threads, exposure=EXPOSURE,
+    render.configure(resolution=(width, height), samples=96 if final else 24, threads=threads, exposure=view.get("exposure", EXPOSURE),
                      look="AgX - Medium High Contrast")
     clouds.prepare_render(bounces)
     location, target, lens = view["camera"]

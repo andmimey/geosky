@@ -35,7 +35,7 @@ from ..paramset import P, ParamSet
 from . import density as fields
 
 # Raise this when density.py changes shape, so that old cache files are not reused.
-SHAPE_VERSION = 5
+SHAPE_VERSION = 7
 KINDS = ("heap", "field", "layer", "cirrus")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
@@ -65,7 +65,7 @@ class CloudParams(ParamSet):
     wispiness: float = P(0.35, 0.0, 1.0, "Share of the skin that is torn into wisps. 0 for a young, hard-edged cloud, 0.3 to 0.5 for ordinary fair weather, 0.8 for a cloud that is falling apart. For cirrus, how much of the sheet is fine fibers rather than an even veil.", "edges")
 
     # -------------------------------------------------------------------- water
-    optical_depth: float = P(120.0, 0.2, 600.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. Stratocumulus 15 to 40. Cirrus 0.5 to 3.", "water")
+    optical_depth: float = P(120.0, 0.2, 600.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3.", "water")
     base_water: float = P(0.45, 0.05, 1.0, "Density at the base relative to the crown. Lower lets light through the underside and softens it.", "water")
     unevenness: float = P(0.35, 0.0, 1.0, "How much the density varies from place to place inside the cloud. 0 looks like cotton of one grade; 0.3 to 0.5 mixes firm and thin parts.", "water")
 
@@ -124,7 +124,7 @@ PRESETS: dict[str, dict] = {
     "stratocumulus": {
         "description": "A lumpy gray and white deck with a few openings, 40 km across.",
         "kind": "layer", "size": [40000.0, 40000.0, 350.0], "position": [0.0, 0.0, 1300.0], "coverage": 0.85,
-        "lump_size": 750.0, "optical_depth": 28.0, "edge_softness": 0.5, "wispiness": 0.35, "resolution": 500,
+        "lump_size": 750.0, "optical_depth": 13.0, "edge_softness": 0.5, "wispiness": 0.35, "resolution": 500,
     },
     "cirrus": {
         "description": "Thin high ice cloud drawn into long curved streaks, 70 km across.",
