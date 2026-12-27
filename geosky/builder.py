@@ -15,7 +15,9 @@ from . import render, scene, spec as specs
 
 
 #: how dry the grass is in each season, unless the spec says otherwise (summer keeps the preset's own value)
-SEASON_DRYNESS = {"spring": 0.0, "autumn": 0.45, "winter": 0.75}
+# Share of dead blades a season adds: (long grass, mown grass). Mown grass is watered and cut,
+# so it never browns as far as a meadow does.
+SEASON_DRYNESS = {"autumn": (0.45, 0.2), "winter": (0.75, 0.3)}
 
 
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
@@ -77,7 +79,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("trees_build"):
             for tspec, (t, res) in zip(spec["trees"], grown):
                 sk = t.skeleton()
-                built = tree.build_skeleton(sk, res, tspec["name"], seed=int(tspec["seed"]), season=tspec["season"],
+                built = tree.build_skeleton(sk, res, tspec["name"], seed=int(tspec["seed"]), season=tspec["season"], bark_seed=seed,
                                             collection=coll, foliage=tspec.get("foliage_on", True), twig_cache=cache)
                 built["report"]["species"] = tspec.get("species", "generic")
                 built["report"]["position"] = [round(float(v), 2) for v in t.origin]
@@ -116,8 +118,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         g = dict(spec["grass"])
         if ground_obj is not None and "on" not in g and "area" not in g:
             g["on"] = ground_obj.name
-        if "dryness" not in g and spec["season"] in SEASON_DRYNESS:
-            g["dryness"] = SEASON_DRYNESS[spec["season"]]
+        _grass_season(g, spec["season"], grass)
         # no grass under a trunk, and thinner grass in the shade of a crown
         keep_out = list(g.get("exclude", []))
         for x, y, r, crown in exclusions:
@@ -353,6 +354,24 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict) ->
 def _center(objects):
     lo, hi = scene.bounds(objects)
     return (lo + hi) / 2
+
+
+def _grass_season(g: dict, season: str, grass) -> None:
+    """Adjust a grass spec for the season, leaving alone whatever the spec sets itself.
+
+    Spring halves the preset's dead blades. Autumn and winter raise them to the season's level,
+    never below the preset's own (a dry field stays dry). Winter has no flowers.
+    """
+    preset = grass.PRESETS.get(g.get("preset", "meadow"), {})
+    own = float(preset.get("dryness", 0.3))
+    if "dryness" not in g:
+        if season == "spring":
+            g["dryness"] = 0.5 * own
+        elif season in SEASON_DRYNESS:
+            long_grass, mown = SEASON_DRYNESS[season]
+            g["dryness"] = max(own, mown if float(preset.get("mown", 0.0)) > 0.3 else long_grass)
+    if season == "winter" and "flower_density" not in g:
+        g["flower_density"] = 0.0
 
 
 def _advice(report: dict) -> list[str]:

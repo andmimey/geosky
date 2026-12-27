@@ -116,8 +116,12 @@ def _origin(spec: dict):
 
 
 def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", collection=None,
-                   foliage: bool = True, twig_cache: dict | None = None) -> dict:
-    """Create the Blender objects for one grown skeleton."""
+                   foliage: bool = True, twig_cache: dict | None = None, bark_seed: int | None = None) -> dict:
+    """Create the Blender objects for one grown skeleton.
+
+    ``bark_seed`` is the seed of the bark material. Give every tree of a scene the same one, so
+    trees of one species share a material; the mesh already varies the pattern from branch to branch.
+    """
     import bpy
 
     from . import build as tbuild
@@ -127,7 +131,7 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
     wood = tbuild.mesh_object(name + "_wood", data, collection=collection)
     try:
         from . import bark
-        wood.data.materials.append(bark.make_material(res["bark"], seed=seed))
+        wood.data.materials.append(bark.make_material(res["bark"], seed=seed if bark_seed is None else bark_seed))
     except ImportError:
         wood.data.materials.append(_plain_material("geosky_bark_plain", (0.11, 0.085, 0.065), 0.9))
     objects = [wood]
