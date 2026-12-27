@@ -65,6 +65,10 @@ words about anything that looks off. If Blender is somewhere else, set `GEOSKY_B
 
 No photographs are used. Leaves, bark, rock and ground are all made by the program.
 
+![Every species at its preset age, as a silhouette with a person for scale](docs/img/species.png)
+
+Every species at its preset age, drawn in seconds by `geosky skeletons` without Blender.
+
 ![One Norway maple in spring, summer and autumn](docs/img/seasons.jpg)
 
 ![One oak twig](docs/img/twig_oak.jpg)
