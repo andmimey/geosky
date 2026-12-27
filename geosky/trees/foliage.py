@@ -1,0 +1,506 @@
+"""Leaves, needles, flowers and the small twigs that carry them.
+
+``make_twigs(spec, seed, season)`` builds a handful of twig models for one kind of foliage. The
+tree module then places thousands of instances of them on a grown skeleton: an *end* twig on each
+living shoot tip, *side* twigs along the young wood behind it, or, for conifers, a *sleeve* around
+each piece of young shoot. All blades are real geometry (outline meshes, no image textures).
+
+A twig model has its base at the origin, grows along +Z and has its upper side toward +X.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..paramset import P, ParamSet
+from .leaf_parts import LEAF, PART, PETAL, STEM, TwigMesh
+from .leaf_twigs import Stage, TwigBuilder, hex_rgb
+
+SEASONS = ("spring", "summer", "autumn", "winter")
+NEEDLE_TYPES = ("needle", "bundle", "tuft", "scale")
+
+
+@dataclass
+class FoliageParams(ParamSet):
+    # ---------------------------------------------------------------- general
+    leaf_type: str = P("simple", doc="Kind of foliage. simple: one blade with a midrib (oak, beech, birch). palmate: veins and lobes fan out from the stalk (maple, plane). pinnate: leaflets in pairs along a stalk (ash, rowan). fan: leaflets spread like a hand (horse chestnut). needle: single short needles (spruce, fir). bundle: long needles in bundles (pine). tuft: rosettes of soft needles on spurs (larch). scale: flat forked sprays of scale-covered shoots (cypress, thuja).", group="general", choices=("simple", "palmate", "pinnate", "fan", "needle", "bundle", "tuft", "scale"))
+    detail: str = P("medium", doc="Triangle budget. low: distant trees and forests. medium: a tree that fills the frame. high: close-ups of a branch, with full leaf teeth and vein relief; about five times the triangles of medium.", group="general", choices=("low", "medium", "high"))
+    evergreen: bool = P(False, doc="True keeps the leaves on in autumn and winter.", group="general")
+    variants: int = P(5, 1, 12, "Different twig models of each kind. More hides repetition and takes longer to build.", "general")
+    scale: float = P(1.0, 0.3, 3.0, "Size of all twigs. Change leaf_length first; use this only to make the whole spray larger or smaller.", "general")
+
+    # ------------------------------------------------------------------- blade
+    leaf_length: float = P(0.09, 0.005, 0.6, "Blade length in meters, without the stalk. For pinnate leaves the whole leaf. The strongest control on how fine or coarse the crown looks.", "blade")
+    leaf_width: float = P(0.55, 0.03, 1.4, "Blade (or leaflet) width over its length. 0.12 willow, 0.6 beech, 0.95 linden.", "blade")
+    widest: float = P(0.45, 0.1, 0.9, "Where the blade is broadest: 0 at the stalk, 1 at the tip. 0.28 birch, 0.45 beech, 0.65 oak.", "blade")
+    base_point: float = P(0.65, 0.3, 2.0, "Shape of the base: 0.5 rounded, 1 wedge-shaped, above 1 drawn into the stalk.", "blade")
+    tip_point: float = P(1.0, 0.3, 2.5, "Shape of the tip: 0.5 rounded, 1 pointed, 1.6 drawn out to a long point.", "blade")
+    fullness: float = P(2.0, 1.3, 5.0, "How long the sides stay parallel. 1.5 is diamond-like, 2 oval, 3.5 strap-shaped.", "blade")
+    heart: float = P(0.0, 0.0, 0.3, "Depth of the notch at the base, in blade lengths. 0.12 gives the heart shape of linden.", "blade")
+    asymmetry: float = P(0.0, 0.0, 0.2, "How much further one half starts up the stalk. 0.07 for elm, 0.05 for linden.", "blade")
+    teeth: int = P(0, 0, 60, "Fine teeth on each side of the margin (on each side of a lobe for palmate leaves). Reduced on medium detail and left out on low.", "blade")
+    tooth_depth: float = P(0.02, 0.0, 0.1, "Depth of the fine teeth in blade lengths.", "blade")
+    double_teeth: float = P(0.0, 0.0, 1.0, "Small teeth on the large teeth (birch, elm, hornbeam). Seen on high detail only.", "blade")
+    wavy: float = P(0.0, 0.0, 0.3, "Gentle in and out of the margin, seen from above.", "blade")
+    lobes: int = P(0, 0, 11, "For simple leaves, rounded lobes on each side (oak: 4). For palmate leaves, the total number of lobes (maple 5, Japanese maple 7).", "blade")
+    lobe_depth: float = P(0.55, 0.0, 0.95, "Simple lobed leaves: how far the gaps cut toward the midrib.", "blade")
+    lobe_forward: float = P(0.25, 0.0, 1.0, "Simple lobed leaves: how much the lobes point toward the tip.", "blade")
+    lobe_spread: float = P(215.0, 60.0, 320.0, "Palmate leaves: angle in degrees between the two lowest lobes.", "blade")
+    basal_length: float = P(0.55, 0.2, 1.0, "Palmate leaves: length of the lowest lobes compared with the middle one.", "blade")
+    sinus: float = P(0.48, 0.1, 0.9, "Palmate leaves: how far from the stalk the gaps between lobes start. 0.25 is cut nearly to the stalk, 0.65 is shallow.", "blade")
+    lobe_width: float = P(0.175, 0.04, 0.4, "Palmate leaves: half-width of a lobe over its length.", "blade")
+    lobe_teeth: int = P(2, 0, 5, "Palmate leaves: large points on each side of a lobe.", "blade")
+    lobe_tooth_depth: float = P(0.13, 0.0, 0.3, "Palmate leaves: length of those points in blade lengths.", "blade")
+    leaflets: int = P(5, 2, 15, "Pinnate leaves: pairs of leaflets. Fan leaves: number of leaflets.", "blade")
+    leaflet_length: float = P(0.32, 0.05, 1.2, "Length of a leaflet over leaf_length.", "blade")
+
+    # ----------------------------------------------------------------- posture
+    stalk: float = P(0.2, 0.0, 2.0, "Stalk length over blade length. Long stalks (0.6 and more) let leaves hang and turn.", "posture")
+    stalk_width: float = P(0.0013, 0.0003, 0.006, "Stalk thickness in meters.", "posture")
+    fold: float = P(0.16, 0.0, 1.2, "How far the two halves fold up along the midrib, in radians. 0 is flat; 0.4 a clear V.", "posture")
+    curl: float = P(0.45, -1.5, 3.0, "How far the tip bends down along the blade, in radians. Negative bends it up.", "posture")
+    roll: float = P(0.35, -2.0, 3.0, "How far the margins bend down. Negative makes the blade cup upward.", "posture")
+    ruffle: float = P(0.015, 0.0, 0.15, "Waviness of the margin up and down, in blade lengths.", "posture")
+    droop: float = P(0.35, 0.0, 1.5, "How strongly leaves sink from their stalk toward the ground. 0.1 stiff, 0.8 limp.", "posture")
+    hang: float = P(0.0, 0.0, 1.0, "Set toward 1 for species whose twigs hang (birch, willow, eucalyptus): leaves then droop along the twig instead of off its underside.", "posture")
+    face_sky: float = P(0.55, 0.0, 1.0, "How strongly blades turn their upper side to the upper side of the twig. High gives layered, calm foliage; low gives a restless crown with more light coming through.", "posture")
+    disorder: float = P(0.5, 0.0, 1.5, "Random tilt of each leaf. Raise it if leaves look combed.", "posture")
+
+    # ------------------------------------------------------------- arrangement
+    arrangement: str = P("spiral", doc="How leaves sit on the shoot: spiral (oak, cherry, poplar), two_ranked (left and right in one plane: beech, elm, linden, hornbeam), opposite (pairs, each turned 90 degrees: maple, ash, horse chestnut).", group="arrangement", choices=("spiral", "two_ranked", "opposite"))
+    leaves: int = P(26, 0, 200, "Leaves on an end twig, with its side shoots. The first thing to raise when a crown looks thin; aim for 0.08 to 0.15 m2 of leaf per end twig (see the report).", "arrangement")
+    twig_length: float = P(0.24, 0.03, 1.2, "Length of an end twig in meters.", "arrangement")
+    side_shoots: int = P(3, 0, 12, "Side shoots on an end twig (varies by one between variants).", "arrangement")
+    side_shoot_length: float = P(0.45, 0.05, 1.5, "Their length compared with the end twig (with the sleeve, for conifers).", "arrangement")
+    side_leaves: int = P(6, 0, 40, "Leaves on a side twig.", "arrangement")
+    side_length: float = P(0.07, 0.005, 0.8, "Stem length of a side twig in meters.", "arrangement")
+    leaf_angle: float = P(52.0, 5.0, 100.0, "Angle in degrees between a leaf stalk and the shoot.", "arrangement")
+    flatten: float = P(0.35, 0.0, 1.0, "How much the leaves of a shoot spread into one layer. 1 for beech sprays.", "arrangement")
+    tip_cluster: float = P(0.3, 0.0, 3.0, "Crowding of leaves toward the shoot tip. 1 and more for oak, cherry, magnolia.", "arrangement")
+    size_variation: float = P(0.16, 0.0, 0.5, "Random spread of leaf size.", "arrangement")
+    twig_bend: float = P(0.18, 0.0, 1.0, "Random bend of the shoots, in radians.", "arrangement")
+    twig_droop: float = P(0.15, -1.0, 3.0, "How far an end twig bends over toward the ground, in radians.", "arrangement")
+    zigzag: float = P(0.05, 0.0, 0.5, "Change of direction at each node (beech, elm, linden: 0.12).", "arrangement")
+    twig_radius: float = P(0.003, 0.0005, 0.01, "Radius of an end twig at its base in meters. Match it to the tree's tip_radius.", "arrangement")
+    twig_tip_radius: float = P(0.0011, 0.0003, 0.006, "Radius of a shoot at its tip in meters.", "arrangement")
+    side_density: float = P(0.75, 0.0, 1.0, "Share of the young nodes behind the shoot tips that carry a side twig. Raise it to fill the inside of the crown.", "arrangement")
+    side_angle: float = P(50.0, 5.0, 100.0, "Angle in degrees between a side twig or side shoot and the shoot it grows from.", "arrangement")
+    level: float = P(0.55, 0.0, 1.0, "How strongly twigs turn their upper side to the sky. 0.9 for flat sprays (beech, fir), 0.3 for random.", "arrangement")
+
+    # ----------------------------------------------------------------- needles
+    needle_length: float = P(0.018, 0.002, 0.3, "Needle length in meters. Spruce 0.018, fir 0.025, Scots pine 0.055.", "needles")
+    needle_width: float = P(0.0013, 0.0003, 0.006, "Needle width in meters; for scale foliage, the thickness of the finest shoots.", "needles")
+    needles_per_cm: float = P(15.0, 1.0, 60.0, "Needles per centimeter of shoot. The main density control for conifers.", "needles")
+    needle_angle: float = P(55.0, 5.0, 95.0, "Angle in degrees between needles and shoot; for scale foliage, the angle at which the spray forks.", "needles")
+    comb: float = P(0.3, 0.0, 1.0, "0: needles stand all around the shoot like a brush. 1: they part to the two sides (fir, yew).", "needles")
+    needle_lift: float = P(0.15, -0.5, 1.0, "How much needles curve toward the upper side of the shoot.", "needles")
+    bundle: int = P(2, 1, 60, "Needles per bundle (pine 2 to 5) or per tuft (larch about 30).", "needles")
+    tuft_spacing: float = P(0.016, 0.004, 0.1, "Distance between needle tufts in meters (larch).", "needles")
+    spray_spacing: float = P(0.006, 0.002, 0.04, "Distance between forks of a scale spray in meters (cypress, thuja).", "needles")
+    sleeve_unit: float = P(0.12, 0.02, 0.5, "Length at which a sleeve is modeled, in meters. Keep it near the tree's node_spacing.", "needles")
+    sleeve_shoots: int = P(2, 0, 20, "Side shoots on each sleeve. They fill the gaps between the branches of the skeleton; raise for a denser crown.", "needles")
+    sleeve_density: float = P(0.85, 0.0, 2.0, "Needles along the sleeve itself compared with the shoot tips.", "needles")
+    tip_rise: float = P(0.1, -1.0, 1.5, "How far conifer shoot tips turn up, in radians.", "needles")
+
+    # ------------------------------------------------------------------- color
+    leaf_color: str = P("#52683a", doc="Summer color of the upper side, as a hex color. Real leaves are dark and dull: keep saturation below 50 percent and brightness below 45 percent.", group="color")
+    spring_color: str = P("#7f9a3f", doc="Color of unfolding leaves.", group="color")
+    autumn_colors: list = P(["#6f7a35", "#b08a2e", "#a8641f", "#7a4a22"], doc="Autumn colors from hex colors. Each leaf takes one, chosen by leaf and by twig, so neighbors in the list also appear side by side on the tree. An empty list keeps leaves green.", group="color")
+    underside_color: str = P("#8a9a78", doc="Color of the underside; for needles, of the two pale bands.", group="color")
+    underside: float = P(0.55, 0.0, 1.0, "How much of the underside color shows. 1 for silvery undersides (olive, fir).", "color")
+    color_variation: float = P(1.0, 0.0, 2.0, "Difference in brightness and hue between leaves and between twigs. 0 looks artificial.", "color")
+    translucency: float = P(0.42, 0.0, 0.8, "Share of light that passes through a leaf. Thin leaves (beech, birch, maple) 0.45, leathery ones (olive, magnolia) 0.25.", "color")
+    gloss: float = P(0.45, 0.0, 1.0, "Shine of the upper side. 0.2 matte (rowan), 0.7 shiny (pear, magnolia).", "color")
+    veins: float = P(9.0, 2.0, 30.0, "Side veins along each half of the blade.", "color")
+    vein_slope: float = P(0.8, 0.0, 3.0, "Slant of the side veins toward the tip. 0 runs straight out, 1 at 45 degrees.", "color")
+    vein_width: float = P(0.010, 0.001, 0.05, "Half-width of the midrib in blade lengths.", "color")
+    vein_color: str = P("#a9b27a", doc="Color of midrib and veins.", group="color")
+    vein_contrast: float = P(0.55, 0.0, 1.0, "How clearly the veins stand out.", "color")
+    stalk_color: str = P("#8c9455", doc="Color of the leaf stalks (reddish for many maples).", group="color")
+    stem_color: str = P("#6b5a43", doc="Color of the young shoots.", group="color")
+
+    # ------------------------------------------------------------------ season
+    autumn_progress: float = P(0.5, 0.0, 1.0, "How far autumn has come, used when the season is autumn. 0.15: a few turned twigs. 0.5: mixed colors, most leaves on. 0.85: all turned, half fallen. 1: nearly bare.", "season")
+    spring_size: float = P(0.6, 0.0, 1.0, "Size of leaves in spring compared with summer. 0 leaves the twigs bare, for trees that flower first.", "season")
+    spring_leaves: float = P(1.0, 0.0, 1.0, "Share of leaves already out in spring.", "season")
+    flowers: str = P("none", doc="Spring flowers: cherry (hanging clusters of double pink flowers), magnolia (large tulip-shaped flowers), candle (upright white spikes of horse chestnut), umbel (flat cream heads of rowan), catkins.", group="season", choices=("none", "cherry", "magnolia", "candle", "umbel", "catkins"))
+    fruit: str = P("none", doc="Fruit: rowan (orange-red berries), cones (spruce, pine or larch, by leaf_type), alder (small woody cones), balls (plane), olives, catkins.", group="season", choices=("none", "rowan", "cones", "alder", "balls", "olives", "catkins"))
+    fruit_seasons: list = P(["autumn"], doc="Seasons in which the fruit shows: any of spring, summer, autumn, winter.", group="season")
+    ornament: float = P(0.5, 0.0, 1.0, "How many twigs carry flowers or fruit, or how many flowers a cherry twig carries.", "season")
+    petal_color: str = P("#f3d9e0", doc="Color of the petals toward their tips.", group="season")
+    petal_base_color: str = P("#d98aa6", doc="Color of the petals at the base and outside.", group="season")
+    fruit_color: str = P("#6a4a30", doc="Color of cones, catkins, balls and olives.", group="season")
+    bud_length: float = P(0.006, 0.0, 0.05, "Length of winter buds in meters. Beech 0.016, oak 0.006, magnolia 0.022.", "season")
+    bud_width: float = P(0.24, 0.05, 0.6, "Radius of a bud over its length.", "season")
+    bud_color: str = P("#7a5234", doc="Color of the buds.", group="season")
+
+
+_CONIFER = {"evergreen": True, "leaf_width": 0.1, "twig_length": 0.13, "side_shoots": 3, "side_shoot_length": 0.6,
+            "twig_droop": 0.0, "side_angle": 48.0, "level": 0.8, "gloss": 0.4, "translucency": 0.3, "autumn_colors": [],
+            "twig_tip_radius": 0.0015, "stem_color": "#8a6a45"}
+
+PRESETS: dict[str, dict] = {
+    "generic": {"description": "A plain oval leaf, for a tree of no particular species."},
+    "oak": {
+        "description": "English oak: lobed leaves with almost no stalk, crowded at the shoot tips; russet in autumn.",
+        "leaf_length": 0.108, "leaf_width": 0.66, "widest": 0.62, "base_point": 0.8, "tip_point": 0.45, "lobes": 4,
+        "lobe_depth": 0.6, "lobe_forward": 0.25, "stalk": 0.06, "leaves": 30, "side_leaves": 6, "tip_cluster": 1.0,
+        "fold": 0.20, "curl": 0.35, "ruffle": 0.03, "droop": 0.25, "veins": 5.0, "vein_slope": 0.9, "leaf_angle": 58,
+        "leaf_color": "#4d6334", "spring_color": "#8f9a44", "underside_color": "#84946f", "gloss": 0.5,
+        "autumn_colors": ["#7c7a34", "#a87c2c", "#96602a", "#7b4a24", "#5f3d22"], "stem_color": "#6d6350",
+    },
+    "beech": {
+        "description": "European beech: smooth oval leaves with straight veins in flat, layered sprays; copper in autumn.",
+        "leaf_length": 0.078, "leaf_width": 0.64, "widest": 0.47, "base_point": 0.62, "tip_point": 0.85, "wavy": 0.03,
+        "stalk": 0.12, "arrangement": "two_ranked", "flatten": 0.9, "face_sky": 0.85, "level": 0.92, "disorder": 0.35,
+        "leaves": 34, "side_leaves": 6, "tip_cluster": 0.0, "zigzag": 0.12, "droop": 0.2, "ruffle": 0.022, "veins": 8.0,
+        "vein_slope": 0.75, "fold": 0.10, "curl": 0.3, "translucency": 0.48, "gloss": 0.55, "leaf_color": "#48602f",
+        "spring_color": "#86a83f", "autumn_colors": ["#a99a35", "#c08a2e", "#b06a28", "#8d4d24", "#6f3d22"],
+        "bud_length": 0.017, "bud_width": 0.10, "bud_color": "#8a5a36", "stem_color": "#5d5246",
+    },
+    "birch": {
+        "description": "Silver birch: small toothed diamond-shaped leaves on thin hanging twigs; clear yellow in autumn.",
+        "leaf_length": 0.052, "leaf_width": 0.80, "widest": 0.28, "base_point": 0.62, "tip_point": 1.25, "fullness": 1.7,
+        "teeth": 11, "tooth_depth": 0.035, "double_teeth": 1.0, "stalk": 0.42, "leaves": 56, "side_leaves": 9,
+        "twig_length": 0.30, "side_shoots": 4, "side_length": 0.10, "hang": 0.6, "droop": 0.7, "twig_droop": 0.9,
+        "twig_radius": 0.0022, "twig_tip_radius": 0.0007, "stalk_width": 0.0009, "flatten": 0.3, "face_sky": 0.35,
+        "disorder": 0.8, "tip_cluster": 0.0, "level": 0.5, "veins": 7.0, "vein_slope": 0.9, "translucency": 0.48,
+        "leaf_color": "#566d35", "spring_color": "#8fae45", "gloss": 0.5,
+        "autumn_colors": ["#b3a63a", "#d0aa2c", "#d8a226", "#c98f28"], "stem_color": "#57382b",
+        "flowers": "catkins", "fruit": "catkins", "fruit_seasons": ["winter"], "fruit_color": "#8a7a45", "ornament": 0.45,
+        "bud_length": 0.005,
+    },
+    "maple": {
+        "description": "Norway maple: broad five-lobed leaves with long points, in pairs on long stalks; yellow to orange in autumn.",
+        "leaf_type": "palmate", "leaf_length": 0.108, "lobes": 5, "lobe_spread": 216, "basal_length": 0.55, "sinus": 0.48,
+        "lobe_width": 0.175, "lobe_teeth": 2, "lobe_tooth_depth": 0.13, "stalk": 0.85, "stalk_width": 0.0016,
+        "arrangement": "opposite", "leaves": 18, "side_leaves": 4, "side_shoots": 2, "leaf_angle": 55, "droop": 0.55,
+        "flatten": 0.45, "face_sky": 0.65, "fold": 0.10, "curl": 0.5, "roll": 0.25, "ruffle": 0.02, "veins": 6.0,
+        "vein_slope": 1.0, "vein_width": 0.007, "translucency": 0.48, "leaf_color": "#4c6432", "spring_color": "#93a544",
+        "autumn_colors": ["#9a9c34", "#d0a42a", "#dc9424", "#cf6a22", "#a84420"], "stalk_color": "#9a6a48",
+        "stem_color": "#6a5038", "bud_length": 0.008, "bud_color": "#7a3b2c",
+    },
+    "japanese_maple": {
+        "description": "Japanese maple: small, deeply cut seven-lobed leaves in light layers; scarlet in autumn.",
+        "leaf_type": "palmate", "leaf_length": 0.055, "lobes": 7, "lobe_spread": 245, "basal_length": 0.45, "sinus": 0.30,
+        "lobe_width": 0.13, "lobe_teeth": 0, "teeth": 13, "tooth_depth": 0.018, "tip_point": 1.4, "stalk": 0.65,
+        "stalk_width": 0.0009, "arrangement": "opposite", "leaves": 44, "side_leaves": 8, "side_shoots": 4,
+        "twig_length": 0.22, "flatten": 0.75, "face_sky": 0.85, "level": 0.9, "disorder": 0.35, "droop": 0.55, "fold": 0.08,
+        "curl": 0.6, "roll": 0.1, "veins": 7.0, "vein_width": 0.007, "vein_slope": 1.0, "translucency": 0.5, "gloss": 0.3,
+        "leaf_color": "#5a7038", "spring_color": "#9a9a45", "stalk_color": "#9a4a3a", "twig_radius": 0.0022,
+        "twig_tip_radius": 0.0008, "autumn_colors": ["#c98a2c", "#cf5a24", "#b8301f", "#98201c", "#7a1a1c"],
+        "stem_color": "#6a3f30", "bud_length": 0.004, "bud_color": "#8a3a2c",
+    },
+    "plane": {
+        "description": "London plane: very large, broadly lobed leaves and round fruit on long stalks; dull yellow-brown in autumn.",
+        "leaf_type": "palmate", "leaf_length": 0.15, "lobes": 5, "lobe_spread": 200, "basal_length": 0.5, "sinus": 0.60,
+        "lobe_width": 0.25, "lobe_teeth": 2, "lobe_tooth_depth": 0.08, "stalk": 0.42, "stalk_width": 0.0022, "leaves": 11,
+        "side_leaves": 2, "side_shoots": 1, "tip_cluster": 0.2, "droop": 0.5, "fold": 0.12, "curl": 0.5, "face_sky": 0.6,
+        "veins": 6.0, "vein_slope": 1.0, "vein_width": 0.007, "leaf_color": "#546b36", "spring_color": "#98a552",
+        "autumn_colors": ["#8b8b3a", "#b0922f", "#a87830", "#80552c"], "stem_color": "#6f6248", "fruit": "balls",
+        "fruit_seasons": ["summer", "autumn", "winter"], "fruit_color": "#7d7a45", "ornament": 0.4, "bud_length": 0.008,
+    },
+    "linden": {
+        "description": "Linden (lime): toothed heart-shaped leaves in two ranks; soft yellow in autumn.",
+        "leaf_length": 0.085, "leaf_width": 0.92, "widest": 0.40, "base_point": 0.5, "tip_point": 1.3, "fullness": 2.4,
+        "heart": 0.12, "asymmetry": 0.05, "teeth": 24, "tooth_depth": 0.02, "stalk": 0.5, "arrangement": "two_ranked",
+        "flatten": 0.75, "face_sky": 0.7, "level": 0.75, "leaves": 24, "side_leaves": 4, "zigzag": 0.12, "droop": 0.6,
+        "tip_cluster": 0.0, "veins": 7.0, "vein_slope": 0.9, "leaf_color": "#4f6735", "spring_color": "#8dab46",
+        "underside_color": "#8fa27a", "autumn_colors": ["#94963a", "#bfa236", "#c9a433", "#a5802e"], "stem_color": "#6b4a35",
+        "bud_length": 0.007, "bud_color": "#8a3f2e", "bud_width": 0.3,
+    },
+    "cherry": {
+        "description": "Flowering cherry 'Kanzan': hanging clusters of double pink flowers with small bronze leaves in spring; orange and red in autumn.",
+        "leaf_length": 0.105, "leaf_width": 0.50, "widest": 0.52, "base_point": 0.65, "tip_point": 1.5, "teeth": 26,
+        "tooth_depth": 0.013, "stalk": 0.22, "leaves": 30, "side_leaves": 6, "tip_cluster": 0.8, "side_length": 0.04,
+        "droop": 0.55, "curl": 0.6, "fold": 0.28, "veins": 9.0, "vein_slope": 0.8, "gloss": 0.55, "leaf_color": "#496032",
+        "spring_color": "#8a6a3c", "spring_size": 0.40, "spring_leaves": 0.40, "flowers": "cherry", "ornament": 0.6,
+        "petal_color": "#f2c3d2", "petal_base_color": "#dd7f9f", "autumn_colors": ["#a8922f", "#cf8a2c", "#cb5f26", "#b03f22"],
+        "stalk_color": "#8a5a40", "stem_color": "#6a4a3a", "bud_length": 0.007, "bud_color": "#6a4430",
+    },
+    "willow": {
+        "description": "Weeping willow: narrow leaves on long hanging shoots; pale yellow in autumn.",
+        "leaf_length": 0.105, "leaf_width": 0.135, "widest": 0.38, "base_point": 0.9, "tip_point": 1.5, "teeth": 24,
+        "tooth_depth": 0.004, "stalk": 0.06, "leaves": 76, "side_leaves": 20, "twig_length": 0.62, "side_shoots": 2,
+        "side_shoot_length": 0.6, "side_length": 0.34, "side_density": 0.8, "side_angle": 32, "leaf_angle": 34, "hang": 0.85,
+        "droop": 0.5, "twig_droop": 1.1, "twig_radius": 0.0024, "twig_tip_radius": 0.0007, "tip_cluster": 0.0,
+        "flatten": 0.1, "face_sky": 0.2, "curl": 0.5, "fold": 0.25, "level": 0.5, "veins": 16.0, "vein_slope": 0.7,
+        "leaf_color": "#647a42", "spring_color": "#a0ac4c", "underside_color": "#94a68a", "underside": 0.8,
+        "autumn_colors": ["#a3a440", "#c4b03c", "#c8a838"], "stem_color": "#8a7d3f", "bud_length": 0.005,
+    },
+    "poplar": {
+        "description": "Black or Lombardy poplar: small triangular leaves on long flat stalks that flutter; bright yellow in autumn.",
+        "leaf_length": 0.070, "leaf_width": 0.98, "widest": 0.26, "base_point": 0.5, "tip_point": 1.25, "fullness": 1.8,
+        "teeth": 16, "tooth_depth": 0.012, "stalk": 0.75, "leaves": 34, "side_leaves": 7, "droop": 0.6, "disorder": 0.9,
+        "face_sky": 0.25, "flatten": 0.1, "tip_cluster": 0.3, "side_angle": 35, "level": 0.3, "veins": 6.0, "gloss": 0.65,
+        "leaf_color": "#50693a", "spring_color": "#94a048", "autumn_colors": ["#a5a03a", "#d2ae30", "#d9a628"],
+        "stalk_color": "#a59a58", "stem_color": "#84765a", "bud_length": 0.011, "bud_width": 0.16,
+    },
+    "ash": {
+        "description": "Ash: large leaves of nine to thirteen leaflets, in pairs; falls green to pale yellow. Black buds.",
+        "leaf_type": "pinnate", "leaf_length": 0.26, "leaflets": 5, "leaflet_length": 0.34, "leaf_width": 0.36, "widest": 0.45,
+        "base_point": 0.85, "tip_point": 1.3, "teeth": 16, "tooth_depth": 0.012, "stalk": 0.18, "stalk_width": 0.0022,
+        "arrangement": "opposite", "leaves": 9, "side_leaves": 2, "side_shoots": 1, "leaf_angle": 58, "droop": 0.5,
+        "fold": 0.18, "curl": 0.45, "veins": 9.0, "face_sky": 0.55, "leaf_color": "#4b6336", "spring_color": "#889b4a",
+        "autumn_colors": ["#7f8a3a", "#a8a040", "#bfa93e"], "stem_color": "#77755f", "bud_length": 0.007, "bud_width": 0.4,
+        "bud_color": "#231c18", "tip_cluster": 0.6, "twig_tip_radius": 0.002,
+    },
+    "rowan": {
+        "description": "Rowan (mountain ash): feathery leaves of many small leaflets, cream flower heads, orange-red berries; red in autumn.",
+        "leaf_type": "pinnate", "leaf_length": 0.175, "leaflets": 6, "leaflet_length": 0.30, "leaf_width": 0.32, "widest": 0.45,
+        "base_point": 0.6, "tip_point": 0.95, "fullness": 2.6, "teeth": 12, "tooth_depth": 0.022, "stalk": 0.15,
+        "leaves": 14, "side_leaves": 4, "side_shoots": 2, "tip_cluster": 0.8, "side_length": 0.04, "droop": 0.45, "fold": 0.15,
+        "gloss": 0.25, "veins": 10.0, "leaf_color": "#4f683d", "spring_color": "#87a04c",
+        "autumn_colors": ["#a98c32", "#cc7a2a", "#c04f24", "#9a2f22"], "stem_color": "#6c5f52", "flowers": "umbel",
+        "petal_color": "#f3efdc", "petal_base_color": "#e6dfbd", "fruit": "rowan", "fruit_seasons": ["summer", "autumn"],
+        "ornament": 0.55, "bud_length": 0.012, "bud_width": 0.2, "bud_color": "#4e3a38",
+    },
+    "chestnut": {
+        "description": "Horse chestnut: big hand-shaped leaves of seven leaflets and upright white flower candles in spring.",
+        "leaf_type": "fan", "leaf_length": 0.185, "leaflets": 7, "leaflet_length": 1.0, "leaf_width": 0.36, "widest": 0.68,
+        "base_point": 1.25, "tip_point": 0.8, "teeth": 24, "tooth_depth": 0.01, "stalk": 0.75, "stalk_width": 0.0032,
+        "arrangement": "opposite", "leaves": 6, "side_leaves": 2, "side_shoots": 1, "leaf_angle": 60, "droop": 0.6,
+        "fold": 0.22, "curl": 0.55, "veins": 15.0, "vein_slope": 0.8, "face_sky": 0.75, "level": 0.7, "tip_cluster": 1.0,
+        "leaf_color": "#486030", "spring_color": "#7f9c3f", "spring_size": 0.8, "flowers": "candle", "ornament": 0.45,
+        "petal_color": "#f6f0e2", "petal_base_color": "#ecc9a0", "autumn_colors": ["#93882f", "#b98b2e", "#a0652a", "#7a4826"],
+        "stem_color": "#7a6550", "bud_length": 0.022, "bud_width": 0.3, "bud_color": "#4d2a1c", "twig_tip_radius": 0.0024,
+        "twig_radius": 0.004,
+    },
+    "hornbeam": {
+        "description": "Hornbeam: pleated oval leaves with double teeth in flat sprays; yellow in autumn.",
+        "leaf_length": 0.075, "leaf_width": 0.54, "widest": 0.45, "base_point": 0.52, "tip_point": 1.05, "teeth": 13,
+        "tooth_depth": 0.026, "double_teeth": 1.0, "stalk": 0.13, "arrangement": "two_ranked", "flatten": 0.85, "face_sky": 0.8,
+        "level": 0.85, "leaves": 38, "side_leaves": 6, "tip_cluster": 0.0, "zigzag": 0.12, "droop": 0.25, "veins": 13.0,
+        "vein_slope": 0.8, "vein_contrast": 0.7, "disorder": 0.4, "gloss": 0.35, "leaf_color": "#4a6231",
+        "spring_color": "#84a340", "autumn_colors": ["#9a9836", "#c0a034", "#b98a30", "#8f6229"], "bud_length": 0.007,
+        "bud_width": 0.18, "stem_color": "#63523f",
+    },
+    "elm": {
+        "description": "Elm: rough toothed leaves with a lopsided base in two ranks; yellow in autumn.",
+        "leaf_length": 0.085, "leaf_width": 0.58, "widest": 0.52, "base_point": 0.55, "tip_point": 1.2, "asymmetry": 0.08,
+        "teeth": 15, "tooth_depth": 0.028, "double_teeth": 1.0, "stalk": 0.07, "arrangement": "two_ranked", "flatten": 0.8,
+        "face_sky": 0.75, "level": 0.8, "leaves": 34, "side_leaves": 6, "tip_cluster": 0.0, "zigzag": 0.13, "veins": 13.0,
+        "gloss": 0.25, "leaf_color": "#475f33", "spring_color": "#83a040",
+        "autumn_colors": ["#94913a", "#bf9f34", "#ab7f2e"], "stem_color": "#64503f", "bud_length": 0.005,
+    },
+    "alder": {
+        "description": "Alder: dark round leaves with a blunt tip and small woody cones; falls green to brown.",
+        "leaf_length": 0.075, "leaf_width": 0.92, "widest": 0.60, "base_point": 0.75, "tip_point": 0.42, "teeth": 14,
+        "tooth_depth": 0.018, "stalk": 0.28, "leaves": 26, "side_leaves": 5, "droop": 0.35, "veins": 7.0, "gloss": 0.65,
+        "leaf_color": "#415a32", "spring_color": "#7a9440", "autumn_colors": ["#56663a", "#6d6d38", "#735a30"],
+        "stem_color": "#5e4c42", "fruit": "alder", "fruit_seasons": ["summer", "autumn", "winter"], "fruit_color": "#4a3526",
+        "ornament": 0.5, "flowers": "catkins", "bud_length": 0.008, "bud_color": "#6a4350",
+    },
+    "magnolia": {
+        "description": "Saucer magnolia: large pink and white tulip-shaped flowers on bare twigs in spring, then broad leaves.",
+        "leaf_length": 0.145, "leaf_width": 0.55, "widest": 0.64, "base_point": 1.0, "tip_point": 0.85, "stalk": 0.12,
+        "leaves": 16, "side_leaves": 4, "side_shoots": 2, "tip_cluster": 0.6, "droop": 0.4, "gloss": 0.5, "translucency": 0.35,
+        "veins": 9.0, "leaf_color": "#4d6634", "spring_color": "#93a94c", "spring_size": 0.0, "flowers": "magnolia",
+        "ornament": 0.85, "petal_color": "#f7eaea", "petal_base_color": "#c4648c",
+        "autumn_colors": ["#94913a", "#b3943a", "#8a6230"], "stem_color": "#756a5c", "bud_length": 0.022, "bud_width": 0.28,
+        "bud_color": "#8b8a72",
+    },
+    "eucalyptus": {
+        "description": "Eucalyptus (gum): long sickle-shaped gray-green leaves that hang edge-on to the sun; evergreen.",
+        "evergreen": True, "leaf_length": 0.145, "leaf_width": 0.165, "widest": 0.35, "base_point": 0.8, "tip_point": 1.45,
+        "stalk": 0.16, "leaves": 34, "side_leaves": 8, "twig_length": 0.32, "side_length": 0.12, "hang": 0.7, "droop": 1.0,
+        "twig_droop": 0.7, "face_sky": 0.1, "flatten": 0.0, "disorder": 0.9, "curl": 0.4, "fold": 0.08, "level": 0.3,
+        "leaf_color": "#66785a", "spring_color": "#78865a", "underside_color": "#76886a", "underside": 0.3,
+        "translucency": 0.25, "gloss": 0.45, "veins": 14.0, "vein_contrast": 0.45, "vein_color": "#b5b58a",
+        "autumn_colors": [], "stem_color": "#8a5b41", "stalk_color": "#a08a55",
+    },
+    "olive": {
+        "description": "Olive: small narrow gray-green leaves, silver underneath, on stiff thin twigs; evergreen.",
+        "evergreen": True, "leaf_length": 0.056, "leaf_width": 0.21, "widest": 0.5, "base_point": 0.8, "tip_point": 0.85,
+        "stalk": 0.08, "arrangement": "opposite", "leaves": 92, "side_leaves": 16, "side_shoots": 5, "side_length": 0.09,
+        "tip_cluster": 0.0, "leaf_angle": 42, "droop": 0.05, "flatten": 0.0, "face_sky": 0.15, "disorder": 0.6, "level": 0.3,
+        "fold": 0.12, "curl": 0.15, "roll": 0.9, "leaf_color": "#5b6a4a", "spring_color": "#75845a",
+        "underside_color": "#b3baa6", "underside": 0.95, "translucency": 0.15, "gloss": 0.5, "veins": 9.0,
+        "vein_contrast": 0.4, "autumn_colors": [], "stem_color": "#8a8574", "fruit": "olives",
+        "fruit_seasons": ["summer", "autumn"], "fruit_color": "#4c5030", "ornament": 0.5, "twig_radius": 0.0024,
+    },
+    "pine": {
+        **_CONIFER,
+        "description": "Scots pine: long blue-green needles in pairs, in brushes toward the shoot ends; evergreen.",
+        "leaf_type": "bundle", "bundle": 2, "needle_length": 0.058, "needle_width": 0.0015, "needles_per_cm": 17.0,
+        "needle_angle": 42.0, "comb": 0.0, "needle_lift": 0.10, "sleeve_shoots": 1, "side_shoots": 3, "tip_rise": 0.45,
+        "twig_radius": 0.0035, "twig_tip_radius": 0.0026, "leaf_color": "#566b4c", "spring_color": "#6c8050",
+        "underside_color": "#8a9a86", "underside": 0.4, "stem_color": "#9a7a4c", "level": 0.6, "fruit": "cones",
+        "fruit_seasons": ["spring", "summer", "autumn", "winter"], "ornament": 0.4, "fruit_color": "#6f5338",
+        "bud_length": 0.013, "bud_width": 0.2, "bud_color": "#8a5a3a", "side_shoot_length": 0.55,
+    },
+    "spruce": {
+        **_CONIFER,
+        "description": "Norway spruce: short stiff dark needles around orange-brown shoots, hanging cones; evergreen.",
+        "leaf_type": "needle", "needle_length": 0.018, "needle_width": 0.0013, "needles_per_cm": 18.0, "needle_angle": 55.0,
+        "comb": 0.35, "needle_lift": 0.22, "sleeve_shoots": 3, "side_shoots": 4, "side_shoot_length": 0.65,
+        "leaf_color": "#3f5531", "spring_color": "#5f7f38", "underside_color": "#6f8468", "underside": 0.35,
+        "stem_color": "#96683c", "fruit": "cones", "fruit_seasons": ["summer", "autumn", "winter"], "ornament": 0.2,
+        "fruit_color": "#7d5a38", "bud_length": 0.006, "bud_color": "#8a5a34", "tip_rise": 0.15,
+    },
+    "fir": {
+        **_CONIFER,
+        "description": "Silver fir: flat dark needles parted to both sides in level sprays, two white bands underneath; evergreen.",
+        "leaf_type": "needle", "needle_length": 0.025, "needle_width": 0.0021, "needles_per_cm": 15.0, "needle_angle": 68.0,
+        "comb": 0.85, "needle_lift": 0.10, "sleeve_shoots": 3, "side_shoots": 4, "side_shoot_length": 0.7, "level": 0.95,
+        "leaf_color": "#3c5233", "spring_color": "#6c8c40", "underside_color": "#a9b8ad", "underside": 0.95, "gloss": 0.6,
+        "stem_color": "#7f7058", "bud_length": 0.005, "bud_color": "#7d4e34", "tip_rise": 0.05,
+    },
+    "larch": {
+        **_CONIFER,
+        "description": "Larch: soft light-green needle tufts along thin hanging twigs; turns gold and falls in autumn.",
+        "evergreen": False, "leaf_type": "tuft", "bundle": 26, "needle_length": 0.029, "needle_width": 0.0011,
+        "tuft_spacing": 0.015, "sleeve_shoots": 2, "side_shoots": 3, "side_shoot_length": 0.8, "hang": 0.7, "level": 0.5,
+        "leaf_color": "#637d42", "spring_color": "#8fb04c", "underside_color": "#7f9560", "underside": 0.3, "gloss": 0.2,
+        "translucency": 0.45, "autumn_colors": ["#b79a38", "#cf9c2c", "#c7862a"], "stem_color": "#a58a5c",
+        "twig_radius": 0.0022, "twig_tip_radius": 0.0011, "fruit": "cones",
+        "fruit_seasons": ["summer", "autumn", "winter"], "ornament": 0.4, "fruit_color": "#6f5238", "bud_length": 0.003,
+        "spring_size": 0.7, "tip_rise": 0.0,
+    },
+    "cypress": {
+        **_CONIFER,
+        "description": "Cypress and thuja: dense, dark, finely forked sprays of scale-covered shoots; evergreen.",
+        "leaf_type": "scale", "needle_width": 0.0021, "needle_angle": 42.0, "spray_spacing": 0.0062, "twig_length": 0.14,
+        "side_shoots": 2, "sleeve_shoots": 6, "side_shoot_length": 0.75, "level": 0.3, "gloss": 0.3,
+        "leaf_color": "#41573a", "spring_color": "#587040", "underside_color": "#4c6244", "underside": 0.2,
+        "stem_color": "#6b5238", "bud_length": 0.0,
+    },
+}
+
+
+def _resolve(spec: dict | str) -> tuple[str, FoliageParams]:
+    spec = {"preset": spec} if isinstance(spec, str) else dict(spec)
+    name = spec.pop("preset", "generic")
+    if name not in PRESETS:
+        raise ValueError(f"Unknown foliage preset {name!r}. Known: {sorted(PRESETS)}")
+    values = {k: v for k, v in PRESETS[name].items() if k != "description"}
+    values.update({k: v for k, v in spec.items() if k != "description"})
+    return name, FoliageParams.from_dict(values)
+
+
+def season_stage(p: FoliageParams, season: str) -> Stage:
+    """What a season means for the geometry of a twig: leaf size, leaves lost, flowers, fruit."""
+    if season not in SEASONS:
+        raise ValueError(f"season={season!r} is not one of {SEASONS}")
+    fruit = p.fruit if season in p.fruit_seasons else "none"
+    stage = Stage(fruit=fruit)
+    if p.evergreen:
+        return stage
+    if season == "spring":
+        stage.leaf_scale = p.spring_size
+        stage.leaf_share = p.spring_leaves if p.spring_size > 0 else 0.0
+        stage.limp = 0.25
+        stage.flowers = p.flowers
+    elif season == "autumn":
+        a = p.autumn_progress
+        stage.leaf_share = 1.0 - 0.95 * np.clip((a - 0.25) / 0.75, 0, 1) ** 1.8
+        stage.limp = 0.15 + 0.35 * a
+    elif season == "winter":
+        stage.leaf_share = 0.0
+    stage.buds = season in ("autumn", "winter") or p.leaf_type in NEEDLE_TYPES
+    return stage
+
+
+def _to_object(name: str, twig: TwigMesh, materials: dict[int, object], collection):
+    """A Blender object from a twig mesh, with the attributes its shaders read."""
+    import bpy
+
+    data = twig.arrays()
+    tris = data["tris"].astype(np.int32)
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(len(data["verts"]))
+    mesh.loops.add(tris.size)
+    mesh.polygons.add(len(tris))
+    mesh.vertices.foreach_set("co", data["verts"].astype(np.float32).ravel())
+    mesh.loops.foreach_set("vertex_index", tris.ravel())
+    mesh.polygons.foreach_set("loop_start", np.arange(0, tris.size, 3, dtype=np.int32))
+    uv = mesh.uv_layers.new(name="leaf_uv")
+    uv.data.foreach_set("uv", data["uv"].astype(np.float32).ravel())
+    for key, values in (("lf_rand", data["rand"]), ("lf_edge", data["edge"])):
+        attr = mesh.attributes.new(key, "FLOAT", "POINT")
+        attr.data.foreach_set("value", values.astype(np.float32))
+    used = [k for k in materials if (data["mat"] == k).any()]
+    if PART in used:
+        attr = mesh.attributes.new("lf_color", "FLOAT_COLOR", "POINT")
+        attr.data.foreach_set("color", data["color"].astype(np.float32).ravel())
+    slot = {k: i for i, k in enumerate(used)}
+    for k in used:
+        mesh.materials.append(materials[k])
+    mesh.polygons.foreach_set("material_index", np.array([slot[k] for k in data["mat"]], dtype=np.int32))
+    mesh.polygons.foreach_set("use_smooth", np.ones(len(tris), dtype=bool))
+    mesh.update(calc_edges=True)
+    obj = bpy.data.objects.new(name, mesh)
+    obj["gs_light"], obj["gs_rand"] = 0.75, 0.5   # used when a twig is rendered on its own
+    collection.objects.link(obj)
+    return obj
+
+
+def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
+    """Build the twig models for one kind of foliage.
+
+    ``spec`` is a preset name, or ``{"preset": name, ...FoliageParams overrides}``. Returns the
+    collections of variants (``end``, ``side`` or ``sleeve``), how the tree should place them
+    (``side_density``, ``side_angle``, ``level``, ``scale``, ``sleeve_unit``) and a ``report``.
+    A second call with the same arguments returns the collections already in the file.
+    """
+    import bpy
+
+    from . import leaf_shading as shading
+    from .build import hidden_collection
+
+    t0 = time.time()
+    name, p = _resolve(spec)
+    stage = season_stage(p, season)
+    key = hashlib.sha1(json.dumps([p.to_dict(), seed, season], sort_keys=True).encode()).hexdigest()[:8]
+    label = f"geosky_{name}_{season}_{key}"
+    conifer = p.leaf_type in NEEDLE_TYPES
+    kinds = ("end", "sleeve") if conifer else ("end", "side")
+    result = {"end": None, "side": None, "sleeve": None, "side_density": p.side_density, "side_angle": p.side_angle,
+              "level": p.level, "scale": p.scale}
+    if conifer:
+        result["sleeve_unit"] = p.sleeve_unit
+
+    ready = [bpy.data.collections.get(f"{label}_{k}") for k in kinds]
+    if all(c is not None and len(c.objects) for c in ready):
+        result.update(dict(zip(kinds, ready)))
+        result["report"] = json.loads(ready[0]["geosky_report"])
+        return result
+
+    autumn = p.autumn_progress if season == "autumn" and not p.evergreen else 0.0
+    base = hex_rgb(p.spring_color if season == "spring" and not p.evergreen else p.leaf_color)
+    materials = {LEAF: shading.leaf_material(label + "_leaf", p, base, autumn),
+                 STEM: shading.stem_material(label + "_stem", p),
+                 PETAL: shading.petal_material(label + "_petal", p),
+                 PART: shading.part_material(label + "_part")}
+    report = {"preset": name, "season": season, "detail": p.detail, "notes": list(p.notes)}
+    for number, kind in enumerate(kinds):
+        coll = hidden_collection(f"{label}_{kind}")
+        stats = []
+        for i in range(p.variants):
+            rng = np.random.default_rng([seed, number, i, int(key[:6], 16)])
+            builder = TwigBuilder(p, stage, rng)
+            twig = {"end": builder.end_twig, "side": builder.side_twig, "sleeve": builder.sleeve}[kind](i)
+            if twig.triangle_count == 0:
+                twig.add(np.zeros((3, 3)), [(0, 1, 2)], np.zeros((3, 2)), STEM)   # an empty instance
+            _to_object(f"{label}_{kind}_{i}", twig, materials, coll)
+            stats.append((twig.leaf_count, twig.triangle_count, round(twig.leaf_area, 4)))
+        report[kind] = {"leaves": [s[0] for s in stats], "triangles": [s[1] for s in stats],
+                        "leaf_area_m2": [s[2] for s in stats]}
+        result[kind] = coll
+    for k, mat in materials.items():
+        if mat.users == 0:
+            bpy.data.materials.remove(mat)
+    report["build_seconds"] = round(time.time() - t0, 2)
+    result["end"]["geosky_report"] = json.dumps(report)
+    result["report"] = report
+    return result
+
+
+def describe() -> list[dict]:
+    """The parameter table: name, default, range, group and meaning of each foliage parameter."""
+    return FoliageParams().describe()

@@ -48,6 +48,8 @@ class TreeParams(ParamSet):
     upward: float = P(0.4, -4.0, 4.0, "How strongly side branches turn upward as they grow, per meter. Negative makes them turn down (weeping forms).", "direction")
     phototropism: float = P(0.6, 0.0, 4.0, "How strongly shaded shoots turn toward the brightest sky, per meter.", "direction")
     horizontal: float = P(0.0, 0.0, 4.0, "How strongly side branches turn level, per meter. Gives the layered look of cedar, fir or dogwood.", "direction")
+    weeping: float = P(0.0, 0.0, 6.0, "How strongly the finer branches turn downward as they grow, per meter. The trunk and main limbs still rise, so 1.5 to 3 gives hanging curtains of shoots (weeping willow, weeping birch).", "direction")
+    weeping_order: int = P(2, 1, 6, "Branching level from which weeping applies: 1 is every branch off the trunk, 2 their side branches, and so on.", "direction")
     gnarl: float = P(0.15, 0.0, 1.5, "Random change of direction from node to node. 0 is ruler straight; 0.5 is twisted like an old oak or olive.", "direction")
 
     # -------------------------------------------------------------------- light
@@ -62,6 +64,7 @@ class TreeParams(ParamSet):
     tip_radius: float = P(0.003, 0.0006, 0.012, "Radius in meters of a shoot tip.", "wood")
     pipe_exponent: float = P(2.4, 1.8, 3.2, "How branch cross-sections add up where they join: r_parent^n = sum of r_child^n. 2 gives thick trunks, 3 slender ones.", "wood")
     taper: float = P(0.6, 0.0, 6.0, "Extra thickening along a shoot's length, as the cross-section of this many tips per meter.", "wood")
+    girth_gain: float = P(0.06, 0.0, 0.3, "Share of a branch's working cross-section that turns into permanent wood each year. It keeps old and pruned trees thickening after their crown has stopped growing.", "wood")
     stiffness: float = P(8.0, 0.2, 16.0, "Stiffness of green wood in GPa. Lower lets branches sag more under their own weight.", "wood")
     wood_density: float = P(900.0, 300.0, 1300.0, "Density of green wood in kg per m3.", "wood")
     leaf_load: float = P(0.06, 0.0, 1.0, "Weight of foliage, in kg per meter of leafy shoot.", "wood")

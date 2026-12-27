@@ -57,17 +57,23 @@ class LightField:
         self.exposure = np.ones((1, 1, 1), dtype=np.float32)
         self.direction = np.tile(self.open_direction.astype(np.float32), (1, 1, 1, 1))
 
-    def build(self, points: np.ndarray, optical_area: np.ndarray, blockers=None, pad: float = 1.0) -> None:
+    def build(self, points: np.ndarray, optical_area: np.ndarray, blockers=None, pad: float = 1.0,
+              extents=()) -> None:
         """Compute the field for leaves at ``points``.
 
         ``optical_area`` is each point's leaf area times its extinction coefficient (m2).
-        ``blockers`` is an optional callable ``f(xyz) -> bool array`` marking opaque space.
+        ``blockers`` is an optional callable ``f(xyz) -> optical density per meter`` for things
+        other than leaves that stop light. ``extents`` are extra (lo, hi) boxes the grid must
+        cover, so that blockers standing apart from the crowns still cast their shade.
         """
         if len(points) == 0:
             self.__init__(self.cell, max_cells=self.max_cells)
             return
         lo = points.min(axis=0) - pad
         hi = points.max(axis=0) + pad
+        for e_lo, e_hi in extents:
+            lo = np.minimum(lo, np.asarray(e_lo, dtype=np.float64))
+            hi = np.maximum(hi, np.asarray(e_hi, dtype=np.float64))
         h = self.cell
         dims = np.maximum(np.ceil((hi - lo) / h).astype(int) + 1, 2)
         while dims.prod() > self.max_cells:
@@ -84,7 +90,7 @@ class LightField:
         if blockers is not None:
             zz, yy, xx = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
             centers = lo + (np.stack([xx, yy, zz], axis=-1) + 0.5) * h
-            rho = np.where(blockers(centers.reshape(-1, 3)).reshape(nz, ny, nx), 50.0 / h, rho)
+            rho = rho + blockers(centers.reshape(-1, 3)).reshape(nz, ny, nx)
         exposure = np.zeros((nz, ny, nx), dtype=np.float64)
         direction = np.zeros((nz, ny, nx, 3), dtype=np.float64)
         for d, w in zip(self.dirs, self.weights):
