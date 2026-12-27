@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from ..paramset import P as _P, ParamSet
 from .bark_presets import PRESETS
 
-__all__ = ["PRESETS", "BarkParams", "make_material", "resolve", "enable_displacement"]
+__all__ = ["PRESETS", "BarkParams", "make_material", "resolve", "displace_trunk"]
 
 
 def P(default, lo=None, hi=None, doc: str = "", group: str = "crust", choices=None):
@@ -104,7 +104,7 @@ class BarkParams(ParamSet):
     damp_foot: float = P(0.35, 0.0, 1.0, "Darkens the lowest half meter of the trunk, where rain splashes and soil keeps it moist.", "weathering")
 
     # ----------------------------------------------------------------- output
-    displacement: str = P("bump", doc="bump shades the relief and works on any mesh. true also moves the surface, for close-ups; it needs a finely divided mesh, see enable_displacement().", group="output", choices=("bump", "true"))
+    displacement: str = P("bump", doc="bump shades the relief and works on any mesh. true also moves the surface, for close-ups. It needs a finely divided mesh: build with bump and call displace_trunk().", group="output", choices=("bump", "true"))
 
 
 def resolve(spec: dict | str | None) -> BarkParams:
@@ -136,22 +136,75 @@ def make_material(spec: dict | str | None = None, seed: int = 0):
             return mat
     mat = bpy.data.materials.new(f"geosky_bark_{name}")
     mat["geosky_bark"] = key
+    mat["geosky_bark_spec"] = json.dumps({"preset": name, **params.to_dict()})
+    mat["geosky_bark_seed"] = int(seed)
     bark_layers.build_nodes(mat, params, seed=int(seed))
     return mat
 
 
-def enable_displacement(obj, edge_pixels: float = 1.0):
-    """Prepare a wood mesh for bark with ``displacement="true"``.
+def displace_trunk(wood, height: float = 3.0, edge_pixels: float = 1.5):
+    """Give the lower trunk of a tree real relief, for close-ups. Returns the new trunk object.
 
-    Adds an adaptive subdivision modifier that splits the mesh at render time until its edges are
-    ``edge_pixels`` long in the picture. Use it for the few trees whose trunk fills the frame: the
-    memory needed grows with the area of bark in view.
+    The faces of the trunk below ``height`` meters move from ``wood`` into an object of their own,
+    with the same bark set to ``displacement="true"`` and a modifier that divides it at render
+    time until its edges are about ``edge_pixels`` long in the picture. The rest of the tree keeps
+    its light mesh and bump. Memory and time grow with the area of trunk in view.
     """
-    mod = obj.modifiers.get("geosky_bark_dice") or obj.modifiers.new("geosky_bark_dice", "SUBSURF")
-    mod.subdivision_type = "CATMULL_CLARK"
-    mod.levels = 0
-    mod.render_levels = 1
-    mod.use_adaptive_subdivision = True
-    mod.adaptive_space = "PIXEL"
-    mod.adaptive_pixel_size = edge_pixels
-    return mod
+    import bpy
+    import numpy as np
+
+    from .bark_layers import BURIED
+    from .build import mesh_object
+    from .mesh import MeshData
+
+    mesh = wood.data
+    material = mesh.materials[0]
+    if "geosky_bark_spec" not in material:
+        raise ValueError(f"{wood.name} does not carry a bark material made by make_material()")
+
+    def read(items, field, width, dtype):
+        out = np.empty(len(items) * width, dtype)
+        items.foreach_get(field, out)
+        return out.reshape(-1, width) if width > 1 else out
+
+    corners = read(mesh.loops, "vertex_index", 1, np.int32)
+    start = read(mesh.polygons, "loop_start", 1, np.int32)
+    total = read(mesh.polygons, "loop_total", 1, np.int32)
+    verts = read(mesh.vertices, "co", 3, np.float32)
+    uv = read(mesh.uv_layers["UVMap"].data, "uv", 2, np.float32)
+    attributes = {}
+    for name in ("gs_rest", "gs_radius", "gs_age", "gs_branch", "gs_order", "gs_light"):
+        width = 3 if name == "gs_rest" else 1
+        attributes[name] = read(mesh.attributes[name].data, "vector" if width == 3 else "value", width, np.float32)
+
+    on_trunk = attributes["gs_order"] < 0.5
+    ground = verts[on_trunk, 2].min() + BURIED
+    low = on_trunk & (verts[:, 2] < ground + height)
+    chosen = np.logical_and.reduceat(low[corners], start)
+    if not chosen.any():
+        raise ValueError(f"{wood.name} has no trunk below {height} m")
+
+    def part(faces) -> MeshData:
+        keep = np.repeat(faces, total)
+        used, loops = np.unique(corners[keep], return_inverse=True)
+        count = total[faces]
+        return MeshData(verts=verts[used], loops=loops, loop_start=np.cumsum(count) - count, loop_total=count,
+                        uv=uv[keep], attributes={k: v[used] for k, v in attributes.items()})
+
+    collection = wood.users_collection[0]
+    trunk = mesh_object(wood.name + "_trunk", part(chosen), collection=collection)
+    rest = mesh_object(wood.name + "_rest", part(~chosen), collection=collection)
+    trunk.parent, trunk.matrix_world = wood.parent, wood.matrix_world.copy()
+    spec = json.loads(material["geosky_bark_spec"])
+    trunk.data.materials.append(make_material({**spec, "displacement": "true"}, seed=material["geosky_bark_seed"]))
+    rest.data.materials.append(material)
+    wood.data = rest.data
+    bpy.data.objects.remove(rest)
+    bpy.data.meshes.remove(mesh)
+
+    dice = trunk.modifiers.new("geosky_bark_dice", "SUBSURF")
+    dice.levels = 0
+    dice.use_adaptive_subdivision = True
+    dice.adaptive_space = "PIXEL"
+    dice.adaptive_pixel_size = edge_pixels
+    return trunk

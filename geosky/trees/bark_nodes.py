@@ -1,7 +1,7 @@
 """A small expression layer over Blender shader nodes, used to write the bark shaders as formulas.
 
 ``Graph`` owns a node tree and makes nodes; ``S`` wraps an output socket and overloads the
-arithmetic operators, so a height field reads as ``(edge * 4.0 + grain * 0.2).clamp()`` instead
+arithmetic operators, so a height field reads as ``(edge * 4.0 + grain * 0.2).step(0.0, 1.0)`` instead
 of a page of node wiring. Arithmetic between plain numbers stays in Python and makes no nodes.
 """
 
@@ -57,17 +57,11 @@ class S:
     def fract(self):
         return self.g.op("FRACT", self)
 
-    def clamp(self):
-        return self.g.op("ADD", self, 0.0, clamp=True)
-
     def min(self, o):
         return self.g.op("MINIMUM", self, o)
 
     def max(self, o):
         return self.g.op("MAXIMUM", self, o)
-
-    def smooth_min(self, o, width):
-        return self.g.op("SMOOTH_MIN", self, o, width)
 
     def step(self, lo, hi):
         """0 below ``lo``, 1 above ``hi``, eased in between. ``lo`` may be the larger one."""
@@ -108,7 +102,8 @@ class Graph:
             socket.default_value = (*value[:3], 1.0) if socket.type == "RGBA" else value[:3]
 
     # ---- arithmetic
-    def op(self, name: str, a, b=0.0, c=0.0, clamp: bool = False):
+    def op(self, name: str, a, b=0.0):
+        """One arithmetic node, on vectors if either side is a vector."""
         vector = any((isinstance(x, S) and x.kind == "v") or isinstance(x, (tuple, list)) for x in (a, b))
         if vector:
             if name in {"MULTIPLY", "DIVIDE"} and isinstance(b, (S, *Number)) and getattr(b, "kind", "f") == "f":
@@ -120,8 +115,8 @@ class Graph:
                 self.put(node.inputs[0], a)
                 self.put(node.inputs[1], b)
             return S(self, node.outputs[0], "v")
-        node = self.new("ShaderNodeMath", operation=name, use_clamp=clamp)
-        for i, x in enumerate((a, b, c)):
+        node = self.new("ShaderNodeMath", operation=name)
+        for i, x in enumerate((a, b)):
             self.put(node.inputs[i], x)
         return S(self, node.outputs[0])
 
@@ -145,20 +140,16 @@ class Graph:
             self._split[key] = tuple(S(self, o) for o in node.outputs)
         return self._split[key]
 
-    def dot(self, a, b):
-        node = self.new("ShaderNodeVectorMath", operation="DOT_PRODUCT")
-        self.put(node.inputs[0], a)
-        self.put(node.inputs[1], b)
-        return S(self, node.outputs["Value"])
-
-    def length(self, a):
-        node = self.new("ShaderNodeVectorMath", operation="LENGTH")
-        self.put(node.inputs[0], a)
-        return S(self, node.outputs["Value"])
-
     def normalize(self, a):
         node = self.new("ShaderNodeVectorMath", operation="NORMALIZE")
         self.put(node.inputs[0], a)
+        return S(self, node.outputs[0], "v")
+
+    def turn(self, v, angles=(0.61, 0.43, 0.27)):
+        """Rotate a vector by fixed angles (radians) about x, y and z."""
+        node = self.new("ShaderNodeVectorRotate", rotation_type="EULER_XYZ")
+        self.put(node.inputs["Vector"], v)
+        node.inputs["Rotation"].default_value = angles
         return S(self, node.outputs[0], "v")
 
     def rotate_z(self, v, angle):
@@ -188,19 +179,18 @@ class Graph:
         node.outputs[0].default_value = (*rgb[:3], 1.0)
         return S(self, node.outputs[0], "v")
 
-    def noise(self, p, detail: float = 2.0, rough: float = 0.5, color: bool = False, distortion: float = 0.0):
+    def noise(self, p, detail: float = 2.0, rough: float = 0.5, color: bool = False):
         """Layered noise, about 0.25 to 0.75 around 0.5. ``color`` gives three independent ones."""
         node = self.new("ShaderNodeTexNoise", noise_dimensions="3D")
         self.put(node.inputs["Vector"], p)
         self.put(node.inputs["Scale"], 1.0)
         self.put(node.inputs["Detail"], detail)
         self.put(node.inputs["Roughness"], rough)
-        self.put(node.inputs["Distortion"], distortion)
         return S(self, node.outputs[1 if color else 0], "v" if color else "f")
 
     def voronoi(self, p, feature: str = "F1", randomness: float = 1.0):
-        """Cells around scattered points, spaced about 1 apart. Returns the node's outputs by name."""
-        node = self.new("ShaderNodeTexVoronoi", voronoi_dimensions="3D", feature=feature)
+        """Flat cells around scattered points, spaced about 1 apart. Returns the node's outputs by name."""
+        node = self.new("ShaderNodeTexVoronoi", voronoi_dimensions="2D", feature=feature)
         self.put(node.inputs["Vector"], p)
         self.put(node.inputs["Scale"], 1.0)
         self.put(node.inputs["Randomness"], randomness)

@@ -1,0 +1,759 @@
+"""Grass and ground cover: lawns, meadows, dry fields and rough grass, generated from numbers.
+
+``build(spec, seed)`` models a few dozen tufts, seed stalks and wildflowers in numpy and sows them
+over a ground mesh with Geometry Nodes. Everything is instanced, so a 50 m meadow holds a few
+hundred thousand plants and well under a gigabyte.
+
+A spec names a preset, overrides any :class:`GrassParams` field and says where the grass goes::
+
+    {"preset": "meadow", "area": {"center": [0, 0], "size": 50},
+     "exclude": [{"x": 4, "y": 6, "radius": 0.4, "falloff": 5.0, "strength": 0.8}],
+     "paths": [{"points": [[-20, 0], [0, 3], [20, 2]], "width": 1.2}],
+     "view": True, "flower_density": 12, "dryness": 0.3}
+
+Placement keys are listed in :data:`PLACEMENT`. With ``view`` only the ground the camera sees is
+sown, and the grass gets coarser with distance, so a field can run to the horizon. Set up the camera
+before calling ``build`` and build again after moving it.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from ..paramset import P, ParamSet
+from . import flora_geometry as flora
+from . import grass_colors
+from . import grass_geometry as geo
+
+PLACEMENT = {
+    "on": "Name of an existing mesh object to grow on, flat or hilly. Plants are dropped onto it from above.",
+    "area": "Used when 'on' is not given: {center: [x, y] or [x, y, z], size: meters or [width, depth]}. A ground mesh with soil is made. Default 10 m around the origin.",
+    "exclude": "List of circles {x, y, radius, falloff, strength}. No grass within radius meters, back to full at radius + falloff. strength (default 1) below 1 only thins it. For a tree use two: the trunk (radius 0.4, falloff 0.3) and the shade of the crown (radius 1, falloff 4, strength 0.7).",
+    "paths": "List of {points: [[x, y], ...], width, wear, falloff}. Grass is worn short along the line; wear 1 (default) is bare earth, 0.5 is a faint track. Corners are rounded.",
+    "view": "True for the active camera, or the name of a camera object. Sows only what it sees and coarsens with distance. Use it for large fields.",
+    "focus": "[x, y] or [x, y, z] of a viewpoint. Coarsens with distance from there, in all directions.",
+    "radius": "Farthest distance in meters from the camera or focus that gets grass. Default: 600 with view, no limit otherwise.",
+    "clearing": "With view and a camera lower than the grass: meters kept free around the lens, default 0.45. 0 lets blades touch it.",
+    "density_map": "Name of a float attribute (0 to 1) on the ground mesh that multiplies density, such as a mask painted by the terrain module.",
+    "ground_material": "auto (soil material on ground made here and on objects without a material), replace, or keep.",
+    "max_plants": "Upper limit of instances, default 900000. Beyond it density is lowered and the report says so.",
+    "name": "Name of the grass object, default 'grass'.",
+}
+
+
+@dataclass
+class GrassParams(ParamSet):
+    # --------------------------------------------------------------------- growth
+    height: float = P(0.10, 0.01, 1.5, "Height of the leaves in meters, without seed stalks. Lawn 0.03 to 0.05, park 0.06 to 0.1, meadow 0.25 to 0.45. Raise it to hide the ground and soften the horizon line.", "growth")
+    height_variation: float = P(0.3, 0.0, 0.8, "Spread of blade length. 0 looks clipped by a machine; 0.3 is natural; above 0.5 is ragged.", "growth")
+    density: float = P(90.0, 1.0, 400.0, "Tufts per square meter (a tuft is 30 to 45 blades, or 200 in a mown lawn). Raise it if soil shows between plants, lower it for poor, stony ground. Render time grows slowly with it.", "growth")
+    blade_width: float = P(2.6, 0.8, 12.0, "Width of a normal blade in millimeters. 1.5 is fine fescue, 3 is ordinary turf, 6 and up is coarse pasture. Broad-bladed tufts are 2.4 times this.", "growth")
+    broad: float = P(0.25, 0.0, 1.0, "Share of tufts that are broad-bladed grasses with long arching leaves. More makes a lush, juicy meadow; less makes it wiry.", "growth")
+    bend: float = P(0.9, 0.0, 2.5, "How far blades arch over from root to tip, in radians. 0.3 stands stiff, 1 droops, 2 falls back to the ground.", "growth")
+    mown: float = P(0.0, 0.0, 1.0, "Share of blades cut off square at the height value. 1 is a fresh cut, 0.6 a lawn a week later, 0 never mown. Any value above 0 switches from tufts to an even turf.", "growth")
+    stalks: float = P(0.0, 0.0, 300.0, "Flowering stems with seed heads per square meter. 30 to 60 gives a June meadow its haze of heads; 100 and more a hay field.", "growth")
+    stalk_height: float = P(0.65, 0.05, 2.0, "Height of the seed heads in meters. Keep it 1.4 to 2 times the leaf height.", "growth")
+    seed_heads: list = P(["panicle", "spike", "rye", "oat"], doc="Kinds of seed head to mix: panicle (open and airy), spike (dense cylinder), rye (flat ear), oat (nodding, large). One kind looks sown; three or four look wild.", group="growth")
+    tussocks: float = P(0.0, 0.0, 8.0, "Large old clumps per square meter, 30 to 50 cm across, arching like fountains. 1 to 2 makes rough, ungrazed ground.", "growth")
+    herbs: float = P(0.0, 0.0, 40.0, "Broad-leaved plants per square meter (plantain rosettes, clover mats). A few break up the texture of pure grass and make it believable.", "growth")
+    thatch: float = P(0.5, 0.0, 1.0, "Dead blades lying at the base. Hides soil and gives depth; lower it for a groomed lawn.", "growth")
+
+    # ----------------------------------------------------------------- patchiness
+    clumpiness: float = P(0.4, 0.0, 1.0, "How unevenly the grass stands: thick clumps next to thin spots, with height following. 0.1 for a lawn, 0.5 for a meadow, 0.9 for rough ground.", "patchiness")
+    clump_size: float = P(0.9, 0.1, 20.0, "Size of those clumps in meters.", "patchiness")
+    bare: float = P(0.0, 0.0, 0.9, "Share of the ground left bare in ragged spots. 0.02 to 0.08 for a worn lawn, 0.2 for dry, poor soil.", "patchiness")
+
+    # ---------------------------------------------------------------------- color
+    hue_shift: float = P(0.0, -1.0, 1.0, "Moves the green: -1 olive and yellowish (late summer, sandy soil), +1 bluish (spring, rich wet soil). Stay within 0.5 of 0 for most scenes.", "color")
+    dryness: float = P(0.10, 0.0, 1.0, "Share of withered blades and brown tips. 0.05 is spring, 0.3 is August, 0.85 is a straw-colored field.", "color")
+    lightness: float = P(1.0, 0.4, 1.8, "Multiplies leaf brightness. Change exposure first; use this to match grass to other plants.", "color")
+    color_variation: float = P(0.6, 0.0, 1.0, "Differences in green between blades, plants and patches. Below 0.3 looks like a carpet.", "color")
+    translucency: float = P(0.85, 0.0, 1.2, "Light passing through the leaves. This is what makes backlit grass glow; 0 makes it look like painted metal.", "color")
+    gloss: float = P(1.0, 0.0, 2.0, "Waxy sheen. Visible as pale streaks when you look toward the sun. Lower for dry grass.", "color")
+
+    # -------------------------------------------------------------------- flowers
+    flower_density: float = P(0.0, 0.0, 80.0, "Flowering plants per square meter, averaged over the ground. 1 to 3 is sprinkled, 10 is a flower meadow.", "flowers")
+    flower_mix: dict | None = P(None, doc="Weights per species, for example {'daisy': 3, 'dandelion': 1}. Species: " + ", ".join(k for k in flora.SPECIES) + ". Leave empty for daisy, clover and buttercup.", group="flowers")
+    flower_patchiness: float = P(0.6, 0.0, 1.0, "0 spreads each species evenly, 1 gathers it in drifts with empty ground between. Real meadows are near 0.6.", "flowers")
+    flower_drift_size: float = P(3.0, 0.3, 30.0, "Size of those drifts in meters.", "flowers")
+    flower_scale: float = P(1.0, 0.4, 2.0, "Size of the flowering plants against their natural size. Raise it when flowers drown in tall grass.", "flowers")
+
+    # ----------------------------------------------------------------------- wind
+    wind_direction: float = P(90.0, 0.0, 360.0, "Compass bearing the grass leans toward.", "wind")
+    wind_lean: float = P(0.0, 0.0, 1.0, "How far it leans, as sideways shift per unit of height. 0.1 is a breeze, 0.4 a strong wind.", "wind")
+    wind_sway: float = P(0.0, 0.0, 0.6, "Animated gusts on top of the lean, driven by scene time. 0 for stills; 0.1 to 0.2 for a breeze. The field is sown again on every frame.", "wind")
+
+    # --------------------------------------------------------------------- mowing
+    mow_stripe_width: float = P(0.0, 0.0, 5.0, "Width in meters of light and dark mowing stripes (0.5 to 1 is usual). 0 for none.", "mowing")
+    mow_direction: float = P(0.0, 0.0, 360.0, "Compass bearing the mower drove. Stripes show best when you look along them.", "mowing")
+    mow_lean: float = P(0.45, 0.0, 1.0, "How far the roller laid the blades over; more gives stronger stripes.", "mowing")
+
+    # --------------------------------------------------------------------- ground
+    ground_relief: float = P(0.03, 0.0, 0.5, "Height in meters of gentle bumps in ground made from 'area'. 0 for a flat plane.", "ground")
+    normal_align: float = P(0.15, 0.0, 1.0, "0 grows straight up on slopes, 1 square to the ground.", "ground")
+    max_slope: float = P(50.0, 5.0, 90.0, "Steepest ground in degrees that carries grass; it thins out from three quarters of this.", "ground")
+    soil_color: list = P([0.075, 0.052, 0.033], doc="Bare earth as linear RGB. Loam [0.075, 0.052, 0.033], sand [0.30, 0.23, 0.14], red clay [0.16, 0.07, 0.035].", group="ground")
+
+    # --------------------------------------------------------------------- detail
+    detail_distance: float = P(14.0, 1.0, 200.0, "With view or focus: distance in meters shown in full detail, for a 35 mm lens (it scales with focal length). Raise it if nearby grass looks coarse.", "detail")
+    variants: int = P(10, 2, 40, "Different models made of each kind of plant. 6 to 12 hides repetition.", "detail")
+
+
+PRESETS = {
+    "lawn": {
+        "description": "Mown garden lawn, 4 cm, even and dense, with a little thatch and few dead blades. Add mow_stripe_width 0.6 for stripes.",
+        "height": 0.040, "mown": 1.0, "density": 130.0, "blade_width": 2.3, "bend": 0.45, "clumpiness": 0.22, "height_variation": 0.25,
+        "dryness": 0.07, "thatch": 0.35, "herbs": 0.6, "color_variation": 0.5, "clump_size": 1.4, "ground_relief": 0.015, "hue_shift": 0.05,
+    },
+    "park": {
+        "description": "Public park lawn, 7 to 9 cm, a week after mowing, with daisies, dandelions and patches of clover.",
+        "height": 0.075, "mown": 0.55, "density": 120.0, "blade_width": 2.6, "bend": 0.8, "clumpiness": 0.4, "dryness": 0.10, "thatch": 0.5,
+        "herbs": 1.5, "flower_density": 32.0, "flower_mix": {"daisy": 9.0, "clover": 5.0, "dandelion": 0.5}, "flower_patchiness": 0.65, "clump_size": 1.1, "bare": 0.01,
+    },
+    "meadow": {
+        "description": "Early-summer hay meadow, 30 to 70 cm, mixed grasses in seed with oxeye daisies, buttercups, red clover, poppies and cornflowers.",
+        "height": 0.33, "density": 85.0, "blade_width": 2.6, "broad": 0.28, "bend": 1.0, "stalks": 60.0, "stalk_height": 0.68, "clumpiness": 0.5, "dryness": 0.12,
+        "thatch": 0.6, "herbs": 2.5, "flower_density": 11.0, "flower_mix": {"oxeye": 2.0, "buttercup": 2.4, "red_clover": 1.4, "poppy": 0.8, "cornflower": 0.8, "yarrow": 0.5},
+        "color_variation": 0.7,
+    },
+    "dry_field": {
+        "description": "Late-summer grass gone to straw, 30 to 60 cm, full of ripe seed heads, with a few last flowers.",
+        "height": 0.27, "density": 70.0, "blade_width": 2.4, "broad": 0.12, "bend": 1.0, "stalks": 95.0, "stalk_height": 0.58, "clumpiness": 0.55, "dryness": 0.85,
+        "thatch": 0.9, "bare": 0.03, "seed_heads": ["oat", "panicle", "rye"], "flower_density": 0.5, "flower_mix": {"yarrow": 1.0, "poppy": 0.4, "cornflower": 0.4},
+        "gloss": 0.6, "hue_shift": -0.4,
+    },
+    "wild": {
+        "description": "Rough, ungrazed ground: arching tussocks 40 to 60 cm tall, thin spots between them, old straw among the green.",
+        "height": 0.24, "density": 60.0, "blade_width": 2.8, "broad": 0.3, "bend": 1.25, "stalks": 16.0, "stalk_height": 0.70, "tussocks": 1.7, "clumpiness": 0.85, "clump_size": 1.3,
+        "dryness": 0.32, "thatch": 0.9, "herbs": 3.5, "bare": 0.03, "flower_density": 1.2, "flower_mix": {"yarrow": 1.2, "buttercup": 1.0, "red_clover": 0.6}, "hue_shift": -0.25,
+        "height_variation": 0.4, "color_variation": 0.8,
+    },
+}
+
+DEFAULT_FLOWERS = {"daisy": 2.0, "clover": 1.0, "buttercup": 1.0}
+
+# Faces of the carrier mesh carry one of these numbers; each layer sows on one of them.
+NEAR, MIDDLE, FAR, HORIZON, NEAR_TO_MIDDLE, NEAR_TO_FAR, PAST_NEAR = range(7)
+
+
+def resolve(spec: dict) -> tuple[GrassParams, dict, list[str]]:
+    """Split a spec into parameters (preset plus overrides), placement and notes."""
+    spec = dict(spec)
+    preset = spec.pop("preset", "meadow")
+    if preset not in PRESETS:
+        raise ValueError(f"Unknown grass preset {preset!r}. Known: {sorted(PRESETS)}")
+    place = {k: spec.pop(k) for k in PLACEMENT if k in spec}
+    values = {k: v for k, v in PRESETS[preset].items() if k != "description"}
+    params = GrassParams.from_dict({**values, **spec})
+    unknown = set(params.seed_heads) - set(geo.SEED_HEADS)
+    if unknown:
+        raise ValueError(f"Unknown seed_heads {sorted(unknown)}. Known: {sorted(geo.SEED_HEADS)}")
+    unknown = set(params.flower_mix or {}) - set(flora.SPECIES)
+    if unknown:
+        raise ValueError(f"Unknown flowers {sorted(unknown)}. Known: {sorted(flora.SPECIES)}")
+    return params, place, list(params.notes)
+
+
+# --------------------------------------------------------------------------------------- layers
+def _tone(params: GrassParams):
+    return lambda color: grass_colors.shift_green(color, params.hue_shift, params.dryness, params.lightness)
+
+
+def _models(make, count: int, seed: int, salt: int) -> list:
+    return [make(np.random.default_rng([seed, salt, i])) for i in range(count)]
+
+
+def _mean_blades(models) -> float:
+    return float(np.mean([m.blades for m in models]))
+
+
+@dataclass
+class Viewpoint:
+    """Where detail is measured from, and how far each level of detail reaches over the ground."""
+
+    focus: tuple[float, float, float]
+    above: float                # height over the ground
+    zoom: float                 # focal length against a 35 mm lens
+    limit: float                # last distance with grass
+    detail: float               # reach of full detail along the line of sight
+
+    def on_ground(self, distance: float) -> float:
+        """Horizontal distance of ground that is ``distance`` meters away in space."""
+        return min(math.sqrt(max(distance ** 2 - self.above ** 2, 0.0)), self.limit)
+
+    @property
+    def breaks(self) -> list[float]:
+        """Ground distances where the near, middle, far and horizon levels end."""
+        return [self.on_ground(self.detail * k) for k in (1.0, 4.0, 16.0)] + [self.limit]
+
+
+def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> list[dict]:
+    """Model every plant and decide how densely each kind is sown.
+
+    Without a ``viewpoint`` everything gets full detail. Returns one dict per layer: name, models, level, density,
+    footprint, scales, start and end distance, and drift settings.
+    """
+    p, tone = params, _tone(params)
+    breaks = viewpoint.breaks if viewpoint else None
+    width = p.blade_width / 1000.0
+    base = geo.BladeStyle(p.height, width, p.bend, p.dryness, 0.40, p.height_variation, p.mown)
+    layers: list[dict] = []
+
+    def layer(name, models, level, density, footprint=0.05, scale=(0.8, 1.25), drift=0.0, drift_size=3.0, clumped=True, start=None, end=None):
+        if density > 0 and models:
+            layers.append(dict(name=name, models=models, level=level, density=density, footprint=footprint, scale=scale,
+                               drift=drift, drift_size=drift_size, clumped=clumped, start=start, end=end))
+
+    near = breaks[0] if breaks else None
+    middle = breaks[1] if breaks else None
+    count = p.variants
+
+    # Ground layer: turf plugs for lawns, single tufts otherwise.
+    if p.mown > 0:
+        turf = _models(lambda r: geo.patch(r, base, 200, 0.15, spread=0.36, segments=4), count, seed, 1)
+        layer("turf", turf, NEAR, p.density, 0.06, (0.85, 1.15), end=near)
+        blades = p.density * _mean_blades(turf)
+        if p.broad > 0:
+            wide = replace(base, width=width * 1.8, height=p.height * 1.05, bend=p.bend * 1.2)
+            coarse = _models(lambda r: geo.tuft(r, wide, 9, 0.03 + 0.2 * p.height, 0.7, 5), count, seed, 2)
+            layer("coarse turf", coarse, NEAR, p.density * p.broad * 0.35, 0.05, drift=0.4, drift_size=1.2, end=near)
+    else:
+        fine = _models(lambda r: geo.tuft(r, replace(base, height=p.height * r.uniform(0.75, 1.1)), 15, 0.025 + 0.07 * p.height, 0.42, 5), count, seed, 1)
+        layer("fine tufts", fine, NEAR, p.density * (1 - p.broad), 0.05, end=near)
+        wide = replace(base, width=width * 2.4, height=p.height * 1.15, bend=p.bend * 1.25, fold=0.55, kinked=0.10)
+        broad = _models(lambda r: geo.tuft(r, wide, 6, 0.02 + 0.05 * p.height, 0.5, 7), count, seed, 2)
+        layer("broad tufts", broad, NEAR, p.density * p.broad, 0.05, drift=0.35, drift_size=2.2, end=near)
+        blades = p.density * ((1 - p.broad) * _mean_blades(fine) + p.broad * 2.4 * _mean_blades(broad))
+    dead = _models(lambda r: geo.litter(r, 0.10, 34, 0.03 + 0.28 * min(p.height, 0.35), width * 1.1), max(4, count // 2), seed, 3)
+    layer("thatch", dead, NEAR, 90.0 * p.thatch, 0.08, clumped=False, end=near)
+
+    # Seed stalks, tussocks and herbs keep their full models through the middle distance.
+    for i, kind in enumerate(p.seed_heads if p.stalks > 0 else []):
+        culms = 3
+        models = _models(lambda r: geo.stalk_clump(r, kind, p.stalk_height, culms, 0.05, p.dryness, width * 1.2, tone), count, seed, 10 + i)
+        layer(f"stalks {kind}", models, NEAR_TO_MIDDLE, p.stalks / culms / len(p.seed_heads), 0.05, (0.8, 1.2), 0.45, 2.6, end=middle)
+    if p.tussocks > 0:
+        old = replace(base, height=max(p.height * 1.9, 0.2), width=width * 1.05, bend=p.bend * 1.15, dryness=min(1.0, p.dryness + 0.12), fold=0.6, variation=0.35, kinked=0.09)
+        models = _models(lambda r: geo.tuft(r, old, 130, 0.10, 0.75, 7), count, seed, 20)
+        layer("tussocks", models, NEAR_TO_FAR, p.tussocks, 0.15, (0.65, 1.35), clumped=False, end=breaks[2] if breaks else None)
+    if p.herbs > 0:
+        low = float(np.clip(p.height / 0.11, 0.35, 1.0)) if p.mown > 0 else min(1.0, 0.45 + p.height * 1.8)
+        for i, (name, share) in enumerate((("plantain", 0.6), ("clover", 0.4))):
+            models = _models(lambda r: flora.SPECIES[name][0](r, low * (1.0 if name == "plantain" else 1.25), tone), count, seed, 30 + i)
+            layer(f"herbs {name}", models, NEAR_TO_MIDDLE, p.herbs * share, 0.06, drift=0.5, drift_size=1.6, end=middle)
+
+    mix = p.flower_mix or DEFAULT_FLOWERS
+    total = sum(max(w, 0.0) for w in mix.values())
+    if p.flower_density > 0 and total > 0:
+        for i, (name, weight) in enumerate(sorted(mix.items())):
+            density = p.flower_density * max(weight, 0.0) / total
+            make, _, _, head = flora.SPECIES[name]
+            size = p.flower_scale * _flower_size(name, p)
+            # Full models until a head shrinks to about a pixel, then specks until it is a tenth of one.
+            switch = float(np.clip(viewpoint.on_ground(head * 900.0 * viewpoint.zoom), near, middle)) if viewpoint else None
+            layer(f"flower {name}", _models(lambda r: make(r, size, tone), count, seed, 40 + i), NEAR_TO_MIDDLE, density, 0.05,
+                  (0.85, 1.2), p.flower_patchiness, p.flower_drift_size, clumped=False, end=switch)
+            fades = min(breaks[2], viewpoint.on_ground(head * 5000.0 * viewpoint.zoom)) if viewpoint else 0.0
+            if viewpoint and fades > switch:
+                spots, share = 0.6, _drift_share(p.flower_patchiness)
+                heads = max(3, round(2.2 * density / share * np.pi * spots ** 2 / 1.6))
+                models = _models(lambda r: flora.far_flowers(r, name, size, spots, heads, 1.6, tone), 5, seed, 60 + i)
+                layer(f"far {name}", models, PAST_NEAR, 1.6 / (np.pi * spots ** 2) * share, spots * 0.7, (0.9, 1.1),
+                      p.flower_patchiness, p.flower_drift_size, clumped=False, start=switch, end=fades)
+
+    if breaks:
+        # Distant levels: discs of turf with the same leaf area in fewer, wider blades.
+        blend = replace(base, width=width * (1.0 if p.mown > 0 else 1.0 + 0.3 * p.broad), kinked=0.03)
+        for name, level, radius, cover, widen, segments, start, end in (
+            ("middle grass", MIDDLE, 0.19, 3.6, 1.8, 3, near, middle),
+            ("far grass", FAR, 0.60, 3.2, 5.0, 2, middle, breaks[2]),
+            ("horizon grass", HORIZON, 2.4, 2.6, 18.0, 2, breaks[2], breaks[3]),
+        ):
+            sown = cover / (np.pi * radius ** 2)
+            n = blades / sown / widen
+            if n > 5000:
+                widen, n = widen * n / 5000, 5000
+            stalks = 0 if level == MIDDLE else round(p.stalks / sown / max(widen * 0.5, 1.0))
+            style = replace(blend, height=blend.height * (1.0 + 0.25 * min(p.tussocks, 2.0)) if level == HORIZON else blend.height)
+            models = _models(lambda r: geo.far_patch(r, style, radius, int(max(n, 8)), stalks, p.stalk_height, widen, segments, tone), max(4, count // 2), seed, 80 + level)
+            layer(name, models, level, sown, radius * 0.75, (0.85, 1.15), start=start, end=end)
+    return layers
+
+
+def _flower_size(name: str, p: GrassParams) -> float:
+    """Low lawn flowers stretch in long grass and meadow flowers stay short in short grass."""
+    natural = flora.SPECIES[name][1]
+    if natural < 0.2:
+        return float(np.clip(1.6 * p.height / natural, 0.8, 2.4))
+    return float(np.clip(max(p.height * 1.45, 0.62 * p.stalk_height if p.stalks > 0 else 0.0) / natural, 0.35, 1.35))
+
+
+def _drift_share(patchiness: float) -> float:
+    """Share of the ground a species occupies when it grows in drifts."""
+    return 1.0 - 0.78 * patchiness
+
+
+# --------------------------------------------------------------------------------- zones, ground
+def _rounded(points: list) -> list:
+    """Cut the corners of a polyline twice (Chaikin), since nobody walks a sharp turn."""
+    for _ in range(2):
+        if len(points) < 3:
+            break
+        cut = [points[0]]
+        for i, (a, b) in enumerate(zip(points[:-1], points[1:])):
+            a, b = np.array(a), np.array(b)
+            if i > 0:
+                cut.append(tuple(0.75 * a + 0.25 * b))
+            if i < len(points) - 2:
+                cut.append(tuple(0.25 * a + 0.75 * b))
+        points = cut + [points[-1]]
+    return points
+
+
+def zone_table(place: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Circles and path segments as capsules: start (n, 2), end (n, 2), shape (n, 3), is_path (n,)."""
+    start, end, shape, is_path = [], [], [], []
+    for c in place.get("exclude") or []:
+        xy = (float(c["x"]), float(c["y"]))
+        start.append(xy)
+        end.append(xy)
+        shape.append((float(c.get("radius", 0.5)), float(c.get("falloff", 0.5)), float(c.get("strength", 1.0))))
+        is_path.append(False)
+    for path in place.get("paths") or []:
+        points = _rounded([tuple(map(float, q[:2])) for q in path["points"]])
+        half = 0.5 * float(path.get("width", 1.0))
+        falloff = float(path.get("falloff", 0.6 * half + 0.1))
+        for a, b in zip(points[:-1], points[1:]):
+            start.append(a)
+            end.append(b)
+            shape.append((half * 0.75, falloff, float(path.get("wear", 1.0))))
+            is_path.append(True)
+    n = len(start)
+    return (np.array(start, float).reshape(n, 2), np.array(end, float).reshape(n, 2),
+            np.array(shape, float).reshape(n, 3), np.array(is_path, bool))
+
+
+def wear_at(xy: np.ndarray, zones) -> np.ndarray:
+    """How worn the soil is at points (n, 2): 1 on a bare path, half that inside a circle, 0 in open grass."""
+    start, end, shape, is_path = zones
+    wear = np.zeros(len(xy))
+    for a, b, (radius, falloff, strength), path in zip(start, end, shape, is_path):
+        ab = b - a
+        t = np.clip((xy - a) @ ab / max(ab @ ab, 1e-9), 0, 1)
+        d = np.linalg.norm(xy - a - t[:, None] * ab, axis=1)
+        inside = 1 - geo.smoothstep(radius, radius + max(falloff, 1e-3), d)
+        wear = np.maximum(wear, inside * strength * (1.0 if path else 0.5))
+    return wear
+
+
+def relief(xy: np.ndarray, amplitude: float, seed: int) -> np.ndarray:
+    """Gentle bumps: a sum of plane waves 2 to 14 m long with random headings."""
+    rng = np.random.default_rng([seed, 7001])
+    z = np.zeros(len(xy))
+    waves = np.geomspace(2.0, 14.0, 14)
+    for w in waves:
+        a, phase = rng.uniform(0, 2 * np.pi, 2)
+        z += w ** 0.8 * np.sin((xy @ [np.cos(a), np.sin(a)]) * 2 * np.pi / w + phase)
+    return amplitude * z / np.sqrt(0.5 * np.sum(waves ** 1.6)) * 0.5
+
+
+# --------------------------------------------------------------------------------------- carrier
+def polar_cells(focus, outer: float, inner: float, bounds, visible=None) -> np.ndarray:
+    """Quads (n, 4, 2) of a polar grid around ``focus`` from ``inner`` to ``outer`` meters.
+
+    Cells grow with distance. Cells outside ``bounds`` (x0, y0, x1, y1) or not ``visible`` are left out.
+    """
+    if outer <= inner:
+        return np.zeros((0, 4, 2))
+    radii = [max(inner, 0.0)]
+    while radii[-1] < outer:
+        radii.append(min(outer, radii[-1] + max(0.6, 0.12 * radii[-1])))
+    turns = np.linspace(0, 2 * np.pi, 97)
+    r0, a0 = np.meshgrid(radii[:-1], turns[:-1], indexing="ij")
+    r1, a1 = np.meshgrid(radii[1:], turns[1:], indexing="ij")
+    corner = lambda r, a: np.stack([focus[0] + r * np.cos(a), focus[1] + r * np.sin(a)], axis=-1).reshape(-1, 2)
+    cells = np.stack([corner(r0, a0), corner(r1, a0), corner(r1, a1), corner(r0, a1)], axis=1)
+    x0, y0, x1, y1 = bounds
+    keep = (cells[..., 0].max(1) >= x0) & (cells[..., 0].min(1) <= x1) & (cells[..., 1].max(1) >= y0) & (cells[..., 1].min(1) <= y1)
+    cells = cells[keep]
+    if visible is not None and len(cells):
+        probe = np.concatenate([cells, cells.mean(axis=1, keepdims=True)], axis=1)
+        cells = cells[visible(probe.reshape(-1, 2)).reshape(-1, 5).any(axis=1)]
+    return cells
+
+
+def cell_area(cells: np.ndarray) -> float:
+    d1, d2 = cells[:, 2] - cells[:, 0], cells[:, 3] - cells[:, 1]
+    return float(0.5 * np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]).sum())
+
+
+def _visible_test(camera, scene, z_low: float, z_high: float, margin: float):
+    """A function that tells which ground points the camera can see, with ``margin`` meters to spare."""
+    frame = np.array([tuple(c) for c in camera.data.view_frame(scene=scene)])
+    depth = -frame[:, 2].mean()
+    left, right = frame[:, 0].min() / depth, frame[:, 0].max() / depth
+    low, high = frame[:, 1].min() / depth, frame[:, 1].max() / depth
+    inverse = np.array(camera.matrix_world.inverted())
+
+    def visible(xy):
+        seen, below_top, above_bottom = np.zeros(len(xy), bool), np.zeros(len(xy), bool), np.zeros(len(xy), bool)
+        for z in (z_low, z_high):
+            p = np.concatenate([xy, np.full((len(xy), 1), z), np.ones((len(xy), 1))], axis=1) @ inverse.T
+            front = -p[:, 2] > -margin
+            d = np.maximum(-p[:, 2], 0.0) * 1.04
+            seen |= front & (p[:, 0] > left * d - margin) & (p[:, 0] < right * d + margin)
+            above_bottom |= p[:, 1] > low * d - margin
+            below_top |= p[:, 1] < high * d + margin
+        return seen & above_bottom & below_top
+    return visible
+
+
+# ----------------------------------------------------------------------------------------- build
+def _to_mesh(name: str, model: geo.MeshData, materials):
+    """Turn a MeshData into a Blender mesh with its attributes."""
+    import bpy
+    a = model.arrays()
+    quads, tris = a["quads"], a["tris"]
+    loops = np.concatenate([quads.ravel(), tris.ravel()]).astype(np.int32)
+    starts = np.concatenate([np.arange(len(quads)) * 4, len(quads) * 4 + np.arange(len(tris)) * 3]).astype(np.int32)
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(len(a["verts"]))
+    mesh.vertices.foreach_set("co", a["verts"].astype(np.float32).ravel())
+    mesh.loops.add(len(loops))
+    mesh.loops.foreach_set("vertex_index", loops)
+    mesh.polygons.add(len(starts))
+    mesh.polygons.foreach_set("loop_start", starts)
+    for key, kind, field in (("blade", "FLOAT_VECTOR", "vector"), ("dry", "FLOAT", "value"), ("paint", "FLOAT_COLOR", "color"), ("gloss", "FLOAT", "value")):
+        data = a["color" if key == "paint" else key]
+        mesh.attributes.new(key, kind, "POINT").data.foreach_set(field, data.astype(np.float32).ravel())
+    for m in materials:
+        mesh.materials.append(m)
+    mesh.polygons.foreach_set("material_index", np.concatenate([a["quad_material"], a["tri_material"]]).astype(np.int32))
+    mesh.polygons.foreach_set("use_smooth", np.ones(len(starts), bool))
+    mesh.update(calc_edges=True)
+    return mesh
+
+
+def _grid_lines(low: float, high: float, cell: float, focus: float | None) -> np.ndarray:
+    """Grid coordinates from ``low`` to ``high``: even, or spreading out with distance from ``focus``."""
+    if focus is None:
+        return np.linspace(low, high, int(math.ceil((high - low) / cell)) + 1)
+    middle = min(max(focus, low), high)
+    sides = []
+    for end in (low, high):
+        lines = [middle]
+        while abs(lines[-1] - middle) < abs(end - middle) - 1e-6:
+            gone = abs(lines[-1] - middle)
+            lines.append(middle + math.copysign(min(gone + max(cell, 0.016 * gone), abs(end - middle)), end - middle))
+        sides.append(lines)
+    return np.array(sides[0][::-1] + sides[1][1:])
+
+
+def _make_ground(name: str, area: dict, params: GrassParams, zones, seed: int, focus=None):
+    """A ground mesh for ``area``, fine enough near ``focus`` to resolve paths and bumps."""
+    import bpy
+    center = [float(v) for v in area.get("center", (0.0, 0.0))]
+    size = area.get("size", 10.0)
+    sx, sy = (float(size), float(size)) if np.isscalar(size) else map(float, size)
+    base = center[2] if len(center) > 2 else 0.0
+    cell = 0.35 if not len(zones[0]) else float(np.clip(zones[2][:, 0].min() * 0.5, 0.08, 0.35))
+    cell = max(cell, math.sqrt(sx * sy) / 420 if focus is None else 0.0)
+    x = _grid_lines(center[0] - sx / 2, center[0] + sx / 2, cell, None if focus is None else focus[0])
+    y = _grid_lines(center[1] - sy / 2, center[1] + sy / 2, cell, None if focus is None else focus[1])
+    nx, ny = len(x), len(y)
+    xy = np.stack(np.meshgrid(x, y, indexing="xy"), axis=-1).reshape(-1, 2)
+    z = base + relief(xy, params.ground_relief, seed)
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(len(xy))
+    mesh.vertices.foreach_set("co", np.column_stack([xy, z]).astype(np.float32).ravel())
+    quads = geo.grid_quads(1, ny, nx).astype(np.int32)
+    mesh.loops.add(quads.size)
+    mesh.loops.foreach_set("vertex_index", quads.ravel())
+    mesh.polygons.add(len(quads))
+    mesh.polygons.foreach_set("loop_start", np.arange(len(quads), dtype=np.int32) * 4)
+    mesh.polygons.foreach_set("use_smooth", np.ones(len(quads), bool))
+    mesh.update(calc_edges=True)
+    return bpy.data.objects.new(name, mesh)
+
+
+def _store_wear(ground, zones) -> None:
+    mesh = ground.data
+    co = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", co)
+    m = np.array(ground.matrix_world)
+    world = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+    attribute = mesh.attributes.get("wear") or mesh.attributes.new("wear", "FLOAT", "POINT")
+    attribute.data.foreach_set("value", wear_at(world[:, :2], zones).astype(np.float32))
+
+
+def _zone_object(name: str, zones):
+    """Helper mesh that hands the zones to the node tree, one vertex per capsule."""
+    import bpy
+    start, end, shape, _ = zones
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(len(start))
+    if len(start):
+        flat = lambda v: np.column_stack([v, np.zeros(len(v))]).astype(np.float32).ravel()
+        mesh.vertices.foreach_set("co", flat(start))
+        mesh.attributes.new("end", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", flat(end))
+        mesh.attributes.new("shape", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", shape.astype(np.float32).ravel())
+    return bpy.data.objects.new(name, mesh)
+
+
+def _clear_lens(zones, place: dict, params: GrassParams, viewpoint: Viewpoint | None):
+    """Add a small clearing around a camera that stands inside the grass, as a photographer would tread one."""
+    clearing = float(place.get("clearing", 0.45))
+    if not place.get("view") or clearing <= 0 or viewpoint.above > 1.4 * _tallest(params):
+        return zones
+    start, end, shape, is_path = zones
+    at = np.array([viewpoint.focus[:2]])
+    return np.vstack([start, at]), np.vstack([end, at]), np.vstack([shape, [[clearing, 0.15, 1.0]]]), np.append(is_path, False)
+
+
+def _viewpoint(place: dict):
+    """World position that detail is measured from, or None when everything gets full detail."""
+    import bpy
+    view = place.get("view")
+    if view:
+        camera = bpy.context.scene.camera if view is True else bpy.data.objects.get(view)
+        if camera is None or camera.type != "CAMERA":
+            raise ValueError("view: no such camera. Create the camera first, for example with scene.look_at().")
+        bpy.context.view_layer.update()
+        return tuple(camera.matrix_world.translation)
+    return tuple(map(float, place["focus"])) if place.get("focus") is not None else None
+
+
+def _ground_height(ground, x: float, y: float, fallback: float) -> float:
+    """Height of the ground under a point, or ``fallback`` beside the ground."""
+    import bpy
+    from mathutils import Vector
+    inverse = ground.matrix_world.inverted()
+    origin = inverse @ Vector((x, y, 1e5))
+    direction = (inverse.to_3x3() @ Vector((0, 0, -1))).normalized()
+    hit, location, _, _ = ground.evaluated_get(bpy.context.evaluated_depsgraph_get()).ray_cast(origin, direction)
+    return (ground.matrix_world @ location).z if hit else fallback
+
+
+def _tallest(params: GrassParams) -> float:
+    return max(params.height, params.stalk_height if params.stalks > 0 else 0.0)
+
+
+def _survey(place: dict, params: GrassParams, ground, bounds, z_low: float, z_high: float):
+    """Decide which ground to sow at which level of detail.
+
+    Returns (cells per level, viewpoint or None, facts for the report).
+    """
+    import bpy
+    scene = bpy.context.scene
+    x0, y0, x1, y1 = bounds
+    view = place.get("view")
+    limit = place.get("radius")
+    if not view and place.get("focus") is None:
+        whole = np.array([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]], float)
+        if limit:
+            center = ((x0 + x1) / 2, (y0 + y1) / 2)
+            whole = polar_cells(center, float(limit), 0.0, bounds)
+        return {k: whole for k in (NEAR, NEAR_TO_MIDDLE, NEAR_TO_FAR)}, None, {"sown": "whole ground at full detail"}
+
+    visible, zoom = None, 1.0
+    if view:
+        camera = scene.camera if view is True else bpy.data.objects[view]
+        focus = _viewpoint(place)
+        zoom = float(np.clip(camera.data.lens / 35.0, 0.5, 6.0))
+        tall = _tallest(params)
+        visible = _visible_test(camera, scene, z_low, z_high + tall, 1.0 + 2.5 * tall)
+        limit = float(limit or 600.0)
+        sown = f"what camera '{camera.name}' sees"
+    else:
+        point = _viewpoint(place)
+        focus = (point[0], point[1], point[2] if len(point) > 2 else z_high + 1.6)
+        corner = max(math.dist(focus[:2], c) for c in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+        limit = float(limit or corner)
+        sown = "all around the focus"
+    above = max(focus[2] - _ground_height(ground, focus[0], focus[1], (z_low + z_high) / 2), 0.0)
+    viewpoint = Viewpoint(focus, above, zoom, limit, params.detail_distance * zoom)
+    breaks = viewpoint.breaks
+    fade = lambda b: 0.22 * b
+    near, middle, far, end = breaks
+    spans = {
+        NEAR: (0.0, near + fade(near)), MIDDLE: (near - fade(near), middle + fade(middle)), FAR: (middle - fade(middle), far + fade(far)),
+        HORIZON: (far - fade(far), end), NEAR_TO_MIDDLE: (0.0, middle + fade(middle)), NEAR_TO_FAR: (0.0, far + fade(far)),
+        PAST_NEAR: (near - fade(near), 1.22 * far),
+    }
+    cells = {}
+    for level, (inner, outer) in spans.items():
+        starts_past_limit = inner >= limit * 0.999 and inner > 0
+        cells[level] = np.zeros((0, 4, 2)) if starts_past_limit or outer <= 0 else polar_cells(focus, min(outer, limit), inner, bounds, visible)
+    facts = {"sown": sown, "detail_ends_at_m": [round(b, 1) for b in breaks]}
+    return cells, viewpoint, facts
+
+
+def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: int, viewpoint: Viewpoint | None) -> dict:
+    """Socket values of one scatter node."""
+    from .grass_nodes import noise_threshold
+    p = params
+    focus = viewpoint.focus if viewpoint else (0.0, 0.0)
+    bearing = lambda deg: (math.sin(math.radians(deg)), math.cos(math.radians(deg)), 0.0)
+    shift = (seed * 7.13 + 0.37) % 1000.0
+    share = _drift_share(layer["drift"])
+    low, high = layer["scale"]
+    wind = bearing(p.wind_direction)
+    end = layer["end"] if layer["end"] is not None else 1e6
+    start = layer["start"] or 0.0
+    last = viewpoint is not None and end >= viewpoint.limit * 0.999
+    return {
+        "Level": layer["level"], "Density": layer["density"] * (1 + p.clumpiness * layer["clumped"]) / share,
+        "Seed": (seed * 1009 + index * 101) % 2_000_000, "Focus": (focus[0], focus[1], 0.0),
+        "Start": start, "Start Fade": 0.22 * start, "End": end, "End Fade": 1e-3 if last else 0.22 * end,
+        "Clumping": p.clumpiness if layer["clumped"] else 0.0, "Clump Size": p.clump_size, "Clump Shift": shift,
+        "Drift Threshold": -1.0 if share > 0.995 else noise_threshold(share), "Drift Size": layer["drift_size"], "Drift Shift": shift + 13.7 * (layer.get("drift_key", index) + 1),
+        "Bare Threshold": -1.0 if p.bare <= 0 or layer["name"] == "thatch" else noise_threshold(1.0 - p.bare),
+        "Footprint": layer["footprint"], "Width Min": low, "Width Max": high, "Height Min": low if p.mown < 0.5 else 0.94, "Height Max": high if p.mown < 0.5 else 1.06,
+        "Height Patches": 0.0 if layer["name"] == "thatch" else 0.45 * p.clumpiness * (1.0 - 0.6 * p.mown),
+        "Normal Align": p.normal_align, "Max Slope": math.radians(p.max_slope),
+        "Lean": tuple(v * p.wind_lean for v in wind), "Lean Random": 0.10 if p.mown > 0 else 0.20,
+        "Stripe Width": p.mow_stripe_width, "Stripe Heading": bearing(p.mow_direction), "Stripe Lean": p.mow_lean,
+        "Dryness": p.dryness, "Use Map": bool(place.get("density_map")), "Map Name": place.get("density_map") or "",
+    }
+
+
+def build(spec: dict, seed: int = 0, collection=None) -> dict:
+    """Grow grass from ``spec`` (see the module docstring) and return the objects and a report."""
+    import bpy
+    from . import grass_materials, grass_nodes
+
+    clock = time.perf_counter()
+    params, place, notes = resolve(spec)
+    name = place.get("name", "grass")
+    link = (collection or bpy.context.scene.collection).objects.link
+    zones = zone_table(place)
+    objects = []
+
+    # The ground.
+    material_mode = place.get("ground_material", "auto")
+    if place.get("on"):
+        ground = bpy.data.objects.get(place["on"])
+        if ground is None or ground.type != "MESH":
+            raise ValueError(f"on: no mesh object named {place['on']!r} in the scene")
+        dress = material_mode == "replace" or (material_mode == "auto" and not any(ground.data.materials))
+    else:
+        ground = _make_ground(f"{name}_ground", place.get("area") or {}, params, zones, seed, _viewpoint(place))
+        link(ground)
+        objects.append(ground)
+        dress = material_mode != "keep"
+    bpy.context.view_layer.update()
+    evaluated = ground.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    corners = np.array([tuple(ground.matrix_world @ v) for v in map(_vector, evaluated.bound_box)])
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    bounds = (low[0], low[1], high[0], high[1])
+
+    # Where to sow, how fine, and what.
+    cells, viewpoint, facts = _survey(place, params, ground, bounds, low[2], high[2])
+    layers = [l for l in plan_layers(params, seed, viewpoint) if len(cells[l["level"]])]
+    for i, layer in enumerate(layers):
+        # Far flowers share the drifts of the same species nearby.
+        twin = next((k for k, l in enumerate(layers) if l["name"] == layer["name"].replace("far ", "flower ")), i)
+        layer["drift_key"] = twin
+    modeled = time.perf_counter()
+
+    limit = int(place.get("max_plants", 900_000))
+    expected = sum(l["density"] * cell_area(cells[l["level"]]) for l in layers)
+    if expected > limit:
+        cut = limit / expected
+        for layer in layers:
+            layer["density"] *= cut
+        notes.append(f"Density lowered to {cut:.0%} to stay under max_plants={limit}. Use view, focus or radius to sow less ground at full density.")
+
+    # Models, node tree and materials.
+    p = params
+    blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss)
+    paint = grass_materials.paint_material(f"{name}_plants")
+    helper = _zone_object(f"{name}_zones", _clear_lens(zones, place, params, viewpoint))
+    bearing = math.radians(p.wind_direction)
+    group = grass_nodes.scatter_group(f"{name}_scatter", p.wind_sway, (math.sin(bearing), math.cos(bearing)))
+    triangles, leaf_counts, owner = {}, {}, {}
+    for i, layer in enumerate(layers):
+        library = bpy.data.collections.new(f"{name} {layer['name']}")
+        for k, model in enumerate(layer["models"]):
+            ob = bpy.data.objects.new(f"{name}_{layer['name'].replace(' ', '_')}_{k:02d}", _to_mesh(f"{name}_{layer['name']}_{k:02d}", model, (blade, paint)))
+            library.objects.link(ob)
+            triangles[ob.name], leaf_counts[ob.name], owner[ob.name] = model.triangle_count(), model.blades, layer["name"]
+        layer["sockets"] = _sockets(p, place, layer, i, seed, viewpoint)
+        layer["sockets"].update({"Ground": ground, "Zones": helper, "Variants": library})
+    tree = grass_nodes.grass_tree(name, group, layers)
+
+    used = {l["level"] for l in layers}
+    quads = [cells[k] for k in sorted(used)] or [np.zeros((0, 4, 2))]
+    flat = np.concatenate(quads)
+    carrier = bpy.data.meshes.new(f"{name}_carrier")
+    verts = np.column_stack([flat.reshape(-1, 2), np.full(len(flat) * 4, high[2] + 1.0)])
+    carrier.from_pydata(verts.tolist(), [], np.arange(len(verts)).reshape(-1, 4).tolist())
+    level = np.concatenate([np.full(len(cells[k]), k, np.int32) for k in sorted(used)]) if used else np.zeros(0, np.int32)
+    carrier.attributes.new("level", "INT", "FACE").data.foreach_set("value", level)
+    grass = bpy.data.objects.new(name, carrier)
+    link(grass)
+    objects.insert(0, grass)
+    modifier = grass.modifiers.new("geosky grass", "NODES")
+    modifier.node_group = tree
+
+    if dress:
+        _store_wear(ground, zones)
+        canopy = None
+        if viewpoint:
+            canopy = grass_colors.shift_green(grass_colors.FRESH, p.hue_shift, p.dryness, p.lightness) * CANOPY_SHADE
+        soil = grass_materials.soil_material(f"{name}_soil", p.soil_color, p.thatch, 0.7 * (1 - p.dryness), canopy, *((viewpoint.focus[:2], viewpoint.limit) if viewpoint else ()))
+        ground.data.materials.clear()
+        ground.data.materials.append(soil)
+    linked = time.perf_counter()
+
+    counts = _count_plants(grass)
+    done = time.perf_counter()
+    per_layer: dict[str, int] = {}
+    for ref, n in counts.items():
+        per_layer[owner.get(ref, ref)] = per_layer.get(owner.get(ref, ref), 0) + n
+    sown_area = min(cell_area(cells[NEAR]) + cell_area(cells.get(MIDDLE, np.zeros((0, 4, 2)))) + cell_area(cells.get(FAR, np.zeros((0, 4, 2))))
+                    + cell_area(cells.get(HORIZON, np.zeros((0, 4, 2)))), float((high[0] - low[0]) * (high[1] - low[1])))
+    report = {
+        "preset": spec.get("preset", "meadow"), "seed": seed, "ground": ground.name, **facts,
+        "ground_size_m": [round(float(high[0] - low[0]), 2), round(float(high[1] - low[1]), 2)],
+        "sown_area_m2": round(sown_area, 1),
+        "instances": int(sum(counts.values())), "instances_per_layer": per_layer,
+        "blades": int(sum(leaf_counts.get(k, 0) * n for k, n in counts.items())),
+        "triangles_if_realized": int(sum(triangles.get(k, 0) * n for k, n in counts.items())),
+        "triangles_stored": int(sum(triangles.values())), "models": len(triangles),
+        "seconds": {"modeling": round(modeled - clock, 2), "blender_data": round(linked - modeled, 2), "scattering": round(done - linked, 2), "total": round(done - clock, 2)},
+        "notes": notes,
+    }
+    return {"objects": objects, "report": report}
+
+
+# Mean brightness of standing grass seen from the side against a single leaf, for the soil color
+# past the last blade.
+CANOPY_SHADE = 0.85
+
+
+def _vector(corner):
+    from mathutils import Vector
+    return Vector(corner)
+
+
+def _count_plants(obj) -> dict[str, int]:
+    """Evaluate the scatter and count instances by model name."""
+    import bpy
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    result = evaluated.evaluated_geometry()
+    cloud = result.instances_pointcloud()
+    if cloud is None or len(cloud.points) == 0:
+        return {}
+    index = np.empty(len(cloud.points), np.int32)
+    cloud.attributes[".reference_index"].data.foreach_get("value", index)
+    names = [getattr(r, "name", str(r)) for r in result.instance_references()]
+    found = np.bincount(index, minlength=len(names))
+    counts: dict[str, int] = {}
+    for label, n in zip(names, found):
+        counts[label] = counts.get(label, 0) + int(n)
+    return counts

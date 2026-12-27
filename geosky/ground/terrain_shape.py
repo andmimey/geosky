@@ -1,0 +1,422 @@
+"""Landforms: from terrain parameters to a stack of eroded heightfields, in pure numpy.
+
+The land is computed on nested square grids that share a center. The widest grid covers the
+horizon coarsely; each narrower one starts from its parent, adds finer noise and is eroded
+again at its own scale. Rivers and ridges therefore run on without a break from the detailed
+area in the middle to the distant hills.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import terrain_erosion as erosion
+from .terrain_noise import billow2, fbm2, noise2, ridged2, warp2
+
+
+# The mesh ends this far out, in meters.
+MESH_REACH = 42000.0
+
+
+@dataclass
+class Grid:
+    """A square heightfield. ``z[j, i]`` is the height at ``(x0 + i * cell, y0 + j * cell)``."""
+
+    x0: float
+    y0: float
+    cell: float
+    z: np.ndarray
+    layers: dict[str, np.ndarray] = field(default_factory=dict)
+
+    @property
+    def extent(self) -> float:
+        return self.cell * (self.z.shape[0] - 1)
+
+    def axes(self) -> tuple[np.ndarray, np.ndarray]:
+        ny, nx = self.z.shape
+        return self.x0 + np.arange(nx) * self.cell, self.y0 + np.arange(ny) * self.cell
+
+    def mesh_axes(self) -> tuple[np.ndarray, np.ndarray]:
+        return np.meshgrid(*self.axes())
+
+
+def smoothstep(lo: float, hi: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def sample_axes(grid: Grid, xs: np.ndarray, ys: np.ndarray, values: np.ndarray | None = None) -> np.ndarray:
+    """Cubic interpolation of ``values`` (heights by default) on the lattice ``ys`` by ``xs``.
+
+    Points outside the grid take the value at its edge.
+    """
+    out = grid.z if values is None else values
+    for axis, pos in ((0, (ys - grid.y0) / grid.cell), (1, (xs - grid.x0) / grid.cell)):
+        m = out.shape[axis]
+        pos = np.clip(pos, 0.0, m - 1.0)
+        i = np.clip(np.floor(pos).astype(int), 0, m - 2)
+        t = (pos - i).astype(np.float32).reshape((-1, 1) if axis == 0 else (1, -1))
+        p = [np.take(out, np.clip(i + k, 0, m - 1), axis=axis) for k in (-1, 0, 1, 2)]
+        out = 0.5 * (2.0 * p[1] + (p[2] - p[0]) * t + (2.0 * p[0] - 5.0 * p[1] + 4.0 * p[2] - p[3]) * t * t
+                     + (3.0 * (p[1] - p[2]) + p[3] - p[0]) * t * t * t)
+    return out
+
+
+def sample_points(grid: Grid, x: np.ndarray, y: np.ndarray, values: np.ndarray | None = None) -> np.ndarray:
+    """Bilinear interpolation of ``values`` (heights by default) at scattered points."""
+    v = grid.z if values is None else values
+    ny, nx = v.shape
+    px = np.clip((x - grid.x0) / grid.cell, 0.0, nx - 1.000001)
+    py = np.clip((y - grid.y0) / grid.cell, 0.0, ny - 1.000001)
+    i, j = px.astype(np.int64), py.astype(np.int64)
+    tx, ty = (px - i).astype(np.float32), (py - j).astype(np.float32)
+    low = v[j, i] * (1.0 - tx) + v[j, i + 1] * tx
+    high = v[j + 1, i] * (1.0 - tx) + v[j + 1, i + 1] * tx
+    return low * (1.0 - ty) + high * ty
+
+
+# ------------------------------------------------------------------------------- landforms
+
+def _valley(x, y, p, seed: int) -> np.ndarray:
+    """0 on the floor of a broad winding valley through the origin, 1 on the high ground."""
+    az = np.radians(p.view_direction)
+    along = (x * np.sin(az) + y * np.cos(az)) / p.feature_size
+    across = (x * np.cos(az) - y * np.sin(az)) / p.feature_size
+    bend = 0.55 * noise2(along * 0.55, np.full_like(along, 3.3), seed + 71)
+    bend = bend - 0.55 * noise2(np.zeros(1), np.full(1, 3.3), seed + 71)
+    width = 0.75 + 0.35 * noise2(along * 0.8, np.full_like(along, 9.7), seed + 72)
+    return smoothstep(0.05, 1.0, np.abs(across + bend) / width)
+
+
+def _highland(x, y, p, seed: int) -> np.ndarray:
+    """Relative height, about 0..1, of hills or mountains before erosion."""
+    u, v = warp2(x / p.feature_size, y / p.feature_size, seed + 11, amount=0.35)
+    smooth = np.clip(0.52 + 0.85 * fbm2(u, v, seed + 21, 3, gain=0.42), 0.0, None)
+    domes = 1.05 * billow2(u * 0.8, v * 0.8, seed + 41, 3, gain=0.4)
+    sharp = 0.80 * ridged2(u * 0.75, v * 0.75, seed + 31, 4, gain=0.45)
+    rounded = 0.65 * smooth + 0.35 * domes
+    land = (1.0 - p.ridge_sharpness) * rounded + p.ridge_sharpness * sharp
+    # Groups of high and low ground, several features across.
+    broad = 0.5 + 0.9 * fbm2(x / p.feature_size * 0.31, y / p.feature_size * 0.31, seed + 51, 2)
+    land = land * (0.55 + 0.75 * np.clip(broad, 0.0, 1.2))
+    if p.valley > 0.0:
+        land = land * (1.0 - p.valley * (1.0 - _valley(x, y, p, seed)))
+    return land
+
+
+def _dunes(x, y, p, seed: int) -> np.ndarray:
+    """Relative height of wind-blown dunes: long windward slopes, short steep lee slopes."""
+    az = np.radians(p.wind_direction)
+    down = (x * np.sin(az) + y * np.cos(az)) / p.feature_size
+    side = (x * np.cos(az) - y * np.sin(az)) / p.feature_size
+    total = np.zeros_like(x)
+    # Sand comes to rest at the talus angle, which fixes the length of the lee slope.
+    lee = float(np.clip(p.relief / (np.tan(np.radians(0.97 * p.talus_angle)) * p.feature_size), 0.06, 0.42))
+    for scale, amp, k in ((1.0, 1.0, 0), (0.37, 0.16, 1)):
+        # Crests wander: they run ahead where the dune is low, as real barchan ridges do.
+        wander = 0.62 * fbm2(side / scale * 0.50, down / scale * 0.20, seed + 13 * k, 3, gain=0.4)
+        phase = down / scale + wander + 0.37 * k
+        swell = fbm2(side / scale * 0.40 + 4.0, down / scale * 0.40, seed + 7 + 13 * k, 2)
+        height = np.clip(0.66 + 0.95 * swell, 0.10, 1.25)
+        frac = phase - np.floor(phase)
+        crest = 1.0 - lee * np.clip(height, 0.3, 1.0)
+        rise = np.clip(frac / crest, 0.0, 1.0)
+        fall = np.clip((1.0 - frac) / (1.0 - crest), 0.0, 1.0)
+        windward = 0.55 * (0.5 - 0.5 * np.cos(np.pi * rise)) + 0.45 * rise ** 1.6
+        total = total + amp * np.where(frac < crest, windward, fall) * height
+    broad = fbm2(side * 0.2, down * 0.2, seed + 91, 2)
+    return 0.85 * total + 0.2 * broad
+
+
+def _shore(x, y, p, seed: int) -> np.ndarray:
+    """Signed distance to the waterline in units of feature size, positive on land."""
+    fs = p.feature_size
+    wander = 0.30 * fbm2(x / fs * 0.7 + 2.0, y / fs * 0.7, seed + 61, 4, gain=0.5)
+    wander = wander - 0.30 * fbm2(np.full(1, 2.0), np.zeros(1), seed + 61, 4, gain=0.5)
+    near = p.shore_distance / fs
+    if p.landform == "coast":
+        return near - y / fs + wander
+    # A long lake whose near shore passes north of the origin.
+    half_length, half_width = 2.6, 0.85
+    cy = near + half_width
+    r = np.sqrt((x / fs / half_length) ** 2 + ((y / fs - cy) / half_width) ** 2)
+    return (r - 1.0) * half_width * 0.9 + wander
+
+
+def _shoreland(x, y, p, seed: int) -> np.ndarray:
+    """Relative height with the water level at zero: a gentle shore, higher ground behind."""
+    s = _shore(x, y, p, seed)
+    hills = _highland(x, y, p, seed)
+    inland = smoothstep(0.02, 1.1, s)
+    land = 0.16 * np.clip(s, 0.0, 1.0) + inland * hills
+    bed = -0.30 * (1.0 - np.exp(-np.clip(-s, 0.0, None) * 1.8))
+    return np.where(s > 0.0, land, bed)
+
+
+def base_shape(x: np.ndarray, y: np.ndarray, p, seed: int) -> np.ndarray:
+    """Relative height of the chosen landform before erosion, about 0..1."""
+    if p.landform == "dunes":
+        return _dunes(x, y, p, seed)
+    if p.landform in ("lake", "coast"):
+        return _shoreland(x, y, p, seed)
+    return _highland(x, y, p, seed)
+
+
+# --------------------------------------------------------------------------- erosion pyramid
+
+def _fine_noise(x, y, p, seed: int, widest: float, narrowest: float) -> np.ndarray:
+    """Noise with wavelengths between ``widest`` and ``narrowest`` meters, rougher with ``roughness``.
+
+    Amplitude falls with wavelength as in natural terrain, whose spectrum is close to a power law.
+    """
+    total = np.zeros_like(x, dtype=np.float32)
+    wavelength, k = min(widest, p.feature_size * 0.5), 0
+    while wavelength > narrowest:
+        amp = 0.10 * p.roughness * p.relief * (wavelength / p.feature_size) ** 0.95
+        c, s = np.cos(1.1 * k), np.sin(1.1 * k)
+        octave_seed = seed + 300 + int(17 * np.log2(wavelength + 1))
+        total += amp * noise2((c * x - s * y) / wavelength + 3.1 * k, (s * x + c * y) / wavelength, octave_seed)
+        wavelength *= 0.52
+        k += 1
+    return total
+
+
+def _pyramid_extents(p) -> list[float]:
+    """Widths of the nested grids, from the horizon in to the detailed area."""
+    widest = float(np.clip(8.0 * p.size, 12000.0, 30000.0))
+    count = max(1, int(np.ceil(np.log(widest / p.size) / np.log(4.2))))
+    ratio = (widest / p.size) ** (1.0 / count)
+    return [p.size * ratio ** (count - i) for i in range(count + 1)]
+
+
+def build_grids(p, seed: int) -> list[Grid]:
+    """Nested eroded heightfields, widest first. The last one spans ``p.size``.
+
+    The widest grid is made first and searched for a good place to stand; the land is then moved
+    so that this place is the origin, and the finer grids are worked out around it.
+    """
+    extents = _pyramid_extents(p)
+    grids: list[Grid] = []
+    scale, spot = 1.0, (0.0, 0.0)
+    for level, extent in enumerate(extents):
+        last = level == len(extents) - 1
+        # The grid next to the middle one holds the hills seen at mid distance, so it is fine too.
+        n = p.resolution if level >= len(extents) - 2 and level > 0 else min(p.resolution, 385)
+        grid = Grid(-extent / 2, -extent / 2, extent / (n - 1), np.zeros((n, n), np.float32))
+        x, y = grid.mesh_axes()
+        land_x, land_y = x + spot[0], y + spot[1]
+        shape = base_shape(land_x, land_y, p, seed).astype(np.float32)
+        parent = grids[-1] if grids else None
+        rng = np.random.default_rng([seed & 0xFFFFFFFF, 40 + level])
+        if parent is None:
+            z = shape * p.relief + _fine_noise(x, y, p, seed, p.feature_size, 3.0 * grid.cell)
+            z = _add_horizon(z, x, y, p, seed)
+        elif p.landform == "dunes":
+            z = shape * p.relief
+        else:
+            water_side = p.landform in ("lake", "coast")
+            # Keep the waterline where it was asked for: no bending there, and its own fine profile.
+            inland = smoothstep(0.03, 0.16, shape) if water_side else 1.0
+            z = _bent_parent(parent, x, y, seed + level, inland)
+            if water_side:
+                z = shape * p.relief * (1.0 - inland) + z * inland
+            z = z + _fine_noise(land_x, land_y, p, seed, 3.0 * parent.cell, 2.5 * grid.cell)
+        grid.z = z.astype(np.float32)
+        if p.landform == "dunes":
+            grid.z = erosion.slump(grid.z, grid.cell, np.tan(np.radians(p.talus_angle)), 40 if last else 12)
+        elif p.erosion > 0.0:
+            scale = _erode(grid, shape, p, rng, scale, first=parent is None)
+            if parent is not None:
+                _keep_range(grid, parent, p)
+        if p.crags > 0.0 and p.landform != "dunes":
+            _add_crags(grid, land_x, land_y, p, seed, None if parent is None else parent.cell)
+        if parent is not None:
+            match_parent(grid, parent)
+        elif p.landform not in ("lake", "coast"):
+            spot = find_viewpoint(grid, p)
+            grid.x0 -= spot[0]
+            grid.y0 -= spot[1]
+            if p.erosion > 0.0:
+                factor = _relief_factor(grid, p)
+                grid.z, scale = grid.z * factor, scale * factor
+        grids.append(grid)
+    outskirts = _outskirts(p, seed, spot, scale)
+    match_parent(grids[0], outskirts)
+    return [outskirts, *grids]
+
+
+def _outskirts(p, seed: int, spot: tuple[float, float], scale: float) -> Grid:
+    """Land beyond the eroded grids, out to the edge of the mesh. Seen only as distant outlines."""
+    extent, n = 2.1 * MESH_REACH, 321
+    grid = Grid(-extent / 2, -extent / 2, extent / (n - 1), np.zeros((n, n), np.float32))
+    x, y = grid.mesh_axes()
+    if p.landform == "dunes":
+        z = np.full_like(x, 0.4 * p.relief)
+    else:
+        shape = base_shape(x + spot[0], y + spot[1], p, seed)
+        z = _add_horizon(shape * p.relief * min(scale, 1.2), x, y, p, seed)
+    if p.landform != "coast":
+        z = z + rim_rise(x, y, 0.012)
+    grid.z = erosion.blur(z.astype(np.float32), 1.2)
+    return grid
+
+
+def find_viewpoint(grid: Grid, p) -> tuple[float, float]:
+    """A place near the middle with even ground, open foreground and a layered view.
+
+    Rays are sent out around ``p.view_direction`` and followed over the land. A place scores
+    for every ridge that shows behind another one and for high ground on the skyline, and loses
+    for ground that rises close in front of the viewer or falls away steeply under foot.
+    """
+    limit = min(0.9 * p.feature_size, 0.12 * grid.extent)
+    axis = np.linspace(-limit, limit, 41)
+    cx, cy = (a.ravel() for a in np.meshgrid(axis, axis))
+    z0 = sample_points(grid, cx, cy)
+    gy, gx = np.gradient(grid.z, grid.cell)
+    slope = sample_points(grid, cx, cy, np.hypot(gx, gy))
+    near, far = max(0.04 * p.feature_size, 0.7 * grid.cell), 0.35 * grid.extent
+    dist = np.geomspace(near, far, 40)
+    score = -6.0 * slope
+    typical = max(p.relief, 0.01) / p.feature_size
+    for turn in (-22.0, -11.0, 0.0, 11.0, 22.0):
+        az = np.radians(p.view_direction + turn)
+        z = sample_points(grid, cx[:, None] + dist * np.sin(az), cy[:, None] + dist * np.cos(az))
+        rise = (z - z0[:, None]) / dist
+        sky = np.maximum.accumulate(rise, axis=1)
+        seen = np.concatenate([np.ones((cx.size, 1), bool), rise[:, 1:] >= sky[:, :-1]], axis=1)
+        ridges = (seen[:, 1:] & ~seen[:, :-1]).sum(axis=1)
+        blocked = np.clip(sky[:, dist < 0.55 * p.feature_size].max(axis=1), 0.0, None)
+        score = score + (0.35 * np.minimum(ridges, 4) + np.clip(sky[:, -1] / typical, 0.0, 0.8)
+                         - 2.2 * blocked / typical) / 1.7
+    score = score - 0.25 * np.hypot(cx, cy) / limit
+    best = int(np.argmax(score))
+    return float(cx[best]), float(cy[best])
+
+
+def _add_crags(grid: Grid, x, y, p, seed: int, parent_cell: float | None) -> None:
+    """Break up steep faces with buttresses, gullies and level rock bands.
+
+    The bands come from adding a wavy function of height to the height itself: where it rises
+    the face steepens into a cliff, where it falls the face eases into a ledge.
+    """
+    gy, gx = np.gradient(erosion.blur(grid.z, 1.5), grid.cell)
+    steepness = np.hypot(gx, gy)
+    start = np.tan(np.radians(max(p.rock_slope - 12.0, 8.0)))
+    mask = smoothstep(start, start * 1.8, steepness).astype(np.float32) * p.crags
+    # Work only with sizes this grid can carry and its parent could not.
+    narrowest = 3.0 * grid.cell
+    widest = 260.0 if parent_cell is None else 3.0 * parent_cell
+    change = np.zeros_like(grid.z)
+    wavelength, k = min(260.0, 0.25 * p.feature_size), 0
+    while wavelength > narrowest:
+        if wavelength <= widest:
+            crest = 1.0 - 2.0 * np.abs(noise2(x / wavelength, y / wavelength, seed + 820 + k))
+            change += (0.085 * wavelength * crest).astype(np.float32)
+            wander = noise2(x / wavelength / 3.0, y / wavelength / 3.0, seed + 860 + k)
+            tilt = 0.10 * x - 0.07 * y + 0.5 * wavelength * wander
+            beds = noise2((grid.z + tilt) / (0.55 * wavelength), np.full_like(grid.z, 3.7 * k), seed + 840)
+            change += (0.17 * wavelength * beds).astype(np.float32)
+        wavelength *= 0.55
+        k += 1
+    grid.z = grid.z + mask * change
+
+
+def rim_rise(x: np.ndarray, y: np.ndarray, slope: float) -> np.ndarray:
+    """Slow climb toward the rim of the mesh, so that a raised camera does not look over its edge."""
+    r = np.hypot(x, y) / MESH_REACH
+    return slope * MESH_REACH * np.clip((r - 0.45) / 0.55, 0.0, 1.5) ** 2
+
+
+def _add_horizon(z, x, y, p, seed: int) -> np.ndarray:
+    """Distant hills around the scene, so that level ground does not end in a ruled line."""
+    if p.horizon_relief <= 0.0:
+        return z
+    r = np.hypot(x, y)
+    mask = smoothstep(0.9 * p.size, 0.9 * p.size + 3500.0, r)
+    ridge = ridged2(x / 5200.0, y / 5200.0, seed + 777, 4, gain=0.45)
+    roll = 0.5 + 0.8 * fbm2(x / 7000.0, y / 7000.0, seed + 778, 2)
+    far = np.clip(0.55 * ridge + 0.45 * roll, 0.0, None) * p.horizon_relief
+    if p.landform == "coast":
+        far = far * smoothstep(0.0, 1500.0, p.shore_distance - y)
+    return z + mask * far
+
+
+def _erode(grid: Grid, shape: np.ndarray, p, rng, scale: float, first: bool) -> float:
+    """Erode one grid in place. Returns the factor that brings the land to the asked relief."""
+    cell = grid.cell
+    steps = 70 if first else (24 if grid.z.shape[0] <= 385 else 14)
+    rise_per_step = p.relief / 45.0
+    uplift = np.clip(shape, 0.0, None) * rise_per_step
+    # Rivers draining a third of a feature settle at about the mean slope of the landform.
+    reference_area = (p.feature_size / 3.0) ** 2
+    reference_slope = 0.55 * p.relief / p.feature_size
+    strength = 1.1 * p.erosion ** 1.5 * rise_per_step / (reference_slope * reference_area ** 0.45)
+    creep = p.softness * 0.022 * p.feature_size
+    # Bands of strong and weak rock: strong rock stands steeper, so faces are not all alike.
+    x, y = grid.mesh_axes()
+    strength_noise = fbm2(x / (0.12 * p.feature_size), y / (0.12 * p.feature_size), 4021, 3, gain=0.6)
+    tangent = np.tan(np.radians(p.talus_angle)) * np.clip(1.0 + 0.75 * strength_noise, 0.6, 1.7).astype(np.float32)
+    kwargs = {"strength": strength, "creep": creep, "rng": rng}
+    if p.landform in ("lake", "coast"):
+        kwargs["sea"] = 0.0
+    if first:
+        grid.z = erosion.incise(grid.z, cell, uplift, steps, tangent=10.0, **kwargs)
+        scale = _relief_factor(grid, p)
+        z = grid.z * scale
+        z = erosion.incise(z, cell, uplift * scale, 8, tangent=tangent, **kwargs)
+    else:
+        z = erosion.incise(grid.z, cell, uplift * scale, steps, tangent=tangent, **kwargs)
+    grid.z = z
+    return scale
+
+
+def _bent_parent(parent: Grid, x: np.ndarray, y: np.ndarray, seed: int, strength=1.0) -> np.ndarray:
+    """The parent surface, bent sideways by a few of its cells.
+
+    On a coarse grid water can only run in eight directions, which leaves straight channels.
+    Bending them before the finer erosion starts gives rivers and spurs their natural curves.
+    """
+    wave = 11.0 * parent.cell
+    dx = fbm2(x / wave, y / wave, seed + 601, 2) * 2.6 * parent.cell
+    dy = fbm2(x / wave + 40.0, y / wave, seed + 602, 2) * 2.6 * parent.cell
+    return sample_points(parent, x + strength * dx, y + strength * dy)
+
+
+def _core_range(values: np.ndarray, p) -> tuple[float, float]:
+    """Lowest and highest ground, leaving out the extreme half percent. Water counts from its surface."""
+    low, high = np.percentile(values, [0.5, 99.5])
+    return (0.0 if p.landform in ("lake", "coast") else float(low)), float(high)
+
+
+def _relief_factor(grid: Grid, p) -> float:
+    """Factor that brings the height range around the origin to the asked relief.
+
+    The model is linear in height, so uplift can be scaled by the same number afterwards.
+    """
+    x, y = grid.mesh_axes()
+    middle = max(p.size, 2.5 * p.feature_size) / 2
+    low, high = _core_range(grid.z[(np.abs(x) < middle) & (np.abs(y) < middle)], p)
+    return p.relief / max(high - low, 1e-6)
+
+
+def _keep_range(grid: Grid, parent: Grid, p) -> None:
+    """Give a finer grid the height range its parent has over the same area.
+
+    Every round of erosion also lifts the land a little; without this the finest grid would end
+    up higher than asked and stand above its surroundings.
+    """
+    low, high = _core_range(grid.z, p)
+    low_before, high_before = _core_range(sample_axes(parent, *grid.axes()), p)
+    grid.z = (grid.z - low) * ((high_before - low_before) / max(high - low, 1e-6)) + low_before
+
+
+def match_parent(grid: Grid, parent: Grid) -> None:
+    """Fade the child into its parent over the outer part, so that no seam shows."""
+    xs, ys = grid.axes()
+    half = grid.extent / 2
+    edge_x = 1.0 - np.abs(xs - xs[0] - half) / half
+    edge_y = 1.0 - np.abs(ys - ys[0] - half) / half
+    keep = smoothstep(0.0, 0.16, np.minimum(edge_x, edge_y[:, None])).astype(np.float32)
+    grid.z = sample_axes(parent, xs, ys) * (1.0 - keep) + grid.z * keep

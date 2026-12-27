@@ -1,0 +1,15 @@
+{
+  "name": "meadow",
+  "seed": 2,
+  "sky": {"sun_elevation": 32, "sun_azimuth": 240},
+  "terrain": {"preset": "meadow"},
+  "trees": [
+    {"species": "english_oak", "age": 30, "position": [0, 0]},
+    {"species": "silver_birch", "count": 3, "area": {"center": [12, 8], "radius": 5}, "spacing": 3, "age_range": [12, 20]}
+  ],
+  "grass": {"preset": "meadow"},
+  "rocks": [{"preset": "boulder"}],
+  "clouds": {"preset": "fair_weather"},
+  "cameras": [{"name": "main", "azimuth": 200, "lens": 40, "margin": 1.25}],
+  "render": {"quality": "preview", "resolution": [1800, 1200]}
+}
