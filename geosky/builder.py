@@ -161,7 +161,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         res_xy = [int(v * scale) for v in r.get("resolution", (1280, 960))]
         extra = {k: r[k] for k in ("exposure", "look", "threads", "device", "denoise", "volume_bounces", "max_bounces") if k in r}
         if spec["clouds"]:
-            extra.setdefault("volume_bounces", 24)  # clouds turn gray without many bounces
+            # clouds turn gray unless light may bounce inside them many times; the overall limit caps that too
+            extra.setdefault("volume_bounces", 24)
+            extra.setdefault("max_bounces", 24)
         render.configure(resolution=tuple(res_xy), samples=int(r.get("samples", samples)), **extra)
         if do_render:
             paths = []

@@ -144,7 +144,11 @@ def image_stats(path: str) -> dict:
 
 def contact_sheet(paths, out_path: str, labels=None, columns: int | None = None, gap: int = 12,
                   background=(1.0, 1.0, 1.0), text_scale: int = 2) -> str:
-    """Tile images into one sheet, each with a label above it. All cells take the first image's size."""
+    """Tile images into one sheet, each with a label above it.
+
+    All cells take the first image's size; a picture of another shape is fitted inside its cell
+    and centered, not stretched.
+    """
     images = [read_image(p) for p in paths]
     labels = list(labels) if labels else [os.path.splitext(os.path.basename(p))[0] for p in paths]
     n = len(images)
@@ -159,9 +163,12 @@ def contact_sheet(paths, out_path: str, labels=None, columns: int | None = None,
         y = gap + r * (ch + label_h + gap)
         x = gap + c * (cw + gap)
         if img.shape[:2] != (ch, cw):
-            img = _resize_nearest(img, ch, cw)
+            fit = min(ch / img.shape[0], cw / img.shape[1])
+            img = _resize_nearest(img, max(1, round(img.shape[0] * fit)), max(1, round(img.shape[1] * fit)))
+        h, w = img.shape[:2]
+        top, left = y + label_h + (ch - h) // 2, x + (cw - w) // 2
         a = img[..., 3:4]
-        sheet[y + label_h:y + label_h + ch, x:x + cw] = img[..., :3] * a + sheet[y + label_h:y + label_h + ch, x:x + cw] * (1 - a)
+        sheet[top:top + h, left:left + w] = img[..., :3] * a + sheet[top:top + h, left:left + w] * (1 - a)
         draw_text(sheet, labels[i], x, y + text_scale, scale=text_scale, color=(0.1, 0.1, 0.1))
     return write_image(out_path, sheet)
 
