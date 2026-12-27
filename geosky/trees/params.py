@@ -23,11 +23,12 @@ class TreeParams(ParamSet):
     node_spacing: float = P(0.12, 0.03, 0.5, "Distance in meters between nodes, the places where side buds sit. Smaller is finer and slower.")
     vigor: float = P(1.0, 0.3, 3.0, "Growth resource per unit of light caught. Above 1, half-shaded shoots still grow at full length.")
     max_height: float = P(25.0, 0.5, 120.0, "Height in meters where upward growth stops; growth slows as the tree nears it.")
-    reach: float = P(18.0, 0.5, 80.0, "Distance along the branches from the root, in meters, at which shoot growth has slowed to half. Sets how far the crown spreads.")
+    reach: float = P(6.0, 0.3, 40.0, "Distance from the trunk, measured along a branch in meters, at which its shoots have slowed to half. Sets how far the crown spreads: the crown radius ends up a little larger than this.")
     side_vigor: float = P(0.8, 0.15, 1.4, "Growth of a side branch compared with the axis it grows from, in equal light. Near 1, side branches keep pace and the tree spreads into a round crown with heavy limbs (oak, plane). Around 0.5 there is one clear leader with shorter side branches (spruce, young poplar). Below 0.35 the leader dominates completely. Above 1 the side branches outgrow the leader (shrubs, flat-topped trees).")
     twig_vigor: float | None = P(None, 0.15, 1.4, "The same ratio for every further level of branching (a branch's side shoots, their side shoots, and so on). Leave empty to use side_vigor. Conifers want a low side_vigor (0.3 to 0.45) with a higher twig_vigor (0.6 to 0.8), so that branches stay short but fill out.")
     side_vigor_mature: float | None = P(None, 0.15, 1.4, "Value that side_vigor drifts to by maturity_age. Leave empty to keep it constant. Most broadleaf trees lose their single leader with age: start near 0.6 and end near 1.")
     maturity_age: float = P(30.0, 3.0, 200.0, "Age in years by which side_vigor has reached side_vigor_mature.")
+    irregularity: float = P(0.25, 0.0, 0.8, "How unequal the branches are. Every branch gets its own growth rate, partly passed on to its side branches, so some limbs run ahead and others lag. 0 gives a smooth, even outline like a clipped dome; 0.3 the lumpy outline of a real crown; 0.6 a ragged one.")
 
     # ---------------------------------------------------------------- branching
     phyllotaxis: str = P("spiral", doc="How buds are arranged along a shoot: spiral (one per node, 137.5 degrees apart: oak, birch, poplar), distichous (one per node, alternating left and right in a plane: beech, elm, linden), opposite (pairs, each pair turned 90 degrees: maple, ash, horse chestnut), whorled (a ring of buds at the end of each year's shoot: pine, spruce, fir).", group="branching", choices=("spiral", "distichous", "opposite", "whorled"))
@@ -58,6 +59,7 @@ class TreeParams(ParamSet):
     shed_threshold: float = P(0.15, 0.0, 0.8, "A branch whose leaves get less than this fraction of full light is dropped. Low (0.05 to 0.1) for shade-tolerant, dense trees such as beech and fir; high (0.25 to 0.4) for light-demanding, open trees such as birch, pine and larch.", "light")
     shed_patience: int = P(2, 1, 10, "Years a branch may stay below shed_threshold before it is dropped.", "light")
     clear_trunk: float = P(1.8, 0.0, 30.0, "Height in meters below which branches on the trunk are removed, as on street trees or where deer browse.", "light")
+    ground_clearance: float = P(1.0, 0.0, 6.0, "Branches that hang lower than this above the ground are trimmed back, as grazing animals or a mower would. 0 lets the crown sweep the ground.", "light")
     light_cell: float = P(0.3, 0.1, 1.0, "Size in meters of the cells used to work out shade. Advanced.", "light")
 
     # --------------------------------------------------------------------- wood

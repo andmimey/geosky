@@ -49,6 +49,7 @@ NODE_FIELDS = {
     "light": (np.float64, (), 1.0),
     "vigor": (np.float64, (), 0.0),
     "cut": (np.bool_, (), False),
+    "gene": (np.float64, (), 1.0),     # this branch's own growth rate, relative to the species
     "rebase": (np.int16, (), 0),       # branching order at which this part of the tree started over as a leader
 }
 
@@ -292,9 +293,34 @@ class Tree:
             # stems that regrew from a cut are leaders in their own right and stay
             drop |= heads & on_trunk & ((N.pos[par, 2] - self.origin[2]) < clear) & (self._rank_order(topo) > 0)
         drop[0] = False
-        if not drop.any():
+        changed = bool(drop.any())
+        if changed:
+            self._remove(topo.descendants_of(drop))
+        if p.ground_clearance > 0.0 and len(self.nodes) > 2:
+            changed |= self._trim_low(year, Topology(self.nodes.parent, self.nodes.main) if changed else topo)
+        return changed
+
+    def _trim_low(self, year: int, topo: Topology) -> bool:
+        """Cut back whatever hangs below the clearance height. The stubs stay alive and try again."""
+        p, N = self.p, self.nodes
+        height = float(N.pos[:, 2].max() - self.origin[2])
+        gap = min(p.ground_clearance, 0.3 * height)
+        low = (N.pos[:, 2] - self.env.ground_height(N.pos)) < gap
+        cut = low & (self._rank_order(topo) > 0) & ((year - N.birth) >= 1)
+        cut[0] = False
+        if not cut.any():
             return False
-        self._remove(topo.descendants_of(drop))
+        gone = topo.descendants_of(cut)
+        par = N.parent[gone]
+        stubs = np.unique(par[(par >= 0) & ~gone[np.maximum(par, 0)]])
+        new_index = np.cumsum(~gone) - 1
+        stubs = new_index[stubs]
+        self._remove(gone)
+        N = self.nodes
+        has_child = np.bincount(N.parent[N.parent >= 0], minlength=len(N)) > 0
+        ends = stubs[~has_child[stubs]]
+        N.tip[ends] = 1
+        N.main[ends] = -1
         return True
 
     def _remove(self, gone: np.ndarray) -> None:
@@ -345,12 +371,13 @@ class Tree:
         return np.maximum(topo.order - self.nodes.rebase, 0)
 
     def _growth_limits(self, topo: Topology) -> np.ndarray:
-        """Slow-down of shoot growth with height and with distance from the root."""
+        """Slow-down of shoot growth with height and with distance from the trunk."""
         p, N = self.p, self.nodes
         height = N.pos[:, 2] - self.origin[2]
-        path = path_sum(N.parent, self._segment_lengths())
+        # distance along the branches since leaving the trunk (or the stem that regrew after a cut)
+        out = path_sum(N.parent, self._segment_lengths() * (self._rank_order(topo) > 0))
         f_h = np.clip(1.0 - (np.maximum(height, 0.0) / p.max_height) ** 2, 0.0, 1.0)
-        f_r = 1.0 / (1.0 + (path / p.reach) ** 2)
+        f_r = 1.0 / (1.0 + (out / p.reach) ** 3)
         return f_h * f_r
 
     # ---------------------------------------------------------------- bud fate
@@ -366,7 +393,10 @@ class Tree:
         die &= len(N) > 4
         N.tip[tips[die]] = 2
         tips = tips[~die]
-        length = p.shoot_length * np.minimum(v_term[tips], 1.0) * limits[tips] + N.reserve[tips]
+        order = self._rank_order(topo)
+        # leaders grow at the full rate of the species; only side branches differ from each other
+        gene = np.where(order[tips] == 0, 1.0, N.gene[tips])
+        length = p.shoot_length * np.minimum(v_term[tips], 1.0) * limits[tips] * gene + N.reserve[tips]
         # a hanging shoot stops short of the ground
         hanging = (N.heading[tips, 2] < -0.3) & (N.pos[tips, 2] - self.env.ground_height(N.pos[tips]) < 0.6)
         length = np.where(hanging, 0.0, length)
@@ -380,9 +410,9 @@ class Tree:
         g_phi = [N.phi[t_idx]]
         g_len = [length[grow]]
         g_new = [np.zeros(len(t_idx), dtype=bool)]
-        order = self._rank_order(topo)
         g_order = [order[t_idx]]
         g_rebase = [N.rebase[t_idx]]
+        g_gene = [N.gene[t_idx]]
 
         # dormant side buds
         if len(B):
@@ -394,7 +424,9 @@ class Tree:
             released = B.boost > 1.0
             chance = np.where(released, 1.0, p.branch_chance * where * 0.5 ** np.maximum(age - 1, 0))
             v_bud = np.where(released, np.minimum(p.vigor * Q[B.node] * B.boost, B.boost), np.minimum(bud_v, 1.0))
-            b_len = p.shoot_length * v_bud * limits[B.node] * np.where(released, 1.0, 0.5 + 0.5 * where)
+            # a new branch inherits part of its parent's growth rate and adds its own
+            b_gene = np.clip(N.gene[B.node] ** 0.7 * np.exp(rng.normal(-0.5 * p.irregularity ** 2, p.irregularity, len(B))), 0.35, 1.45)
+            b_len = p.shoot_length * v_bud * limits[B.node] * np.where(released, 1.0, (0.5 + 0.5 * where) * b_gene)
             opens = (age >= 1) & ~expired & ((Q[B.node] >= p.break_threshold) | released) & (b_len >= min_len)
             opens &= rng.random(len(B)) < chance
             b_idx = np.nonzero(opens)[0]
@@ -413,12 +445,13 @@ class Tree:
                 rel = released[b_idx]
                 g_order.append(np.where(rel, 0, order[B.node[b_idx]] + 1))
                 g_rebase.append(np.where(rel, topo.order[B.node[b_idx]] + 1, N.rebase[B.node[b_idx]]))
+                g_gene.append(np.where(rel, 1.0, b_gene[b_idx]))
             B.compact(~(opens | expired))
 
         cat = np.concatenate
         return {"node": cat(g_node), "dir": cat(g_dir), "ref": cat(g_ref), "phi": cat(g_phi),
                 "length": cat(g_len), "new": cat(g_new), "order": cat(g_order),
-                "rebase": cat(g_rebase)}
+                "rebase": cat(g_rebase), "gene": cat(g_gene)}
 
     # ------------------------------------------------------------------ shoots
     def _grow_shoots(self, year: int, g: dict, light: LightField) -> None:
@@ -477,7 +510,7 @@ class Tree:
                         continue
             r = _unit(_perp(ref[act], d))
             idx = N.add(len(act), pos=new_pos, parent=cur[act], birth=year, heading=d, ref=r,
-                        radius=p.tip_radius, light=1.0, rebase=g["rebase"][act])
+                        radius=p.tip_radius, light=1.0, rebase=g["rebase"][act], gene=g["gene"][act])
             continuing = ~(g["new"][act] & (cur[act] == start[act]))
             N.main[cur[act][continuing]] = idx[continuing]
             N.tip[cur[act][continuing]] = 0
@@ -579,7 +612,9 @@ class Tree:
             omega = 0.6 * p.sag * (torque - N.tset) * (length / (p.stiffness * 1e9 * inertia))[:, None]
             omega *= np.where(self._rank_order(topo) == 0, p.trunk_sag, 1.0)[:, None]
             mag = np.linalg.norm(omega, axis=1, keepdims=True)
-            omega *= np.minimum(1.0, 0.35 / np.maximum(mag, 1e-12))
+            # a leader holds itself up: it may lean a little each year but never flops over
+            limit = np.where(self._rank_order(topo) == 0, 0.35 * p.trunk_sag, 0.35)[:, None]
+            omega *= np.minimum(1.0, limit / np.maximum(mag, 1e-12))
             omega[parent < 0] = 0.0
             total = path_sum(parent, omega)
             s_new = _rotate(s, total)

@@ -9,8 +9,13 @@ import time
 
 import bpy
 import numpy as np
+from mathutils import Vector
 
 from . import render, scene, spec as specs
+
+
+#: how dry the grass is in each season, unless the spec says otherwise (summer keeps the preset's own value)
+SEASON_DRYNESS = {"spring": 0.0, "autumn": 0.45, "winter": 0.75}
 
 
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
@@ -79,7 +84,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 built["report"]["notes"] = res["notes"]
                 tree_reports.append(built["report"])
                 subjects.extend(built["objects"])
-                exclusions.append((float(t.origin[0]), float(t.origin[1]), float(sk.radius[0]) * 1.6))
+                exclusions.append((float(t.origin[0]), float(t.origin[1]), float(sk.radius[0]) * 1.6,
+                                   0.5 * built["report"]["crown_width_m"]))
                 if tspec.get("copies"):
                     made = _copies(built, tspec, t.origin, height_at, seed)
                     built["report"]["copies"] = len(made)
@@ -108,11 +114,18 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if spec["grass"] is not None:
         from .ground import grass
         g = dict(spec["grass"])
-        g.setdefault("season", spec["season"])
-        if ground_obj is not None and "on" not in g:
+        if ground_obj is not None and "on" not in g and "area" not in g:
             g["on"] = ground_obj.name
-        if exclusions and "clear" not in g:
-            g["clear"] = [{"center": [x, y], "radius": r} for x, y, r in exclusions]
+        if "dryness" not in g and spec["season"] in SEASON_DRYNESS:
+            g["dryness"] = SEASON_DRYNESS[spec["season"]]
+        # no grass under a trunk, and thinner grass in the shade of a crown
+        keep_out = list(g.get("exclude", []))
+        for x, y, r, crown in exclusions:
+            keep_out.append({"x": x, "y": y, "radius": r, "falloff": 0.3})
+            keep_out.append({"x": x, "y": y, "radius": 0.3 * crown, "falloff": 0.5 * crown, "strength": 0.6})
+        g["exclude"] = keep_out
+        if "view" not in g and "focus" not in g and cameras:
+            g["view"] = cameras[0][0].name
         with timed("grass"):
             res = grass.build(g, seed=seed + 5, collection=scene.collection("grass"))
         report["parts"]["grass"] = res["report"]
@@ -123,6 +136,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         cloud_reports = []
         with timed("clouds"):
             for i, c in enumerate(spec["clouds"]):
+                c = _place_cloud(clouds, c, cameras[0][0] if cameras else None, i)
                 res = clouds.build(c, seed=seed + 101 * i, collection=scene.collection("clouds"))
                 cloud_reports.append(res["report"])
         report["parts"]["clouds"] = cloud_reports
@@ -140,8 +154,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         q = quality or r.get("quality", "preview")
         samples, scale = render.QUALITY.get(q, render.QUALITY["preview"])
         res_xy = [int(v * scale) for v in r.get("resolution", (1280, 960))]
-        render.configure(resolution=tuple(res_xy), samples=int(r.get("samples", samples)),
-                         **{k: r[k] for k in ("exposure", "look", "threads", "device", "denoise") if k in r})
+        extra = {k: r[k] for k in ("exposure", "look", "threads", "device", "denoise", "volume_bounces", "max_bounces") if k in r}
+        if spec["clouds"]:
+            extra.setdefault("volume_bounces", 24)  # clouds turn gray without many bounces
+        render.configure(resolution=tuple(res_xy), samples=int(r.get("samples", samples)), **extra)
         if do_render:
             paths = []
             with timed("render"):
@@ -232,6 +248,35 @@ def _copies(built: dict, tspec: dict, origin, height_at, seed: int) -> list:
         bpy.context.scene.collection.objects.link(inst)
         made.append(inst)
     return made
+
+
+def _place_cloud(clouds, c: dict, cam, index: int) -> dict:
+    """Put a single cloud that has no position into the main camera's view.
+
+    ``distance`` (meters from the camera, default five cloud widths) and ``side`` (-1 at the
+    left edge of the frame, 1 at the right) say where; without ``side`` successive clouds are
+    spread across the frame.
+    """
+    c = dict(c)
+    distance, side = c.pop("distance", None), c.pop("side", None)
+    if "position" in c or cam is None:
+        return c
+    p = clouds.params_from_spec(c)
+    if p.kind != "heap":
+        return c
+    forward = cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
+    forward.z = 0.0
+    if forward.length < 1e-6:
+        return c
+    forward.normalize()
+    right = Vector((forward.y, -forward.x, 0.0))
+    distance = float(distance) if distance is not None else 5.0 * float(p.size[0])
+    if side is None:
+        side = (0.0, -0.55, 0.5, -0.2, 0.3)[index % 5]
+    half = math.tan(cam.data.angle_x / 2.0) * distance
+    spot = cam.location + forward * distance + right * (float(side) * half)
+    c["position"] = [round(spot.x, 1), round(spot.y, 1), float(p.position[2])]
+    return c
 
 
 def _show_obstacle(shape: dict) -> None:

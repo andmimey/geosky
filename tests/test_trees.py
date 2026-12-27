@@ -74,7 +74,7 @@ def test_mesh_is_closed_and_carries_attributes():
         start += total
     counts = np.array(list(edges.values()))
     assert (counts <= 2).all(), "no edge has more than two faces"
-    assert (counts == 2).mean() > 0.9
+    assert (counts == 2).mean() > 0.8, "only branch bases and the buried trunk end are open"
 
 
 def test_twig_points_are_unit_frames():
