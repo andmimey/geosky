@@ -1,0 +1,325 @@
+"""Build a whole scene in Blender from a spec, render its views and write a report."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+
+import bpy
+import numpy as np
+
+from . import render, scene, spec as specs
+
+
+def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
+                quality: str | None = None) -> dict:
+    """Build the scene a spec describes. Returns the report, which is also written to
+    ``report.json`` in ``out_dir`` next to the rendered views and the .blend file."""
+    t_start = time.time()
+    spec = specs.normalize(spec)
+    seed = spec["seed"]
+    report: dict = {"name": spec["name"], "seed": seed, "season": spec["season"], "notes": list(spec["notes"]),
+                    "parts": {}, "images": {}, "seconds": {}}
+    scene.reset()
+    sky = scene.set_sky(**spec["sky"])
+    report["parts"]["sky"] = scene.sky_info()
+    subjects: list = []
+    sampler = None
+    ground_obj = None
+
+    def timed(label):
+        class _T:
+            def __enter__(self_inner):
+                self_inner.t = time.time()
+
+            def __exit__(self_inner, *exc):
+                report["seconds"][label] = round(time.time() - self_inner.t, 1)
+        return _T()
+
+    # ---- ground
+    if spec["terrain"] is not None:
+        from .ground import terrain
+        with timed("terrain"):
+            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"))
+        sampler = res.get("sampler")
+        ground_obj = res["objects"][0]
+        report["parts"]["terrain"] = res["report"]
+    elif spec["grass"] is None or spec.get("ground") is not None:
+        ground_obj = scene.add_ground(**(spec.get("ground") or {}))
+    height_at = (lambda x, y: sampler.height_at(x, y)) if sampler is not None else None
+
+    # ---- trees
+    exclusions = []
+    if spec["trees"]:
+        from .trees import sim, tree
+        env = sim.Environment(ground_at=height_at)
+        for ob in spec["obstacles"]:
+            env.add_obstacle(ob["shape"], block=ob.get("block", True), shade=ob.get("shade", True),
+                             deflect=ob.get("deflect", 0.0), attract=ob.get("attract", 0.0), reach=ob.get("reach", 3.0))
+        if spec["surround"] is not None:
+            s = dict(spec["surround"])
+            center = s.pop("center", spec["trees"][0]["position"])
+            env.add_surround((center[0], center[1], 0.0), **s)
+        if spec["wind"] is not None:
+            env.add_wind(spec["wind"].get("azimuth", 270.0), spec["wind"].get("strength", 0.3))
+        with timed("trees_grow"):
+            grown = tree.grow_group(spec["trees"], env=env, ground_at=height_at)
+        coll = scene.collection("trees")
+        cache: dict = {}
+        tree_reports = []
+        with timed("trees_build"):
+            for tspec, (t, res) in zip(spec["trees"], grown):
+                sk = t.skeleton()
+                built = tree.build_skeleton(sk, res, tspec["name"], seed=int(tspec["seed"]), season=tspec["season"],
+                                            collection=coll, foliage=tspec.get("foliage_on", True), twig_cache=cache)
+                built["report"]["species"] = tspec.get("species", "generic")
+                built["report"]["position"] = [round(float(v), 2) for v in t.origin]
+                built["report"]["notes"] = res["notes"]
+                tree_reports.append(built["report"])
+                subjects.extend(built["objects"])
+                exclusions.append((float(t.origin[0]), float(t.origin[1]), float(sk.radius[0]) * 1.6))
+                if tspec.get("copies"):
+                    made = _copies(built, tspec, t.origin, height_at, seed)
+                    built["report"]["copies"] = len(made)
+        report["parts"]["trees"] = tree_reports
+        for ob in spec["obstacles"]:
+            if ob.get("visible", True):
+                _show_obstacle(ob["shape"])
+
+    # ---- rocks
+    if spec["rocks"]:
+        from .ground import rocks
+        rock_reports = []
+        with timed("rocks"):
+            for i, r in enumerate(spec["rocks"]):
+                res = rocks.build({**r, "sampler": sampler} if sampler is not None else r, seed=seed + 31 * i,
+                                  collection=scene.collection("rocks"))
+                rock_reports.append(res["report"])
+                if r.get("subject", False):
+                    subjects.extend(res["objects"])
+        report["parts"]["rocks"] = rock_reports
+
+    # ---- cameras first, so grass can be limited to what is seen
+    cameras = _cameras(spec, subjects, ground_obj, height_at, report)
+
+    # ---- grass
+    if spec["grass"] is not None:
+        from .ground import grass
+        g = dict(spec["grass"])
+        g.setdefault("season", spec["season"])
+        if ground_obj is not None and "on" not in g:
+            g["on"] = ground_obj.name
+        if exclusions and "clear" not in g:
+            g["clear"] = [{"center": [x, y], "radius": r} for x, y, r in exclusions]
+        with timed("grass"):
+            res = grass.build(g, seed=seed + 5, collection=scene.collection("grass"))
+        report["parts"]["grass"] = res["report"]
+
+    # ---- clouds
+    if spec["clouds"]:
+        from .sky import clouds
+        cloud_reports = []
+        with timed("clouds"):
+            for i, c in enumerate(spec["clouds"]):
+                res = clouds.build(c, seed=seed + 101 * i, collection=scene.collection("clouds"))
+                cloud_reports.append(res["report"])
+        report["parts"]["clouds"] = cloud_reports
+
+    if spec["scale_figure"] and subjects:
+        lo, hi = scene.bounds(subjects)
+        x, y = float(hi.x) + 1.0, float(lo.y) - 1.0
+        z = float(height_at(x, y)) if height_at else 0.0
+        scene.add_scale_figure(location=(x, y, z), facing=cameras[0][1].get("azimuth", 20.0) if cameras else 0.0)
+
+    # ---- output
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        r = spec["render"]
+        q = quality or r.get("quality", "preview")
+        samples, scale = render.QUALITY.get(q, render.QUALITY["preview"])
+        res_xy = [int(v * scale) for v in r.get("resolution", (1280, 960))]
+        render.configure(resolution=tuple(res_xy), samples=int(r.get("samples", samples)),
+                         **{k: r[k] for k in ("exposure", "look", "threads", "device", "denoise") if k in r})
+        if do_render:
+            paths = []
+            with timed("render"):
+                for cam_obj, cam_spec in cameras:
+                    path = os.path.join(out_dir, f"{cam_spec['name']}.png")
+                    render.still(path, camera=cam_obj)
+                    report["images"][cam_spec["name"]] = {"path": path, **render.image_stats(path)}
+                    paths.append(path)
+            if len(paths) > 1:
+                sheet = os.path.join(out_dir, "sheet.png")
+                render.contact_sheet(paths, sheet, labels=[c[1]["name"] for c in cameras])
+                report["images"]["sheet"] = {"path": sheet}
+        if save_blend:
+            blend = os.path.join(out_dir, f"{spec['name']}.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=blend, compress=True)
+            report["blend"] = blend
+        for kind in spec["export"]:
+            try:
+                report.setdefault("exports", {})[kind] = _export(kind, os.path.join(out_dir, spec["name"]))
+            except Exception as exc:
+                report["notes"].append(f"export {kind!r} failed: {type(exc).__name__}: {exc}")
+    report["seconds"]["total"] = round(time.time() - t_start, 1)
+    report["notes"] += _advice(report)
+    if out_dir:
+        with open(os.path.join(out_dir, "report.json"), "w") as f:
+            json.dump(report, f, indent=1, default=_plain)
+    return report
+
+
+def _export(kind: str, stem: str) -> str:
+    """Write the scene in an exchange format. Foliage instances are kept as instances where the format allows."""
+    if kind in ("usd", "usdc", "usda", "usdz"):
+        path = f"{stem}.{'usdc' if kind == 'usd' else kind}"
+        bpy.ops.wm.usd_export(filepath=path, use_instancing=True, export_materials=True)
+    elif kind in ("glb", "gltf"):
+        path = f"{stem}.glb"
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_apply=True)
+    elif kind == "fbx":
+        path = f"{stem}.fbx"
+        bpy.ops.export_scene.fbx(filepath=path, use_mesh_modifiers=True)
+    elif kind == "obj":
+        path = f"{stem}.obj"
+        bpy.ops.wm.obj_export(filepath=path, apply_modifiers=True)
+    elif kind in ("abc", "alembic"):
+        path = f"{stem}.abc"
+        bpy.ops.wm.alembic_export(filepath=path)
+    else:
+        raise ValueError("use usd, usda, usdz, glb, fbx, obj or abc")
+    return path
+
+
+def _plain(value):
+    if isinstance(value, (np.floating, np.integer)):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    return str(value)
+
+
+def _copies(built: dict, tspec: dict, origin, height_at, seed: int) -> list:
+    """Repeat a built tree as cheap instances: the way to fill a wood or an avenue."""
+    c = tspec["copies"]
+    name = tspec["name"]
+    source = bpy.data.collections.new(f"{name}_source")
+    bpy.context.scene.collection.children.link(source)
+    for obj in [built["root"]] + built["objects"]:
+        for coll in list(obj.users_collection):
+            coll.objects.unlink(obj)
+        source.objects.link(obj)
+    source.instance_offset = tuple(float(v) for v in origin)
+    if isinstance(c, dict):
+        entries = specs.expand_trees([{"species": name, "count": int(c.get("count", 5)), "area": c.get("area"),
+                                       "spacing": c.get("spacing", 5.0), "position": list(origin[:2])}], seed + 17, "summer", [])
+        places = [e["position"] for e in entries]
+        lo, hi = c.get("scale", (0.85, 1.15))
+    else:
+        places, lo, hi = list(c), 0.9, 1.1
+    rng = np.random.default_rng(seed + 23)
+    made = []
+    for i, pos in enumerate(places):
+        z = float(pos[2]) if len(pos) > 2 else (float(height_at(pos[0], pos[1])) if height_at else 0.0)
+        inst = bpy.data.objects.new(f"{name}_copy{i + 1}", None)
+        inst.instance_type = "COLLECTION"
+        inst.instance_collection = source
+        inst.location = (float(pos[0]), float(pos[1]), z)
+        inst.rotation_euler = (0.0, 0.0, float(rng.uniform(0, 2 * math.pi)))
+        inst.scale = (float(rng.uniform(lo, hi)),) * 3
+        bpy.context.scene.collection.objects.link(inst)
+        made.append(inst)
+    return made
+
+
+def _show_obstacle(shape: dict) -> None:
+    """Draw box, cylinder and sphere obstacles as plain gray solids so that renders show them."""
+    kind = shape.get("type")
+    mat = bpy.data.materials.get("geosky_obstacle")
+    if mat is None:
+        mat = bpy.data.materials.new("geosky_obstacle")
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = (0.62, 0.6, 0.57, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.85
+    if kind == "box":
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=tuple(shape["center"]))
+        obj = bpy.context.object
+        obj.scale = tuple(shape["size"])
+        obj.rotation_euler = (0.0, 0.0, -math.radians(float(shape.get("rotation", 0.0))))
+    elif kind == "sphere":
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=float(shape["radius"]), location=tuple(shape["center"]))
+        obj = bpy.context.object
+    elif kind == "cylinder":
+        b, h = shape["base"], float(shape["height"])
+        bpy.ops.mesh.primitive_cylinder_add(radius=float(shape["radius"]), depth=h, location=(b[0], b[1], b[2] + h / 2))
+        obj = bpy.context.object
+    else:
+        return
+    obj.name = "obstacle"
+    obj.data.materials.append(mat)
+
+
+def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict) -> list:
+    """Create one camera per entry of ``cameras``. Returns ``[(object, entry), ...]``."""
+    res = spec["render"].get("resolution", (1280, 960))
+    bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y = int(res[0]), int(res[1])
+    made = []
+    info = {}
+    for cam in spec["cameras"]:
+        name = f"camera_{cam['name']}"
+        lens = float(cam.get("lens", 50.0))
+        if "location" in cam:
+            target = cam.get("look_at") or (list(_center(subjects)) if subjects else [0.0, 0.0, 1.5])
+            loc = list(cam["location"])
+            if len(loc) == 2:
+                loc.append((float(height_at(loc[0], loc[1])) if height_at else 0.0) + float(cam.get("eye_height", 1.6)))
+            obj = scene.look_at(loc, target, lens=lens, name=name)
+        else:
+            look = cam.get("look_at")
+            if isinstance(look, (list, tuple)):
+                r = float(cam.get("radius", 6.0))
+                box = ((look[0] - r, look[1] - r, look[2] if len(look) > 2 else 0.0),
+                       (look[0] + r, look[1] + r, (look[2] if len(look) > 2 else 0.0) + float(cam.get("height", r))))
+                target = box
+            elif subjects:
+                target = subjects
+            else:
+                target = ((-8.0, -8.0, 0.0), (8.0, 8.0, 5.0))
+            obj = scene.frame(target, azimuth=float(cam.get("azimuth", 20.0)), elevation=cam.get("elevation"), lens=lens,
+                              margin=float(cam.get("margin", 1.15)), eye_height=float(cam.get("eye_height", 1.6)),
+                              name=name, ground_at=height_at)
+        if "shift_y" in cam:
+            obj.data.shift_y = float(cam["shift_y"])
+        if cam.get("depth_of_field"):
+            obj.data.dof.use_dof = True
+            obj.data.dof.focus_distance = float(cam["depth_of_field"].get("distance", 10.0))
+            obj.data.dof.aperture_fstop = float(cam["depth_of_field"].get("fstop", 4.0))
+        info[cam["name"]] = {"location": [round(v, 2) for v in obj.location], "lens": lens}
+        made.append((obj, cam))
+    if made:
+        bpy.context.scene.camera = made[0][0]
+    report["parts"]["cameras"] = info
+    return made
+
+
+def _center(objects):
+    lo, hi = scene.bounds(objects)
+    return (lo + hi) / 2
+
+
+def _advice(report: dict) -> list[str]:
+    """Plain-language hints drawn from the numbers, for whoever reads the report next."""
+    notes = []
+    for name, img in report["images"].items():
+        if "mean" not in img:
+            continue
+        if img["mean"] > 0.75:
+            notes.append(f"view {name!r} is very bright (mean {img['mean']:.2f}): lower render.exposure or the sun")
+        elif img["mean"] < 0.12:
+            notes.append(f"view {name!r} is very dark (mean {img['mean']:.2f}): raise render.exposure or sky.sun_elevation")
+        if img.get("clipped_white", 0) > 0.03:
+            notes.append(f"view {name!r} has {img['clipped_white'] * 100:.0f}% blown-out pixels")
+    return notes

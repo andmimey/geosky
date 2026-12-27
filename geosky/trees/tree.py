@@ -41,7 +41,7 @@ def resolve(spec: dict) -> dict:
 def grow(spec: dict, seed: int = 0, env: Environment | None = None, snapshots=None):
     """Grow the tree described by ``spec`` in the open and return ``(tree, resolved, shots)``."""
     res = resolve(spec)
-    age = int(spec.get("age", 25))
+    age = int(spec.get("age", SPECIES[spec.get("species", "generic")].get("age", 25)))
     tree = Tree(res["params"], seed=int(spec.get("seed", seed)), origin=_origin(spec), env=env,
                 name=spec.get("name", spec.get("species", "tree")))
     tree.events = list(spec.get("events", []))
@@ -54,6 +54,55 @@ def grow(spec: dict, seed: int = 0, env: Environment | None = None, snapshots=No
 
     stand.grow(age, on_year=keep if snapshots else None)
     return tree, res, shots
+
+
+def grow_group(specs: list[dict], env: Environment | None = None, link_distance: float = 30.0,
+               ground_at=None, sun_bias=None) -> list[tuple]:
+    """Grow several trees, letting those that stand near each other compete for light.
+
+    Trees closer together than ``link_distance`` meters are grown in one light field, so a tree
+    is shaped by its neighbors: it leans away, loses the branches on the crowded side and grows
+    taller. Trees of different ages are planted in different years. Returns one
+    ``(tree, resolved)`` pair per spec, in the same order.
+    """
+    env = env or Environment()
+    n = len(specs)
+    group = list(range(n))
+
+    def find(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+
+    origins = []
+    for spec in specs:
+        o = _origin(spec)
+        if ground_at is not None and len(spec.get("position", ())) < 3:
+            o[2] = float(ground_at(o[0], o[1]))
+        origins.append(o)
+    for i in range(n):
+        for j in range(i):
+            if specs[i].get("alone") or specs[j].get("alone"):
+                continue
+            if np.linalg.norm(origins[i][:2] - origins[j][:2]) < link_distance:
+                group[find(i)] = find(j)
+    out: list = [None] * n
+    for root in sorted({find(i) for i in range(n)}):
+        members = [i for i in range(n) if find(i) == root]
+        resolved = [resolve(specs[i]) for i in members]
+        ages = [int(specs[i].get("age", SPECIES[specs[i].get("species", "generic")].get("age", 25))) for i in members]
+        span = max(ages)
+        trees = []
+        for i, res, age in zip(members, resolved, ages):
+            t = Tree(res["params"], seed=int(specs[i].get("seed", i)), origin=origins[i], planted=span - age, env=env,
+                     name=specs[i].get("name", specs[i].get("species", "tree")))
+            t.events = list(specs[i].get("events", []))
+            trees.append(t)
+        Stand(trees, env=env, sun_bias=sun_bias).grow(span)
+        for i, t, res in zip(members, trees, resolved):
+            out[i] = (t, res)
+    return out
 
 
 def _origin(spec: dict):

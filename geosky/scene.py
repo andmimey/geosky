@@ -212,6 +212,7 @@ def frame(
     eye_height: float = 1.6,
     name: str = "camera",
     make_active: bool = True,
+    ground_at=None,
 ) -> bpy.types.Object:
     """Place a camera so that ``target`` fills the frame.
 
@@ -220,6 +221,7 @@ def frame(
     ``eye_height`` and looks level, using lens shift to take in the full height, so verticals
     stay vertical (how a tree is photographed with a shift lens). With an elevation in degrees
     the camera orbits on a sphere and looks at the center, which suits top and aerial views.
+    ``ground_at(x, y)`` gives the ground height, so the eye-level camera stands on the land.
     """
     scene = bpy.context.scene
     lo, hi = target if isinstance(target, tuple) else bounds(target)
@@ -250,6 +252,8 @@ def frame(
         dist = max(half_w / tan_h, (height / 2) / tan_v) * margin + depth
         eye = min(eye_height, lo.z + max(height, 0.2) * 0.5) if height < eye_height * 1.2 else eye_height
         loc = Vector((center.x, center.y, lo.z + eye)) + horiz * dist
+        if ground_at is not None:
+            loc.z = float(ground_at(loc.x, loc.y)) + eye_height
         cam_obj.location = loc
         cam_obj.rotation_euler = (-horiz).to_track_quat("-Z", "Y").to_euler()
         dz = center.z - loc.z
@@ -269,6 +273,9 @@ def frame(
             need = max(abs(rel.dot(right)) / tan_h, abs(rel.dot(cam_up)) / tan_v) * margin + rel.dot(direction)
             dist = max(dist, need)
         cam_obj.location = center + direction * dist
+        if ground_at is not None:
+            floor = float(ground_at(cam_obj.location.x, cam_obj.location.y)) + 0.5
+            cam_obj.location.z = max(cam_obj.location.z, floor)
         rot = Matrix((right, cam_up, direction)).transposed()
         cam_obj.rotation_euler = rot.to_euler()
         cam.shift_x = 0.0

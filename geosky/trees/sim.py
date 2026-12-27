@@ -98,6 +98,14 @@ class Environment:
     extents: list = field(default_factory=list)
     #: callables f(stand) run at the start of every year, for surroundings that change over time
     hooks: list = field(default_factory=list)
+    #: optional f(x, y) -> ground height, for trees that stand on uneven ground
+    ground_at: object = None
+
+    def ground_height(self, points: np.ndarray) -> np.ndarray:
+        """Height of the ground under each point."""
+        if self.ground_at is None:
+            return np.full(len(points), self.ground)
+        return np.asarray(self.ground_at(points[:, 0], points[:, 1]), dtype=np.float64)
 
     def inside(self, points: np.ndarray) -> np.ndarray:
         hit = np.zeros(len(points), dtype=bool)
@@ -360,7 +368,7 @@ class Tree:
         tips = tips[~die]
         length = p.shoot_length * np.minimum(v_term[tips], 1.0) * limits[tips] + N.reserve[tips]
         # a hanging shoot stops short of the ground
-        hanging = (N.heading[tips, 2] < -0.3) & (N.pos[tips, 2] - self.env.ground < 0.6)
+        hanging = (N.heading[tips, 2] < -0.3) & (N.pos[tips, 2] - self.env.ground_height(N.pos[tips]) < 0.6)
         length = np.where(hanging, 0.0, length)
         grow = length >= min_len
         N.reserve[tips[~grow]] = length[~grow]
@@ -455,7 +463,7 @@ class Tree:
                 delta += s * _perp(env.force(here), h)
             d = _unit(h + delta)
             new_pos = here + d * s
-            low = new_pos[:, 2] < env.ground + 0.03
+            low = new_pos[:, 2] < env.ground_height(new_pos) + 0.03
             if low.any():
                 d[low, 2] = np.abs(d[low, 2]) * 0.3 + 0.05
                 d[low] = _unit(d[low])
@@ -581,9 +589,9 @@ class Tree:
             if len(B):
                 B.dir = _unit(_rotate(B.dir, total[B.node]))
             N.tset = N.tset + (torque - N.tset) * 0.6
-        floor = self.env.ground + 0.02
+        floor = self.env.ground_height(N.pos) + 0.02
         low = (N.pos[:, 2] < floor) & (parent >= 0)
-        N.pos[low, 2] = floor
+        N.pos[low, 2] = floor[low]
         N.tset = self._torque(topo, year)
 
     # --------------------------------------------------------------- dominance

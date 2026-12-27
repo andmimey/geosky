@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geosky"
+version = "0.1.0"
+description = "Procedural trees, clouds, grass, terrain and rocks for Blender, operated by an AI agent through a JSON spec."
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.scripts]
+geosky = "geosky.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["geosky*"]

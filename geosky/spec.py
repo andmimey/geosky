@@ -1,0 +1,165 @@
+"""The scene spec: one JSON document that describes a whole scene.
+
+Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}]}``.
+
+    {
+      "name": "oak_meadow",                # used for the output folder and file names
+      "seed": 1,                           # changes every random choice in the scene
+      "season": "summer",                  # spring, summer, autumn or winter: trees and grass follow it
+      "sky": {"sun_elevation": 35, "sun_azimuth": 140},
+      "terrain": {"preset": "meadow"},     # or false for a flat plane
+      "trees": [
+        {"species": "english_oak", "age": 45, "position": [0, 0]},
+        {"species": "silver_birch", "age": 20, "count": 5,
+         "area": {"center": [14, 6], "radius": 8}, "spacing": 3.5, "age_range": [12, 25]},
+        {"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [40, 0]}
+      ],
+      "grass": {"preset": "meadow"},
+      "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "clouds": {"preset": "fair_weather"},
+      "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
+      "surround": {"distance": 6},         # shade as if the trees stood in a wood
+      "wind": {"azimuth": 270, "strength": 0.4},
+      "cameras": [{"name": "main", "azimuth": 20, "lens": 50}],
+      "render": {"quality": "preview", "resolution": [1600, 1200]},
+      "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
+      "scale_figure": true
+    }
+
+Distances are meters, +Z is up, +Y is north, +X is east. Compass bearings (azimuth) are in
+degrees clockwise from north. ``geosky params`` and ``geosky presets`` list what each part
+accepts; docs/reference.md has the same in one file.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+
+SEASONS = ("spring", "summer", "autumn", "winter")
+PARTS = ("sky", "terrain", "trees", "grass", "rocks", "clouds", "obstacles", "surround", "wind", "cameras",
+         "render", "scale_figure", "name", "seed", "season", "ground", "export")
+
+
+def load(path: str) -> dict:
+    with open(path) as f:
+        return normalize(json.load(f))
+
+
+def normalize(spec: dict) -> dict:
+    """Fill in defaults and expand shorthand. Returns a new dict with a ``notes`` list."""
+    notes = []
+    out = dict(spec)
+    for key in spec:
+        if key not in PARTS and key != "notes":
+            notes.append(f"unknown key {key!r} ignored (known: {', '.join(PARTS)})")
+    out["name"] = str(spec.get("name", "scene"))
+    out["seed"] = int(spec.get("seed", 1))
+    season = spec.get("season", "summer")
+    if season not in SEASONS:
+        notes.append(f"season {season!r} is not one of {SEASONS}; using summer")
+        season = "summer"
+    out["season"] = season
+    out["sky"] = dict(spec.get("sky") or {})
+
+    def as_list(value):
+        if value in (None, False):
+            return []
+        return list(value) if isinstance(value, (list, tuple)) else [value]
+
+    def part(value):
+        if value in (None, False):
+            return None
+        if value is True:
+            return {}
+        return {"preset": value} if isinstance(value, str) else dict(value)
+
+    out["terrain"] = part(spec.get("terrain"))
+    out["grass"] = part(spec.get("grass"))
+    out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
+    out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
+    out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
+    out["surround"] = part(spec.get("surround"))
+    out["wind"] = part(spec.get("wind"))
+    out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes)
+    cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
+    for i, cam in enumerate(cameras):
+        cam.setdefault("name", "main" if i == 0 else f"view{i + 1}")
+    out["cameras"] = cameras
+    render = dict(spec.get("render") or {})
+    render.setdefault("quality", "preview")
+    render.setdefault("resolution", [1280, 960])
+    out["render"] = render
+    out["scale_figure"] = bool(spec.get("scale_figure", False))
+    out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
+    out["notes"] = notes
+    return out
+
+
+def expand_trees(entries: list, seed: int, season: str, notes: list) -> list[dict]:
+    """Turn tree entries into one dict per tree, scattering those that ask for a ``count``."""
+    trees = []
+    taken: list[tuple[float, float, float]] = []
+    for n, entry in enumerate(entries):
+        entry = {"species": entry} if isinstance(entry, str) else dict(entry)
+        entry.setdefault("season", season)
+        lineup = entry.pop("lineup", None)
+        if lineup:
+            # the same tree at several ages or in several seasons, side by side
+            x0, y0 = list(entry.get("position", (0.0, 0.0)))[:2]
+            gap = float(lineup.get("spacing", 10.0))
+            ages = lineup.get("ages") or [entry.get("age")]
+            seasons = lineup.get("seasons") or [entry["season"]]
+            k = 0
+            for a in ages:
+                for sn in seasons:
+                    one = dict(entry)
+                    one.update({"position": [x0 + gap * k, y0], "season": sn, "alone": True,
+                                "seed": entry.get("seed", seed * 1000 + n),
+                                "name": f"{entry.get('species', 'tree')}_{len(trees) + 1}"})
+                    if a is not None:
+                        one["age"] = int(a)
+                    trees.append(one)
+                    k += 1
+            continue
+        count = int(entry.pop("count", 1))
+        area = entry.pop("area", None)
+        spacing = float(entry.pop("spacing", 5.0))
+        age_range = entry.pop("age_range", None)
+        if count <= 1 and area is None:
+            pos = list(entry.get("position", (0.0, 0.0)))
+            entry["position"] = [float(pos[0]), float(pos[1])] + [float(v) for v in pos[2:3]]
+            entry.setdefault("seed", seed * 1000 + n)
+            entry.setdefault("name", f"{entry.get('species', 'tree')}_{len(trees) + 1}")
+            taken.append((entry["position"][0], entry["position"][1], spacing))
+            trees.append(entry)
+            continue
+        rng = random.Random(seed * 7919 + n)
+        area = area or {"center": entry.get("position", (0.0, 0.0)), "radius": spacing * math.sqrt(count)}
+        placed = 0
+        for attempt in range(count * 400):
+            if placed >= count:
+                break
+            if "radius" in area:
+                r = float(area["radius"]) * math.sqrt(rng.random())
+                a = rng.random() * 2 * math.pi
+                x, y = area["center"][0] + r * math.cos(a), area["center"][1] + r * math.sin(a)
+            else:
+                sx, sy = area.get("size", (20.0, 20.0))
+                cx, cy = area.get("center", (0.0, 0.0))
+                x, y = cx + (rng.random() - 0.5) * sx, cy + (rng.random() - 0.5) * sy
+            if any(math.hypot(x - tx, y - ty) < min(spacing, ts) for tx, ty, ts in taken):
+                continue
+            tree = dict(entry)
+            tree["position"] = [round(x, 2), round(y, 2)]
+            tree["seed"] = seed * 1000 + n * 97 + placed
+            if age_range:
+                tree["age"] = rng.randint(int(age_range[0]), int(age_range[1]))
+            tree["name"] = f"{entry.get('species', 'tree')}_{len(trees) + 1}"
+            taken.append((x, y, spacing))
+            trees.append(tree)
+            placed += 1
+        if placed < count:
+            notes.append(f"trees[{n}]: only {placed} of {count} fit at spacing {spacing} m; enlarge the area or lower the spacing")
+    return trees
