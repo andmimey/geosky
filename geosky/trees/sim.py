@@ -491,9 +491,14 @@ class Tree:
         k_up = np.where(is_trunk, p.leader_upward, p.upward - np.where(order >= p.weeping_order, p.weeping, 0.0))
         theta0 = np.radians(p.branch_angle)
         theta_sd = np.radians(p.branch_angle_variation)
+        # A hanging shoot stops a little above the ground (or at the browse line) and waits there,
+        # as the curtains of a willow do. Left to grow on, it would creep along the ground and pile up.
+        hangs = (k_up < 0.0) & (p.weeping > 0.0)
+        hang_floor = max(p.ground_clearance, 0.25) + 0.05
+        halted = np.zeros(m, dtype=bool)
 
         for k in range(int(n_seg.max())):
-            act = np.nonzero((n_seg > k) & ~blocked)[0]
+            act = np.nonzero((n_seg > k) & ~blocked & ~halted)[0]
             if len(act) == 0:
                 break
             h = heading[act]
@@ -514,6 +519,13 @@ class Tree:
                 delta += s * _perp(env.force(here), h)
             d = _unit(h + delta)
             new_pos = here + d * s
+            if hangs.any():
+                stop = hangs[act] & (new_pos[:, 2] < env.ground_height(new_pos) + hang_floor) & (d[:, 2] < 0.0)
+                if stop.any():
+                    halted[act[stop]] = True
+                    act, h, d, new_pos, s, here = act[~stop], h[~stop], d[~stop], new_pos[~stop], s[~stop], here[~stop]
+                    if len(act) == 0:
+                        continue
             low = new_pos[:, 2] < env.ground_height(new_pos) + 0.03
             if low.any():
                 d[low, 2] = np.abs(d[low, 2]) * 0.3 + 0.05
