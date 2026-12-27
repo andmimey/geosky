@@ -34,7 +34,10 @@ def resolve(spec: dict) -> dict:
         s = {"preset": s} if isinstance(s, str) else dict(s)
         return {**b, **s}
 
-    return {"params": params, "mesh": mesh_params, "bark": part("bark"), "foliage": part("foliage"),
+    foliage = part("foliage")
+    # a twig starts as thick as the shoot tip it sits on, so there is no step where they join
+    foliage.setdefault("twig_radius", params.tip_radius)
+    return {"params": params, "mesh": mesh_params, "bark": part("bark"), "foliage": foliage,
             "notes": list(getattr(params, "notes", [])) + list(getattr(mesh_params, "notes", []))}
 
 

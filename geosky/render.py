@@ -119,10 +119,8 @@ def write_image(path: str, pixels: np.ndarray) -> str:
     h, w = px.shape[:2]
     img = bpy.data.images.new("geosky_tmp", w, h, alpha=True)
     img.colorspace_settings.name = "sRGB"
-    # Pixels are stored linear inside Blender; convert so the saved PNG matches what was given.
-    lin = px.copy()
-    lin[..., :3] = _srgb_to_linear(lin[..., :3])
-    img.pixels.foreach_set(lin[::-1].ravel())
+    # An 8-bit image keeps the values it is given, so display values go in as they are.
+    img.pixels.foreach_set(px[::-1].ravel())
     img.filepath_raw = path
     img.file_format = "PNG"
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -131,19 +129,9 @@ def write_image(path: str, pixels: np.ndarray) -> str:
     return path
 
 
-def _srgb_to_linear(c: np.ndarray) -> np.ndarray:
-    c = np.clip(c, 0.0, 1.0)
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
-def _linear_to_srgb(c: np.ndarray) -> np.ndarray:
-    c = np.clip(c, 0.0, 1.0)
-    return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
-
-
 def image_stats(path: str) -> dict:
-    """Mean and percentile brightness of a rendered image, to check exposure."""
-    px = _linear_to_srgb(read_image(path)[..., :3])
+    """Mean and percentile brightness of a rendered image as displayed (0 black, 1 white), to check exposure."""
+    px = read_image(path)[..., :3]
     lum = px @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
     return {
         "mean": float(lum.mean()),
@@ -157,7 +145,7 @@ def image_stats(path: str) -> dict:
 def contact_sheet(paths, out_path: str, labels=None, columns: int | None = None, gap: int = 12,
                   background=(1.0, 1.0, 1.0), text_scale: int = 2) -> str:
     """Tile images into one sheet, each with a label above it. All cells take the first image's size."""
-    images = [_linear_to_srgb_rgba(read_image(p)) for p in paths]
+    images = [read_image(p) for p in paths]
     labels = list(labels) if labels else [os.path.splitext(os.path.basename(p))[0] for p in paths]
     n = len(images)
     columns = columns or min(n, 4 if n > 4 else n)
@@ -176,12 +164,6 @@ def contact_sheet(paths, out_path: str, labels=None, columns: int | None = None,
         sheet[y + label_h:y + label_h + ch, x:x + cw] = img[..., :3] * a + sheet[y + label_h:y + label_h + ch, x:x + cw] * (1 - a)
         draw_text(sheet, labels[i], x, y + text_scale, scale=text_scale, color=(0.1, 0.1, 0.1))
     return write_image(out_path, sheet)
-
-
-def _linear_to_srgb_rgba(px: np.ndarray) -> np.ndarray:
-    out = px.copy()
-    out[..., :3] = _linear_to_srgb(px[..., :3])
-    return out
 
 
 def _resize_nearest(img: np.ndarray, h: int, w: int) -> np.ndarray:

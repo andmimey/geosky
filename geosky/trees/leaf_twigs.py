@@ -11,8 +11,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from .leaf_outline import FlatLeaf, palmate_leaf, simple_leaf
-from .leaf_parts import (PART, X, Y, Z, Path, TwigMesh, ball, blade, cone, curved_path, needles, petal, ribbon,
-                         spindle, square_to, tube, turn, unit)
+from .leaf_parts import (PART, X, Y, Z, Path, TwigMesh, ball, blade, branchlets, cone, curved_path, needles, petal,
+                         ribbon, spindle, square_to, tube, turn, unit)
 
 GOLDEN = np.radians(137.508)
 SIDES = {"low": 3, "medium": 4, "high": 8}
@@ -48,11 +48,12 @@ def outlines(p, rng, count: int = 4) -> list[FlatLeaf]:
 class TwigBuilder:
     """Builds the twigs of one species, season and seed."""
 
-    def __init__(self, p, stage: Stage, rng):
-        self.p, self.stage, self.rng = p, stage, rng
+    def __init__(self, p, stage: Stage, rng, decorate: bool = False):
+        self.p, self.stage, self.rng, self.decorate = p, stage, rng, decorate
         self.shapes = outlines(p, rng) if p.leaf_type in ("simple", "palmate", "pinnate", "fan") else []
         self.down = unit((1 - p.hang) * -X + p.hang * Z - 0.15 * (1 - p.hang) * Z)
         self.sides = SIDES[p.detail]
+        self.shoots: list[Path] = []
 
     # ------------------------------------------------------------------ leaves
 
@@ -108,7 +109,8 @@ class TwigBuilder:
     def _pinnate(self, m: TwigMesh, start, direction, normal, L: float, rand: float) -> None:
         """Leaflets in pairs along a drooping rachis, with one at the end (ash, rowan)."""
         p, rng = self.p, self.rng
-        path = curved_path(start, direction, L * 0.80, rng, bend=0.12, toward=self.down, pull=0.45 * p.droop + 0.1, steps=6)
+        path = curved_path(start, direction, L * 0.80, rng, bend=0.12, toward=self.down,
+                           pull=0.45 * p.droop + 0.1, steps=6)
         w = p.stalk_width
         if p.detail == "high":
             tube(m, path, w * 0.45, w * 0.25, 5, mat=0, rand=rand, segments=6, uv_zero=True)
@@ -124,8 +126,10 @@ class TwigBuilder:
             for sign in (-1, 1):
                 a = np.radians(62 - 14 * f) + rng.normal(0, 0.08)
                 d = unit(np.cos(a) * t + np.sin(a) * sign * s + self.down * 0.18 * p.droop + rng.normal(0, 0.05, 3))
-                blade(m, self.shapes[rng.integers(len(self.shapes))], pos, d, n + rng.normal(0, 0.10, 3) + 0.12 * sign * s,
-                      size * grow * (1 + rng.normal(0, 0.05)), (rand + 0.08 * rng.random()) % 1.0, **self._relief())
+                shape = self.shapes[rng.integers(len(self.shapes))]
+                facing = n + rng.normal(0, 0.10, 3) + 0.12 * sign * s
+                blade(m, shape, pos, d, facing, size * grow * (1 + rng.normal(0, 0.05)),
+                      (rand + 0.08 * rng.random()) % 1.0, **self._relief())
         pos, t = path.at(1.0)
         blade(m, self.shapes[0], pos, t, normal, size * 1.05, rand, **self._relief())
 
@@ -156,9 +160,10 @@ class TwigBuilder:
         """One leafy shoot. ``skip`` is the bare share at its base."""
         p, rng = self.p, self.rng
         pull = p.twig_droop * length / max(p.twig_length, 1e-3)
-        path = curved_path(origin, direction, length, rng, bend=p.twig_bend, toward=self.down, pull=pull,
+        path = curved_path(origin, direction, length, rng, bend=p.twig_bend, toward=-X, pull=pull,
                            zigzag=p.zigzag, steps={"low": 3, "medium": 5, "high": 14}[p.detail])
         tube(m, path, r0, r1, self.sides, rand=rng.random())
+        self.shoots.append(path)
         phase = rng.random() * 6.28 if p.arrangement == "spiral" else rng.normal(0, 0.2)
         bare = self.stage.leaf_share <= 0
         for i in range(leaf_nodes):
@@ -177,11 +182,13 @@ class TwigBuilder:
                 base = phase + (np.pi / 2 if i % 2 else 0.0) + (np.pi / 4 if p.flatten > 0.5 else 0.0)
                 angles = [base, base + np.pi]
             for a in angles:
+                # of an opposite pair, the leaf on the lower side is the larger one
+                pair = 1 - 0.12 * np.cos(a) if p.arrangement == "opposite" else 1.0
                 if bare:
                     out = np.cos(a) * u + np.sin(a) * np.cross(t, u)
                     self._bud(m, node + out * (r0 + (r1 - r0) * f) * 0.7, unit(t + 0.6 * out), 0.62)
                 else:
-                    self.leaf(m, node, t, u, a, grow * (1 + (0.12 * -np.cos(a) if p.arrangement == "opposite" else 0)), lift)
+                    self.leaf(m, node, t, u, a, grow * pair, lift)
         end, t = path.at(1.0)
         if self.stage.buds or bare:
             self._bud(m, end, t)
@@ -225,7 +232,8 @@ class TwigBuilder:
             a = np.radians(p.side_angle) + rng.normal(0, 0.12)
             d = np.cos(a) * t + np.sin(a) * out
             r = p.twig_radius * (0.62 - 0.2 * f)
-            self.shoot(m, node, d, X, ls * (1.1 - 0.4 * f), max(r, p.twig_tip_radius), p.twig_tip_radius, c, 0.16, 0.92)
+            self.shoot(m, node, d, X, ls * (1.1 - 0.4 * f), max(r, p.twig_tip_radius), p.twig_tip_radius, c,
+                       skip=0.16, size=0.92)
         self._ornaments(m, main, index, end=True)
         return m
 
@@ -244,15 +252,13 @@ class TwigBuilder:
     # ------------------------------------------------------------- flowers, fruit
 
     def _ornaments(self, m: TwigMesh, path: Path, index: int, end: bool) -> None:
-        """Flowers and fruit on this variant, if the species and season have any."""
+        """Flowers and fruit, if this variant is one that carries them."""
+        if not self.decorate:
+            return
         for kind in (self.stage.flowers, self.stage.fruit):
             maker = getattr(self, "_add_" + kind, None)
             if maker is not None:
                 maker(m, path, index, end)
-
-    def _pick(self, index: int, share: float) -> bool:
-        """True for about ``share`` of the variants, evenly spread over their numbers."""
-        return (index * 0.618 + 0.31) % 1.0 < share
 
     def _pedicel(self, m: TwigMesh, start, first, last, length: float, color, width=0.0006) -> tuple:
         a = start + unit(first) * length * 0.45
@@ -263,75 +269,94 @@ class TwigBuilder:
              segments={"low": 1, "medium": 2, "high": 5}[self.p.detail])
         return path.points[-1], path.tangents[-1]
 
+    def _flowers(self, count: int, make) -> list[dict]:
+        """A few prototypes of one flower, to be copied many times. They face +Z."""
+        out = []
+        for _ in range(count):
+            piece = TwigMesh()
+            make(piece)
+            out.append(piece.arrays())
+        return out
+
     def _add_cherry(self, m, path, index, end) -> None:
-        """Hanging clusters of double pink flowers."""
+        """Hanging clusters of double pink flowers along all shoots."""
         p, rng = self.p, self.rng
-        clusters = max(1, int(round(p.ornament * (6 if end else 1.6))))
-        green = (0.10, 0.13, 0.04)
         rings = {"low": [(5, 1.25, 1.0), (4, 0.7, 0.8)],
                  "medium": [(6, 1.38, 1.0), (5, 0.95, 0.9), (4, 0.45, 0.66)],
                  "high": [(7, 1.45, 1.0), (7, 1.15, 0.95), (6, 0.8, 0.84), (5, 0.45, 0.66), (3, 0.2, 0.5)]}[p.detail]
-        for c in range(clusters):
-            f = np.clip(0.18 + 0.82 * (c + rng.random()) / clusters, 0, 1)
-            node, t = path.at(f)
-            u = square_to(X, t)
-            az = c * GOLDEN + rng.random()
-            out = np.cos(az) * u + np.sin(az) * np.cross(t, u)
-            for _ in range(int(rng.integers(3, 6))):
-                first = unit(out + 0.5 * t + rng.normal(0, 0.45, 3))
-                face = unit(first * 0.5 + self.down * 0.9 + rng.normal(0, 0.35, 3))
-                pos, axis = self._pedicel(m, node, first, face, rng.uniform(0.022, 0.042), green)
-                rand = rng.random()
-                ref = square_to(rng.normal(size=3), axis)
-                for count, opening, size in rings:
-                    spin = rng.random() * 6.28
-                    for i in range(count):
-                        d = turn(ref, axis, spin + i * 2 * np.pi / count + rng.normal(0, 0.12))
-                        petal(m, pos, d, axis, 0.0225 * size * rng.uniform(0.9, 1.1), 0.0185 * size, rng, p.detail, rand,
-                              open_angle=opening, cup=0.75, notch=0.10, ruffle=0.07)
+
+        def flower(piece):
+            for count, opening, size in rings:
+                spin = rng.random() * 6.28
+                for i in range(count):
+                    d = turn(X, Z, spin + i * 2 * np.pi / count + rng.normal(0, 0.12))
+                    petal(piece, np.zeros(3), d, Z, 0.0255 * size * rng.uniform(0.9, 1.1), 0.021 * size, rng,
+                          p.detail, 0.0, open_angle=opening, cup=0.75, notch=0.16, ruffle=0.07)
+
+        kinds = self._flowers(4, flower)
+        for shoot in self.shoots:
+            clusters = max(1, int(round(p.ornament * shoot.length / 0.032)))
+            for c in range(clusters):
+                f = np.clip(0.10 + 0.90 * (c + rng.random()) / clusters, 0, 1)
+                node, t = shoot.at(f)
+                u = square_to(X, t)
+                az = c * GOLDEN + rng.random()
+                out = np.cos(az) * u + np.sin(az) * np.cross(t, u)
+                for _ in range(int(rng.integers(3, 6))):
+                    first = unit(out + 0.5 * t + rng.normal(0, 0.45, 3))
+                    face = unit(first * 0.5 + self.down * 0.9 + rng.normal(0, 0.35, 3))
+                    pos, axis = self._pedicel(m, node, first, face, rng.uniform(0.022, 0.042), (0.10, 0.13, 0.04))
+                    m.stamp(kinds[rng.integers(4)], pos, axis, rng.random() * 6.28, rng.random(),
+                            rng.uniform(0.85, 1.12))
 
     def _add_magnolia(self, m, path, index, end) -> None:
-        """One tulip-shaped flower at the tip."""
+        """Tulip-shaped flowers at the shoot tips."""
         p, rng = self.p, self.rng
-        if not self._pick(index, p.ornament * (1.0 if end else 0.45)):
-            return
-        pos, t = path.at(1.0)
-        axis = unit(t * 0.55 + X * 0.75 + rng.normal(0, 0.15, 3))
-        opening = rng.uniform(0.35, 1.0)
-        ref = square_to(rng.normal(size=3), axis)
-        rand = rng.random()
-        spindle(m, pos - axis * 0.004, axis, 0.014, 0.0045, (0.16, 0.15, 0.09), p.detail, rand=rand)
-        for ring, (count, angle, size) in enumerate(((3, 0.95, 1.0), (3, 0.72, 1.0), (3, 0.42, 0.92))):
-            for i in range(count):
-                d = turn(ref, axis, ring * 0.35 + (ring % 2) * np.pi / 3 + i * 2 * np.pi / count + rng.normal(0, 0.10))
-                petal(m, pos, d, axis, 0.090 * size * rng.uniform(0.92, 1.08), 0.052 * size, rng, p.detail, rand,
-                      open_angle=0.35 + angle * opening, cup=0.85, ruffle=0.025, widest=0.66)
+        for k, shoot in enumerate(self.shoots):
+            if k and rng.random() > 0.6:
+                continue
+            pos, t = shoot.at(1.0)
+            axis = unit(t * 0.5 + X * 0.85 + rng.normal(0, 0.15, 3))
+            opening = rng.uniform(0.15, 1.0)
+            ref = square_to(rng.normal(size=3), axis)
+            rand = rng.random()
+            spindle(m, pos - axis * 0.004, axis, 0.016, 0.005, (0.16, 0.15, 0.09), p.detail, rand=rand)
+            for ring, (count, angle, size) in enumerate(((3, 0.95, 1.0), (3, 0.62, 1.0), (3, 0.30, 0.92))):
+                for i in range(count):
+                    spin = ring * 0.35 + (ring % 2) * np.pi / 3 + i * 2 * np.pi / count + rng.normal(0, 0.10)
+                    d = turn(ref, axis, spin)
+                    petal(m, pos, d, axis, 0.095 * size * rng.uniform(0.92, 1.08), 0.058 * size, rng, p.detail, rand,
+                          open_angle=0.42 + angle * opening, cup=1.0 - 0.35 * opening, ruffle=0.012, round_tip=0.2)
 
     def _add_candle(self, m, path, index, end) -> None:
         """An upright spike of small white flowers (horse chestnut)."""
         p, rng = self.p, self.rng
-        if not end or not self._pick(index, p.ornament):
+        if not end:
             return
         pos, t = path.at(1.0)
-        axis = unit(t * 0.55 + X * 0.8)
-        height = rng.uniform(0.17, 0.23)
+        axis = unit(t * 0.35 + X)
+        height = rng.uniform(0.21, 0.30)
         spike = curved_path(pos, axis, height, rng, bend=0.06, steps=5)
         tube(m, spike, 0.003, 0.0012, 4, mat=PART, color=(0.13, 0.17, 0.05, 0.2))
-        n = {"low": 34, "medium": 60, "high": 110}[p.detail]
+        count = {"low": 3, "medium": 4, "high": 5}[p.detail]
+
+        # fewer petals are drawn larger, so the spike stays full
+        petal_length, petal_width = (0.0155, 0.0120) if count == 5 else (0.0195, 0.0150)
+
+        def flower(piece):
+            for k in range(count):
+                d = turn(X, Z, k * 2 * np.pi / count + rng.normal(0, 0.15))
+                petal(piece, np.zeros(3), d, Z, petal_length, petal_width, rng, "low", 0.0, open_angle=1.1, cup=0.3)
+
+        kinds = self._flowers(4, flower)
+        n = {"low": 40, "medium": 80, "high": 130}[p.detail]
         for i in range(n):
             f = 0.12 + 0.88 * (i + 0.5) / n
             at, t = spike.at(f)
-            ref = square_to(Y, t)
-            out = turn(ref, t, i * GOLDEN)
-            reach = 0.050 * (1 - f) ** 0.7 * rng.uniform(0.7, 1.1) + 0.006
-            center = at + unit(out + 0.35 * t) * reach
-            face = unit(out + 0.3 * t + rng.normal(0, 0.25, 3))
-            flower_ref = square_to(rng.normal(size=3), face)
-            rand = rng.random()
-            count = 3 if p.detail == "low" else 4 if p.detail == "medium" else 5
-            for k in range(count):
-                petal(m, center, turn(flower_ref, face, k * 2 * np.pi / count), face, 0.0135 * (1.35 if count < 5 else 1),
-                      0.0105 * (1.3 if count < 5 else 1), rng, "low", rand, open_angle=1.1, cup=0.3)
+            out = turn(square_to(Y, t), t, i * GOLDEN)
+            reach = 0.056 * (1 - f) ** 0.7 * rng.uniform(0.6, 1.1) + 0.006
+            m.stamp(kinds[rng.integers(4)], at + unit(out + 0.35 * t) * reach, out + 0.3 * t + rng.normal(0, 0.25, 3),
+                    rng.random() * 6.28, rng.random(), rng.uniform(0.85, 1.1))
 
     def _umbel(self, m, path, spread: float, count: int) -> list[tuple[np.ndarray, np.ndarray]]:
         """End points of a flat-topped, branched flower or fruit head at the tip of a shoot."""
@@ -354,29 +379,31 @@ class TwigBuilder:
     def _add_rowan(self, m, path, index, end) -> None:
         """A heavy head of orange-red berries."""
         p, rng = self.p, self.rng
-        if not self._pick(index, p.ornament * (1.0 if end else 0.35)):
-            return
-        for pos, _ in self._umbel(m, path, 0.045, {"low": 24, "medium": 42, "high": 70}[p.detail]):
-            shade = rng.uniform(0.75, 1.15)
-            ball(m, pos + self.down * 0.008, rng.uniform(0.0042, 0.0054), (0.62 * shade, 0.085 * shade, 0.012), p.detail,
-                 rng.random())
+        kinds = []
+        for shade in (0.8, 0.95, 1.1):
+            piece = TwigMesh()
+            ball(piece, np.zeros(3), 0.0049, (0.66 * shade, 0.085 * shade, 0.012), p.detail)
+            kinds.append(piece.arrays())
+        for pos, axis in self._umbel(m, path, 0.052, {"low": 28, "medium": 52, "high": 90}[p.detail]):
+            hanging = pos + self.down * 0.012 + rng.normal(0, 0.006, 3)
+            m.stamp(kinds[rng.integers(3)], hanging, axis, 0.0, rng.random(), rng.uniform(0.85, 1.12))
 
     def _add_umbel(self, m, path, index, end) -> None:
         """A flat head of small cream flowers (rowan in spring)."""
         p, rng = self.p, self.rng
-        if not self._pick(index, p.ornament * (1.0 if end else 0.35)):
-            return
-        for pos, axis in self._umbel(m, path, 0.045, {"low": 26, "medium": 46, "high": 90}[p.detail]):
-            ref = square_to(rng.normal(size=3), axis)
-            rand = rng.random()
+
+        def flower(piece):
             for k in range(4):
-                petal(m, pos, turn(ref, axis, k * np.pi / 2), axis, 0.0058, 0.0055, rng, "low", rand, open_angle=1.3, cup=0.2)
+                petal(piece, np.zeros(3), turn(X, Z, k * np.pi / 2), Z, 0.0058, 0.0055, rng, "low", 0.0,
+                      open_angle=1.3, cup=0.2)
+
+        kinds = self._flowers(2, flower)
+        for pos, axis in self._umbel(m, path, 0.050, {"low": 26, "medium": 50, "high": 110}[p.detail]):
+            m.stamp(kinds[rng.integers(2)], pos, axis, rng.random() * 6.28, rng.random())
 
     def _add_catkins(self, m, path, index, end) -> None:
         """Hanging catkins at the tips."""
         p, rng = self.p, self.rng
-        if not self._pick(index, p.ornament):
-            return
         pos, t = path.at(1.0)
         for _ in range(int(rng.integers(2, 4))):
             d = unit(t * 0.35 + self.down + rng.normal(0, 0.22, 3))
@@ -386,8 +413,6 @@ class TwigBuilder:
     def _add_alder(self, m, path, index, end) -> None:
         """Small woody cones in a loose bunch."""
         p, rng = self.p, self.rng
-        if not self._pick(index, p.ornament):
-            return
         node, t = path.at(0.7)
         for _ in range(int(rng.integers(3, 5))):
             d = unit(t * 0.4 + self.down * 0.8 + rng.normal(0, 0.6, 3))
@@ -397,8 +422,6 @@ class TwigBuilder:
     def _add_balls(self, m, path, index, end) -> None:
         """Round fruit on long hanging stalks (plane)."""
         p, rng = self.p, self.rng
-        if not self._pick(index, p.ornament):
-            return
         node, t = path.at(0.5)
         pos, axis = self._pedicel(m, node, t + self.down, self.down, 0.08, (0.12, 0.12, 0.05), 0.0011)
         ball(m, pos + axis * 0.012, 0.0135, hex_rgb(p.fruit_color), p.detail, rng.random(), gloss=0.05)
@@ -411,12 +434,13 @@ class TwigBuilder:
             node, t = path.at(rng.uniform(0.25, 0.85))
             d = unit(self.down + rng.normal(0, 0.5, 3))
             pos, axis = self._pedicel(m, node, d, self.down, 0.014, (0.12, 0.13, 0.05))
-            spindle(m, pos, axis, 0.019, 0.0065, hex_rgb(p.fruit_color), p.detail, blunt=0.5, rand=rng.random(), gloss=0.6)
+            spindle(m, pos, axis, 0.019, 0.0065, hex_rgb(p.fruit_color), p.detail, blunt=0.5, rand=rng.random(),
+                    gloss=0.6)
 
     def _add_cones(self, m, path, index, end) -> None:
         """Seed cones: hanging on spruce, squat and sideways on pine, small and upright on larch."""
         p, rng = self.p, self.rng
-        if not end or not self._pick(index, p.ornament):
+        if not end:
             return
         color = hex_rgb(p.fruit_color)
         node, t = path.at(0.2 if p.leaf_type != "needle" else 0.9)
@@ -425,10 +449,11 @@ class TwigBuilder:
         if p.leaf_type == "needle":
             cone(m, node, unit(self.down + 0.25 * t), rng.uniform(0.09, 0.12), 0.017, color, p.detail, rng, scales=70)
         elif p.leaf_type == "bundle":
-            cone(m, node + side * 0.004, unit(side + 0.4 * self.down - 0.3 * t), rng.uniform(0.045, 0.058), 0.019, color,
-                 p.detail, rng, scales=52)
+            d = unit(side + 0.4 * self.down - 0.3 * t)
+            cone(m, node + side * 0.004, d, rng.uniform(0.045, 0.058), 0.019, color, p.detail, rng, scales=52)
         else:
-            cone(m, node + u * 0.004, unit(u + 0.3 * t), rng.uniform(0.024, 0.032), 0.011, color, p.detail, rng, scales=34)
+            d = unit(u + 0.3 * t)
+            cone(m, node + u * 0.004, d, rng.uniform(0.024, 0.032), 0.011, color, p.detail, rng, scales=34)
 
     # ---------------------------------------------------------------- conifers
 
@@ -438,8 +463,8 @@ class TwigBuilder:
         p, rng = self.p, self.rng
         if self.stage.leaf_share <= 0:
             return
-        per_m = p.needles_per_cm * 100 * density * {"low": 0.45, "medium": 1.0, "high": 1.5}[p.detail]
-        width = p.needle_width * {"low": 1.9, "medium": 1.25, "high": 1.0}[p.detail]
+        per_m = p.needles_per_cm * 100 * density * {"low": 0.26, "medium": 0.5, "high": 1.4}[p.detail]
+        width = p.needle_width * {"low": 3.6, "medium": 2.3, "high": 1.0}[p.detail]
         bundle = {"needle": 1, "bundle": p.bundle, "tuft": p.bundle}[p.leaf_type]
         n = int(round(per_m * path.length * (1 - start) / bundle))
         if p.leaf_type == "tuft":
@@ -469,16 +494,19 @@ class TwigBuilder:
             ang = ang * (1 - 0.65 * np.clip((f - 0.72) / 0.28, 0, 1) ** 1.5)
         d = unit(np.cos(ang)[:, None] * tang + np.sin(ang)[:, None] * radial + p.needle_lift * up)
         d = unit(d + rng.normal(0, 0.06, d.shape))
-        ln = length * np.clip(1 + rng.normal(0, 0.09, n), 0.6, 1.3) * (1 - 0.18 * p.comb * np.abs((radial * up).sum(1)))
+        ln = length * np.clip(1 + rng.normal(0, 0.09, n), 0.6, 1.3)
+        ln = ln * (1 - 0.18 * p.comb * np.abs((radial * up).sum(1)))   # needles on the upper side are shorter
         flat_up = unit((1 - p.comb) * np.cross(d, rng.normal(size=d.shape)) + p.comb * 2 * up)
         if bundle == 1:
-            needles(m, base, d, flat_up, ln, width, rng, p.detail, curve=0.08)
+            needles(m, base, d, flat_up, ln, width, rng, p.detail, curve=0.08, flat=p.comb > 0.6)
             return
         k = p.bundle if p.detail != "low" else max(1, p.bundle // 2)
         for j in range(k):
-            turn_axis = np.cross(d, radial)
-            spread = unit(np.cos(j * 2 * np.pi / k + 0.6) * unit(np.cross(d, turn_axis)) + np.sin(j * 2 * np.pi / k + 0.6) * turn_axis)
-            needles(m, base, unit(d + 0.11 * spread + rng.normal(0, 0.03, d.shape)), spread, ln, width, rng, p.detail, curve=0.14)
+            a = j * 2 * np.pi / k + 0.6
+            across = np.cross(d, radial)
+            spread = unit(np.cos(a) * unit(np.cross(d, across)) + np.sin(a) * across)
+            leaning = unit(d + 0.11 * spread + rng.normal(0, 0.03, d.shape))
+            needles(m, base, leaning, spread, ln, width, rng, p.detail, curve=0.14)
 
     def _tufts(self, m: TwigMesh, base, tang, radial, length: float, width: float) -> None:
         """Rosettes of soft needles on short spurs (larch)."""
@@ -496,30 +524,39 @@ class TwigBuilder:
             th = np.radians(82) * np.sqrt((np.arange(k) + 0.5) / max(k, 1))
             out = np.cos(a)[:, None] * ref + np.sin(a)[:, None] * other
             d = unit(np.cos(th)[:, None] * axis + np.sin(th)[:, None] * out + rng.normal(0, 0.08, (k, 3)))
-            needles(m, np.repeat(tip[None], k, 0), d, np.repeat(axis[None], k, 0) + 0.01, length * rng.uniform(0.75, 1.1, k), width,
-                    rng, p.detail, curve=0.12)
+            needles(m, np.repeat(tip[None], k, 0), d, np.repeat(axis[None], k, 0) + 0.01,
+                    length * rng.uniform(0.75, 1.1, k), width, rng, p.detail, curve=0.12)
 
-    def _spray(self, m: TwigMesh, origin, direction, normal, length: float, order: int = 0) -> None:
+    def _spray(self, m: TwigMesh, origin, direction, normal, length: float) -> None:
         """A flat, repeatedly forked spray of scale-covered shoots (cypress, thuja)."""
         p, rng = self.p, self.rng
-        path = curved_path(origin, direction, length, rng, bend=0.18, toward=self.down, pull=0.10, steps=4 if order == 0 else 2)
-        r = p.needle_width / 2 * (1.35 if order == 0 else 1.0) * {"low": 1.5, "medium": 1.15, "high": 1.0}[p.detail]
-        segs = {"low": 1, "medium": 2 if order == 0 else 1, "high": 6}[p.detail]
-        tube(m, path, r, r * 0.8, {"low": 3, "medium": 3, "high": 6}[p.detail], mat=0, rand=rng.random(), segments=segs)
-        m.leaf_count += 1
-        m.leaf_area += np.pi * r * length
-        step = p.spray_spacing * (1.0 if order == 0 else 0.8) * {"low": 1.7, "medium": 1.0, "high": 0.9}[p.detail]
-        if order >= 2 or length < 1.8 * step:
-            return
-        n = int(length / step)
-        for i in range(n):
-            f = (i + 0.7) / (n + 0.6)
-            q, t = path.at(f)
-            u = square_to(normal + rng.normal(0, 0.16, 3), t)
-            s = np.cross(t, u) * (1 if i % 2 else -1)
-            a = np.radians(p.needle_angle) + rng.normal(0, 0.10)
-            size = length * (0.62 if order == 0 else 0.45) * (1 - 0.72 * f) * rng.uniform(0.75, 1.2)
-            self._spray(m, q, np.cos(a) * t + np.sin(a) * s, u, max(size, step * 0.9), order + 1)
+        pieces = []
+        spacing = {"low": 2.0, "medium": 1.35, "high": 0.8}[p.detail]
+
+        def grow(q, d, n, ln, order):
+            # each shoot curves a little toward the tip of the spray
+            mid = q + d * ln * 0.5 + rng.normal(0, 0.03, 3) * ln
+            end = mid + unit(d + 0.22 * lead + rng.normal(0, 0.08, 3)) * ln * 0.5
+            pieces.append((q, mid, end, order))
+            step = p.spray_spacing * spacing * (1.0 if order == 0 else 0.75)
+            if order >= 2 or ln < 1.7 * step:
+                return
+            count = int(ln / step)
+            for i in range(count):
+                f = (i + 0.8) / (count + 0.5)
+                at = (1 - f) ** 2 * q + 2 * f * (1 - f) * mid + f ** 2 * end
+                u = square_to(n + rng.normal(0, 0.18, 3), d)
+                s = np.cross(d, u) * (1 if i % 2 else -1)
+                a = np.radians(p.needle_angle) * (1.05 - 0.35 * f) + rng.normal(0, 0.10)
+                size = ln * (0.50 if order == 0 else 0.42) * (1.0 - 0.75 * f ** 1.5) * rng.uniform(0.7, 1.2)
+                grow(at, unit(np.cos(a) * d + np.sin(a) * s), u, max(size, step * 1.1), order + 1)
+
+        lead = unit(direction)
+        grow(np.asarray(origin, float), lead, square_to(np.asarray(normal, float), lead), length, 0)
+        a, b, c, order = (np.array(x) for x in zip(*pieces))
+        r = p.needle_width / 2 * np.where(order == 0, 1.15, 1.0) * {"low": 1.9, "medium": 1.4, "high": 1.0}[p.detail]
+        fine = p.detail == "high"
+        branchlets(m, a, b, c, r, 6 if fine else 3, 4 if fine else 1, rng, cap=fine)
 
     def _conifer_end(self, index: int) -> TwigMesh:
         """The growing tip of a conifer branch: a leading shoot with side shoots and buds."""
@@ -535,7 +572,7 @@ class TwigBuilder:
         path = curved_path(np.zeros(3), Z, L, rng, bend=p.twig_bend, toward=X, pull=p.tip_rise, steps=5)
         tube(m, path, p.twig_radius, p.twig_tip_radius, self.sides, rand=rng.random())
         self._needle_shoot(m, path, open_tip=True)
-        self._shoots_beside(m, path, p.side_shoots, 0.05, 0.75, L * p.side_shoot_length)
+        self._shoots_beside(m, path, p.side_shoots, 0.05, 0.75, L * p.side_shoot_length, p.side_forks)
         end, t = path.at(1.0)
         if p.bud_length > 0:
             self._bud(m, end, t)
@@ -544,8 +581,9 @@ class TwigBuilder:
         self._ornaments(m, path, index, end=True)
         return m
 
-    def _shoots_beside(self, m: TwigMesh, path: Path, count: int, start: float, stop: float, length: float) -> None:
-        """Needle-bearing side shoots on a conifer axis, mostly out to the two sides."""
+    def _shoots_beside(self, m: TwigMesh, path: Path, count: int, start: float, stop: float, length: float,
+                       forks: int) -> None:
+        """Needle-bearing side shoots on a conifer axis, mostly to the two sides, each with ``forks`` of its own."""
         p, rng = self.p, self.rng
         for f, az in self._branching(count, start, stop):
             q, t = path.at(f)
@@ -553,10 +591,12 @@ class TwigBuilder:
             out = np.cos(az) * u + np.sin(az) * np.cross(t, u)
             a = np.radians(p.side_angle) + rng.normal(0, 0.14)
             ls = length * rng.uniform(0.6, 1.25)
-            sub = curved_path(q, np.cos(a) * t + np.sin(a) * out, ls, rng, bend=p.twig_bend, toward=self.down if p.hang else t,
-                              pull=0.35, steps=4)
+            d = unit(np.cos(a) * t + np.sin(a) * out + self.down * p.droop * rng.uniform(0.3, 1.3))
+            sub = curved_path(q, d, ls, rng, bend=p.twig_bend, toward=self.down if p.hang else t, pull=0.35, steps=4)
             tube(m, sub, p.twig_tip_radius * 1.15, p.twig_tip_radius * 0.8, self.sides, rand=rng.random(), segments=2)
             self._needle_shoot(m, sub, open_tip=True, size=0.88)
+            if forks:
+                self._shoots_beside(m, sub, forks, 0.10, 0.80, ls * 0.42, forks=0)
             if p.bud_length > 0 and p.detail != "low":
                 end, te = sub.at(1.0)
                 self._bud(m, end, te, 0.8)
@@ -574,11 +614,11 @@ class TwigBuilder:
                 a = np.radians(rng.uniform(28, 60))
                 out = np.cos(az) * X + np.sin(az) * Y
                 self._spray(m, Z * U * (i + rng.random()) / n, np.cos(a) * Z + np.sin(a) * out, rng.normal(size=3),
-                            U * p.side_shoot_length * rng.uniform(0.7, 1.25))
+                            U * p.sleeve_shoot_length * rng.uniform(0.7, 1.25))
             return m
         self._needle_shoot(m, path, density=p.sleeve_density)
         count = p.sleeve_shoots + (int(rng.integers(-1, 2)) if p.sleeve_shoots > 1 else 0)
-        self._shoots_beside(m, path, count, 0.0, 1.0, U * p.side_shoot_length)
+        self._shoots_beside(m, path, count, 0.0, 1.0, U * p.sleeve_shoot_length, p.side_forks)
         return m
 
 

@@ -16,6 +16,7 @@ X, Y, Z = np.eye(3)
 
 
 def unit(v: np.ndarray) -> np.ndarray:
+    """Vectors scaled to length 1 along the last axis."""
     v = np.asarray(v, float)
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
@@ -60,6 +61,18 @@ class TwigMesh:
         self._edge.append(np.broadcast_to(np.asarray(edge, float), (n,)))
         self._color.append(np.broadcast_to(np.asarray(color, float), (n, 4)))
         self.n += n
+
+    def stamp(self, piece: dict, origin, up, spin: float, rand: float, scale: float = 1.0) -> None:
+        """Add a copy of a finished piece (from ``arrays()``), its +Z turned to ``up`` and spun about it."""
+        up = unit(up)
+        ref = turn(square_to(X if abs(up[0]) < 0.8 else Y, up), up, spin)
+        frame = np.stack([ref, np.cross(up, ref), up])
+        self._v.append(np.asarray(origin) + piece["verts"] @ frame * scale)
+        self._t.append(piece["tris"] + self.n)
+        for store, key in ((self._uv, "uv"), (self._mat, "mat"), (self._edge, "edge"), (self._color, "color")):
+            store.append(piece[key])
+        self._rand.append(np.full(len(piece["verts"]), rand))
+        self.n += len(piece["verts"])
 
     def arrays(self) -> dict:
         return {"verts": np.concatenate(self._v), "tris": np.concatenate(self._t), "uv": np.concatenate(self._uv),
@@ -135,6 +148,39 @@ def tube(mesh: TwigMesh, path: Path, r0: float, r1: float, sides: int, mat: int 
     mesh.add(verts, tris, np.zeros_like(uvs) if uv_zero else uvs, mat, rand=rand, color=color)
 
 
+def branchlets(mesh: TwigMesh, start, middle, end, radius, sides: int, segments: int, rng, cap: bool = True) -> None:
+    """Many thin shoots at once, each a bent tube through three points. Arrays are (N, 3)."""
+    start, middle, end = (np.asarray(a, float) for a in (start, middle, end))
+    n = len(start)
+    radius = np.broadcast_to(np.asarray(radius, float), (n,))[:, None, None]
+    f = np.linspace(0, 1, segments + 1)[None, :, None]
+    pull = 2 * middle - (start + end) / 2   # control point of a curve through ``middle``
+    line = (1 - f) ** 2 * start[:, None] + 2 * f * (1 - f) * pull[:, None] + f ** 2 * end[:, None]
+    axis = unit(end - start)
+    ref = unit(np.cross(axis, np.where(np.abs(axis[:, :1]) < 0.8, X, Y)))
+    other = np.cross(axis, ref)
+    ang = np.arange(sides) * 2 * np.pi / sides
+    ring = np.cos(ang)[None, :, None] * ref[:, None] + np.sin(ang)[None, :, None] * other[:, None]   # (N, sides, 3)
+    body = line[:, :, None] + ring[:, None] * radius[:, None]
+    verts = np.concatenate([body.reshape(n, -1, 3), (end + axis * radius[:, 0] * 1.6)[:, None]], 1)
+    m = verts.shape[1]
+    tris = []
+    for i in range(segments):
+        for k in range(sides):
+            a, b = i * sides + k, i * sides + (k + 1) % sides
+            tris += [(a, b, b + sides), (a, b + sides, a + sides)]
+    if cap:
+        tris += [(segments * sides + k, segments * sides + (k + 1) % sides, m - 1) for k in range(sides)]
+    ln = np.linalg.norm(end - start, axis=1)
+    along = np.concatenate([np.repeat(f.ravel(), sides), [1.0]])[None] * ln[:, None]
+    around = np.concatenate([np.tile(ang / (2 * np.pi), segments + 1), [0.5]])[None]
+    uv = np.stack([np.broadcast_to(around, along.shape), along], -1).reshape(-1, 2)
+    faces = (np.asarray(tris)[None] + (np.arange(n) * m)[:, None, None]).reshape(-1, 3)
+    mesh.add(verts.reshape(-1, 3), faces, uv, LEAF, rand=np.repeat(rng.random(n), m), edge=0.0)
+    mesh.leaf_count += n
+    mesh.leaf_area += float((np.pi * radius[:, 0, 0] * ln).sum())
+
+
 def ribbon(mesh: TwigMesh, path: Path, width: float, normal: np.ndarray, rand: float, segments: int = 2) -> None:
     """A narrow flat strip, used for leaf stalks seen from a distance."""
     verts = []
@@ -187,10 +233,13 @@ def blade(mesh: TwigMesh, flat: FlatLeaf, origin, direction, normal, length: flo
     mesh.leaf_area += flat.area * length ** 2
 
 
-def needles(mesh: TwigMesh, base, direction, normal, length, width: float, rng, detail: str, curve=0.1) -> None:
+def needles(mesh: TwigMesh, base, direction, normal, length, width: float, rng, detail: str, curve=0.1,
+            flat: bool = False) -> None:
     """Many needles at once. Arrays are (N, 3), ``length`` is (N,).
 
-    Low and medium detail use a thin pointed blade, high detail a four-sided one.
+    Low and medium detail use one thin triangle per needle (three for ``flat`` ones, which have a
+    blunt tip). High detail uses a four-sided needle, or a keeled blade for ``flat`` needles,
+    whose underside has its own color.
     """
     base, d = np.asarray(base, float), unit(direction)
     n = len(base)
@@ -201,13 +250,16 @@ def needles(mesh: TwigMesh, base, direction, normal, length, width: float, rng, 
     length = np.broadcast_to(np.asarray(length, float), (n,))[:, None]
     rand = rng.random(n)
     bow = (rng.normal(0, curve, n)[:, None] - 0.4 * curve) * length
-    if detail == "low":
-        steps, ring = [(0.0, 1.0)], [(-0.5, 0.0), (0.5, 0.0)]
+    if detail == "low" or (detail == "medium" and not flat):
+        steps, ring = [(0.0, 1.25)], [(-0.5, 0.0), (0.5, 0.0)]
     elif detail == "medium":
-        steps, ring = [(0.0, 0.8), (0.62, 1.0)], [(-0.5, 0.0), (0.5, 0.0)]
+        steps, ring = [(0.0, 0.8), (0.85, 1.0)], [(-0.5, 0.0), (0.5, 0.0)]
+    elif flat:
+        steps, ring = [(0.0, 0.5), (0.12, 1.0), (0.86, 0.95)], [(-0.5, 0.0), (0.0, -0.10), (0.5, 0.0)]
     else:
-        steps, ring = [(0.0, 0.6), (0.18, 1.0), (0.72, 0.9)], [(-0.5, 0.0), (0.0, -0.32), (0.5, 0.0), (0.0, 0.32)]
+        steps, ring = [(0.0, 0.6), (0.18, 1.0), (0.72, 0.9)], [(-0.5, 0.0), (0.0, 0.32), (0.5, 0.0), (0.0, -0.32)]
     k = len(ring)
+    strips = k if k == 4 else k - 1
     rows, uv, edge = [], [], []
     for f, w in steps:
         for a, h in ring:
@@ -220,11 +272,11 @@ def needles(mesh: TwigMesh, base, direction, normal, length, width: float, rng, 
     m = len(rows)
     tris = []
     for i in range(len(steps) - 1):
-        for j in range(k if k > 2 else 1):
+        for j in range(strips):
             a, b = i * k + j, i * k + (j + 1) % k
             tris += [(a, b, b + k), (a, b + k, a + k)]
     top = (len(steps) - 1) * k
-    tris += [(top + j, top + (j + 1) % k, m - 1) for j in range(k if k > 2 else 1)]
+    tris += [(top + j, top + (j + 1) % k, m - 1) for j in range(strips)]
     verts = np.stack(rows, 1).reshape(-1, 3)
     tris = (np.asarray(tris)[None] + (np.arange(n) * m)[:, None, None]).reshape(-1, 3)
     mesh.add(verts, tris, np.tile(np.asarray(uv), (n, 1)), LEAF, rand=np.repeat(rand, m), edge=np.tile(edge, n))
@@ -264,13 +316,16 @@ def ball(mesh: TwigMesh, center, radius: float, color, detail: str, rand=0.0, gl
 
 
 def cone(mesh: TwigMesh, origin, direction, length: float, radius: float, color, detail: str, rng, scales=60) -> None:
-    """A seed cone: overlapping scales in a spiral around a core."""
+    """A seed cone: overlapping scales in a spiral around a core (only the core on low detail)."""
     d = unit(direction)
     ref = square_to(X if abs(d[0]) < 0.8 else Y, d)
     other = np.cross(d, ref)
     core = Path(np.array([origin, np.asarray(origin) + d * length]))
+    if detail == "low":
+        spindle(mesh, origin, d, length, radius, color, detail, blunt=0.25, gloss=0.1)
+        return
     spindle(mesh, origin, d, length * 0.97, radius * 0.72, np.asarray(color) * 0.4, detail, blunt=0.25, gloss=0.1)
-    n = {"low": scales // 3, "medium": scales, "high": scales * 2}[detail]
+    n = scales if detail == "medium" else scales * 2
     grow = np.sqrt(scales / n)
     verts, tris, uv, rand, shade = [], [], [], [], []
     for i in range(n):
@@ -295,15 +350,15 @@ def cone(mesh: TwigMesh, origin, direction, length: float, radius: float, color,
 
 
 def petal(mesh: TwigMesh, origin, outward, up, length: float, width: float, rng, detail: str, rand: float,
-          open_angle=1.0, cup=0.6, notch=0.0, ruffle=0.0, widest=0.62) -> None:
+          open_angle=1.0, cup=0.6, notch=0.0, ruffle=0.0, widest=0.62, round_tip=0.10) -> None:
     """One petal. It leaves ``origin`` at ``open_angle`` radians from ``up`` and curves back inward by ``cup``."""
     across, along = {"low": (2, 2), "medium": (2, 3), "high": (6, 7)}[detail]
     up, out = unit(up), unit(outward)
     side = np.cross(up, out)
     f = np.linspace(0, 1, along + 1)
     g = np.linspace(-1, 1, across + 1)
-    w = width / 2 * np.clip(1 - np.abs((f - widest) / np.where(f < widest, widest * 1.08, (1 - widest) * 1.25)) ** 2.2,
-                            0.0, 1) ** 0.7
+    reach = np.where(f < widest, widest * 1.08, (1 - widest) * 1.25)
+    w = width / 2 * np.clip(1 - np.abs((f - widest) / reach) ** 2.2, 0.0, 1.0) ** 0.7
     p, r = np.array([0.0, 0.0]), []
     ang = open_angle + rng.normal(0, 0.10)
     for i in range(along + 1):
@@ -317,7 +372,7 @@ def petal(mesh: TwigMesh, origin, outward, up, length: float, width: float, rng,
         inward = -np.cos(a) * out + np.sin(a) * up
         for gj in g:
             lift = (0.42 * cup * gj * gj * w[i]) + ruffle * length * f[i] ** 2 * np.sin(phase + gj * 4.0 + f[i] * 3)
-            pull = notch * length * (1 - abs(gj)) ** 1.5 * f[i] ** 6 - 0.06 * length * gj * gj * f[i] ** 4
+            pull = notch * length * (1 - abs(gj)) ** 1.5 * f[i] ** 6 + round_tip * length * gj * gj * f[i] ** 3
             verts.append(np.asarray(origin) + r[i][0] * out + r[i][1] * up + side * gj * w[i] + inward * lift
                          - (np.sin(a) * out + np.cos(a) * up) * pull)
             uv.append((gj, f[i]))

@@ -100,6 +100,7 @@ class Graph:
 
 
 def _material(name: str) -> tuple[bpy.types.Material, Graph, bpy.types.Node]:
+    """An empty node material, its graph helper and its output node."""
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     mat.node_tree.nodes.clear()
@@ -109,6 +110,7 @@ def _material(name: str) -> tuple[bpy.types.Material, Graph, bpy.types.Node]:
 
 
 def _principled(g: Graph, color, roughness, specular=0.5, normal=None):
+    """A reflecting surface. Returns its shader socket."""
     n = g.node("ShaderNodeBsdfPrincipled")
     g.set(n.inputs["Base Color"], color)
     g.set(n.inputs["Roughness"], roughness)
@@ -146,7 +148,7 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
     # --- green, by light and by chance
     c = base_color
     spread = p.color_variation
-    shade = (c[0] * 0.62, c[1] * 0.74, c[2] * 0.88)
+    shade = (c[0] * 0.66, c[1] * 0.75, c[2] * 0.74)
     sunny = (min(c[0] * 1.30, 1.0), min(c[1] * 1.12, 1.0), c[2] * 0.92)
     lit = g.math("ADD", g.smooth(light, 0.05, 0.85), g.mul(g.sub(r1, 0.5), 0.7 * spread), clamp=True)
     color = g.mix(lit, shade, sunny)
@@ -154,6 +156,18 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
     color = g.scale_color(color, bright)
     # some leaves lean yellow, a few are older and duller
     color = g.mix(g.smooth(r3, 0.70, 1.0, 0.0, 0.30 * spread), color, (c[0] * 1.9, c[1] * 1.35, c[2] * 0.7))
+
+    if not needle:
+        # faint mottling and a few small brown flecks, different on every leaf
+        flat_uv = g.node("ShaderNodeUVMap", uv_map="leaf_uv").outputs[0]
+        noise = g.node("ShaderNodeTexNoise", noise_dimensions="4D")
+        g.set(noise.inputs["Vector"], flat_uv)
+        g.set(noise.inputs["W"], g.mul(leaf, 40.0))
+        g.set(noise.inputs["Scale"], 5.0)
+        g.set(noise.inputs["Detail"], 3.0)
+        color = g.scale_color(color, g.smooth(noise.outputs[0], 0.30, 0.70, 1.0 - 0.16 * spread, 1.0 + 0.12 * spread))
+        fleck = g.mul(g.smooth(noise.outputs[0], 0.735, 0.76), g.smooth(r2, 0.45, 0.8))
+        color = g.mix(g.mul(fleck, 0.7 * min(spread, 1.0)), color, (0.10, 0.062, 0.026))
 
     # --- veins
     if needle:
@@ -165,14 +179,14 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
         s = g.mul(g.sub(v, g.mul(u, p.vein_slope)), p.veins)
         s = g.add(s, g.mul(g.math("SIGN", uv.outputs[0]), 0.17))
         dist = g.math("ABSOLUTE", g.sub(g.math("FRACT", s), 0.5))
-        side = g.smooth(dist, 0.10, 0.02)
+        narrow = 0.8 * p.vein_width * p.veins   # side veins are a little finer than the midrib
+        side = g.smooth(dist, 1.35 * narrow, 0.35 * narrow)
         side = g.mul(side, g.smooth(edge, 1.02, 0.55, 0.15, 1.0))
         fine_n = g.node("ShaderNodeTexVoronoi", feature="DISTANCE_TO_EDGE")
-        flat_uv = g.node("ShaderNodeUVMap", uv_map="leaf_uv").outputs[0]
         g.set(fine_n.inputs["Vector"], flat_uv)
-        g.set(fine_n.inputs["Scale"], p.veins * 3.2)
+        g.set(fine_n.inputs["Scale"], p.veins * 4.5)
         fine = g.smooth(fine_n.outputs[0], 0.10, 0.0)
-        vein = g.math("MAXIMUM", mid, g.math("MAXIMUM", g.mul(side, 0.60), g.mul(fine, 0.14)))
+        vein = g.math("MAXIMUM", mid, g.math("MAXIMUM", g.mul(side, 0.60), g.mul(fine, 0.08)))
 
     # --- autumn: each leaf turns at its own time, margins before veins
     if autumn > 0 and p.autumn_colors:
@@ -182,18 +196,13 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
         when = g.add(g.mul(leaf, 0.42), g.add(g.mul(twig, 0.38), g.mul(g.sub(1.0, light), 0.20)))
         if not needle:
             when = g.sub(when, g.sub(g.mul(edge, 0.10), g.mul(vein, 0.10)))
-        level = autumn * 1.25
+        level = autumn * 1.35 - 0.12
         amount = g.smooth(when, level + 0.02, level - 0.24)
         color = g.mix(amount, color, turned)
         if not needle:
             # dry brown patches grow in from the margin
-            noise = g.node("ShaderNodeTexNoise", noise_dimensions="4D")
-            g.set(noise.inputs["Vector"], flat_uv)
-            g.set(noise.inputs["W"], g.mul(leaf, 40.0))
-            g.set(noise.inputs["Scale"], 5.0)
-            g.set(noise.inputs["Detail"], 3.0)
-            dry = g.add(g.mul(edge, 0.45), g.add(noise.outputs[0], g.mul(g.sub(r3, 1.0), 0.75)))
-            dry = g.smooth(dry, 1.02 - 0.55 * autumn, 1.18 - 0.55 * autumn)
+            dry = g.add(g.mul(edge, 0.28), g.add(noise.outputs[0], g.mul(g.sub(r3, 1.0), 0.70)))
+            dry = g.smooth(dry, 0.92 - 0.50 * autumn, 1.16 - 0.50 * autumn)
             color = g.mix(g.mul(dry, g.mul(amount, 0.85)), color, (0.13, 0.066, 0.026))
 
     if not needle:
@@ -220,18 +229,21 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
         bump = g.node("ShaderNodeBump")
         g.set(bump.inputs["Strength"], 0.55)
         g.set(bump.inputs["Distance"], p.leaf_length * 0.012)
-        g.set(bump.inputs["Height"], g.add(rib, g.mul(fine_n.outputs[0], 0.25)))
+        g.set(bump.inputs["Height"], g.add(rib, g.mul(fine_n.outputs[0], 0.07)))
         normal = bump.outputs[0]
     rough = g.add(0.68 - 0.40 * p.gloss, g.add(g.mul(back, 0.22 * p.gloss + 0.05), g.mul(r2, 0.08)))
+    share = p.translucency * (0.55 if needle else 1.0)
+    # part of the light goes through, so the reflecting part is raised to keep the stated color
+    front = g.scale_color(front, 1.08 / (1.0 - share))
     surface = _principled(g, front, rough, g.sub(0.30 + 0.35 * p.gloss, g.mul(back, 0.20)), normal)
 
     hsv = g.node("ShaderNodeHueSaturation")
-    g.set(hsv.inputs["Hue"], 0.5 - 0.022 * (1 if autumn < 0.2 else 0))
-    g.set(hsv.inputs["Saturation"], 1.22)
-    g.set(hsv.inputs["Value"], 1.75)
+    g.set(hsv.inputs["Hue"], 0.5 - 0.014 * (1 if autumn < 0.2 else 0))
+    g.set(hsv.inputs["Saturation"], 1.08)
+    g.set(hsv.inputs["Value"], 2.1)
     g.set(hsv.inputs["Factor"], 1.0)
     g.set(hsv.inputs["Color"], g.scale_color(color, g.sub(1.0, g.mul(vein, 0.35))) if not needle else color)
-    _thin(g, out, surface, hsv.outputs[0], p.translucency * (0.55 if needle else 1.0))
+    _thin(g, out, surface, hsv.outputs[0], share)
     return mat
 
 
@@ -251,7 +263,8 @@ def stem_material(name: str, p) -> bpy.types.Material:
     pores = g.node("ShaderNodeTexVoronoi")
     g.set(pores.inputs["Vector"], scale.outputs[0])
     g.set(pores.inputs["Scale"], 1.2)
-    color = g.mix(g.smooth(pores.outputs[0], 0.16, 0.08, 0.0, 0.45), color, tuple(min(1.0, 0.10 + 2.2 * c) for c in base))
+    pale = tuple(min(1.0, 0.10 + 2.2 * c) for c in base)
+    color = g.mix(g.smooth(pores.outputs[0], 0.16, 0.08, 0.0, 0.45), color, pale)
     g.set(out.inputs["Surface"], _principled(g, color, 0.55, 0.35))
     return mat
 
@@ -269,13 +282,13 @@ def petal_material(name: str, p) -> bpy.types.Material:
     tip, base = hex_rgb(p.petal_color), hex_rgb(p.petal_base_color)
     fade = g.add(uv.outputs[1], g.add(g.mul(g.sub(r1, 0.5), 0.5), g.mul(edge, 0.10)))
     # the outside of a petal keeps the deeper color further up than the inside
-    outside = g.smooth(fade, 0.10, 0.95)
+    outside = g.smooth(fade, 0.0, 0.75)
     inside = g.smooth(fade, -0.15, 0.45)
     color = g.mix(g.mix(back, inside, outside), base, tip)
     streak = g.math("ABSOLUTE", g.math("SINE", g.mul(uv.outputs[0], 17.0)))
     color = g.mix(g.mul(g.sub(1.0, streak), 0.10), color, base)
-    color = g.scale_color(color, g.add(0.86, g.mul(r2, 0.14)))
-    _thin(g, out, _principled(g, color, 0.55, 0.25), color, 0.42)
+    color = g.scale_color(color, g.add(0.92, g.mul(r2, 0.10)))
+    _thin(g, out, _principled(g, color, 0.55, 0.25), color, 0.48)
     return mat
 
 

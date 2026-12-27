@@ -81,19 +81,46 @@ def _saw(phase: np.ndarray, sharpness: float) -> np.ndarray:
     return np.where(f < 0.88, (f / 0.88) ** sharpness, (1.0 - f) / 0.12)
 
 
-def _strip(ia, ta, ib, tb) -> list[tuple[int, int, int]]:
-    """Triangles between two rows of vertices, matched by their parameters."""
-    out, i, j = [], 0, 0
-    while i < len(ia) - 1 or j < len(ib) - 1:
-        step_a = j == len(ib) - 1 or (i < len(ia) - 1 and ta[i + 1] <= tb[j + 1])
-        if step_a:
-            tri = (ia[i], ia[i + 1], ib[j])
-            i += 1
-        else:
-            tri = (ia[i], ib[j + 1], ib[j])
-            j += 1
-        if len(set(tri)) == 3:
-            out.append(tri)
+def _clip_ears(points: np.ndarray) -> list[tuple[int, int, int]]:
+    """Triangles that fill a simple polygon, cutting off the best-shaped ear first.
+
+    Teeth lean over the notches beside them. Matching a margin to the vein by distance along the
+    leaf would turn triangles over there, which shades as dark slivers; ears never overlap.
+    Ear clipping follows Meisters, "Polygons have ears" (1975).
+    """
+    p = np.asarray(points, float)
+    x, y = p[:, 0], p[:, 1]
+    ring = list(range(len(p)))
+    if (x * np.roll(y, -1) - np.roll(x, -1) * y).sum() < 0:
+        ring.reverse()
+
+    def cross(a, b, c):
+        return (x[b] - x[a]) * (y[c] - y[a]) - (y[b] - y[a]) * (x[c] - x[a])
+
+    def rate(k: int) -> float:
+        """Shape of the ear at place ``k``: positive for a usable one, higher is closer to equilateral."""
+        a, b, c = ring[k - 1], ring[k], ring[(k + 1) % len(ring)]
+        area = cross(a, b, c)
+        if area <= 1e-10:
+            return area - 1.0
+        rest = np.array([i for i in ring if i not in (a, b, c)], int)
+        if len(rest) and ((cross(a, b, rest) >= -1e-10) & (cross(b, c, rest) >= -1e-10)
+                          & (cross(c, a, rest) >= -1e-10)).any():
+            return area - 2.0
+        return area / (((p[a] - p[b]) ** 2).sum() + ((p[b] - p[c]) ** 2).sum() + ((p[c] - p[a]) ** 2).sum())
+
+    rating = [rate(k) for k in range(len(ring))]
+    out = []
+    while len(ring) > 3:
+        k = int(np.argmax(rating))
+        if rating[k] <= 0:   # an ear may have become free since it was last looked at
+            rating = [rate(i) for i in range(len(ring))]
+            k = int(np.argmax(rating))
+        out.append((ring[k - 1], ring[k], ring[(k + 1) % len(ring)]))
+        del ring[k], rating[k]
+        for i in (k - 1, k % len(ring)):
+            rating[i] = rate(i)
+    out.append(tuple(ring))
     return out
 
 
@@ -111,22 +138,18 @@ class _Builder:
         self.vein += list(np.broadcast_to(vein, len(points)))
         return list(range(start, start + len(points)))
 
-    def triangles(self, tris, local: dict[int, tuple[float, float]]) -> None:
-        for tri in tris:
-            p = np.array([self.xy[i] for i in tri])
-            cross = (p[1, 0] - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[1, 1] - p[0, 1]) * (p[2, 0] - p[0, 0])
-            if abs(cross) < 1e-10:
-                continue
-            if cross < 0:
-                tri = (tri[0], tri[2], tri[1])
-            self.tris.append(tri)
-            self.uv.append([local[i] for i in tri])
+    def fill(self, row, other, local: dict[int, tuple[float, float]]) -> None:
+        """Triangles between two rows of vertices that run the same way. Rows may share their ends."""
+        ids = list(row) + [i for i in reversed(other) if i not in (row[0], row[-1])]
+        tris = [tuple(ids[i] for i in tri) for tri in _clip_ears(np.array(self.xy)[ids])]
+        self.tris += tris
+        self.uv += [[local[i] for i in tri] for tri in tris]
 
     def finish(self) -> FlatLeaf:
         xy = np.array(self.xy, float)
         tris = np.array(self.tris, int)
-        a, b, c = xy[tris[:, 0]], xy[tris[:, 1]], xy[tris[:, 2]]
-        area = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])).sum()
+        e1, e2 = xy[tris[:, 1]] - xy[tris[:, 0]], xy[tris[:, 2]] - xy[tris[:, 0]]
+        area = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()
         return FlatLeaf(xy, tris, np.array(self.uv, float), np.array(self.edge, float), np.array(self.vein, float),
                         float(area))
 
@@ -134,27 +157,29 @@ class _Builder:
 def _side(builder: _Builder, axis_ids, axis_v, margin_ids, margin_t, inner: bool, to_xy, local: dict) -> None:
     """Fill one half of a sector between its vein and one margin."""
     if not inner:
-        builder.triangles(_strip(margin_ids, margin_t, axis_ids, axis_v), local)
+        builder.fill(margin_ids, axis_ids, local)
         return
     # An extra row partway out lets the blade curve sideways instead of folding like card.
     rows_v = axis_v[1:-1]
-    pts, loc = [], []
     m_uv = np.array([local[i] for i in margin_ids])
+    margin_t = np.maximum.accumulate(np.asarray(margin_t, float))
+    fine = np.linspace(0.0, margin_t[-1], 200)
+    u_fine = np.interp(fine, margin_t, m_uv[:, 0])
+    pts, loc = [], []
+    reach = 0.6 * (axis_v[1] - axis_v[0])
     for v in rows_v:
-        k = int(np.argmin(np.abs(np.asarray(margin_t) - v)))
-        near = slice(max(0, k - 3), k + 4)
-        u = m_uv[near, 0]
-        u = u[np.argmin(np.abs(u))] * 0.55
-        w = v + 0.55 * (m_uv[k, 1] - v)
+        # stay inside the narrowest place nearby, so that the row never leaves the blade at a notch
+        near = u_fine[np.abs(fine - v) <= reach]
+        u = 0.55 * near[np.argmin(np.abs(near))]
+        w = v + 0.55 * (np.interp(v, margin_t, m_uv[:, 1]) - v)
         loc.append((u, w))
         pts.append(to_xy(np.array([u]), np.array([w]))[0])
     ids = builder.add(pts, 0.55, [abs(p[0]) for p in loc])
     for i, p in zip(ids, loc):
         local[i] = p
     row = [axis_ids[0]] + ids + [axis_ids[-1]]
-    row_v = [axis_v[0]] + list(rows_v) + [axis_v[-1]]
-    builder.triangles(_strip(margin_ids, margin_t, row, row_v), local)
-    builder.triangles(_strip(row, row_v, axis_ids, axis_v), local)
+    builder.fill(margin_ids, row, local)
+    builder.fill(row, axis_ids, local)
 
 
 def simple_leaf(width=0.5, widest=0.45, base_point=0.6, tip_point=1.0, fullness=2.0, heart=0.0, asymmetry=0.0,
@@ -168,6 +193,9 @@ def simple_leaf(width=0.5, widest=0.45, base_point=0.6, tip_point=1.0, fullness=
     lod = DETAIL[detail]
     b = _Builder()
     axis_v = np.linspace(0.0, 1.0, lod["axis"])
+    if asymmetry:
+        # one half starts higher on the vein, and needs a vertex there
+        axis_v = np.unique(np.append(axis_v, asymmetry))
     axis_ids = b.add(np.stack([np.zeros_like(axis_v), axis_v], 1), 0.0, 0.0)
     n = 900
     t = np.linspace(0.0, 1.0, n)
@@ -208,16 +236,17 @@ def simple_leaf(width=0.5, widest=0.45, base_point=0.6, tip_point=1.0, fullness=
             y = y - heart * np.sin(np.pi * across ** 0.8) * np.clip(1.0 - t / max(widest, 0.05), 0, 1) ** 0.8
         if asymmetry and sign > 0:
             y = y + asymmetry * np.clip(1.0 - t / 0.45, 0, 1) ** 2 * (t > 0)
-        y[-1], w[0], w[-1] = 1.0, 0.0, 0.0
-        y[0] = asymmetry if asymmetry and sign > 0 else 0.0
+        first = int(np.searchsorted(axis_v, asymmetry)) if asymmetry and sign > 0 else 0
+        y[0], y[-1], w[0], w[-1] = axis_v[first], 1.0, 0.0, 0.0
         pts = np.stack([sign * w, y], 1)
         keep = simplify(pts, lod["tolerance"])
-        inner_keep = keep[1:-1] if y[0] == 0.0 else keep[:-1]
+        inner_keep = keep[1:-1]
         ids = b.add(pts[inner_keep], 1.0, np.abs(pts[inner_keep, 0]))
-        margin_ids = [axis_ids[0]] + ids + [axis_ids[-1]]
-        margin_t = [0.0] + list(t[inner_keep]) + [1.0]
+        margin_ids = [axis_ids[first]] + ids + [axis_ids[-1]]
+        margin_t = [axis_v[first]] + list(np.maximum(t[inner_keep], axis_v[first])) + [1.0]
         local = {i: (b.xy[i][0], b.xy[i][1]) for i in axis_ids + ids}
-        _side(b, axis_ids, axis_v, margin_ids, margin_t, lod["inner"], lambda u, v: np.stack([u, v], 1), local)
+        _side(b, axis_ids[first:], axis_v[first:], margin_ids, margin_t, lod["inner"],
+              lambda u, v: np.stack([u, v], 1), local)
     return b.finish()
 
 
@@ -258,7 +287,8 @@ def _lobe_side(q, start, span, width, teeth, depth, tip_point, rng) -> tuple[np.
 
 
 def palmate_leaf(lobes=5, lobe_spread=210.0, basal_length=0.55, sinus=0.45, lobe_width=0.17, lobe_teeth=2,
-                 lobe_tooth_depth=0.07, tip_point=1.0, teeth=0, tooth_depth=0.02, detail="medium", rng=None) -> FlatLeaf:
+                 lobe_tooth_depth=0.07, tip_point=1.0, teeth=0, tooth_depth=0.02, detail="medium",
+                 rng=None) -> FlatLeaf:
     """A blade whose main veins fan out from the stalk: maple, Japanese maple, plane.
 
     ``lobe_spread`` is the angle in degrees between the two lowest lobes, ``basal_length`` their

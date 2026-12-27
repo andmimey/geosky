@@ -361,9 +361,9 @@ def _advice(report: dict) -> list[str]:
     for name, img in report["images"].items():
         if "mean" not in img:
             continue
-        if img["mean"] > 0.88:
+        if img["mean"] > 0.75:
             notes.append(f"view {name!r} is very bright (mean {img['mean']:.2f}): lower render.exposure or the sun")
-        elif img["mean"] < 0.12:
+        elif img["mean"] < 0.1:
             notes.append(f"view {name!r} is very dark (mean {img['mean']:.2f}): raise render.exposure or sky.sun_elevation")
         if img.get("clipped_white", 0) > 0.03:
             notes.append(f"view {name!r} has {img['clipped_white'] * 100:.0f}% blown-out pixels")
