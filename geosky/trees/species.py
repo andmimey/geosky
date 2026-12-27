@@ -172,8 +172,8 @@ SPECIES: dict[str, dict] = {
         "description": "Eucalyptus (blue gum type). A tall clean trunk and an open, irregular crown of hanging evergreen leaves.",
         "age": 35,
         "params": {"shoot_length": 1.0, "max_height": 40, "reach": 6.0, "side_vigor": 0.55, "side_vigor_mature": 0.85,
-                   "maturity_age": 35, "branch_angle": 40, "shed_threshold": 0.36, "clear_trunk": 5.0, "leaf_years": 2,
-                   "sag": 1.0, "gnarl": 0.25, "pipe_exponent": 2.5, "branch_chance": 0.4, "node_spacing": 0.18, "shade_cast": 0.4, "upward": 0.8, "irregularity": 0.4},
+                   "maturity_age": 35, "branch_angle": 40, "shed_threshold": 0.15, "clear_trunk": 5.0, "leaf_years": 2,
+                   "sag": 1.0, "gnarl": 0.25, "pipe_exponent": 2.5, "branch_chance": 0.6, "node_spacing": 0.18, "shade_cast": 0.4, "upward": 0.8, "irregularity": 0.4},
         "bark": "eucalyptus", "foliage": "eucalyptus",
     },
     "japanese_cherry": {
@@ -205,11 +205,11 @@ SPECIES: dict[str, dict] = {
     "scots_pine": {
         "description": "Scots pine. Conical when young; with age the lower branches go and a flat, irregular crown sits on a bare orange trunk.",
         "age": 45,
-        "params": {"phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 3, "acrotony": 1.0,
+        "params": {"phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 4, "acrotony": 1.0,
                    "shoot_length": 0.5, "max_height": 26, "reach": 4.5, "side_vigor": 0.5, "side_vigor_mature": 0.85,
-                   "twig_vigor": 0.75, "maturity_age": 40, "branch_angle": 70, "leaf_years": 3, "shed_threshold": 0.4,
+                   "twig_vigor": 0.85, "maturity_age": 40, "branch_angle": 70, "leaf_years": 3, "shed_threshold": 0.12,
                    "upward": 0.6, "tip_radius": 0.004, "node_spacing": 0.16, "gnarl": 0.3, "clear_trunk": 3.0,
-                   "shade_cast": 0.45, "shed_patience": 1, "horizontal": 0.5, "irregularity": 0.4},
+                   "shade_cast": 0.3, "shed_patience": 1, "horizontal": 0.5, "irregularity": 0.4},
         "bark": "pine", "foliage": "pine",
     },
     "norway_spruce": {
@@ -235,9 +235,9 @@ SPECIES: dict[str, dict] = {
     "larch": {
         "description": "European larch. A deciduous conifer: a light, open cone with drooping branchlets, gold in autumn.",
         "age": 35,
-        "params": {"phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 2, "interwhorl": 0.5,
+        "params": {"phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 3, "interwhorl": 0.5,
                    "acrotony": 0.8, "shoot_length": 0.7, "max_height": 35, "reach": 4.0, "side_vigor": 0.38,
-                   "twig_vigor": 0.7, "branch_angle": 70, "sag": 1.8, "upward": 0.5, "shed_threshold": 0.3,
+                   "twig_vigor": 0.8, "branch_angle": 70, "sag": 1.8, "upward": 0.5, "shed_threshold": 0.1,
                    "clear_trunk": 1.5, "tip_radius": 0.002, "node_spacing": 0.14, "irregularity": 0.2, "ground_clearance": 0.6},
         "bark": "larch", "foliage": "larch",
     },
