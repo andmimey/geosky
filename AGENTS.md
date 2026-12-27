@@ -52,9 +52,15 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   `params` (growth), `mesh`, `bark`, `foliage` overrides, and `events` (pruning). With `count`
   and `area` it becomes a scatter. With `lineup` you get the same tree at several ages or in
   several seasons side by side. With `copies` the grown tree is repeated as cheap instances.
-- `terrain`: the land. Trees, rocks and the camera stand on it.
+  `trunk_relief` (meters, for example 3) gives that much of the lower trunk real relief instead
+  of shaded relief: use it when the camera stands within a few meters of the bark, and expect
+  the render to take several times longer.
+- `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
+  steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject.
 - `grass`: sown on the terrain, or on its own ground if there is no terrain. It is limited to
-  what the main camera sees and thins out with distance. Trunks are kept clear for you.
+  what the main camera sees and thins out with distance. Trunks are kept clear for you. It
+  follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
+  set `dryness` or `flower_density` yourself.
 - `rocks`: a list of single rocks or scatters.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it.
@@ -125,5 +131,5 @@ out of range is clamped and reported there, not silently accepted.
 
 A 25-year tree grows in about a second and a 45-year oak in ten; building and rendering one
 tree takes one to two minutes at preview quality. A full scene with terrain, grass and clouds
-takes two to five. Trees over 60 years, and scatters of dozens of old trees, are slow: use
+takes under a minute at `draft` quality and five to ten at `preview`. Trees over 60 years, and scatters of dozens of old trees, are slow: use
 `copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.

@@ -81,6 +81,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 sk = t.skeleton()
                 built = tree.build_skeleton(sk, res, tspec["name"], seed=int(tspec["seed"]), season=tspec["season"], bark_seed=seed,
                                             collection=coll, foliage=tspec.get("foliage_on", True), twig_cache=cache)
+                if tspec.get("trunk_relief"):
+                    # real relief on the lower trunk, for a camera that stands close to it
+                    from .trees import bark
+                    built["objects"].append(bark.displace_trunk(built["objects"][0], height=float(tspec["trunk_relief"])))
                 built["report"]["species"] = tspec.get("species", "generic")
                 built["report"]["position"] = [round(float(v), 2) for v in t.origin]
                 built["report"]["notes"] = res["notes"]
