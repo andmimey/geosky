@@ -278,6 +278,12 @@ def test_old_wood_sprouts_when_light_reaches_it():
     assert sprouted(15, 0.0)[1].sum() == 0
 
 
+@pytest.mark.parametrize("name", ["english_oak", "norway_spruce"])
+def test_a_year_can_be_shown_part_way(name):
+    _, year = phenology.grow_year(tree.resolve({"species": name})["params"], 10, 1)
+    assert len(year.before) < len(year.at(0.4)) and np.isfinite(year.at(0.4).pos).all()
+
+
 def test_a_year_can_be_shown_with_the_new_growth_rules():
     params = tree.resolve({"species": "english_oak", "params": {"lean": 20, "epicormic": 0.8, "reaction_wood": 0.5, "shade_avoidance": 0.5,
                            "shade_plagiotropy": 0.5, "apical_control": 0.2}, "stages": [{"from_age": 8, "params": {"vigor": 0.8}}]})["params"]
@@ -326,3 +332,87 @@ def test_spiral_twigs_are_the_default():
     sk, _ = grow(age=12)
     a, b = tmesh.twig_points(sk), tmesh.twig_points(sk, phyllotaxis="spiral")
     assert np.array_equal(a.forward, b.forward) and np.array_equal(a.rand, b.rand)
+
+
+def write_box(path, lo, hi, floor=True):
+    """An OBJ file of a box in quads, with +Z up."""
+    corners = [(x, y, z) for z in (lo[2], hi[2]) for y in (lo[1], hi[1]) for x in (lo[0], hi[0])]
+    faces = [(5, 6, 8, 7), (1, 2, 6, 5), (3, 7, 8, 4), (1, 5, 7, 3), (2, 4, 8, 6)] + [(1, 3, 4, 2)] * floor
+    path.write_text("# a box\no box\n" + "".join("v %g %g %g\n" % c for c in corners) + "vn 0 0 1\n"
+                    + "".join("f " + " ".join(f"{i}//1" for i in f) + "\n" for f in faces))
+    return str(path)
+
+
+def test_a_mesh_shape_measures_like_the_solid_it_describes(tmp_path):
+    p = np.random.default_rng(0).uniform((-4, -4, -2), (6, 5, 6), (20000, 3))
+    box = shapes.sdf({"type": "box", "center": [1, 0, 1.5], "size": [2, 4, 3], "rotation": 30})(p)
+    file = write_box(tmp_path / "box.obj", (-1, -2, 0), (1, 2, 3))
+    shape = {"type": "mesh", "file": file, "up": "z", "position": [1, 0], "rotation": 30}
+    mesh = shapes.sdf(shape)(p)
+    assert np.abs(mesh - box).max() < 0.05
+    assert np.array_equal(shapes.inside(shape)(p), mesh < 0)
+    lo, hi = shapes.bounds(shape)
+    assert (p[box < 0] >= lo).all() and (p[box < 0] <= hi).all()
+
+
+def test_a_mesh_shape_can_lack_a_floor_or_be_a_single_sheet(tmp_path):
+    points = np.array([[0.0, 0.0, 0.2], [0.0, 0.0, 2.8], [0.0, 0.0, 3.3], [1.5, 0.0, 1.0]])
+    open_box = {"type": "mesh", "file": write_box(tmp_path / "open.obj", (-1, -2, 0), (1, 2, 3), floor=False), "up": "z"}
+    assert shapes.inside(open_box)(points).tolist() == [True, True, False, False]
+    sheet = tmp_path / "sheet.obj"       # one triangle on edge, in a file with +Y up and corners counted backward
+    sheet.write_text("v 0 0 -5\nv 0 0 5\nv 0 8 0\nf -3 -2 -1\n")
+    beside = np.array([[0.05, 0.0, 2.0], [0.3, 0.0, 2.0]])
+    assert not shapes.inside({"type": "mesh", "file": str(sheet)})(beside).any()
+    assert shapes.inside({"type": "mesh", "file": str(sheet), "thickness": 0.2})(beside).tolist() == [True, False]
+
+
+def test_a_faulty_mesh_file_is_explained(tmp_path):
+    with pytest.raises(ValueError, match="gone.obj not found"):
+        shapes.sdf({"type": "mesh", "file": str(tmp_path / "gone.obj")})
+    bad = tmp_path / "bad.obj"
+    bad.write_text("v 0 0 0\nf 1 2 x\n")
+    with pytest.raises(ValueError, match="line 2"):
+        shapes.sdf({"type": "mesh", "file": str(bad)})
+    bad.write_text("v 0 0 0\n")
+    with pytest.raises(ValueError, match="no faces"):
+        shapes.sdf({"type": "mesh", "file": str(bad)})
+
+
+def test_a_tree_grows_around_a_building_from_a_file(tmp_path):
+    house = {"type": "mesh", "file": write_box(tmp_path / "house.obj", (0, -8, 0), (4, 8, 9)), "up": "z", "position": [1.2, 0, 0]}
+
+    def beside(**effect):
+        env = Environment()
+        env.add_obstacle(house, **effect)
+        sk = tree.grow({"species": "generic", "age": 14, "seed": 2}, env=env)[0].skeleton()
+        return sk, shapes.sdf(house)(sk.pos)
+
+    sk, gap = beside()
+    assert gap.min() > -0.1 and sk.pos[:, 0].max() < 1.4, "nothing grows into the house"
+    _, away = beside(avoid=3.0)
+    assert np.percentile(away, 10) > np.percentile(gap, 10) + 0.3
+    sk, close = beside(cling=4.0, shade=False)
+    assert np.median(close[sk.tip == 1]) < 0.3 and sk.metrics()["height_m"] > 3, "clinging shoots climb the wall"
+
+
+@pytest.mark.parametrize("name", sorted(SPECIES))
+def test_every_species_is_complete(name):
+    from geosky.trees import bark_presets, foliage
+
+    res = tree.resolve({"species": name})
+    assert res["bark"]["preset"] in bark_presets.PRESETS
+    _, leaves = foliage._resolve(res["foliage"])
+    assert not leaves.notes
+    # a tree that is never bare in its calendar must not have foliage that falls in autumn, nor the other way round
+    assert leaves.evergreen == (phenology.calendar_for(res["params"]).turn is None)
+    if name != "generic":
+        assert "(" in species.get(name)["description"].split(".")[0], "the description opens with the botanical name"
+
+
+@pytest.mark.parametrize("name, wide_for_its_height, bare_stem", [
+    ("umbrella_thorn", (1.1, 2.0), (0.3, 0.7)), ("stone_pine", (0.5, 1.0), (0.3, 0.6)), ("coast_redwood", (0.1, 0.25), (0.0, 0.2))])
+def test_new_species_keep_their_proportions(name, wide_for_its_height, bare_stem):
+    sk, _ = grow(name, age=min(SPECIES[name]["age"], 40), seed=2)
+    m = sk.metrics()
+    assert wide_for_its_height[0] < m["crown_width_m"] / m["height_m"] < wide_for_its_height[1]
+    assert bare_stem[0] <= m["first_branch_height_m"] / m["height_m"] < bare_stem[1]

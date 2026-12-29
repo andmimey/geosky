@@ -36,6 +36,8 @@ UP = np.array([0.0, 0.0, 1.0])
 SHADED = 0.9
 #: shoots per meter of old wood that a full stimulus wakes in a year, at ``epicormic`` 1
 SPROUTS_PER_METER = 2.5
+#: distance in meters at which clinging shoots follow a surface
+CLING_GAP = 0.12
 #: difference in growth strain between reaction wood and the wood opposite it
 REACTION_STRAIN = 0.002
 
@@ -146,9 +148,21 @@ class Environment:
     # ---------------------------------------------------------------- builders
     def add_obstacle(self, shape: dict, solid: bool = True, shade: bool = True, avoid: float = 0.0,
                      cling: float = 0.0, reach: float = 3.0) -> None:
-        """Add a solid shape. ``solid`` stops shoots that grow into it, ``shade`` makes it cast
-        shade, ``avoid`` steers shoots away within ``reach`` meters of its surface, and
-        ``cling`` draws them toward it (for climbers and trees that lean to a wall)."""
+        """Add something the trees have to live with. ``shape`` is a dict as in geosky/shapes.py, from a plain
+        box to a building read from a file, in scene coordinates.
+
+        ``solid``: a shoot that would grow into the shape stops there for good, and the buds behind it
+        carry on. The crown ends in a flat face at the wall, as a hedge does behind a fence.
+        ``shade``: the shape blocks light. Trees beside it lean and fill out toward the open side.
+        ``avoid``: shoots turn away as they come near, so the crown keeps its distance instead of pressing
+        against the shape. 1 is a gentle bend, 5 a sharp one that also makes the trunk lean.
+        ``cling``: shoots turn toward the shape and run along its surface, a hand's breadth off, like a
+        tree trained on a wall or a climber on a tower. 1 presses the near side of the crown to the wall, 4
+        takes the whole plant there. Set ``shade`` to false for a climber, or the wall starves it.
+
+        ``avoid`` and ``cling`` are strengths per meter of growth. They work within ``reach`` meters of the
+        surface and fade toward that distance.
+        """
         from .. import shapes
 
         dist = shapes.sdf(shape)
@@ -164,8 +178,11 @@ class Environment:
                 eps = 0.05
                 here = d(p)
                 grad = np.stack([d(p + np.array(e)) - here for e in ((eps, 0, 0), (0, eps, 0), (0, 0, eps))], axis=1) / eps
-                near = np.clip(1.0 - np.maximum(here, 0.0) / reach, 0.0, 1.0)[:, None]
-                return (avoid - cling) * near * grad
+                near = np.clip(1.0 - np.maximum(here, 0.0) / reach, 0.0, 1.0)
+                # the pull lets go close to the surface and turns around on it, so that shoots follow the wall
+                # instead of running into it
+                pull = cling * np.clip((here - CLING_GAP) / CLING_GAP, -1.0, 1.0)
+                return ((avoid - pull) * near)[:, None] * grad
             self.forces.append(push)
 
     def add_neighbors(self, center, distance: float = 6.0, height: float | None = None, density: float = 0.3,

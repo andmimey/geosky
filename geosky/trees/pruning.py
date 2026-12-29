@@ -25,7 +25,8 @@ trunk unless ``"absolute": true`` is given.
 After a cut, dormant buds near the wound are released: ``regrowth`` new buds per cut (default 3,
 coppice 6, shape 2), leaving the stub at ``regrowth_angle`` (a [low, high] range in degrees). They
 grow ``regrowth_vigor`` (default 2.0, shape 1.5) times as fast as an ordinary shoot in their first
-year and then carry on as new leaders, the way real trees rebuild a crown.
+year and then carry on as new leaders, the way real trees rebuild a crown. On trees with the parameter
+``epicormic`` above 0 the old bark farther down sprouts as well after a heavy cut.
 """
 
 from __future__ import annotations
