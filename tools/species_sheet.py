@@ -5,7 +5,8 @@
     python3 tools/species_sheet.py out.png beech --age 60 --seed 3 --extent 30
 
 Each tile shows the tree from the front beside a 2 m rod for scale, and its name, age,
-height and crown width. This is the fast way to tune growth parameters: a tile takes seconds.
+height and crown width. All tiles have one scale, except a tree too large for its tile, which is
+drawn smaller: its rod is shorter too. This is the fast way to tune growth parameters: a tile takes seconds.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ def _one(job):
     grown, _, _ = tree.grow(spec)
     sk = grown.skeleton()
     m = sk.metrics()
+    # a tree too large for its tile is drawn smaller, so that it does not run under its own label
+    extent = max(extent, m["height_m"] * size / (size - 64), 1.05 * m["crown_width_m"])   # the label is 40 pixels high
     img = preview.draw(sk, extent=extent, size=size)
     rgb = np.repeat(img[:, :, None], 3, axis=2).astype(np.float32)
     draw_text(rgb, kinds.title(name).replace("_", " "), 8, 8, scale=2)
