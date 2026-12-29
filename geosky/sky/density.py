@@ -28,6 +28,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from .. import native
+
 WORKERS = 6
 CHUNK = 400_000
 
@@ -102,6 +104,8 @@ def _threaded(job, count: int) -> np.ndarray:
 
 def _trilinear(field: np.ndarray, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
     """Read ``field`` at fractional index positions, wrapping around at the edges."""
+    if native.core and field.dtype == np.float32 and x.dtype == y.dtype == z.dtype and x.dtype in (np.float32, np.float64):
+        return native.core.trilinear(field, x, y, z)
     nx, ny, nz = field.shape
     flat = field.ravel()
     axes = []
@@ -127,6 +131,8 @@ def sample_tile(tile: np.ndarray, cells: int, points: np.ndarray, cell_size: flo
     """
     turn = _rotation(rng) * np.float32(tile.shape[0] / cells / cell_size)
     shift = rng.random(3).astype(np.float32) * tile.shape[0]
+    if native.core and tile.dtype == np.float32 and points.dtype in (np.float32, np.float64):
+        return native.core.sample_tile(tile, points, turn.tolist(), shift.tolist())
 
     def job(a: int, b: int) -> np.ndarray:
         x, y, z = points[a:b, 0], points[a:b, 1], points[a:b, 2]
@@ -179,6 +185,8 @@ class Grid:
 
     def enlarge(self, field: np.ndarray, factor: int) -> np.ndarray:
         """Trilinear enlargement onto this grid of a field that lives on ``self.coarser(factor)``."""
+        if native.core and field.dtype == np.float32:
+            return native.core.enlarge(field, self.shape, factor)
         out = field
         for axis, n in enumerate(self.shape):
             pos = np.arange(n, dtype=np.float32) / factor
