@@ -70,7 +70,7 @@ processor it runs on; add `--portable` for a file that also runs on other machin
 | The same at 513 points | 25 s | 4.0 s |
 | Hills | 10 s | 1.7 s |
 | One cumulus cloud | 9.4 s | 2.6 s |
-| One moment of a cloud that changes with time | 6.0 s | 3.9 s |
+| One moment of a cloud that changes with time | 5.1 s | 4.3 s |
 | One boulder | 2.8 s | 0.9 s |
 | Models for a meadow's grass and flowers | 1.5 s | 0.8 s |
 
