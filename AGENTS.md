@@ -182,9 +182,11 @@ default for every species. A stand of one age, 36 trees about 6 m apart:
 - `crown_shyness` is the yearly chance that a tip, bud or new shoot in reach of a neighbor is lost: 0.8
   to 1 for clean channels, 0.3 to 0.5 for narrower, ragged ones. It is best documented for pines and
   eucalyptus; beech, hornbeam and linden wear at each other too. A stand loses 5 to 10% of its shoot tips
-  by it, most of them on small trees hemmed in by large ones; a low value costs them more, not less.
-- `shyness_gap` is the distance kept between shoot tips, in meters. Leaves fill part of it: 0.9 gives
-  hairlines, 1.3 channels 0.3 to 0.5 m wide seen from above, 1.8 broad ones.
+  by it (15% at 100 years), most of them on small trees hemmed in by large ones; a low value costs them
+  more, not less.
+- `shyness_gap` is the distance kept between shoot tips, in meters. Leaves fill part of it: where crowns
+  come closest, 0.9 leaves about 0.2 m of open sky, 1.3 about 0.4 m and 1.8 about 0.7 m. Between their
+  rounded tops the channels look wider.
 - Only a tree that has it gives way, so give it to every tree, also when species are mixed.
 - It comes with height: nothing below 5 m, half the gap at 10 m, all of it from 15 m.
 - Trees at the edge of a stand spread outward: plant a few rows more than the picture shows. Look steeply
@@ -246,5 +248,7 @@ With the compiled core (`geosky native`) a 45-year oak grows in about a second, 
 A river valley takes 1 to 4 seconds instead of 5 to 25, and a cumulus cloud 3 instead of 9. `geosky doctor` says
 under `compiled_core` whether it is in use; the results are the same either way. Building and rendering one
 tree takes one to two minutes at preview quality. A full scene with terrain, grass and clouds
-takes under a minute at `draft` quality and five to ten at `preview`. Trees over 60 years, and scatters of dozens of old trees, are slow: use
+takes under a minute at `draft` quality and five to ten at `preview`. A stand of 48 oaks with crown
+shyness takes 3 seconds to grow to 20 years, half a minute to 40, one minute to 60 and under three to
+100; the younger ages come up on the way. Trees over 60 years, and scatters of dozens of old trees, are slow: use
 `copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.
