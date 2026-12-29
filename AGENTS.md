@@ -75,7 +75,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   what the main camera sees and thins out with distance. Trunks are kept clear for you. It
   follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
   set `dryness` or `flower_density` yourself.
-- `rocks`: a list of single rocks or scatters.
+- `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
+  rocks; with trees, mark a rock `"subject": true` to have it framed too.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it.
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
@@ -156,6 +157,30 @@ as years passing: leaves open, turn and fall, dead branches come down, and the t
 larger each time. Each species keeps its own calendar, so an evergreen beside a deciduous tree
 changes slowly while its neighbor goes through its year. `--steps` gives the plain view instead,
 one picture a year in full leaf, which is the one to use for comparing ages.
+
+Everything else that has a time is filmed from the spec itself, with a `sequence`:
+
+    "clouds": [{"preset": "mediocris", "time": 33}],
+    "sequence": {"frames": 24, "vary": {"clouds.0.time": [33, 48]}}
+
+`vary` names values in the spec by their path and gives each the list it passes through from the
+first picture to the last: two numbers run from one to the other, more numbers are passed at even
+steps, positions and colors move part by part, and words need one entry for every picture. What can
+be filmed this way:
+
+| Path | What moves |
+| --- | --- |
+| `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace) |
+| `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
+| `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
+| `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
+| `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
+| `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |
+
+Pictures are named `main_0001.png` and so on, and `sheet.png` shows twelve of them side by side:
+look at it first. `geosky build film.json --frames 1,12,24 --quality draft` builds a few moments
+before you pay for all. Every picture is built from nothing with the same seed, so only what you
+vary changes; a sequence costs its number of pictures times one build.
 
 ## Reading the report
 

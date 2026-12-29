@@ -25,9 +25,13 @@ def main() -> int:
             from geosky import builder
             with open(args["spec"]) as f:
                 spec = json.load(f)
-            result = builder.build_scene(spec, out_dir=args.get("out"), do_render=args.get("render", True),
-                                         save_blend=args.get("blend", True), quality=args.get("quality"),
-                                         base_dir=args.get("base") or os.path.dirname(os.path.abspath(args["spec"])))
+            common = {"out_dir": args.get("out"), "do_render": args.get("render", True), "save_blend": args.get("blend", True),
+                      "quality": args.get("quality"),
+                      "base_dir": args.get("base") or os.path.dirname(os.path.abspath(args["spec"]))}
+            if spec.get("sequence"):
+                result = builder.build_sequence(spec, frames=args.get("frames"), **common)
+            else:
+                result = builder.build_scene(spec, **common)
         elif command == "catalog":
             from geosky import catalog
             result = catalog.collect()

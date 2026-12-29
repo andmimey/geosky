@@ -26,8 +26,16 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "cameras": [{"name": "main", "azimuth": 20, "lens": 50}],
       "render": {"quality": "preview", "resolution": [1600, 1200]},
       "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
-      "scale_rod": true
+      "scale_rod": true,
+      "sequence": {"frames": 24, "vary": {"clouds.0.time": [30, 45]}}   # a film: see below
     }
+
+A ``sequence`` turns the scene into numbered pictures. ``vary`` names values of the spec by their
+path (keys and list positions joined by dots) and gives each a list to pass through from the first
+picture to the last: two numbers run from one to the other, more numbers are passed at even steps,
+lists of numbers (a position, a color) move part by part, and anything else needs one entry for
+every picture. Whatever has a time can be filmed this way: a cloud's ``time``, the grass's
+``wind_time``, a rock's ``age``, the ``season`` as a time of year, the sun, a camera.
 
 Distances are meters, +Z is up, +Y is north, +X is east. Compass bearings (azimuth) are in
 degrees clockwise from north. ``geosky params`` and ``geosky presets`` list what each part
@@ -45,7 +53,7 @@ SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "cameras",
-         "render", "scale_rod", "name", "seed", "season", "ground", "export")
+         "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence")
 
 
 def load(path: str) -> dict:
@@ -82,6 +90,101 @@ def _beside(name, base_dir: str | None):
     if not base_dir or not isinstance(name, str) or os.path.isabs(name):
         return name
     return os.path.join(base_dir, name)
+
+
+def frame_count(spec: dict) -> int:
+    """Pictures a spec asks for: the frames of its sequence, or 1."""
+    sequence = spec.get("sequence")
+    if not sequence:
+        return 1
+    count = int(sequence.get("frames", 0)) if isinstance(sequence, dict) else 0
+    if count < 1:
+        raise ValueError('a sequence needs "frames": the number of pictures, 1 or more')
+    return count
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _vector(value) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) > 0 and all(_number(v) for v in value)
+
+
+def _between(keys, index: int, count: int, path: str):
+    """Value of one varied path in picture ``index`` of ``count``."""
+    if not isinstance(keys, (list, tuple)) or len(keys) < 2:
+        raise ValueError(f"sequence: {path!r} needs a list of two or more values to pass through")
+    scalars = all(_number(k) for k in keys)
+    vectors = all(_vector(k) for k in keys) and len({len(k) for k in keys}) == 1
+    if not (scalars or vectors):
+        if len(keys) != count:
+            raise ValueError(f"sequence: {path!r} has {len(keys)} values that are not numbers, and needs one for each of the "
+                             f"{count} pictures")
+        return keys[index]
+    at = index / (count - 1) * (len(keys) - 1) if count > 1 else 0.0
+    low = min(int(at), len(keys) - 2)
+    share = at - low
+
+    def mix(a, b, whole: bool):
+        value = a + (b - a) * share
+        return int(round(value)) if whole and abs(value - round(value)) < 1e-9 else value
+
+    if scalars:
+        return mix(keys[low], keys[low + 1], all(isinstance(k, int) for k in keys))
+    whole = all(isinstance(v, int) for k in keys for v in k)
+    return [mix(a, b, whole) for a, b in zip(keys[low], keys[low + 1])]
+
+
+def _put(doc: dict, path: str, value) -> None:
+    """Set the value at a dotted path. A part written as one entry or as a list of one can be named either way."""
+    names = path.split(".")
+    node = doc
+    for depth, name in enumerate(names):
+        last = depth == len(names) - 1
+        if isinstance(node, list) and not name.lstrip("-").isdigit() and len(node) == 1:
+            node = node[0]  # "clouds.time" where clouds is a list of one
+        if isinstance(node, dict) and name == "0" and "0" not in node and depth > 0:
+            if last:
+                break
+            continue  # "clouds.0.time" where clouds is a single entry
+        if isinstance(node, list):
+            if not name.lstrip("-").isdigit() or not -len(node) <= int(name) < len(node):
+                raise ValueError(f"sequence: {path!r} does not lead anywhere: {'.'.join(names[:depth]) or 'the spec'} is a list "
+                                 f"of {len(node)}")
+            key = int(name)
+        elif isinstance(node, dict):
+            key = name
+            if not last and key not in node:
+                raise ValueError(f"sequence: {path!r} does not lead anywhere: there is no {'.'.join(names[:depth + 1])!r} in the spec")
+        else:
+            raise ValueError(f"sequence: {path!r} does not lead anywhere: {'.'.join(names[:depth])!r} holds a single value")
+        if last:
+            node[key] = value
+            return
+        child = node[key]
+        if isinstance(child, str) or child is True:
+            child = node[key] = {"preset": child} if isinstance(child, str) else {}  # shorthand for a part
+        node = child
+    raise ValueError(f"sequence: {path!r} names a whole part, not a value in it")
+
+
+def at_frame(spec: dict, index: int) -> dict:
+    """The spec of one picture of a sequence, counted from 0: a copy with every varied value set.
+
+    A spec without a sequence comes back unchanged. The copy has no ``sequence`` of its own."""
+    count = frame_count(spec)
+    if "sequence" not in spec or not spec["sequence"]:
+        return spec
+    if not 0 <= index < count:
+        raise ValueError(f"the sequence has pictures 1 to {count}, not {index + 1}")
+    one = json.loads(json.dumps({k: v for k, v in spec.items() if k != "sequence"}))
+    vary = spec["sequence"].get("vary") or {}
+    if not vary:
+        raise ValueError('a sequence needs "vary": the values that change, each with the list it passes through')
+    for path, keys in vary.items():
+        _put(one, path, _between(keys, index, count, path))
+    return one
 
 
 def normalize(spec: dict, base_dir: str | None = None) -> dict:

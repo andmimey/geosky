@@ -50,11 +50,26 @@ def cmd_build(a) -> int:
     with open(a.spec) as f:
         spec = json.load(f)
     out = a.out or os.path.join("out", str(spec.get("name", os.path.splitext(os.path.basename(a.spec))[0])))
+    frames = _frame_list(getattr(a, "frames", None))
+    if frames and not spec.get("sequence"):
+        print("geosky: --frames is for a spec with a sequence; this one has none", file=sys.stderr)
+        return 2
     result = run_blender("build", {"spec": os.path.abspath(a.spec), "out": os.path.abspath(out), "render": not a.no_render,
                                    "base": getattr(a, "base", None) or os.path.dirname(os.path.abspath(a.spec)),
-                                   "blend": not a.no_blend, "quality": a.quality}, quiet=not a.verbose)
+                                   "blend": not a.no_blend, "quality": a.quality, "frames": frames}, quiet=not a.verbose)
     print(json.dumps(result if a.full else _brief(result), indent=1))
     return 1 if "error" in result else 0
+
+
+def _frame_list(text: str | None) -> list[int] | None:
+    """Frames named as ``1-12``, ``1,5,9`` or a mix of both."""
+    if not text:
+        return None
+    frames = []
+    for piece in text.split(","):
+        first, _, last = piece.strip().partition("-")
+        frames += list(range(int(first), int(last or first) + 1))
+    return frames
 
 
 def _brief(report: dict) -> dict:
@@ -63,6 +78,9 @@ def _brief(report: dict) -> dict:
         return report
     brief = {"name": report["name"], "images": {k: v["path"] for k, v in report["images"].items()},
              "blend": report.get("blend"), "seconds": report["seconds"].get("total"), "notes": report["notes"]}
+    if "sequence" in report:
+        brief["pictures"] = {k: v["pictures"] for k, v in report["images"].items() if "pictures" in v}
+        brief["built"] = report["sequence"]["built"]
     trees = report["parts"].get("trees") or []
     if trees:
         brief["trees"] = [{k: t.get(k) for k in ("species", "age_years", "height_m", "crown_width_m", "trunk_diameter_cm",
@@ -166,6 +184,7 @@ def main(argv=None) -> int:
     b.add_argument("--quality", choices=["draft", "preview", "final"])
     b.add_argument("--no-render", action="store_true", help="build and save the .blend only")
     b.add_argument("--no-blend", action="store_true", help="do not save a .blend file")
+    b.add_argument("--frames", help="for a spec with a sequence: build only these pictures, as 1-12 or 1,5,9")
     b.add_argument("--full", action="store_true", help="print the whole report instead of the short one")
     b.add_argument("--verbose", action="store_true", help="show Blender's own output")
     b.set_defaults(fn=cmd_build)

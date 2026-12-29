@@ -20,13 +20,60 @@ from . import render, scene, spec as specs
 SEASON_DRYNESS = {"autumn": (0.45, 0.2), "winter": (0.75, 0.3)}
 
 
+def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend: bool = True, quality: str | None = None,
+                   base_dir: str | None = None, frames: list[int] | None = None) -> dict:
+    """Build a spec with a ``sequence``: the scene once for every picture, with the varied values set.
+
+    Pictures are numbered from 1 and named ``<camera>_0001.png``. ``frames`` limits the run to some of
+    them, to look at a few moments before rendering all. Every picture is built from nothing with the
+    same seed, so only what the sequence varies changes between them. The report is that of the last
+    picture built, with all pictures listed and a sheet of up to twelve of them."""
+    count = specs.frame_count(spec)
+    wanted = [k for k in range(1, count + 1) if not frames or k in frames]
+    if not wanted:
+        raise ValueError(f"none of the frames asked for is in the sequence, which has 1 to {count}")
+    t_start = time.time()
+    report, notes, moments, pictures = {}, [], [], {}
+    for k in wanted:
+        one = specs.at_frame(spec, k - 1)
+        if k != wanted[-1]:
+            one["export"] = []
+        clock = time.time()
+        report = build_scene(one, out_dir=out_dir, do_render=do_render, save_blend=save_blend and k == wanted[-1],
+                             quality=quality, base_dir=base_dir, frame=k)
+        values = {path: specs._between(keys, k - 1, count, path) for path, keys in spec["sequence"]["vary"].items()}
+        moments.append({"frame": k, **values, "seconds": round(time.time() - clock, 1)})
+        notes += [n for n in report["notes"] if n not in notes]
+        for name, image in report["images"].items():
+            pictures.setdefault(name, []).append(image)
+        print(f"geosky: picture {k} of {count} in {time.time() - clock:.0f} s", flush=True)
+    report["notes"] = notes
+    report["sequence"] = {"frames": count, "built": moments}
+    report["images"] = {}
+    for name, images in pictures.items():
+        bright = [i["mean"] for i in images if "mean" in i]
+        report["images"][name] = {"path": images[0]["path"], "last": images[-1]["path"], "pictures": len(images),
+                                  **({"mean": [round(min(bright), 3), round(max(bright), 3)]} if bright else {})}
+    if do_render and pictures and len(wanted) > 1:
+        first = next(iter(pictures.values()))
+        picks = sorted({round(i * (len(first) - 1) / (min(12, len(first)) - 1)) for i in range(min(12, len(first)))})
+        sheet = os.path.join(out_dir, "sheet.png")
+        render.contact_sheet([first[i]["path"] for i in picks], sheet, labels=[str(wanted[i]) for i in picks])
+        report["images"]["sheet"] = {"path": sheet}
+    report["seconds"]["total"] = round(time.time() - t_start, 1)
+    with open(os.path.join(out_dir, "report.json"), "w") as f:
+        json.dump(report, f, indent=1, default=_plain)
+    return report
+
+
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
-                quality: str | None = None, base_dir: str | None = None) -> dict:
+                quality: str | None = None, base_dir: str | None = None, frame: int | None = None) -> dict:
     """Build the scene a spec describes. Returns the report, which is also written to
     ``report.json`` in ``out_dir`` next to the rendered views and the .blend file.
 
     ``base_dir`` is the folder that file names in the spec (a species file, an obstacle mesh) are read
-    from when they are not absolute: the folder of the spec file."""
+    from when they are not absolute: the folder of the spec file. ``frame`` is set by
+    :func:`build_sequence`: the pictures then carry that number in their names."""
     t_start = time.time()
     spec = specs.normalize(spec, base_dir=base_dir)
     seed = spec["seed"]
@@ -139,10 +186,13 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         rock_reports = []
         with timed("rocks"):
             for i, r in enumerate(spec["rocks"]):
+                r = dict(r)
+                # the cameras frame a rock that is marked as a subject, and the rocks of a scene that has no trees
+                subject = r.pop("subject", not spec["trees"])
                 res = rocks.build({**r, "sampler": sampler} if sampler is not None else r, seed=seed + 31 * i,
                                   collection=scene.collection("rocks"))
                 rock_reports.append(res["report"])
-                if r.get("subject", False):
+                if subject:
                     subjects.extend(res["objects"])
         report["parts"]["rocks"] = rock_reports
 
@@ -206,11 +256,11 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             paths = []
             with timed("render"):
                 for cam_obj, cam_spec in cameras:
-                    path = os.path.join(out_dir, f"{cam_spec['name']}.png")
+                    path = os.path.join(out_dir, f"{cam_spec['name']}.png" if frame is None else f"{cam_spec['name']}_{frame:04d}.png")
                     render.still(path, camera=cam_obj)
                     report["images"][cam_spec["name"]] = {"path": path, **render.image_stats(path)}
                     paths.append(path)
-            if len(paths) > 1:
+            if len(paths) > 1 and frame is None:
                 sheet = os.path.join(out_dir, "sheet.png")
                 render.contact_sheet(paths, sheet, labels=[c[1]["name"] for c in cameras])
                 report["images"]["sheet"] = {"path": sheet}

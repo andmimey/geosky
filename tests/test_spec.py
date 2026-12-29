@@ -3,6 +3,8 @@
 import json
 import os
 
+import pytest
+
 from geosky import spec as specs
 from geosky.trees import tree
 
@@ -90,3 +92,39 @@ def test_an_island_takes_the_place_of_terrain():
     out = specs.normalize({"island": "meadow", "terrain": "hills", "grass": "meadow"})
     assert out["island"] == {"preset": "meadow"} and out["terrain"] is None
     assert any("island" in note for note in out["notes"])
+
+
+def test_a_sequence_passes_through_its_values():
+    doc = {"clouds": {"preset": "mediocris"}, "grass": "meadow", "rocks": [{"preset": "boulder"}],
+           "cameras": [{"name": "main", "location": [0, -10, 2]}],
+           "sequence": {"frames": 5, "vary": {"clouds.0.time": [30, 40], "grass.wind_time": [-2.0, 0.0, 6.0], "rocks.age": [0, 1],
+                                              "cameras.0.location": [[0, -10, 2], [4, -10, 2]],
+                                              "season": ["winter", "spring", "summer", "autumn", "winter"]}}}
+    assert specs.frame_count(doc) == 5 and specs.frame_count({"trees": []}) == 1
+    first, third, last = (specs.at_frame(doc, k) for k in (0, 2, 4))
+    assert "sequence" not in first and doc["grass"] == "meadow"           # the spec itself is left alone
+    assert first["clouds"]["time"] == 30 and third["clouds"]["time"] == 35 and last["clouds"]["time"] == 40
+    assert first["grass"] == {"preset": "meadow", "wind_time": -2.0} and third["grass"]["wind_time"] == 0.0
+    assert specs.at_frame(doc, 3)["grass"]["wind_time"] == 3.0 and last["grass"]["wind_time"] == 6.0
+    assert first["rocks"][0]["age"] == 0 and third["rocks"][0]["age"] == 0.5 and last["rocks"][0]["age"] == 1
+    assert third["cameras"][0]["location"] == [2, -10, 2]
+    assert [specs.at_frame(doc, k)["season"] for k in range(5)] == ["winter", "spring", "summer", "autumn", "winter"]
+    assert specs.normalize(first)["notes"] == [] and specs.normalize(doc)["notes"] == []
+
+
+def test_a_sequence_says_what_is_wrong_with_it():
+    base = {"clouds": [{"preset": "mediocris"}, {"preset": "cirrus"}]}
+    for vary, word in (({"cloud.0.time": [0, 1]}, "no 'cloud'"), ({"clouds.time": [0, 1]}, "list of 2"), ({"clouds.5.time": [0, 1]}, "list of 2"),
+                       ({"clouds.0.time": [3]}, "two or more"), ({"clouds.0.preset": ["mediocris", "congestus"]}, "one for each"),
+                       ({"clouds.0": [0, 1]}, None), ({"seed.x": [0, 1]}, "does not lead")):
+        doc = {**base, "seed": 1, "sequence": {"frames": 3, "vary": vary}}
+        if word is None:
+            assert specs.at_frame(doc, 1)["clouds"][0] == 0.5              # a whole entry can be replaced, if that is what is asked
+            continue
+        with pytest.raises(ValueError) as error:
+            specs.at_frame(doc, 1)
+        assert word in str(error.value), (vary, str(error.value))
+    with pytest.raises(ValueError):
+        specs.frame_count({"sequence": {"vary": {}}})
+    with pytest.raises(ValueError):
+        specs.at_frame({"sequence": {"frames": 3}}, 0)
