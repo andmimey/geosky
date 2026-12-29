@@ -33,7 +33,9 @@ def configure(
     threads: int = 0,
 ) -> None:
     """Set the render engine and quality. ``device`` is ``"CPU"``, ``"GPU"`` or ``None`` for the
-    ``GEOSKY_DEVICE`` environment variable (CPU when unset). ``threads`` limits the processor
+    ``GEOSKY_DEVICE`` environment variable (CPU when unset). ``"GPU"`` falls back to the processor when
+    there is no card Cycles can use; ``"GPU_ONLY"`` stops with an error instead, for a machine whose
+    processor is not yours to load. ``threads`` limits the processor
     threads used; 0 reads ``GEOSKY_THREADS``, and without that uses them all."""
     scene = bpy.context.scene
     r = scene.render
@@ -70,7 +72,10 @@ def configure(
         c.caustics_reflective = False
         c.caustics_refractive = False
         device = (device or os.environ.get("GEOSKY_DEVICE", "CPU")).upper()
-        c.device = "GPU" if device == "GPU" and _enable_gpu() else "CPU"
+        on_card = device in ("GPU", "GPU_ONLY") and _enable_gpu()
+        if device == "GPU_ONLY" and not on_card:
+            raise RuntimeError("the device is GPU_ONLY and Cycles found no graphics card it can use")
+        c.device = "GPU" if on_card else "CPU"
 
 
 def _enable_gpu() -> bool:
