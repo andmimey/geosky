@@ -7,6 +7,8 @@ Everything is computed from attributes stored in the twig meshes; there are no i
 * ``lf_rand``: random number per leaf. ``lf_edge``: 0 on the vein, 1 on the margin.
 * ``lf_color``: linear color of small parts, with gloss in the fourth channel.
 * ``gs_light`` and ``gs_rand`` come from the instancer: sky exposure and a random number per twig.
+* ``gs_turned`` and ``gs_young`` come from it too when the tree is shown at a time of year given as a
+  number: how far autumn has come on this twig, and how much of the color of new leaves it still has.
 """
 
 from __future__ import annotations
@@ -131,9 +133,14 @@ def _thin(g: Graph, out, surface, glow, share) -> None:
     g.set(out.inputs["Surface"], mix.outputs[0])
 
 
-def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material:
-    """Blades and needles. ``base_color`` is linear RGB, ``autumn`` 0 (green) to 1 (all turned)."""
+def leaf_material(name: str, p, base_color, autumn: float | None) -> bpy.types.Material:
+    """Blades and needles. ``base_color`` is linear RGB, ``autumn`` 0 (green) to 1 (all turned).
+
+    With ``autumn=None`` the season is read from each twig instead, so one material serves the whole
+    year: ``base_color`` is then the summer color and new leaves start from ``spring_color``.
+    """
     mat, g, out = _material(name)
+    by_twig = autumn is None
     leaf = g.attribute("lf_rand").outputs["Factor"]
     edge = g.attribute("lf_edge").outputs["Factor"]
     light = g.attribute("gs_light", "INSTANCER").outputs["Factor"]
@@ -148,14 +155,21 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
     # --- green, by light and by chance
     c = base_color
     spread = p.color_variation
-    shade = (c[0] * 0.66, c[1] * 0.75, c[2] * 0.74)
-    sunny = (min(c[0] * 1.30, 1.0), min(c[1] * 1.12, 1.0), c[2] * 0.92)
+    young = g.attribute("gs_young", "INSTANCER").outputs["Factor"] if by_twig else 0.0
+
+    def leafy(tint):
+        """A color made from the leaf color: that of new leaves on a twig that has just opened."""
+        old = tint(c)
+        return g.mix(young, old, tint(hex_rgb(p.spring_color))) if by_twig else old
+
+    shade = leafy(lambda c: (c[0] * 0.66, c[1] * 0.75, c[2] * 0.74))
+    sunny = leafy(lambda c: (min(c[0] * 1.30, 1.0), min(c[1] * 1.12, 1.0), c[2] * 0.92))
     lit = g.math("ADD", g.smooth(light, 0.05, 0.85), g.mul(g.sub(r1, 0.5), 0.7 * spread), clamp=True)
     color = g.mix(lit, shade, sunny)
     bright = g.add(1.0 - 0.36 * spread, g.add(g.mul(r2, 0.36 * spread), g.mul(twig, 0.36 * spread)))
     color = g.scale_color(color, bright)
     # some leaves lean yellow, a few are older and duller
-    color = g.mix(g.smooth(r3, 0.70, 1.0, 0.0, 0.30 * spread), color, (c[0] * 1.9, c[1] * 1.35, c[2] * 0.7))
+    color = g.mix(g.smooth(r3, 0.70, 1.0, 0.0, 0.30 * spread), color, leafy(lambda c: (min(c[0] * 1.9, 1.0), min(c[1] * 1.35, 1.0), c[2] * 0.7)))
 
     if not needle:
         # faint mottling and a few small brown flecks, different on every leaf
@@ -189,7 +203,23 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
         vein = g.math("MAXIMUM", mid, g.math("MAXIMUM", g.mul(side, 0.60), g.mul(fine, 0.08)))
 
     # --- autumn: each leaf turns at its own time, margins before veins
-    if autumn > 0 and p.autumn_colors:
+    green = 1.0 if by_twig or autumn < 0.2 else 0.0
+    if by_twig and p.autumn_colors and not p.evergreen:
+        # every leaf starts at its own time within its twig, and moves along the palette as it dries
+        palette = [hex_rgb(h) for h in p.autumn_colors]
+        stage = g.sub(g.mul(g.attribute("gs_turned", "INSTANCER").outputs["Factor"], 1.45), g.mul(leaf, 0.45))
+        age = g.math("ADD", g.mul(stage, 0.95), g.add(g.mul(g.sub(r1, 0.5), 0.42), g.mul(g.sub(twig, 0.5), 0.30)), clamp=True)
+        turned = g.scale_color(g.ramp(age, palette), g.add(0.72, g.mul(r2, 0.5)))
+        # the green goes from the margin first and stays longest along the veins
+        ahead = stage if needle else g.add(stage, g.sub(g.mul(edge, 0.07), g.mul(vein, 0.07)))
+        amount = g.mul(g.smooth(ahead, 0.04, 0.34), g.smooth(stage, 0.0, 0.02))
+        color = g.mix(amount, color, turned)
+        green = g.sub(1.0, amount)
+        if not needle:
+            dry = g.add(g.mul(edge, 0.28), g.add(noise.outputs[0], g.mul(g.sub(r3, 1.0), 0.70)))
+            dry = g.smooth(g.add(dry, g.mul(stage, 0.50)), 0.94, 1.18)
+            color = g.mix(g.mul(dry, g.mul(amount, 0.85)), color, (0.13, 0.066, 0.026))
+    elif not by_twig and autumn > 0 and p.autumn_colors:
         palette = [hex_rgb(h) for h in p.autumn_colors]
         pick = g.math("ADD", g.mul(r1, 0.62), g.mul(twig, 0.38))
         turned = g.scale_color(g.ramp(pick, palette), g.add(0.72, g.mul(r2, 0.5)))
@@ -238,7 +268,7 @@ def leaf_material(name: str, p, base_color, autumn: float) -> bpy.types.Material
     surface = _principled(g, front, rough, g.sub(0.30 + 0.35 * p.gloss, g.mul(back, 0.20)), normal)
 
     hsv = g.node("ShaderNodeHueSaturation")
-    g.set(hsv.inputs["Hue"], 0.5 - 0.014 * (1 if autumn < 0.2 else 0))
+    g.set(hsv.inputs["Hue"], g.sub(0.5, g.mul(green, 0.014)) if by_twig else 0.5 - 0.014 * green)
     g.set(hsv.inputs["Saturation"], 1.08)
     g.set(hsv.inputs["Value"], 2.1)
     g.set(hsv.inputs["Factor"], 1.0)

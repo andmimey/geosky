@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .leaf_outline import FlatLeaf, palmate_leaf, simple_leaf
-from .leaf_parts import (PART, X, Y, Z, Path, TwigMesh, ball, blade, branchlets, cone, curved_path, needles, petal,
+from .leaf_parts import (FLOWER, FRUIT, PART, SIDE_BUD, WOOD, X, Y, Z, Path, TwigMesh, ball, blade, branchlets, cone, curved_path, needles, petal,
                          ribbon, spindle, square_to, tube, turn, unit)
 
 GOLDEN = np.radians(137.508)
@@ -28,6 +28,7 @@ class Stage:
     flowers: str = "none"
     fruit: str = "none"
     buds: bool = False
+    whole_year: bool = False    # model leaves, the buds under them, flowers and fruit together, for later selection
 
 
 def outlines(p, rng, count: int = 4) -> list[FlatLeaf]:
@@ -48,12 +49,14 @@ def outlines(p, rng, count: int = 4) -> list[FlatLeaf]:
 class TwigBuilder:
     """Builds the twigs of one species, season and seed."""
 
-    def __init__(self, p, stage: Stage, rng, decorate: bool = False):
+    def __init__(self, p, stage: Stage, rng, decorate: bool = False, bud_rng=None):
         self.p, self.stage, self.rng, self.decorate = p, stage, rng, decorate
         self.shapes = outlines(p, rng) if p.leaf_type in ("simple", "palmate", "pinnate", "fan") else []
         self.down = unit((1 - p.hang) * -X + p.hang * Z - 0.15 * (1 - p.hang) * Z)
         self.sides = SIDES[p.detail]
         self.shoots: list[Path] = []
+        # with random numbers of their own, buds can be added without changing the leaves
+        self.bud_rng = bud_rng or rng
 
     # ------------------------------------------------------------------ leaves
 
@@ -95,6 +98,7 @@ class TwigBuilder:
         last = unit(first + self.down * droop)
         adaxial = square_to(axis, last, up)
         normal = unit((1 - p.face_sky) * adaxial + p.face_sky * X + rng.normal(0, p.disorder * 0.45, 3))
+        m.begin_leaf(node, last, rand)
         end, tangent = self._stalk(m, node, first, last, p.stalk * L, rand)
         tangent = unit(tangent + rng.normal(0, 0.12 * p.disorder, 3))
         if p.leaf_type == "pinnate":
@@ -104,6 +108,7 @@ class TwigBuilder:
         else:
             shape = self.shapes[rng.integers(len(self.shapes))]
             blade(m, shape, end, tangent, normal, L, rand, **self._relief())
+        m.end_leaf()
         m.leaf_count += 1
 
     def _pinnate(self, m: TwigMesh, start, direction, normal, L: float, rand: float) -> None:
@@ -153,7 +158,7 @@ class TwigBuilder:
     def _bud(self, m: TwigMesh, pos, direction, scale: float = 1.0) -> None:
         p = self.p
         spindle(m, pos, direction, p.bud_length * scale, p.bud_length * p.bud_width * scale, hex_rgb(p.bud_color),
-                p.detail, blunt=0.1, rand=self.rng.random(), gloss=0.35)
+                p.detail, blunt=0.1, rand=self.bud_rng.random(), gloss=0.35)
 
     def shoot(self, m: TwigMesh, origin, direction, up, length: float, r0: float, r1: float, leaf_nodes: int,
               skip: float, size: float) -> Path:
@@ -188,13 +193,21 @@ class TwigBuilder:
                     out = np.cos(a) * u + np.sin(a) * np.cross(t, u)
                     self._bud(m, node + out * (r0 + (r1 - r0) * f) * 0.7, unit(t + 0.6 * out), 0.62)
                 else:
+                    count = len(m.leaves)
                     self.leaf(m, node, t, u, a, grow * pair, lift)
+                    if self.stage.whole_year and len(m.leaves) > count:
+                        out = np.cos(a) * u + np.sin(a) * np.cross(t, u)
+                        m.role, m.leaf = SIDE_BUD, count
+                        self._bud(m, node + out * (r0 + (r1 - r0) * f) * 0.7, unit(t + 0.6 * out), 0.62)
+                        m.end_leaf()
         end, t = path.at(1.0)
         if self.stage.buds or bare:
             self._bud(m, end, t)
         elif self.stage.leaf_share > 0 and rng.random() < 0.8:
             # the last leaf points on along the shoot
             self.leaf(m, end, t, square_to(up, t), rng.random() * 6.28, size * 0.78, 1.0)
+        if self.stage.whole_year and not self.stage.buds:
+            self._bud(m, end, t)
         return path
 
     def _branching(self, count: int, start: float, stop: float) -> list[tuple[float, float]]:
@@ -255,10 +268,12 @@ class TwigBuilder:
         """Flowers and fruit, if this variant is one that carries them."""
         if not self.decorate:
             return
-        for kind in (self.stage.flowers, self.stage.fruit):
+        for kind, role in ((self.stage.flowers, FLOWER), (self.stage.fruit, FRUIT)):
             maker = getattr(self, "_add_" + kind, None)
             if maker is not None:
+                m.role = role
                 maker(m, path, index, end)
+                m.role = WOOD
 
     def _pedicel(self, m: TwigMesh, start, first, last, length: float, color, width=0.0006) -> tuple:
         a = start + unit(first) * length * 0.45
@@ -524,8 +539,10 @@ class TwigBuilder:
             th = np.radians(82) * np.sqrt((np.arange(k) + 0.5) / max(k, 1))
             out = np.cos(a)[:, None] * ref + np.sin(a)[:, None] * other
             d = unit(np.cos(th)[:, None] * axis + np.sin(th)[:, None] * out + rng.normal(0, 0.08, (k, 3)))
+            m.begin_leaf(tip, axis, 0.0)
             needles(m, np.repeat(tip[None], k, 0), d, np.repeat(axis[None], k, 0) + 0.01,
                     length * rng.uniform(0.75, 1.1, k), width, rng, p.detail, curve=0.12)
+            m.end_leaf()
 
     def _spray(self, m: TwigMesh, origin, direction, normal, length: float) -> None:
         """A flat, repeatedly forked spray of scale-covered shoots (cypress, thuja)."""

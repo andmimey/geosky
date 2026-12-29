@@ -14,6 +14,15 @@ A spec names a preset, overrides any :class:`GrassParams` field and says where t
 Placement keys are listed in :data:`PLACEMENT`. With ``view`` only the ground the camera sees is
 sown, and the grass gets coarser with distance, so a field can run to the horizon. Set up the camera
 before calling ``build`` and build again after moving it.
+
+Wind bends the plants where they stand. The parameters of the ``wind`` group describe a steady wind and a
+gust that crosses the field, and ``wind_time`` says which moment to show, so any still can be made again
+from its spec alone. For a sequence build once and move the moment with :func:`set_wind_time`::
+
+    grown = grass.build({"preset": "meadow", "view": True, "wind_lean": 0.05, "gust_strength": 0.5})
+    for k in range(36):
+        grass.set_wind_time(grown["objects"][0], -1.0 + 0.1 * k)
+        render.still(f"{k + 1:04d}.png")
 """
 
 from __future__ import annotations
@@ -26,7 +35,7 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from . import flora_geometry as flora
-from . import grass_colors
+from . import grass_colors, grass_wind
 from . import grass_geometry as geo
 
 PLACEMENT = {
@@ -83,9 +92,16 @@ class GrassParams(ParamSet):
     flower_scale: float = P(1.0, 0.4, 2.0, "Size of the flowering plants against their natural size. Raise it when flowers drown in tall grass.", "flowers")
 
     # ----------------------------------------------------------------------- wind
-    wind_direction: float = P(90.0, 0.0, 360.0, "Compass bearing the grass leans toward.", "wind")
-    wind_lean: float = P(0.0, 0.0, 1.0, "How far it leans, as sideways shift per unit of height. 0.1 is a breeze, 0.4 a strong wind.", "wind")
-    wind_sway: float = P(0.0, 0.0, 0.6, "Animated gusts on top of the lean, driven by scene time. 0 for stills; 0.1 to 0.2 for a breeze. The field is sown again on every frame.", "wind")
+    wind_direction: float = P(90.0, 0.0, 360.0, "Compass bearing the wind blows toward: the grass bends that way and gusts travel that way. A gust that comes at a slant toward the camera shows its front best.", "wind")
+    wind_lean: float = P(0.0, 0.0, 1.0, "Steady bend, as sideways shift of the tips per unit of height. 0.05 is a calm day, 0.1 a breeze, 0.4 a strong wind. Stems bend in a curve from a stiff root and keep their length.", "wind")
+    gust_strength: float = P(0.0, 0.0, 1.0, "Bend a passing gust adds at its height, in the same measure as wind_lean. 0 for no gust, 0.3 a soft puff, 0.5 a clear wave through a meadow, 0.8 a squall that lays it over.", "wind")
+    gust_speed: float = P(6.0, 0.5, 40.0, "Meters a second at which the gust crosses the field. 3 to 5 is lazy, 8 to 12 a fresh wind.", "wind")
+    gust_length: float = P(7.0, 0.5, 100.0, "Meters from the front of the gust to where the grass stands up again. Shorter than the visible field shows a band of bent grass that travels; longer bends the whole view at once.", "wind")
+    gust_turbulence: float = P(0.4, 0.0, 1.0, "Unevenness of the gust. 0 is a ruler-straight front, 0.4 a natural ragged one with stronger and weaker streaks, 1 a confused, blustery wind.", "wind")
+    gust_count: int = P(1, 1, 60, "Gusts in the train, one behind the other at uneven distances. 1 is a single gust that passes and leaves the field calm; use many for a long shot.", "wind")
+    wind_sway: float = P(0.6, 0.0, 1.0, "How freely plants swing after the push: 0 follows the wind like a flag on a pole, 0.6 springs back past upright and settles, 1 nods for a long time. Tall stems swing slower than short leaves. Has no effect without wind.", "wind")
+    wind_time: float = P(0.0, -600.0, 600.0, "Moment to show, in seconds since the front of the first gust passed the camera (or the middle of the area). Negative while the gust is still on its way. The same value always gives the same picture.", "wind")
+    wind_play: bool = P(False, doc="True adds the seconds of Blender's timeline to wind_time, so the field moves when the file is played. Leave it off for stills.", group="wind")
 
     # --------------------------------------------------------------------- mowing
     mow_stripe_width: float = P(0.0, 0.0, 5.0, "Width in meters of light and dark mowing stripes (0.5 to 1 is usual). 0 for none.", "mowing")
@@ -200,13 +216,15 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
     p, tone = params, _tone(params)
     breaks = viewpoint.breaks if viewpoint else None
     width = p.blade_width / 1000.0
+    quick = grass_wind.swing_rate(p.height)
+    slow = grass_wind.swing_rate(p.stalk_height, 0.95)
     base = geo.BladeStyle(p.height, width, p.bend, p.dryness, 0.40, p.height_variation, p.mown)
     layers: list[dict] = []
 
-    def layer(name, models, level, density, footprint=0.05, scale=(0.8, 1.25), drift=0.0, drift_size=3.0, clumped=True, start=None, end=None):
+    def layer(name, models, level, density, footprint=0.05, scale=(0.8, 1.25), drift=0.0, drift_size=3.0, clumped=True, start=None, end=None, rate=quick):
         if density > 0 and models:
             layers.append(dict(name=name, models=models, level=level, density=density, footprint=footprint, scale=scale,
-                               drift=drift, drift_size=drift_size, clumped=clumped, start=start, end=end))
+                               drift=drift, drift_size=drift_size, clumped=clumped, start=start, end=end, rate=rate))
 
     near = breaks[0] if breaks else None
     middle = breaks[1] if breaks else None
@@ -226,7 +244,7 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
         layer("fine tufts", fine, NEAR, p.density * (1 - p.broad), 0.05, end=near)
         wide = replace(base, width=width * 2.4, height=p.height * 1.15, bend=p.bend * 1.25, fold=0.55, kinked=0.10)
         broad = _models(lambda r: geo.tuft(r, wide, 6, 0.02 + 0.05 * p.height, 0.5, 7), count, seed, 2)
-        layer("broad tufts", broad, NEAR, p.density * p.broad, 0.05, drift=0.35, drift_size=2.2, end=near)
+        layer("broad tufts", broad, NEAR, p.density * p.broad, 0.05, drift=0.35, drift_size=2.2, end=near, rate=0.86 * quick)
         blades = p.density * ((1 - p.broad) * _mean_blades(fine) + p.broad * 2.4 * _mean_blades(broad))
     dead = _models(lambda r: geo.litter(r, 0.10, 34, 0.03 + 0.28 * min(p.height, 0.35), width * 1.1), max(4, count // 2), seed, 3)
     layer("thatch", dead, NEAR, 90.0 * p.thatch, 0.08, clumped=False, end=near)
@@ -235,11 +253,12 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
     for i, kind in enumerate(p.seed_heads if p.stalks > 0 else []):
         culms = 3
         models = _models(lambda r: geo.stalk_clump(r, kind, p.stalk_height, culms, 0.05, p.dryness, width * 1.2, tone), count, seed, 10 + i)
-        layer(f"stalks {kind}", models, NEAR_TO_MIDDLE, p.stalks / culms / len(p.seed_heads), 0.05, (0.8, 1.2), 0.45, 2.6, end=middle)
+        layer(f"stalks {kind}", models, NEAR_TO_MIDDLE, p.stalks / culms / len(p.seed_heads), 0.05, (0.8, 1.2), 0.45, 2.6, end=middle,
+              rate=slow * {"panicle": 1.05, "spike": 0.95, "rye": 1.1, "oat": 0.85}[kind])
     if p.tussocks > 0:
         old = replace(base, height=max(p.height * 1.9, 0.2), width=width * 1.05, bend=p.bend * 1.15, dryness=min(1.0, p.dryness + 0.12), fold=0.6, variation=0.35, kinked=0.09)
         models = _models(lambda r: geo.tuft(r, old, 130, 0.10, 0.75, 7), count, seed, 20)
-        layer("tussocks", models, NEAR_TO_FAR, p.tussocks, 0.15, (0.65, 1.35), clumped=False, end=breaks[2] if breaks else None)
+        layer("tussocks", models, NEAR_TO_FAR, p.tussocks, 0.15, (0.65, 1.35), clumped=False, end=breaks[2] if breaks else None, rate=0.8 * quick)
     if p.herbs > 0:
         low = float(np.clip(p.height / 0.11, 0.35, 1.0)) if p.mown > 0 else min(1.0, 0.45 + p.height * 1.8)
         for i, (name, share) in enumerate((("plantain", 0.6), ("clover", 0.4))):
@@ -253,17 +272,18 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
             density = p.flower_density * max(weight, 0.0) / total
             make, _, _, head = flora.SPECIES[name]
             size = p.flower_scale * _flower_size(name, p)
+            rate = grass_wind.swing_rate(flora.SPECIES[name][1] * size)
             # Full models until a head shrinks to about a pixel, then specks until it is a tenth of one.
             switch = float(np.clip(viewpoint.on_ground(head * 900.0 * viewpoint.zoom), near, middle)) if viewpoint else None
             layer(f"flower {name}", _models(lambda r: make(r, size, tone), count, seed, 40 + i), NEAR_TO_MIDDLE, density, 0.05,
-                  (0.85, 1.2), p.flower_patchiness, p.flower_drift_size, clumped=False, end=switch)
+                  (0.85, 1.2), p.flower_patchiness, p.flower_drift_size, clumped=False, end=switch, rate=rate)
             fades = min(breaks[2], viewpoint.on_ground(head * 5000.0 * viewpoint.zoom)) if viewpoint else 0.0
             if viewpoint and fades > switch:
                 spots, share = 0.6, _drift_share(p.flower_patchiness)
                 heads = max(3, round(2.2 * density / share * np.pi * spots ** 2 / 1.6))
                 models = _models(lambda r: flora.far_flowers(r, name, size, spots, heads, 1.6, tone), 5, seed, 60 + i)
                 layer(f"far {name}", models, PAST_NEAR, 1.6 / (np.pi * spots ** 2) * share, spots * 0.7, (0.9, 1.1),
-                      p.flower_patchiness, p.flower_drift_size, clumped=False, start=switch, end=fades)
+                      p.flower_patchiness, p.flower_drift_size, clumped=False, start=switch, end=fades, rate=rate)
 
     if breaks:
         # Distant levels: discs of turf with the same leaf area in fewer, wider blades.
@@ -413,10 +433,9 @@ def _visible_test(camera, scene, z_low: float, z_high: float, margin: float):
 
 
 # ----------------------------------------------------------------------------------------- build
-def _to_mesh(name: str, model: geo.MeshData, materials):
-    """Turn a MeshData into a Blender mesh with its attributes."""
+def _to_mesh(name: str, a: dict, materials):
+    """Turn the arrays of a MeshData into a Blender mesh with its attributes."""
     import bpy
-    a = model.arrays()
     quads, tris = a["quads"], a["tris"]
     loops = np.concatenate([quads.ravel(), tris.ravel()]).astype(np.int32)
     starts = np.concatenate([np.arange(len(quads)) * 4, len(quads) * 4 + np.arange(len(tris)) * 3]).astype(np.int32)
@@ -601,7 +620,6 @@ def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: in
     shift = (seed * 7.13 + 0.37) % 1000.0
     share = _drift_share(layer["drift"])
     low, high = layer["scale"]
-    wind = bearing(p.wind_direction)
     end = layer["end"] if layer["end"] is not None else 1e6
     start = layer["start"] or 0.0
     last = viewpoint is not None and end >= viewpoint.limit * 0.999
@@ -615,10 +633,88 @@ def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: in
         "Footprint": layer["footprint"], "Width Min": low, "Width Max": high, "Height Min": low if p.mown < 0.5 else 0.94, "Height Max": high if p.mown < 0.5 else 1.06,
         "Height Patches": 0.0 if layer["name"] == "thatch" else 0.45 * p.clumpiness * (1.0 - 0.6 * p.mown),
         "Normal Align": p.normal_align, "Max Slope": math.radians(p.max_slope),
-        "Lean": tuple(v * p.wind_lean for v in wind), "Lean Random": 0.10 if p.mown > 0 else 0.20,
+        "Lean Random": 0.10 if p.mown > 0 else 0.20,
         "Stripe Width": p.mow_stripe_width, "Stripe Heading": bearing(p.mow_direction), "Stripe Lean": p.mow_lean,
         "Dryness": p.dryness, "Use Map": bool(place.get("density_map")), "Map Name": place.get("density_map") or "",
     }
+
+
+# ------------------------------------------------------------------------------------------ wind
+# Plants closer than this many meters, for a 35 mm lens, are made real in wind so that they move without steps.
+SMOOTH_WITHIN = 2.0
+
+
+class Wind:
+    """What the wind parameters mean for the models and the node tree of one field."""
+
+    def __init__(self, params: GrassParams, layers: list[dict], seed: int, viewpoint: Viewpoint | None):
+        p = params
+        self.p = p
+        self.steady, self.gust = p.wind_lean * grass_wind.LEAN_TO_BEND, p.gust_strength * grass_wind.LEAN_TO_BEND
+        self.zoom = viewpoint.zoom if viewpoint else 0.0
+        self.low = -0.10 * self.gust * (0.4 + p.wind_sway) - 0.02
+        self.high = min(1.25 * self.steady * (1.0 + 0.5 * p.gust_turbulence) + 1.45 * self.gust * (1.0 + 0.6 * p.gust_turbulence) + 0.02, 1.7)
+        self.rates = sorted({round(l["rate"], 2) for l in layers})
+        table, start = grass_wind.response_table(self.rates, p.gust_length / p.gust_speed, p.gust_count, p.wind_sway, seed)
+        self.table = table
+        self.swings = {"samples": table.shape[1], "rows": len(grass_wind.TABLE_RATES), "start": start}
+
+    def poses(self, layer: dict) -> np.ndarray:
+        """Bends at which the models of a layer are made.
+
+        The blades of a tuft bend each in their own way, which one map per pose cannot follow, so tufts get many
+        poses; they are light. Seed heads and flowers move as one piece and make do with few.
+        """
+        weight = np.mean([m.triangle_count() for m in layer["models"]])
+        step = 0.05 if weight < 1000 else 0.1 if weight < 2000 else 0.2
+        if layer["name"] == "thatch":
+            return np.array([0.0, 1.0])  # lies still
+        return np.linspace(self.low, self.high, max(1, math.ceil((self.high - self.low) / step)) + 1)
+
+    def turned(self, model: geo.MeshData, rng) -> dict:
+        """Arrays of one model at rest, turned to a chance heading before it is posed along +X."""
+        arrays = model.arrays()
+        a = rng.uniform(0.0, 2.0 * np.pi)
+        turn = np.array([[np.cos(a), np.sin(a), 0.0], [-np.sin(a), np.cos(a), 0.0], [0.0, 0.0, 1.0]])
+        arrays["verts"], arrays["axis_points"] = arrays["verts"] @ turn, arrays["axis_points"] @ turn
+        return arrays
+
+    def sockets(self, layer: dict, table_object, drift_object) -> dict:
+        p, bends = self.p, layer["bends"]
+        a = math.radians(p.wind_direction)
+        reach = SMOOTH_WITHIN * self.zoom if layer["level"] in (NEAR, NEAR_TO_MIDDLE, NEAR_TO_FAR) else 0.0
+        return {
+            "Wind Heading": (math.sin(a), math.cos(a), 0.0), "Gust Speed": p.gust_speed, "Gust Length": p.gust_length, "Turbulence": p.gust_turbulence,
+            "Steady Bend": self.steady, "Gust Bend": self.gust, "Flutter": 0.16 * p.wind_sway,
+            "Swings": table_object, "Swing Row": self.rates.index(round(layer["rate"], 2)) * self.swings["rows"], "Swing Rate": layer["rate"],
+            "Shapes": len(layer["models"]), "Poses": len(bends), "Pose Low": float(bends[0]), "Pose Step": float(bends[1] - bends[0]),
+            "Drifts": drift_object, "Drift Row": layer["drift_row"], "Smooth Within": reach,
+        }
+
+    def drift_object(self, name: str, maps: np.ndarray):
+        """Helper mesh with the motion of every pose (n, 4, 3), one vertex per pose."""
+        import bpy
+        mesh = bpy.data.meshes.new(name)
+        mesh.vertices.add(len(maps))
+        for column, label in enumerate(("drift_x", "drift_y", "drift_z", "drift_o")):
+            mesh.attributes.new(label, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", maps[:, column].astype(np.float32).ravel())
+        return bpy.data.objects.new(name, mesh)
+
+    def table_object(self, name: str):
+        """Helper mesh that hands the response table to the node tree, one vertex per sample."""
+        import bpy
+        mesh = bpy.data.meshes.new(name)
+        mesh.vertices.add(self.table.size)
+        mesh.attributes.new("swing", "FLOAT", "POINT").data.foreach_set("value", self.table.astype(np.float32).ravel())
+        return bpy.data.objects.new(name, mesh)
+
+
+def set_wind_time(grass, seconds: float) -> None:
+    """Show another moment of the wind in a field that :func:`build` made. ``grass`` is its first object."""
+    from . import grass_nodes
+    modifier = grass.modifiers["geosky grass"]
+    grass_nodes.set_input(modifier, grass_nodes.WIND_TIME, float(seconds))
+    grass.update_tag()
 
 
 def build(spec: dict, seed: int = 0, collection=None) -> dict:
@@ -673,18 +769,32 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss)
     paint = grass_materials.paint_material(f"{name}_plants")
     helper = _zone_object(f"{name}_zones", _clear_lens(zones, place, params, viewpoint))
-    bearing = math.radians(p.wind_direction)
-    group = grass_nodes.scatter_group(f"{name}_scatter", p.wind_sway, (math.sin(bearing), math.cos(bearing)))
+    wind = Wind(p, layers, seed, viewpoint) if p.wind_lean > 0 or p.gust_strength > 0 else None
+    swings = wind.table_object(f"{name}_swings") if wind else None
+    group = grass_nodes.scatter_group(f"{name}_scatter", wind.swings if wind else None)
     triangles, leaf_counts, owner = {}, {}, {}
+    drifts: list[np.ndarray] = []
     for i, layer in enumerate(layers):
         library = bpy.data.collections.new(f"{name} {layer['name']}")
+        layer["bends"], layer["drift_row"] = wind.poses(layer) if wind else np.zeros(1), sum(map(len, drifts))
         for k, model in enumerate(layer["models"]):
-            ob = bpy.data.objects.new(f"{name}_{layer['name'].replace(' ', '_')}_{k:02d}", _to_mesh(f"{name}_{layer['name']}_{k:02d}", model, (blade, paint)))
-            library.objects.link(ob)
-            triangles[ob.name], leaf_counts[ob.name], owner[ob.name] = model.triangle_count(), model.blades, layer["name"]
+            arrays = wind.turned(model, np.random.default_rng([seed, i, k])) if wind else model.arrays()
+            shapes = [grass_wind.bend_model(arrays, float(b)) for b in layer["bends"]]
+            if wind:
+                drifts.append(grass_wind.drift_between(shapes, float(layer["bends"][1] - layer["bends"][0])))
+            for j, shape in enumerate(shapes):
+                # Blender lists the members of a collection by name, which keeps the poses of a model in a row.
+                label = f"{name}_{layer['name'].replace(' ', '_')}_{k:02d}" + (f"_{j:02d}" if wind else "")
+                ob = bpy.data.objects.new(label, _to_mesh(label, {**arrays, "verts": shape}, (blade, paint)))
+                library.objects.link(ob)
+                triangles[ob.name], leaf_counts[ob.name], owner[ob.name] = model.triangle_count(), model.blades, layer["name"]
         layer["sockets"] = _sockets(p, place, layer, i, seed, viewpoint)
         layer["sockets"].update({"Ground": ground, "Zones": helper, "Variants": library})
-    tree = grass_nodes.grass_tree(name, group, layers)
+    if wind:
+        moves = wind.drift_object(f"{name}_drifts", np.concatenate(drifts))
+        for layer in layers:
+            layer["sockets"].update(wind.sockets(layer, swings, moves))
+    tree = grass_nodes.grass_tree(name, group, layers, bool(wind), p.wind_play)
 
     used = {l["level"] for l in layers}
     quads = [cells[k] for k in sorted(used)] or [np.zeros((0, 4, 2))]
@@ -699,6 +809,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     objects.insert(0, grass)
     modifier = grass.modifiers.new("geosky grass", "NODES")
     modifier.node_group = tree
+    if wind:
+        set_wind_time(grass, p.wind_time)
 
     if dress:
         _store_wear(ground, zones)
@@ -725,6 +837,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
         "blades": int(sum(leaf_counts.get(k, 0) * n for k, n in counts.items())),
         "triangles_if_realized": int(sum(triangles.get(k, 0) * n for k, n in counts.items())),
         "triangles_stored": int(sum(triangles.values())), "models": len(triangles),
+        **({"wind": {"time_s": p.wind_time, "poses_per_model": max(len(l["bends"]) for l in layers), "smooth_within_m": round(SMOOTH_WITHIN * wind.zoom, 1),
+                     "note": "plants within smooth_within_m are real geometry and are not counted as instances"}} if wind else {}),
         "seconds": {"modeling": round(modeled - clock, 2), "blender_data": round(linked - modeled, 2), "scattering": round(done - linked, 2), "total": round(done - clock, 2)},
         "notes": notes,
     }

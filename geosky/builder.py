@@ -63,12 +63,12 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         from .trees import sim, tree
         env = sim.Environment(ground_at=height_at)
         for ob in spec["obstacles"]:
-            env.add_obstacle(ob["shape"], block=ob.get("block", True), shade=ob.get("shade", True),
-                             deflect=ob.get("deflect", 0.0), attract=ob.get("attract", 0.0), reach=ob.get("reach", 3.0))
-        if spec["surround"] is not None:
-            s = dict(spec["surround"])
+            env.add_obstacle(ob["shape"], solid=ob.get("solid", True), shade=ob.get("shade", True),
+                             avoid=ob.get("avoid", 0.0), cling=ob.get("cling", 0.0), reach=ob.get("reach", 3.0))
+        if spec["neighbors"] is not None:
+            s = dict(spec["neighbors"])
             center = s.pop("center", spec["trees"][0]["position"])
-            env.add_surround((center[0], center[1], 0.0), **s)
+            env.add_neighbors((center[0], center[1], 0.0), **s)
         if spec["wind"] is not None:
             env.add_wind(spec["wind"].get("azimuth", 270.0), spec["wind"].get("strength", 0.3))
         with timed("trees_grow"):

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..paramset import P as _P, ParamSet
+from .topology import unit_hash
 
 UP = np.array([0.0, 0.0, 1.0])
 
@@ -233,7 +234,8 @@ def build_mesh(sk, params: MeshParams | None = None, seed: int = 0, ground: floa
     uv = np.concatenate([quad_uv.reshape(-1, 2), tri_uv.reshape(-1, 2), cap_uv])
 
     # ---- attributes
-    axis_rand = rng.random(n)
+    # keyed to the node itself, so a branch keeps its bark when the arrays are reordered from year to year
+    axis_rand = rng.random(n) if sk.uid is None else unit_hash(sk.uid, seed + 7919)
     offset = axis_rand[r_axis] * 97.0
     year = sk.year
     age = np.maximum(year - sk.birth[r_node], 0).astype(np.float64)
@@ -282,7 +284,14 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
     young shoot segment instead gets a sleeve that follows the segment, to carry needles.
     ``level`` (0 to 1) turns the upper side of each twig toward the sky.
     """
-    rng = np.random.default_rng(seed + 104729)
+    # Every random choice is keyed to the node it belongs to, so a twig keeps its place, size and turn
+    # when the same tree is built at another moment and its arrays are in another order.
+    ids = sk.uid if getattr(sk, "uid", None) is not None else np.arange(len(sk))
+    salt = seed * 1009 + 104729
+
+    def normal(keys, k):
+        return np.sqrt(-2.0 * np.log(np.maximum(unit_hash(keys, salt + 2 * k), 1e-7))) * np.cos(2 * np.pi * unit_hash(keys, salt + 2 * k + 1))
+
     young = ((sk.year - sk.birth) <= sk.leaf_years) & (sk.tip != 2) & (sk.parent >= 0)
     tips = np.nonzero(sk.tip == 1)[0]
     pos, fwd, kind, length, src = [sk.pos[tips]], [sk.heading[tips]], [np.zeros(len(tips), np.int8)], [np.zeros(len(tips))], [tips]
@@ -300,13 +309,13 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
         length.append(ln[ok])
         src.append(seg_nodes[ok])
     elif side_density > 0 and len(behind):
-        chosen = behind[rng.random(len(behind)) < side_density]
+        chosen = behind[unit_hash(ids[behind], salt) < side_density]
         h = sk.heading[chosen]
         ref = np.cross(np.where(np.abs(h[:, 2:3]) < 0.9, UP, np.array([1.0, 0.0, 0.0])), h)
         ref = _unit(ref)
         phi = sk.index[chosen] * np.radians(137.5) + sk.head[chosen] * 2.399
         side = np.cos(phi)[:, None] * ref + np.sin(phi)[:, None] * np.cross(h, ref)
-        ang = np.radians(side_angle) + rng.normal(0, 0.15, len(chosen))
+        ang = np.radians(side_angle) + 0.15 * normal(ids[chosen], 1)
         d = _unit(np.cos(ang)[:, None] * h + np.sin(ang)[:, None] * side)
         pos.append(sk.pos[chosen])
         fwd.append(d)
@@ -323,14 +332,15 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
     # upper side: toward the sky where possible, otherwise random; then a random roll
     sky = UP - (forward @ UP)[:, None] * forward
     sky_len = np.linalg.norm(sky, axis=1, keepdims=True)
-    rand_perp = _unit(np.cross(forward, rng.normal(size=(m, 3))))
+    key = ids[src] * 4 + kind
+    rand_perp = _unit(np.cross(forward, np.stack([normal(key, 2), normal(key, 3), normal(key, 4)], axis=1)))
     up = np.where(sky_len > 0.15, sky / np.maximum(sky_len, 1e-9), rand_perp)
     up = _unit(level * up + (1 - level) * rand_perp)
-    roll = rng.normal(0.0, roll_jitter, m)
+    roll = roll_jitter * normal(key, 5)
     side_v = np.cross(forward, up)
     up = _unit(np.cos(roll)[:, None] * up + np.sin(roll)[:, None] * side_v)
     up = _unit(up - (up * forward).sum(axis=1, keepdims=True) * forward)
     light = sk.light[src]
-    scale = np.clip(0.8 + 0.25 * rng.normal(size=m), 0.55, 1.35)
+    scale = np.clip(0.8 + 0.25 * normal(key, 6), 0.55, 1.35)
     return TwigPoints(position=position, forward=forward, up=up, scale=scale, kind=kind,
-                      light=light, rand=rng.random(m), length=length, node=src)
+                      light=light, rand=unit_hash(key, salt + 99), length=length, node=src)

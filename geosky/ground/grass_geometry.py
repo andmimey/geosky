@@ -8,13 +8,20 @@ Two kinds of surface exist. *Blades* carry the position along and across the bla
 number and a dryness, and get their color in the shader. Everything else (stems, seeds, petals,
 herb leaves) is *painted*: it carries its own color, with the alpha channel holding how much light
 passes through it.
+
+Every stem, blade and leaf also leaves its center line in the mesh, and every vertex knows which line
+it belongs to and how far along, so that :mod:`geosky.ground.grass_wind` can bend a finished plant in
+the wind without knowing what kind of plant it is.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 import numpy as np
+
+from .grass_wind import AXIS_POINTS
 
 BLADE, PAINT = 0, 1
 
@@ -37,11 +44,68 @@ class MeshData:
     dry: list = field(default_factory=list)
     color: list = field(default_factory=list)
     gloss: list = field(default_factory=list)
+    axis: list = field(default_factory=list)            # center line each vertex belongs to, -1 for none
+    along: list = field(default_factory=list)           # place of each vertex along that line, 0 to 1
+    axis_points: list = field(default_factory=list)     # center lines, (n, AXIS_POINTS, 3) per entry
+    axis_parent: list = field(default_factory=list)     # line that carries this line, -1 for none
+    axis_at: list = field(default_factory=list)         # place on the parent where it starts
+    axis_flex: list = field(default_factory=list)
+    axis_power: list = field(default_factory=list)
+    axis_count: int = 0
+    current: int = -1                                   # line that new parts belong to, see follow()
     count: int = 0
     blades: int = 0
 
-    def add(self, verts, quads=None, tris=None, material=PAINT, blade=None, dry=None, color=None, gloss=0.0):
-        """Append one part. ``quads`` and ``tris`` index into ``verts``."""
+    def add_axes(self, paths, flex=1.0, power=1.35) -> np.ndarray:
+        """Register center lines (n, k, 3) that bend in the wind and return their numbers.
+
+        ``flex`` is how far each bends against an average stem and ``power`` how much stiffer the root is than
+        the tip. Inside :meth:`follow` the new lines ride on the line being followed.
+        """
+        paths = np.asarray(paths, float)
+        n, k = paths.shape[:2]
+        t = np.linspace(0.0, k - 1.0, AXIS_POINTS)
+        j = np.minimum(t.astype(int), k - 2)
+        f = (t - j)[None, :, None]
+        points = paths[:, j] * (1 - f) + paths[:, j + 1] * f
+        at = np.zeros(n) if self.current < 0 else self.place_on(np.full(n, self.current), points[:, 0])
+        self.axis_points.append(points)
+        self.axis_parent.append(np.full(n, self.current))
+        self.axis_at.append(at)
+        self.axis_flex.append(np.broadcast_to(np.asarray(flex, float), (n,)))
+        self.axis_power.append(np.broadcast_to(np.asarray(power, float), (n,)))
+        self.axis_count += n
+        return np.arange(self.axis_count - n, self.axis_count)
+
+    @contextmanager
+    def follow(self, axis: int):
+        """Parts added inside this block move with center line ``axis``."""
+        before, self.current = self.current, int(axis)
+        try:
+            yield
+        finally:
+            self.current = before
+
+    def on_stem(self, path, flex: float = 1.0, power: float = 1.5):
+        """Shorthand for a new stem along ``path`` (k, 3) and a :meth:`follow` block for it."""
+        return self.follow(self.add_axes(np.asarray(path, float)[None], flex, power)[0])
+
+    def place_on(self, axis, points) -> np.ndarray:
+        """Nearest place, 0 to 1, of each point on its center line."""
+        line = np.concatenate(self.axis_points)[axis]
+        a, ab = line[:, :-1], np.diff(line, axis=1)
+        to = points[:, None] - a
+        t = np.clip((to * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-18), 0.0, 1.0)
+        gap = ((to - ab * t[..., None]) ** 2).sum(-1)
+        j = gap.argmin(axis=1)
+        return (j + t[np.arange(len(points)), j]) / (AXIS_POINTS - 1)
+
+    def add(self, verts, quads=None, tris=None, material=PAINT, blade=None, dry=None, color=None, gloss=0.0, axis=None, along=None):
+        """Append one part. ``quads`` and ``tris`` index into ``verts``.
+
+        ``axis`` is the center line of each vertex, by default the one being followed, and ``along`` the place on
+        it, by default the nearest.
+        """
         verts = np.asarray(verts, float).reshape(-1, 3)
         n = len(verts)
         if n == 0:
@@ -57,6 +121,11 @@ class MeshData:
         rgba = np.ones((n, 4)) if color is None else np.broadcast_to(np.asarray(color, float), (n, 4))
         self.color.append(rgba)
         self.gloss.append(np.full(n, float(gloss)))
+        owner = np.broadcast_to(self.current if axis is None else np.asarray(axis, np.int64), (n,))
+        if along is None:
+            along = self.place_on(owner, verts) if owner[0] >= 0 else np.zeros(n)
+        self.axis.append(owner)
+        self.along.append(np.asarray(along, float).reshape(n))
         self.count += n
 
     def arrays(self) -> dict:
@@ -68,6 +137,9 @@ class MeshData:
             "tris": cat(self.tris, (0, 3), np.int64), "quad_material": cat(self.quad_material, (0,), np.int32),
             "tri_material": cat(self.tri_material, (0,), np.int32), "blade": cat(self.blade, (0, 3)),
             "dry": cat(self.dry, (0,)), "color": np.clip(cat(self.color, (0, 4)), 0.0, 0.95), "gloss": cat(self.gloss, (0,)),
+            "axis": cat(self.axis, (0,), np.int64), "along": cat(self.along, (0,)),
+            "axis_points": cat(self.axis_points, (0, AXIS_POINTS, 3)), "axis_parent": cat(self.axis_parent, (0,), np.int64),
+            "axis_at": cat(self.axis_at, (0,)), "axis_flex": cat(self.axis_flex, (0,)), "axis_power": cat(self.axis_power, (0,)),
         }
 
     def triangle_count(self) -> int:
@@ -98,14 +170,15 @@ def rgba(color, translucency: float = 0.0) -> np.ndarray:
 # ------------------------------------------------------------------------------------- blades
 def add_blades(mesh: MeshData, rng, root, azimuth, lean, bend, length, width, segments: int = 5, power=1.7,
                twist=0.0, curl=0.0, kink=None, fold=0.35, base_width=0.55, taper: float = 2.4, dry=None,
-               clip_height=None, floor: float = 0.002, flat: bool = False, born: float = 0.0) -> None:
+               clip_height=None, floor: float = 0.002, flat: bool = False, born: float = 0.0, flex: float = 1.0) -> None:
     """Add grass blades: tapered strips that are stiff at the base and droop toward the tip.
 
     The angle from vertical grows along the blade as ``lean + bend * s**power``. ``curl`` turns the
     heading, ``twist`` turns the strip about its own axis, ``kink`` adds a sharp fold somewhere
     along the way. With ``clip_height`` a blade that would rise above it is mown off there and ends
     blunt. ``flat`` drops the midrib fold (two vertices across instead of three) for distant levels.
-    ``born`` skips the pale root color for leaves that grow from a stem.
+    ``born`` skips the pale root color for leaves that grow from a stem. ``flex`` is how far the blades
+    bend in the wind, 0 for blades that lie still.
     """
     root = np.asarray(root, float).reshape(-1, 3)
     n = len(root)
@@ -162,8 +235,15 @@ def add_blades(mesh: MeshData, rng, root, azimuth, lean, bend, length, width, se
     edge = 1.0 - 1.3 * d[:, None]
     wither = smoothstep(edge, edge + 0.28, along)
     wither[cut < 0.999, -1] = np.maximum(wither[cut < 0.999, -1], 0.45)
+    axis, place = None, None
+    if flex > 0:
+        # Long, narrow blades give way most. No two blades of a tuft bend quite alike.
+        slender = np.clip((size / max(size.mean(), 1e-9)) ** 0.7, 0.4, 1.5)
+        own = np.random.default_rng([n, mesh.count]).lognormal(0.0, 0.22, n)
+        axis = np.repeat(mesh.add_axes(pos, flex * slender * own), (segments + 1) * k)
+        place = np.broadcast_to(s[:, :, None], (n, segments + 1, k))
     mesh.add(rows, quads=grid_quads(n, segments + 1, k), material=BLADE, blade=blade,
-             dry=np.repeat(wither[:, :, None], k, axis=2))
+             dry=np.repeat(wither[:, :, None], k, axis=2), axis=axis, along=place)
     mesh.blades += n
 
 
@@ -269,15 +349,15 @@ def litter(rng, radius: float, count: int, length: float, width: float) -> MeshD
     add_blades(mesh, rng, root, rng.uniform(0, 2 * np.pi, count), rng.uniform(1.25, 1.6, count),
                rng.normal(0.05, 0.25, count), length * rng.lognormal(0, 0.45, count), width * rng.lognormal(0, 0.3, count),
                3, power=1.0, twist=rng.normal(0, 1.5, count), curl=rng.normal(0, 0.9, count),
-               kink=random_kinks(rng, count, 0.3, 0.7), fold=0.2, dry=np.ones(count), floor=0.003, flat=True)
+               kink=random_kinks(rng, count, 0.3, 0.7), fold=0.2, dry=np.ones(count), floor=0.003, flat=True, flex=0.0)
     return mesh
 
 
 # ------------------------------------------------------------------------------- stems and seeds
-def add_tubes(mesh: MeshData, paths, radii, color, sides: int = 3, gloss: float = 0.0) -> None:
+def add_tubes(mesh: MeshData, paths, radii, color, sides: int = 3, gloss: float = 0.0, axis=None) -> None:
     """Thin stems along ``paths`` (n, k, 3) with ``radii`` broadcast to (n, k).
 
-    ``color`` is one RGBA or an array broadcast to (n, k, 4).
+    ``color`` is one RGBA or an array broadcast to (n, k, 4). ``axis`` is the center line each follows.
     """
     paths = np.asarray(paths, float)
     n, k = paths.shape[:2]
@@ -297,11 +377,12 @@ def add_tubes(mesh: MeshData, paths, radii, color, sides: int = 3, gloss: float 
     one = np.stack([i * sides + j, i * sides + j2, (i + 1) * sides + j2, (i + 1) * sides + j], axis=-1).reshape(-1, 4)
     quads = (one[None] + (np.arange(n) * k * sides)[:, None, None]).reshape(-1, 4)
     col = np.broadcast_to(np.asarray(color, float), (n, k, 4)) if np.ndim(color) != 1 else np.broadcast_to(color, (n, k, 4))
-    mesh.add(verts, quads=quads, color=np.repeat(col[:, :, None, :], sides, axis=2).reshape(-1, 4), gloss=gloss)
+    mesh.add(verts, quads=quads, color=np.repeat(col[:, :, None, :], sides, axis=2).reshape(-1, 4), gloss=gloss,
+             axis=None if axis is None else np.repeat(axis, k * sides))
 
 
 def add_spindles(mesh: MeshData, base, direction, length, width, color, tip_color=None, belly: float = 0.4,
-                 flatten: float = 1.0) -> None:
+                 flatten: float = 1.0, axis=None) -> None:
     """Small seeds: four-sided spindles from ``base`` along ``direction``."""
     base, d = np.broadcast_arrays(np.asarray(base, float).reshape(-1, 3), np.asarray(direction, float).reshape(-1, 3))
     n = len(base)
@@ -320,7 +401,7 @@ def add_spindles(mesh: MeshData, base, direction, length, width, color, tip_colo
     col = np.broadcast_to(np.asarray(color, float), (n, 4))
     tip = col if tip_color is None else np.broadcast_to(np.asarray(tip_color, float), (n, 4))
     vert_color = np.stack([col, col, col, col, col, tip], axis=1).reshape(-1, 4)
-    mesh.add(verts, tris=tris, color=vert_color)
+    mesh.add(verts, tris=tris, color=vert_color, axis=None if axis is None else np.repeat(axis, 6))
 
 
 def stem_path(root, azimuth: float, lean: float, bend: float, length: float, points: int = 9, power: float = 2.2) -> np.ndarray:
@@ -433,6 +514,10 @@ SEED_HEADS = {
 }
 
 
+# How far each kind of flowering stem gives way to the wind: heavy, loose heads pull their stems over.
+STALK_FLEX = {"panicle": 0.85, "spike": 0.72, "rye": 0.78, "oat": 0.98}
+
+
 def stalk_clump(rng, kind: str, height: float, culms: int, radius: float, dryness: float, blade_width: float,
                 tone=lambda c: c) -> MeshData:
     """Flowering stems with leaves on the lower half and a seed head on top.
@@ -453,18 +538,20 @@ def stalk_clump(rng, kind: str, height: float, culms: int, radius: float, drynes
         width = np.linspace(1.0, 0.42, 11) * 0.00115 * (h / 0.6) ** 0.4
         low = np.linspace(0, 1, 11)[:, None]
         color = np.concatenate([stem * (0.85 + 0.25 * low), np.full((11, 1), 0.15)], axis=1)
-        add_tubes(mesh, path[None], width[None], color[None])
+        axis = mesh.add_axes(path[None], STALK_FLEX[kind] * (h / height) ** 0.8, 1.6)
+        add_tubes(mesh, path[None], width[None], color[None], axis=axis)
         # Each culm leaf wraps the stem at a node and stands away from it, alternating sides.
         nodes = np.array([0.10, 0.26, 0.44, 0.60])[: rng.integers(2, 5)] + rng.normal(0, 0.03)
         pos, _ = along_path(path, np.clip(nodes, 0.02, 0.8))
         m = len(nodes)
         az = rng.uniform(0, 2 * np.pi) + np.arange(m) * np.pi + rng.normal(0, 0.35, m)
-        add_blades(mesh, rng, pos, az, rng.uniform(0.25, 0.6, m), rng.uniform(0.6, 1.9, m),
-                   h * rng.uniform(0.18, 0.36, m) * (1.1 - nodes), blade_width * rng.uniform(1.0, 1.7, m), 6,
-                   power=1.4, twist=rng.normal(0, 1.0, m), curl=rng.normal(0, 0.3, m), kink=random_kinks(rng, m, 0.15),
-                   base_width=0.8, born=0.35, dry=np.clip(blade_dryness(rng, m, min(1, dryness + 0.08)) + 0.5 * (nodes < 0.2), 0, 1))
-        size = float(np.clip(share * h * rng.uniform(0.8, 1.2), lo, hi))
-        build_head(mesh, rng, path, min(size, 0.5 * h), head, np.minimum(head * 1.35, 0.6))
+        with mesh.follow(axis[0]):
+            add_blades(mesh, rng, pos, az, rng.uniform(0.25, 0.6, m), rng.uniform(0.6, 1.9, m),
+                       h * rng.uniform(0.18, 0.36, m) * (1.1 - nodes), blade_width * rng.uniform(1.0, 1.7, m), 6,
+                       power=1.4, twist=rng.normal(0, 1.0, m), curl=rng.normal(0, 0.3, m), kink=random_kinks(rng, m, 0.15),
+                       base_width=0.8, born=0.35, dry=np.clip(blade_dryness(rng, m, min(1, dryness + 0.08)) + 0.5 * (nodes < 0.2), 0, 1), flex=0.6)
+            size = float(np.clip(share * h * rng.uniform(0.8, 1.2), lo, hi))
+            build_head(mesh, rng, path, min(size, 0.5 * h), head, np.minimum(head * 1.35, 0.6))
     return mesh
 
 
@@ -486,7 +573,8 @@ def far_patch(rng, style: BladeStyle, radius: float, blades: int, stalks: int, s
         color = np.concatenate([tone(STEM_GREEN) * (1 - ripe) + STRAW * ripe, np.full((stalks, 1), 0.3)], axis=1)
         thick = 0.0010 * max(widen * 0.5, 1.0)
         neck = root + d * (h * 0.84)[:, None]
-        add_tubes(mesh, np.stack([root, neck], axis=1), thick, color[:, None, :])
+        axis = mesh.add_axes(np.stack([root, root + d * h[:, None]], axis=1), 0.8, 1.6)
+        add_tubes(mesh, np.stack([root, neck], axis=1), thick, color[:, None, :], axis=axis)
         head = np.array([0.23, 0.19, 0.11]) * (1 - ripe) + np.array([0.47, 0.36, 0.20]) * ripe
-        add_spindles(mesh, neck, d, h * 0.17, thick * 7, np.concatenate([head, np.full((stalks, 1), 0.4)], axis=1))
+        add_spindles(mesh, neck, d, h * 0.17, thick * 7, np.concatenate([head, np.full((stalks, 1), 0.4)], axis=1), axis=axis)
     return mesh

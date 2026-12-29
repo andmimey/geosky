@@ -201,7 +201,48 @@ class Sampler:
         """Value of a stored layer (see ``layers``) at points."""
         return self._lookup(x, y, lambda n, level, px, py: sample_points(level.grid, px, py, level.grid.layers[name]))
 
+    def water_at(self, x, y) -> np.ndarray:
+        """Height of the water surface, minus infinity where there is no water."""
+        out = np.full(np.broadcast_shapes(np.shape(x), np.shape(y)), -np.inf)
+        if "wet" in self.layers:
+            out = self.layer_at("wet", x, y)
+            out = np.where(np.isfinite(out), out, -np.inf)
+        return out if self.water_level is None else np.maximum(out, self.water_level)
+
     def under_water(self, x, y) -> np.ndarray:
         """True where the ground lies below the water surface."""
-        z = self.height_at(x, y)
-        return z < self.water_level if self.water_level is not None else np.zeros(np.shape(z), bool)
+        return self.height_at(x, y) < self.water_at(x, y)
+
+
+class PointSampler(Sampler):
+    """The same questions, answered by working out the ground anew at each point.
+
+    ``heights(x, y)`` takes flat arrays and returns the ground and the river's water height (or None).
+    """
+
+    def __init__(self, heights, water_level: float | None = None):
+        self._heights, self.water_level, self.layers = heights, water_level, []
+
+    def _at(self, x, y) -> tuple[np.ndarray, np.ndarray | None]:
+        x, y = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(y, np.float64))
+        z, wet = self._heights(x.ravel(), y.ravel())
+        return z.reshape(x.shape), None if wet is None else wet.reshape(x.shape)
+
+    def height_at(self, x, y) -> np.ndarray:
+        return self._at(x, y)[0].astype(np.float64)
+
+    def normal_at(self, x, y) -> np.ndarray:
+        x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+        d = 0.5
+        gx = (self.height_at(x + d, y) - self.height_at(x - d, y)) / (2.0 * d)
+        gy = (self.height_at(x, y + d) - self.height_at(x, y - d)) / (2.0 * d)
+        n = np.stack([-gx, -gy, np.ones_like(gx)], axis=-1)
+        return n / np.linalg.norm(n, axis=-1, keepdims=True)
+
+    def layer_at(self, name: str, x, y) -> np.ndarray:
+        raise KeyError(f"No layer {name!r}: a mesh fitted to one view stores no layers for its sampler")
+
+    def water_at(self, x, y) -> np.ndarray:
+        wet = self._at(x, y)[1]
+        out = np.full(np.shape(self.height_at(x, y)), -np.inf) if wet is None else wet
+        return out if self.water_level is None else np.maximum(out, self.water_level)

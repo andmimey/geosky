@@ -12,6 +12,9 @@ import numpy as np
 from .leaf_outline import FlatLeaf
 
 LEAF, STEM, PETAL, PART = 0, 1, 2, 3
+# What a vertex belongs to, so that a finished twig can be shown at another time of year: wood and
+# the buds at shoot tips, a leaf, the side bud under a leaf, a flower, a fruit.
+WOOD, FOLIAGE, SIDE_BUD, FLOWER, FRUIT = range(5)
 X, Y, Z = np.eye(3)
 
 
@@ -43,6 +46,11 @@ class TwigMesh:
 
     def __init__(self):
         self._v, self._t, self._uv, self._mat, self._rand, self._edge, self._color = [], [], [], [], [], [], []
+        self._role, self._leaf = [], []
+        #: what the pieces added next belong to, and the number of their leaf (-1 for none)
+        self.role, self.leaf = WOOD, -1
+        #: for each numbered leaf: where it is attached, the direction it points in, its random number
+        self.leaves: list[tuple] = []
         self.n = 0
         self.leaf_count = 0
         self.leaf_area = 0.0
@@ -60,7 +68,20 @@ class TwigMesh:
         self._rand.append(np.broadcast_to(np.asarray(rand, float), (n,)))
         self._edge.append(np.broadcast_to(np.asarray(edge, float), (n,)))
         self._color.append(np.broadcast_to(np.asarray(color, float), (n, 4)))
+        self._tag(n)
         self.n += n
+
+    def _tag(self, n: int) -> None:
+        self._role.append(np.full(n, self.role, np.int8))
+        self._leaf.append(np.full(n, self.leaf, np.int32))
+
+    def begin_leaf(self, at, along, rand: float) -> None:
+        """Number a new leaf. Everything added until ``end_leaf`` belongs to it."""
+        self.role, self.leaf = FOLIAGE, len(self.leaves)
+        self.leaves.append((np.array(at, float), unit(along), float(rand)))
+
+    def end_leaf(self) -> None:
+        self.role, self.leaf = WOOD, -1
 
     def stamp(self, piece: dict, origin, up, spin: float, rand: float, scale: float = 1.0) -> None:
         """Add a copy of a finished piece (from ``arrays()``), its +Z turned to ``up`` and spun about it."""
@@ -72,12 +93,14 @@ class TwigMesh:
         for store, key in ((self._uv, "uv"), (self._mat, "mat"), (self._edge, "edge"), (self._color, "color")):
             store.append(piece[key])
         self._rand.append(np.full(len(piece["verts"]), rand))
+        self._tag(len(piece["verts"]))
         self.n += len(piece["verts"])
 
     def arrays(self) -> dict:
         return {"verts": np.concatenate(self._v), "tris": np.concatenate(self._t), "uv": np.concatenate(self._uv),
                 "mat": np.concatenate(self._mat), "rand": np.concatenate(self._rand),
-                "edge": np.concatenate(self._edge), "color": np.concatenate(self._color)}
+                "edge": np.concatenate(self._edge), "color": np.concatenate(self._color),
+                "role": np.concatenate(self._role), "leaf": np.concatenate(self._leaf)}
 
     @property
     def triangle_count(self) -> int:

@@ -4,6 +4,10 @@
 rocks that share a handful of generated shapes, so that hundreds of them stay cheap. Rocks stand
 on the ground described by a terrain ``sampler`` (see geosky.ground.terrain), or on the plane
 z = 0 without one.
+
+``age`` carries one rock from fresh fracture to old boulder. The preset and the other parameters
+describe the rock at age 1; a younger rock has the same faces, breaks and cracks for the same seed,
+only sharper, cleaner and a little larger, since weather takes stone away and never adds any.
 """
 
 from __future__ import annotations
@@ -21,6 +25,9 @@ STONE_TYPES = ("granite", "limestone", "sandstone", "slate", "basalt")
 
 @dataclass
 class RockParams(ParamSet):
+    # ------------------------------------------------------------------- age
+    age: float | None = P(None, 0.0, 1.0, "Weathering of one rock through time, for a sequence or to make a rock fresher. 0 is broken today: sharp edges, clean stone. By 0.3 edges are blunt and stained, from 0.35 lichen spreads, from 0.5 moss, and 1 is the rock exactly as the other parameters describe it. Same seed, same rock. Leave it empty for no change.", "age")
+
     # ------------------------------------------------------------------ form
     size: float = P(1.5, 0.01, 40.0, "Longest side in meters. In a scatter this is the size of the largest rock.", "form")
     width: float = P(0.80, 0.15, 1.0, "Second side as a fraction of the longest. Low values give slabs on edge and splinters.", "form")
@@ -125,6 +132,31 @@ def resolve(spec: dict) -> RockParams:
     merged = {k: v for k, v in PRESETS[name].items() if k != "description"}
     merged.update(values)
     return RockParams.from_dict(merged)
+
+
+# --------------------------------------------------------------------------------------- age
+
+# What a rock looks like on the day it breaks, and the part of its age over which each trait moves from
+# there to its final value. Edges go first and fast; growth needs a roughened, stained face to hold on to.
+FRESH = {
+    "roundness": (0.0, 0.0, 1.0, 0.8),
+    "roughness": (0.12, 0.0, 0.9, 1.0),
+    "weathering": (0.0, 0.05, 0.75, 1.0),
+    "lichen": (0.0, 0.30, 1.0, 1.2),
+    "moss": (0.0, 0.45, 1.0, 1.1),
+}
+
+
+def aged(p: RockParams) -> RockParams:
+    """The parameters of a rock at its ``age``: between freshly broken and the values asked for."""
+    if p.age is None:
+        return p
+    values = {}
+    for name, (fresh, start, stop, power) in FRESH.items():
+        t = min(max((p.age - start) / (stop - start), 0.0), 1.0) ** power
+        final = getattr(p, name)
+        values[name] = min(fresh, final) + (final - min(fresh, final)) * t
+    return replace(p, **values)
 
 
 # ----------------------------------------------------------------------------------- scatter
@@ -241,6 +273,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
 
     start = time.perf_counter()
     p = resolve(spec)
+    notes = list(p.notes)
+    p = aged(p)
     sampler = spec.get("sampler")
     target = collection or bpy.context.scene.collection
     material = rock_material(p, f"rock_{p.stone}")
@@ -250,7 +284,7 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
         objects, report = _build_scatter(p, seed, sampler, target, material)
     report["seconds"] = round(time.perf_counter() - start, 2)
     report["seed"] = seed
-    report["notes"] = list(p.notes) + report.get("notes", [])
+    report["notes"] = notes + report.get("notes", [])
     return {"objects": objects, "report": report}
 
 

@@ -24,14 +24,18 @@ def _new(name: str):
     return mat, net, net.node("ShaderNodeOutputMaterial")
 
 
+def _plant(net: Net, name: str):
+    """A value given to each plant. It sits on the instance, or on the mesh where plants were made real;
+    whichever is missing reads as zero."""
+    return net.add(net.attribute(name, "INSTANCER")["Factor"], net.attribute(name)["Factor"])
+
+
 def blade_material(name: str, hue: float, dryness: float, lightness: float, variation: float, translucency: float, gloss: float):
     """Blade shader: pale root, green middle, yellower tip, withered parts in straw and brown."""
     mat, net, out = _new(name)
     along, across, rand = net.split(net.attribute("blade")["Vector"])[:3]
     withered = net.attribute("dry")["Factor"]
-    tint = net.attribute("plant_tint", "INSTANCER")["Factor"]
-    patch = net.attribute("plant_patch", "INSTANCER")["Factor"]
-    plant_dry = net.attribute("plant_dry", "INSTANCER")["Factor"]
+    tint, patch, plant_dry = (_plant(net, name) for name in ("plant_tint", "plant_patch", "plant_dry"))
     tone = lambda c: tuple(shift_green(c, hue, dryness, lightness))
 
     # Three scales of variation: whole patches, single plants and single blades.
@@ -69,7 +73,7 @@ def paint_material(name: str):
     mat, net, out = _new(name)
     paint = net.attribute("paint")
     gloss = net.attribute("gloss")["Factor"]
-    tint = net.attribute("plant_tint", "INSTANCER")["Factor"]
+    tint = _plant(net, "plant_tint")
     color = net.vec("SCALE", paint["Color"], net.add(0.88, net.mul(tint, 0.24)))
     share = paint["Alpha"]
     front = net.vec("SCALE", color, net.sub(1.0, net.mul(share, 0.55)))

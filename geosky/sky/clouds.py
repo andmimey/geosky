@@ -33,9 +33,12 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from . import density as fields
+from . import evolution
 
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
+# The same for evolution.py, which makes clouds that have a ``time``.
+LIFE_VERSION = 1
 KINDS = ("heap", "field", "layer", "cirrus")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
@@ -79,6 +82,14 @@ class CloudParams(ParamSet):
     lump_size: float = P(700.0, 100.0, 5000.0, "Width in meters of the rounded cells of a stratocumulus deck.", "field")
     streak_length: float = P(5000.0, 200.0, 30000.0, "Length in meters over which a cirrus streak fades out.", "field")
     curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls.", "field")
+
+    # --------------------------------------------------------------------- life
+    time: float | None = P(None, 0.0, 600.0, "Age of the cloud in minutes, for kind heap. Empty makes a still cloud from the other settings. With a number the cloud lives: turrets rise out of its top, roll over, sag and fray while new ones follow. Build the same spec and seed at 10.0, 10.5, 11.0 and so on for the frames of a timelapse; steps of 0.2 to 0.6 minutes look smooth. 0 is the first puff, lifetime / 2 a fully grown cloud, and near lifetime only shreds are left. A living cloud has its own shape, not that of the still cloud with the same seed.", "life")
+    lifetime: float = P(45.0, 5.0, 600.0, "Minutes from the first puff to the last shred. The cloud builds during the first half, holds for a while and falls apart in the last third. Small fair-weather cumulus last 10 to 30, larger ones 40 to 90.", "life")
+    turret_life: float = P(14.0, 2.0, 120.0, "Minutes a single turret takes to rise, stall and evaporate. This sets the pace: lower is busier, higher is calmer. Real ones take 5 to 15 on a cloud 1 km wide, and longer on larger clouds.", "life")
+    turnover: float = P(1.0, 0.0, 4.0, "How often a turret's skin rolls over from its top to its sides during its life. 0 lets turrets rise like stiff balls, 1 is a gentle roll that the eye can follow, 2 boils.", "life")
+    shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. Older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
+    drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Leave it at 0, or very small, to keep the cloud in the picture.", "life")
 
     # -------------------------------------------------------------------- light
     visibility: float = P(120000.0, 0.0, 1000000.0, "Distance in meters at which haze has hidden a cloud. Far clouds take on the color of the sky near the horizon. 120000 is a clean, dry day, 40000 a hazy one. 0 switches haze off, which renders faster and is right for close shots.", "light")
@@ -460,10 +471,29 @@ def _corners(obj, bounds) -> list:
 
 
 def _build_heap(p, seed, collection, folder, material):
+    if p.time is not None:
+        return _build_living(p, seed, collection, folder, material)
     settings = _heap_settings(p, p.size, p.resolution, seed)
     volume, facts = _cached_volume("cumulus", folder, lambda: _one_cloud(fields.heap_cloud, settings), settings)
     volume.materials.append(material)
     return [(_place("cumulus", volume, collection, p.position, p.rotation), facts)], [facts], 1
+
+
+def _build_living(p, seed, collection, folder, material):
+    """One cumulus at a moment of its life. Only the shape is generated; drift moves the object."""
+    settings = _heap_settings(p, p.size, p.resolution, seed)
+    if settings.pop("anvil") > 0:
+        p.notes.append("anvil is ignored for a cloud with a time")
+    wind = math.radians(p.wind_azimuth)
+    turned = wind - math.radians(p.rotation)
+    settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
+                    turnover=p.turnover, wind=[math.sin(turned), math.cos(turned)])
+    volume, facts = _cached_volume("living_cumulus", folder, lambda: _one_cloud(evolution.living_cloud, settings),
+                                   {**settings, "version": LIFE_VERSION})
+    volume.materials.append(material)
+    gone = p.drift * p.time * 60.0
+    position = (p.position[0] + gone * math.sin(wind), p.position[1] + gone * math.cos(wind), p.position[2])
+    return [(_place("cumulus", volume, collection, position, p.rotation), facts)], [facts], 1
 
 
 def _build_field(p, seed, collection, folder, material):

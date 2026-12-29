@@ -6,6 +6,11 @@ living shoot tip, *side* twigs along the young wood behind it, or, for conifers,
 each piece of young shoot. All blades are real geometry (outline meshes, no image textures).
 
 A twig model has its base at the origin, grows along +Z and has its upper side toward +X.
+
+The season is one of four words, or a time of year. ``make_twigs`` serves the words: every twig of the
+tree is at the same stage. :class:`YearTwigs` serves a time given as a number: it models each twig
+once and shows it at any stage, so that every twig of a crown can open, turn and drop its leaves
+on its own days (leaf_year.py decides which).
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import numpy as np
 from ..paramset import P, ParamSet
 from .leaf_parts import LEAF, PART, PETAL, STEM, TwigMesh
 from .leaf_twigs import Stage, TwigBuilder, hex_rgb
+from .leaf_year import END, SIDE, SLEEVE, dress, unit_hash
 
 SEASONS = ("spring", "summer", "autumn", "winter")
 NEEDLE_TYPES = ("needle", "bundle", "tuft", "scale")
@@ -459,7 +465,17 @@ def _to_object(name: str, twig: TwigMesh, materials: dict[int, object], collecti
     """Blender objects from a twig mesh, with the attributes its shaders read. Copies share the mesh."""
     import bpy
 
-    data = twig.arrays()
+    mesh = _to_mesh(name, twig.arrays(), materials)
+    for i in range(copies):
+        obj = bpy.data.objects.new(name if i == 0 else f"{name}_{i}", mesh)
+        obj["gs_light"], obj["gs_rand"] = 0.75, 0.5   # used when a twig is rendered on its own
+        collection.objects.link(obj)
+
+
+def _to_mesh(name: str, data: dict, materials: dict[int, object]):
+    """A Blender mesh from the arrays of a twig, with the attributes its shaders read."""
+    import bpy
+
     tris = data["tris"].astype(np.int32)
     mesh = bpy.data.meshes.new(name)
     mesh.vertices.add(len(data["verts"]))
@@ -483,10 +499,7 @@ def _to_object(name: str, twig: TwigMesh, materials: dict[int, object], collecti
     mesh.polygons.foreach_set("material_index", np.array([slot[k] for k in data["mat"]], dtype=np.int32))
     mesh.polygons.foreach_set("use_smooth", np.ones(len(tris), dtype=bool))
     mesh.update(calc_edges=True)
-    for i in range(copies):
-        obj = bpy.data.objects.new(name if i == 0 else f"{name}_{i}", mesh)
-        obj["gs_light"], obj["gs_rand"] = 0.75, 0.5   # used when a twig is rendered on its own
-        collection.objects.link(obj)
+    return mesh
 
 
 def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
@@ -549,6 +562,106 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     result["end"]["geosky_report"] = json.dumps(report)
     result["report"] = report
     return result
+
+
+class YearTwigs:
+    """The twigs of one kind of foliage at every stage of the year.
+
+    Each variant is modeled once, with its leaves, the buds under them, flowers and fruit. The
+    stages (leaves unfolding in ``OPENING`` steps, then falling one by one) are cut from that model
+    when a twig first needs them and kept, so a sequence of pictures gets quicker as it goes.
+    ``placement`` holds what :class:`~geosky.trees.leaf_year.Crown` needs to place the twigs.
+    """
+
+    OPENING = 24
+
+    def __init__(self, spec: dict | str, seed: int = 0):
+        from . import leaf_shading as shading
+
+        self.name, self.p = _resolve(spec)
+        p = self.p
+        key = hashlib.sha1(json.dumps([p.to_dict(), seed, "year"], sort_keys=True).encode()).hexdigest()[:8]
+        self.label = f"geosky_{self.name}_year_{key}"
+        conifer = p.leaf_type in NEEDLE_TYPES
+        self.kinds = {END: "end", SLEEVE: "sleeve"} if conifer else {END: "end", SIDE: "side"}
+        self.placement = {"side_density": p.side_density, "side_angle": p.side_angle, "level": p.level, "scale": p.scale,
+                          "sleeve": True if conifer else None, "sleeve_unit": p.sleeve_unit if conifer else None}
+        self.materials = {LEAF: shading.leaf_material(self.label + "_leaf", p, hex_rgb(p.leaf_color), None),
+                          STEM: shading.stem_material(self.label + "_stem", p),
+                          PETAL: shading.petal_material(self.label + "_petal", p),
+                          PART: shading.part_material(self.label + "_part")}
+        stage = Stage(whole_year=True, buds=conifer, flowers=p.flowers, fruit=p.fruit)
+        #: per kind and variant: the arrays of the full model and the list of its leaves
+        self.models: dict[int, list[tuple]] = {}
+        for number, (kind, word) in enumerate(self.kinds.items()):
+            self.models[kind] = []
+            for i in range(p.variants):
+                rng = np.random.default_rng([seed, number, i, int(key[:6], 16)])
+                builder = TwigBuilder(p, stage, rng, decorate=True, bud_rng=np.random.default_rng([seed, number, i, 77]))
+                twig = {"end": builder.end_twig, "side": builder.side_twig, "sleeve": builder.sleeve}[word](i)
+                self.models[kind].append((twig.arrays(), twig.leaves))
+        self._made: dict[str, object] = {}
+
+    def _model(self, name: str, kind: int, variant: int, step: int, fallen: int, flowers: int, fruit: bool):
+        """The Blender object for one stage of one variant, made on first use."""
+        import bpy
+
+        obj = self._made.get(name)
+        if obj is None:
+            twig, leaves = self.models[kind][variant]
+            data = dress(twig, leaves, step / self.OPENING, fallen, flowers / 8.0, fruit)
+            if len(data["tris"]) == 0:
+                data = {k: (np.zeros((3, *v.shape[1:]), v.dtype) if k not in ("tris", "uv", "mat") else v) for k, v in data.items()}
+                data.update(tris=np.array([[0, 1, 2]]), uv=np.zeros((1, 3, 2)), mat=np.array([STEM]))   # an empty instance
+            obj = self._made[name] = bpy.data.objects.new(name, _to_mesh(name, data, self.materials))
+        return obj
+
+    def place(self, name: str, points, keys: np.ndarray, state: dict, season: str = "summer", collection=None) -> list:
+        """Instancers for the twigs ``points`` (TwigPoints) at the stage given by ``state`` (see ``Crown.leaves``).
+
+        ``keys`` are the lasting numbers of the twigs, which decide the variant each one shows.
+        ``season`` is the word for the time of year; it says whether fruit is on the tree.
+        """
+        import bpy
+
+        from . import build as tbuild
+
+        p, objects = self.p, []
+        # flowers open with the first leaves and are over when the leaves are full grown
+        bloom = np.sin(np.pi * np.clip(state["opened"] * 1.15, 0.0, 1.0)) ** 0.6 if p.flowers != "none" else np.zeros(len(points))
+        # for cherry blossom and olives ``ornament`` sets the number per twig, and every twig carries them
+        ornate = (unit_hash(keys, 83_000_249) < p.ornament) | (p.flowers == "cherry" or p.fruit == "olives")
+        fruit = ornate & (p.fruit != "none" and season in p.fruit_seasons)
+        for kind in self.kinds:
+            chosen = np.nonzero(points.kind == kind)[0]
+            if len(chosen) == 0:
+                continue
+            count = np.array([len(leaves) for _, leaves in self.models[kind]])
+            variant = np.minimum((unit_hash(keys[chosen], 89_000_267) * len(count)).astype(np.int64), len(count) - 1)
+            step = np.rint(state["opened"][chosen] * self.OPENING).astype(np.int64)
+            fallen = np.floor(state["fallen"][chosen] * count[variant] + 0.5).astype(np.int64)
+            bare = fallen >= count[variant]             # a twig that has lost every leaf looks like one yet to open
+            step, fallen = np.where(bare, 0, step), np.where(bare, 0, fallen)
+            flowers = np.rint(np.where(ornate[chosen], bloom[chosen], 0.0) * 8).astype(np.int64)
+            table = np.stack([variant, step, fallen, flowers, fruit[chosen].astype(np.int64)], axis=1)
+            stages, which = np.unique(table, axis=0, return_inverse=True)
+            library = bpy.data.collections.new(f"{name}_{self.kinds[kind]}_stages")
+            names = []
+            for v, s, f, fl, fr in stages:
+                label = f"{self.label}_{self.kinds[kind]}_{v:02d}_{s:02d}_{f:03d}_{fl}{fr}"
+                library.objects.link(self._model(label, kind, int(v), int(s), int(f), int(fl), bool(fr)))
+                names.append(label)
+            # instances are picked by the alphabetical place of their model in the collection
+            place = np.empty(len(names), np.int64)
+            place[np.argsort(names)] = np.arange(len(names))
+            obj = tbuild.twig_instancer(f"{name}_{self.kinds[kind]}_twigs", points, points.kind == kind, library, collection=collection,
+                                        sleeve_unit=self.placement["sleeve_unit"] if kind == SLEEVE else None)
+            values = {"gs_turned": state["turned"][chosen], "gs_young": state["young"][chosen]}
+            obj.data.attributes["gs_variant"].data.foreach_set("value", place[which.ravel()].astype(np.int32))
+            for key, v in values.items():
+                obj.data.attributes.new(key, "FLOAT", "POINT").data.foreach_set("value", v.astype(np.float32))
+            objects.append(obj)
+        return objects
 
 
 def describe() -> list[dict]:

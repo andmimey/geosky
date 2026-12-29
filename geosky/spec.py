@@ -18,7 +18,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "rocks": [{"preset": "boulders", "center": [6, -4]}],
       "clouds": {"preset": "fair_weather"},
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
-      "surround": {"distance": 6},         # shade as if the trees stood in a wood
+      "neighbors": {"distance": 6},         # shade as if the trees stood in a wood
       "wind": {"azimuth": 270, "strength": 0.4},
       "cameras": [{"name": "main", "azimuth": 20, "lens": 50}],
       "render": {"quality": "preview", "resolution": [1600, 1200]},
@@ -38,7 +38,7 @@ import math
 import random
 
 SEASONS = ("spring", "summer", "autumn", "winter")
-PARTS = ("sky", "terrain", "trees", "grass", "rocks", "clouds", "obstacles", "surround", "wind", "cameras",
+PARTS = ("sky", "terrain", "trees", "grass", "rocks", "clouds", "obstacles", "neighbors", "wind", "cameras",
          "render", "scale_figure", "name", "seed", "season", "ground", "export")
 
 
@@ -80,7 +80,7 @@ def normalize(spec: dict) -> dict:
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
-    out["surround"] = part(spec.get("surround"))
+    out["neighbors"] = part(spec.get("neighbors"))
     out["wind"] = part(spec.get("wind"))
     out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes)
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]

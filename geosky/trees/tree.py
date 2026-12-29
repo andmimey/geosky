@@ -1,14 +1,23 @@
-"""Build trees in Blender from a spec: species preset, age, seed, overrides, season."""
+"""Build trees in Blender from a spec: species preset, age, seed, overrides, season.
+
+The season is one of the words spring, summer, autumn and winter, or a time of year as a number: 0
+is the first of January (in the north), 0.25 the start of April, 0.5 the start of July. A word puts the
+whole tree in one state. With a number the tree follows its calendar (phenology.py): its shoots are
+as long as they have grown by that day, and each twig opens, turns and drops its leaves in its own
+time. :class:`Seasons` keeps one grown tree and shows it at any number of such times, for a time lapse.
+"""
 
 from __future__ import annotations
 
-import time
+from time import time as clock
 
 import numpy as np
 
-from . import mesh as tmesh
+from . import mesh as tmesh, species as kinds
+from .leaf_year import Crown, season_at
 from .mesh import MeshParams
 from .params import TreeParams
+from .phenology import Year, calendar_for
 from .sim import Environment, Stand, Tree
 from .species import SPECIES
 
@@ -17,14 +26,14 @@ def resolve(spec: dict) -> dict:
     """Merge a tree spec with its species preset.
 
     Returns ``{"params": TreeParams, "mesh": MeshParams, "bark": dict, "foliage": dict, "notes": [...]}``.
-    A spec may give ``species`` (a preset name), ``params`` (growth overrides), ``mesh``,
+    A spec may give ``species`` (a preset name, or the path of a JSON file with a species of your
+    own), ``params`` (growth overrides), ``stages`` (growth overrides from a given age on), ``mesh``,
     ``bark`` and ``foliage`` (overrides or preset names for those parts).
     """
-    name = spec.get("species", "generic")
-    if name not in SPECIES:
-        raise ValueError(f"Unknown species {name!r}. Known: {sorted(SPECIES)}")
-    base = SPECIES[name]
+    base = kinds.get(spec.get("species", "generic"))
     growth = {**base.get("params", {}), **spec.get("params", {})}
+    if spec.get("stages"):
+        growth["stages"] = [*growth.get("stages", []), *spec["stages"]]
     params = TreeParams.from_dict(growth)
     mesh_params = MeshParams.from_dict({**base.get("mesh", {}), **spec.get("mesh", {})})
 
@@ -44,9 +53,9 @@ def resolve(spec: dict) -> dict:
 def grow(spec: dict, seed: int = 0, env: Environment | None = None, snapshots=None):
     """Grow the tree described by ``spec`` in the open and return ``(tree, resolved, shots)``."""
     res = resolve(spec)
-    age = int(spec.get("age", SPECIES[spec.get("species", "generic")].get("age", 25)))
+    age = _age(spec)
     tree = Tree(res["params"], seed=int(spec.get("seed", seed)), origin=_origin(spec), env=env,
-                name=spec.get("name", spec.get("species", "tree")))
+                name=spec.get("name", kinds.title(spec.get("species", "tree"))))
     tree.events = list(spec.get("events", []))
     stand = Stand([tree], env=env)
     shots = {}
@@ -66,7 +75,8 @@ def grow_group(specs: list[dict], env: Environment | None = None, link_distance:
     Trees closer together than ``link_distance`` meters are grown in one light field, so a tree
     is shaped by its neighbors: it leans away, loses the branches on the crowded side and grows
     taller. Trees of different ages are planted in different years. Returns one
-    ``(tree, resolved)`` pair per spec, in the same order.
+    ``(tree, resolved)`` pair per spec, in the same order. When any spec gives its ``season`` as a
+    number, every tree also keeps its skeleton from the start of its last year as ``tree.before``.
     """
     env = env or Environment()
     n = len(specs)
@@ -90,22 +100,36 @@ def grow_group(specs: list[dict], env: Environment | None = None, link_distance:
                 continue
             if np.linalg.norm(origins[i][:2] - origins[j][:2]) < link_distance:
                 group[find(i)] = find(j)
+    by_date = any(is_date(spec.get("season")) for spec in specs)
     out: list = [None] * n
     for root in sorted({find(i) for i in range(n)}):
         members = [i for i in range(n) if find(i) == root]
         resolved = [resolve(specs[i]) for i in members]
-        ages = [int(specs[i].get("age", SPECIES[specs[i].get("species", "generic")].get("age", 25))) for i in members]
+        ages = [_age(specs[i]) for i in members]
         span = max(ages)
         trees = []
         for i, res, age in zip(members, resolved, ages):
             t = Tree(res["params"], seed=int(specs[i].get("seed", i)), origin=origins[i], planted=span - age, env=env,
-                     name=specs[i].get("name", specs[i].get("species", "tree")))
+                     name=specs[i].get("name", kinds.title(specs[i].get("species", "tree"))))
             t.events = list(specs[i].get("events", []))
             trees.append(t)
-        Stand(trees, env=env, sun_bias=sun_bias).grow(span)
+        stand = Stand(trees, env=env, sun_bias=sun_bias)
+        if by_date:
+            # a tree shown part way through its last year needs to know how it began that year
+            stand.grow(max(span - 1, 0))
+            for t in trees:
+                t.before = t.skeleton()
+            stand.grow(min(span, 1))
+        else:
+            stand.grow(span)
         for i, t, res in zip(members, trees, resolved):
             out[i] = (t, res)
     return out
+
+
+def _age(spec: dict) -> int:
+    """The age a spec asks for, or the age its species is best shown at."""
+    return int(spec.get("age", kinds.get(spec.get("species", "generic")).get("age", 25)))
 
 
 def _origin(spec: dict):
@@ -115,27 +139,30 @@ def _origin(spec: dict):
     return np.asarray(pos[:3], dtype=np.float64)
 
 
+def is_date(season) -> bool:
+    """True for a season given as a time of year (a number) and not as a word."""
+    return isinstance(season, (int, float)) and not isinstance(season, bool)
+
+
 def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", collection=None,
-                   foliage: bool = True, twig_cache: dict | None = None, bark_seed: int | None = None) -> dict:
+                   foliage: bool = True, twig_cache: dict | None = None, bark_seed: int | None = None,
+                   before=None) -> dict:
     """Create the Blender objects for one grown skeleton.
 
     ``bark_seed`` is the seed of the bark material. Give every tree of a scene the same one, so
     trees of one species share a material; the mesh already varies the pattern from branch to branch.
+    ``season`` is a word or a time of year from 0 to 1. A time needs ``before``, the skeleton of the same
+    tree one year earlier (``grow_group`` keeps it as ``tree.before``).
     """
-    import bpy
-
-    from . import build as tbuild
-
-    t0 = time.time()
-    data = tmesh.build_mesh(sk, res["mesh"], seed=seed)
-    wood = tbuild.mesh_object(name + "_wood", data, collection=collection)
-    try:
-        from . import bark
-        wood.data.materials.append(bark.make_material(res["bark"], seed=seed if bark_seed is None else bark_seed))
-    except ImportError:
-        wood.data.materials.append(_plain_material("geosky_bark_plain", (0.11, 0.085, 0.065), 0.9))
-    objects = [wood]
-    report = {"wood_vertices": int(len(data.verts)), "wood_triangles": data.triangle_count}
+    if is_date(season):
+        if before is None:
+            raise ValueError("season as a number needs the tree's skeleton from a year earlier: pass before=tree.before")
+        year = Year(before, sk, calendar_for(res["params"]))
+        return Seasons.of([year], res, name, seed=seed, bark_seed=bark_seed, foliage=foliage, twig_cache=twig_cache).show(season, collection)
+    t0 = clock()
+    objects, report = [], {}
+    wood = _wood(sk, res, name, seed, _bark(res, seed if bark_seed is None else bark_seed), collection, report)
+    objects.append(wood)
 
     twigs = None
     if foliage:
@@ -151,6 +178,7 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
             if twig_cache is not None:
                 twig_cache[key] = twigs
     if twigs:
+        from . import build as tbuild
         pts = tmesh.twig_points(sk, side_density=twigs.get("side_density", 0.5),
                                 sleeves=twigs.get("sleeve") is not None, seed=seed,
                                 level=twigs.get("level", 0.5), side_angle=twigs.get("side_angle", 50.0))
@@ -167,27 +195,152 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
                 objects.append(obj)
                 count += int((pts.kind == kind).sum())
         report["twig_instances"] = count
+    return _finish(sk, objects, name, report, collection, t0)
+
+
+def _bark(res: dict, seed: int):
+    try:
+        from . import bark
+        return bark.make_material(res["bark"], seed=seed)
+    except ImportError:
+        return _plain_material("geosky_bark_plain", (0.11, 0.085, 0.065), 0.9)
+
+
+def _wood(sk, res: dict, name: str, seed: int, material, collection, report: dict):
+    """The mesh object of trunk and branches. Adds its size to ``report``."""
+    from . import build as tbuild
+
+    data = tmesh.build_mesh(sk, res["mesh"], seed=seed)
+    wood = tbuild.mesh_object(name + "_wood", data, collection=collection)
+    wood.data.materials.append(material)
+    report.update(wood_vertices=int(len(data.verts)), wood_triangles=data.triangle_count)
+    return wood
+
+
+def _finish(sk, objects: list, name: str, report: dict, collection, started: float) -> dict:
+    """Put the parts of a tree under one root object and complete its report."""
+    import bpy
+
     root = bpy.data.objects.new(name, None)
     (collection or bpy.context.scene.collection).objects.link(root)
     for o in objects:
         o.parent = root
     report.update(sk.metrics())
-    report["build_seconds"] = round(time.time() - t0, 2)
+    report["build_seconds"] = round(clock() - started, 2)
     return {"objects": objects, "root": root, "report": report}
+
+
+class Seasons:
+    """One grown tree that can be shown at any time in the last years of its life.
+
+    ``spec`` is a tree spec as for :func:`build`; its ``age`` is reached in the first of ``years`` growing
+    seasons. ``show(time)`` replaces the tree in the scene with the tree at ``time``, counted in years from
+    the first of January of that first season: with ``years=2``, 0.8 is late October and 1.4 is the end of
+    the following May. Twigs, bark and branches keep their identity from one time to the next, so the
+    pictures of a sequence follow each other without a jump, also across the new year.
+    """
+
+    def __init__(self, spec: dict, seed: int = 0, env: Environment | None = None, years: int = 1):
+        res = resolve(spec)
+        seed = int(spec.get("seed", seed))
+        age = int(spec.get("age", SPECIES[spec.get("species", "generic")].get("age", 25)))
+        tree = Tree(res["params"], seed=seed, origin=_origin(spec), env=env, name=spec.get("name", spec.get("species", "tree")))
+        tree.events = list(spec.get("events", []))
+        stand = Stand([tree], env=env)
+        stand.grow(max(age - 1, 0))
+        shots = [tree.skeleton()]
+        for _ in range(max(int(years), 1)):
+            stand.grow(1)
+            shots.append(tree.skeleton())
+        cal = calendar_for(res["params"])
+        self._set([Year(a, b, cal) for a, b in zip(shots[:-1], shots[1:])], res, tree.name, seed, None,
+                  spec.get("foliage_on", True), None)
+
+    @classmethod
+    def of(cls, years: list, res: dict, name: str, seed: int = 0, bark_seed: int | None = None, foliage: bool = True,
+           twig_cache: dict | None = None) -> "Seasons":
+        """The same from :class:`~geosky.trees.phenology.Year` objects that follow each other."""
+        self = cls.__new__(cls)
+        self._set(years, res, name, seed, bark_seed, foliage, twig_cache)
+        return self
+
+    def _set(self, years, res, name, seed, bark_seed, foliage, twig_cache) -> None:
+        from .foliage import YearTwigs
+
+        self.years, self.res, self.name, self.seed = years, res, name, seed
+        self.bark_seed = seed if bark_seed is None else bark_seed
+        self.twigs, self.crowns, self._bark, self._shown = None, [], None, None
+        key = (repr(sorted(res["foliage"].items())), "year")
+        if foliage:
+            self.twigs = (twig_cache or {}).get(key) or YearTwigs(res["foliage"], seed=seed)
+            if twig_cache is not None:
+                twig_cache[key] = self.twigs
+        placement = self.twigs.placement if self.twigs else {}
+        for year in years:
+            self.crowns.append(Crown(year, placement, evergreen=bool(self.twigs and self.twigs.p.evergreen),
+                                     previous=self.crowns[-1] if self.crowns else None, seed=seed))
+
+    def when(self, time: float) -> tuple[Crown, float]:
+        """The year (as a Crown) that ``time`` falls in, and the time within it."""
+        k = int(np.clip(np.floor(time), 0, len(self.years) - 1))
+        return self.crowns[k], float(np.clip(time - k, 0.0, 1.0))
+
+    def show(self, time: float, collection=None) -> dict:
+        """Put the tree as it is at ``time`` in the scene, in place of the one shown before."""
+        started = clock()
+        crown, t = self.when(time)
+        self.clear()
+        sk, points, rows, state = crown.at(t)
+        if self._bark is None:
+            self._bark = _bark(self.res, self.bark_seed)
+        word = season_at(crown.cal, t)
+        report = {"time": round(float(time), 4), "season": word}
+        objects = [_wood(sk, self.res, self.name, self.seed, self._bark, collection, report)]
+        if self.twigs is not None:
+            objects += self.twigs.place(self.name, points, crown.key[rows], state, word, collection)
+            report["twig_instances"] = len(points)
+            report["leaves"] = {k: round(float(v.mean()), 3) for k, v in state.items()}
+        self._shown = _finish(sk, objects, self.name, report, collection, started)
+        self._shown["skeleton"] = sk
+        return self._shown
+
+    def clear(self) -> None:
+        """Take the tree out of the scene, with the data only it used."""
+        import bpy
+
+        if self._shown is None:
+            return
+        for obj in self._shown["objects"]:
+            data, groups = obj.data, [m.node_group for m in obj.modifiers if getattr(m, "node_group", None)]
+            bpy.data.objects.remove(obj)
+            bpy.data.meshes.remove(data)
+            for group in groups:
+                libraries = [n.inputs["Collection"].default_value for n in group.nodes if n.bl_idname == "GeometryNodeCollectionInfo"]
+                bpy.data.node_groups.remove(group)
+                for library in libraries:
+                    bpy.data.collections.remove(library)
+        bpy.data.objects.remove(self._shown["root"])
+        self._shown = None
 
 
 def build(spec: dict, seed: int = 0, collection=None) -> dict:
     """Grow and build one tree.
 
     Spec keys: ``species``, ``age`` (years), ``seed``, ``position`` [x, y, z], ``season``
-    (spring, summer, autumn, winter), ``params`` / ``mesh`` / ``bark`` / ``foliage``
+    (spring, summer, autumn, winter, or a time of year from 0 to 1), ``params`` / ``mesh`` / ``bark`` / ``foliage``
     (overrides), ``events`` (pruning), ``name``, ``foliage_on`` (false for a bare tree).
     """
-    t0 = time.time()
+    t0 = clock()
+    season = spec.get("season", "summer")
+    if is_date(season):
+        tree = Seasons(spec, seed=seed)
+        grow_s = clock() - t0
+        out = tree.show(season, collection)
+        out["report"].update(grow_seconds=round(grow_s, 2), species=spec.get("species", "generic"), notes=tree.res["notes"])
+        return out
     tree, res, _ = grow(spec, seed=seed)
     sk = tree.skeleton()
-    grow_s = time.time() - t0
-    season = spec.get("season", "summer")
+    grow_s = clock() - t0
     out = build_skeleton(sk, res, spec.get("name", spec.get("species", "tree")), seed=int(spec.get("seed", seed)),
                          season=season, collection=collection, foliage=spec.get("foliage_on", True))
     out["report"]["grow_seconds"] = round(grow_s, 2)

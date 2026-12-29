@@ -301,26 +301,41 @@ def _add_crags(grid: Grid, x, y, p, seed: int, parent_cell: float | None) -> Non
     The bands come from adding a wavy function of height to the height itself: where it rises
     the face steepens into a cliff, where it falls the face eases into a ledge.
     """
-    gy, gx = np.gradient(erosion.blur(grid.z, 1.5), grid.cell)
-    steepness = np.hypot(gx, gy)
-    start = np.tan(np.radians(max(p.rock_slope - 12.0, 8.0)))
-    mask = smoothstep(start, start * 1.8, steepness).astype(np.float32) * p.crags
     # Work only with sizes this grid can carry and its parent could not.
-    narrowest = 3.0 * grid.cell
     widest = 260.0 if parent_cell is None else 3.0 * parent_cell
-    change = np.zeros_like(grid.z)
+    grid.z = grid.z + crag_mask(grid, p) * crag_relief(x, y, grid.z, p, seed, 3.0 * grid.cell, widest)
+
+
+def crag_mask(grid: Grid, p) -> np.ndarray:
+    """Where rock faces stand: 0 on gentle ground, rising to ``p.crags`` on steep slopes."""
+    gy, gx = np.gradient(erosion.blur(grid.z, 1.5), grid.cell)
+    start = np.tan(np.radians(max(p.rock_slope - 12.0, 8.0)))
+    return smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
+
+
+def crag_relief(x, y, z, p, seed: int, narrowest, widest: float) -> np.ndarray:
+    """Height to add on a rock face at full strength.
+
+    ``narrowest`` is the smallest size in meters to add, one number or one per point.
+    """
+    change = np.zeros(np.shape(z), np.float32)
+    even = np.ndim(narrowest) == 0
     wavelength, k = min(260.0, 0.25 * p.feature_size), 0
-    while wavelength > narrowest:
+    while wavelength > np.min(narrowest):
         if wavelength <= widest:
-            crest = 1.0 - 2.0 * np.abs(noise2(x / wavelength, y / wavelength, seed + 820 + k))
-            change += (0.085 * wavelength * crest).astype(np.float32)
-            wander = noise2(x / wavelength / 3.0, y / wavelength / 3.0, seed + 860 + k)
-            tilt = 0.10 * x - 0.07 * y + 0.5 * wavelength * wander
-            beds = noise2((grid.z + tilt) / (0.55 * wavelength), np.full_like(grid.z, 3.7 * k), seed + 840)
-            change += (0.17 * wavelength * beds).astype(np.float32)
+            at = slice(None) if even else np.nonzero(narrowest < wavelength)
+            u, v, w = x[at], y[at], z[at]
+            crest = 1.0 - 2.0 * np.abs(noise2(u / wavelength, v / wavelength, seed + 820 + k))
+            wander = noise2(u / wavelength / 3.0, v / wavelength / 3.0, seed + 860 + k)
+            tilt = 0.10 * u - 0.07 * v + 0.5 * wavelength * wander
+            beds = noise2((w + tilt) / (0.55 * wavelength), np.full_like(w, 3.7 * k), seed + 840)
+            add = 0.085 * wavelength * crest + 0.17 * wavelength * beds
+            if not even:
+                add = add * smoothstep(1.0, 1.7, wavelength / narrowest[at])
+            change[at] += add.astype(np.float32)
         wavelength *= 0.55
         k += 1
-    grid.z = grid.z + mask * change
+    return change
 
 
 def rim_rise(x: np.ndarray, y: np.ndarray, slope: float) -> np.ndarray:

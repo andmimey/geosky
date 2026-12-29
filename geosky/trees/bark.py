@@ -15,6 +15,10 @@ size and no seams.
     from geosky.trees import bark
     material = bark.make_material("oak")
     material = bark.make_material({"preset": "oak", "furrow_depth": 0.03, "moss": 0.6})
+
+For a close-up of bark alone, :func:`trunk_piece` makes a piece of trunk without growing a tree:
+
+    trunk = bark.trunk_piece("oak", diameter=1.1, height=3.0)
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from dataclasses import dataclass
 from ..paramset import P as _P, ParamSet
 from .bark_presets import PRESETS
 
-__all__ = ["PRESETS", "BarkParams", "make_material", "resolve", "displace_trunk"]
+__all__ = ["PRESETS", "BarkParams", "make_material", "resolve", "displace_trunk", "trunk_piece"]
 
 
 def P(default, lo=None, hi=None, doc: str = "", group: str = "crust", choices=None):
@@ -82,7 +86,9 @@ class BarkParams(ParamSet):
     furrow_width: float = P(0.45, 0.02, 1.0, "Share of the ridge width taken up by the furrow. 0.1 is a thin crack between flat plates, 0.6 an open valley between rounded ridges.")
     wander: float = P(0.6, 0.0, 2.0, "How much the ridges weave from side to side. 0 is straight, 1 is gnarled.")
     irregular: float = P(0.5, 0.0, 1.0, "How uneven the furrows are: at 0 every furrow has the same depth, at 1 many fade out and neighboring ridges fuse.")
-    cross_cracks: float = P(0.35, 0.0, 1.0, "Smaller cracks that cut the ridges into blocks.")
+    interlace: float = P(0.0, 0.0, 1.0, "How the ridges connect. 0: every ridge is an island with furrows all around it. 1: ridges part and join again in one net, and the furrows are upright lenses between them, as on old oaks. Use it with furrowed bark.")
+    cross_cracks: float = P(0.35, 0.0, 1.0, "Smaller ragged cracks that cut the ridges into blocks.")
+    craze: float = P(0.0, 0.0, 1.0, "Hairline cracks that divide the ridge tops into small, nearly square pieces. 0.5 reads as dry old bark in a close-up; from a distance it only darkens the ridges a little.")
     flakes: float = P(0.3, 0.0, 1.0, "Thin layers lying on the plates like torn paper, seen as steps on their surface. High for pine and larch.")
     flake_height: float = P(0.0012, 0.0, 0.01, "Thickness of one flake layer, in meters.")
     lift: float = P(0.0, 0.0, 1.0, "Lifts the lower edge of every plate so that plates overlap like shingles (spruce, old maple).")
@@ -99,6 +105,7 @@ class BarkParams(ParamSet):
     tone_variation: float = P(0.35, 0.0, 1.0, "Slow changes of lightness over the trunk.", "weathering")
     lichen: float = P(0.25, 0.0, 1.0, "Pale crusts of lichen. 0.2 is a clean city tree, 0.7 a field tree in moist air.", "weathering")
     lichen_color: list = P([0.33, 0.36, 0.28], doc="Color of the lichen.", group="weathering")
+    lichen_coat: float = P(0.0, 0.0, 1.0, "Thin dusty lichen spread over the ridge tops in lichen_color, leaving the furrows bare. 0.3 pale patches here and there, 0.7 the chalky gray-green of an old oak in clean air. Raises the contrast between ridges and furrows.", "weathering")
     algae: float = P(0.25, 0.0, 1.0, "Green film on the north side and in shade.", "weathering")
     moss: float = P(0.0, 0.0, 1.0, "Cushions of moss at the foot, in furrows and on the upper side of limbs.", "weathering")
     damp_foot: float = P(0.35, 0.0, 1.0, "Darkens the lowest half meter of the trunk, where rain splashes and soil keeps it moist.", "weathering")
@@ -201,10 +208,67 @@ def displace_trunk(wood, height: float = 3.0, edge_pixels: float = 1.5):
     wood.data = rest.data
     bpy.data.objects.remove(rest)
     bpy.data.meshes.remove(mesh)
+    _dice(trunk, edge_pixels)
+    return trunk
 
+
+def _dice(trunk, edge_pixels: float) -> None:
+    """Divide ``trunk`` at render time until its edges are about ``edge_pixels`` long in the picture."""
     dice = trunk.modifiers.new("geosky_bark_dice", "SUBSURF")
     dice.levels = 0
     dice.use_adaptive_subdivision = True
     dice.adaptive_space = "PIXEL"
     dice.adaptive_pixel_size = edge_pixels
+
+
+def trunk_piece(spec: dict | str | None = None, diameter: float = 1.0, height: float = 3.0, seed: int = 0,
+                uneven: float = 1.0, relief: bool = True, edge_pixels: float = 1.5, name: str = "trunk", collection=None):
+    """A piece of trunk with bark on it, standing at the origin, for close-ups and for comparing barks.
+
+    ``spec`` and ``seed`` go to :func:`make_material`. The piece is ``diameter`` meters thick at
+    breast height and runs from just below the ground to ``height`` meters, open at the top.
+    ``uneven`` sets how far it departs from a cylinder: broad flutes, a slight sway and a swelling
+    toward the ground; 0 is a cylinder. With ``relief`` the bark has true depth, as after
+    :func:`displace_trunk`; without it, bump.
+    """
+    import numpy as np
+
+    from .bark_layers import BURIED
+    from .build import mesh_object
+    from .mesh import MeshData
+
+    spec = {"preset": spec} if isinstance(spec, str) else dict(spec or {})
+    rng = np.random.default_rng([seed, 611953])
+    sides, rows = 96, max(int((height + BURIED) / 0.04), 2)
+    along = np.linspace(0.0, height + BURIED, rows + 1)[:, None]
+    z = along - BURIED
+    theta = (np.arange(sides) * 2 * np.pi / sides)[None, :]
+    mean = 0.5 * diameter * (1.0 + 0.03 * uneven * (1.3 - z)) * (1.0 + 0.35 * uneven * np.exp(-np.maximum(z, 0) / 0.35))
+    around = np.zeros((rows + 1, sides))
+    for waves in (2, 3, 5, 7):
+        phase = rng.uniform(0, 2 * np.pi) + rng.normal(0, 0.35) * z + 0.4 * np.sin(z * rng.uniform(1.0, 2.0))
+        around = around + rng.uniform(0.6, 1.2) * np.cos(waves * theta + phase) / waves ** 1.2
+    radius = mean * (1.0 + 0.035 * uneven * around)
+    x, y = radius * np.cos(theta), radius * np.sin(theta)
+    sway = 0.012 * uneven * np.stack([np.sin(1.3 * z[:, 0] + rng.uniform(0, 6)), np.sin(1.1 * z[:, 0] + rng.uniform(0, 6))], 1)
+    verts = np.stack([x + sway[:, :1], y + sway[:, 1:], np.broadcast_to(z, x.shape)], -1).reshape(-1, 3)
+
+    i, k = np.meshgrid(np.arange(rows), np.arange(sides), indexing="ij")
+    i, k = i.ravel(), k.ravel()
+    corner = [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)]
+    loops = np.stack([r * sides + c % sides for r, c in corner], 1).ravel()
+    turns = max(1, round(np.pi * diameter))
+    uv = np.stack([np.stack([c / sides * turns, along[r, 0]], -1) for r, c in corner], 1).reshape(-1, 2)
+    count = len(verts)
+    rest = np.stack([x, y, np.broadcast_to(along + 97.0 * rng.random(), x.shape)], -1).reshape(-1, 3)
+    data = MeshData(verts=verts, loops=loops, loop_start=np.arange(rows * sides) * 4,
+                    loop_total=np.full(rows * sides, 4), uv=uv,
+                    attributes={"gs_rest": rest, "gs_radius": np.repeat(mean[:, 0], sides), "gs_age": np.full(count, 150.0),
+                                "gs_branch": np.full(count, 0.5), "gs_order": np.zeros(count), "gs_light": np.full(count, 0.7)})
+    trunk = mesh_object(name, data, collection=collection)
+    if relief:
+        spec["displacement"] = "true"
+    trunk.data.materials.append(make_material(spec, seed=seed))
+    if relief:
+        _dice(trunk, edge_pixels)
     return trunk

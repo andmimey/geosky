@@ -27,13 +27,16 @@ def edge_mask(shape: tuple[int, int]) -> np.ndarray:
     return mask
 
 
-def receivers(h: np.ndarray, cell: float, rng: np.random.Generator | None = None, jitter: float = 0.0):
+def receivers(h: np.ndarray, cell: float, rng: np.random.Generator | None = None, jitter: float = 0.0,
+              bias: np.ndarray | None = None):
     """For every cell, the flat index of the neighbor its water runs to, and the distance.
 
     Water takes the steepest of eight directions. ``jitter`` perturbs the comparison at
     random (after Fairfield and Leymarie, "Drainage networks from grid digital elevation models",
     Water Resources Research, 1991), so that over many steps channels are not locked to the
-    grid directions. A cell with no lower neighbor points to itself.
+    grid directions. ``bias`` (one layer per direction) does the same with factors that stay the
+    same from step to step, for runs whose stages have to follow on from each other. A cell with no
+    lower neighbor points to itself.
     """
     ny, nx = h.shape
     padded = np.full((ny + 2, nx + 2), np.inf, h.dtype)
@@ -41,11 +44,13 @@ def receivers(h: np.ndarray, cell: float, rng: np.random.Generator | None = None
     best = np.zeros((ny, nx), h.dtype)
     step = np.zeros((ny, nx), np.int64)
     dist = np.ones((ny, nx), np.float32) * cell
-    for dy, dx in _NEIGHBORS:
+    for k, (dy, dx) in enumerate(_NEIGHBORS):
         d = cell * (np.sqrt(2.0) if dy and dx else 1.0)
         slope = (h - padded[1 + dy:ny + 1 + dy, 1 + dx:nx + 1 + dx]) / d
         if rng is not None and jitter > 0.0:
             slope *= 1.0 - jitter * rng.random((ny, nx), np.float32)
+        if bias is not None:
+            slope *= bias[k]
         better = slope > best
         np.copyto(best, slope, where=better)
         np.copyto(step, dy * nx + dx, where=better)

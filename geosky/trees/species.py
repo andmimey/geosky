@@ -2,10 +2,26 @@
 
 Each preset is a starting point, not a botanical model: the numbers were tuned by eye so that
 the tree takes the habit of its species when grown in the open. ``age`` is a good age to show
-the species at, and ``size`` is roughly what it reaches at that age.
+the species at.
+
+A species of your own goes in a JSON file with the same fields, and its path takes the place of the
+name in a spec (``"species": "my_trees/old_pear.json"``):
+
+    {"description": "Old pear by the barn. Upright, dense, a little one-sided.",
+     "based_on": "rowan",
+     "age": 40,
+     "params": {"shoot_length": 0.4, "max_height": 13, "branch_angle": 35},
+     "bark": "elm", "foliage": "cherry"}
+
+Every field is optional. ``based_on`` names a preset from this file to start from; ``params`` and
+``mesh`` then only need what differs.
 """
 
 from __future__ import annotations
+
+import json
+import os
+from dataclasses import fields
 
 BROADLEAF = {"side_vigor": 0.6, "side_vigor_mature": 1.0, "maturity_age": 20}
 
@@ -19,9 +35,9 @@ SPECIES: dict[str, dict] = {
     "english_oak": {
         "description": "English oak. Stout trunk, heavy crooked limbs and a broad, domed crown that ends up wider than tall.",
         "age": 45,
-        "params": {"shoot_length": 0.5, "max_height": 24, "reach": 6.5, "side_vigor": 0.7, "side_vigor_mature": 1.08,
-                   "maturity_age": 25, "branch_angle": 62, "branch_angle_variation": 14, "gnarl": 0.32, "acrotony": 0.7,
-                   "apical_death": 0.08, "shed_threshold": 0.14, "clear_trunk": 2.2, "sag": 0.4, "pipe_exponent": 2.3,
+        "params": {"calendar": "temperate_oak", "shoot_length": 0.5, "max_height": 24, "reach": 6.5, "side_vigor": 0.7, "side_vigor_mature": 1.08,
+                   "maturity_age": 25, "branch_angle": 62, "branch_angle_variation": 14, "crook": 0.32, "acrotony": 0.7,
+                   "tip_abortion": 0.08, "shed_threshold": 0.14, "clear_trunk": 2.2, "sag": 0.4, "pipe_exponent": 2.3,
                    "upward": 0.3, "girth_gain": 0.09, "irregularity": 0.4, "ground_clearance": 1.8},
         "mesh": {"flare": 1.8, "flare_height": 0.7, "flare_lobes": 6},
         "bark": "oak", "foliage": "oak",
@@ -30,53 +46,53 @@ SPECIES: dict[str, dict] = {
         "description": "European beech. Smooth gray trunk, branches that sweep up and out in flat layered sprays, dense shade.",
         "age": 45,
         "params": {"phyllotaxis": "distichous", "lateral_planar": 0.7, "shoot_length": 0.55, "max_height": 32, "reach": 6.5,
-                   "side_vigor": 0.75, "side_vigor_mature": 1.05, "maturity_age": 25, "branch_angle": 48, "gnarl": 0.08,
+                   "side_vigor": 0.75, "side_vigor_mature": 1.05, "maturity_age": 25, "branch_angle": 48, "crook": 0.08,
                    "shed_threshold": 0.08, "shade_cast": 0.4, "break_threshold": 0.2, "upward": 0.5, "node_spacing": 0.13,
-                   "tip_radius": 0.0022, "clear_trunk": 2.5, "branch_chance": 0.4, "irregularity": 0.22, "ground_clearance": 1.2},
+                   "tip_radius": 0.0022, "clear_trunk": 2.5, "budbreak": 0.4, "irregularity": 0.22, "ground_clearance": 1.2},
         "mesh": {"flare": 1.7, "flare_height": 0.6, "flare_lobes": 5, "flare_lobe_depth": 0.25},
         "bark": "beech", "foliage": "beech",
     },
     "silver_birch": {
         "description": "Silver birch. Slender white trunk, a light open crown and thin hanging twigs.",
         "age": 25,
-        "params": {"shoot_length": 0.65, "max_height": 22, "reach": 3.0, "side_vigor": 0.5, "side_vigor_mature": 0.72,
+        "params": {"calendar": "temperate_free", "shoot_length": 0.65, "max_height": 22, "reach": 3.0, "side_vigor": 0.5, "side_vigor_mature": 0.72,
                    "twig_vigor": 0.72, "maturity_age": 30, "branch_angle": 40, "node_spacing": 0.1, "tip_radius": 0.0018,
                    "shed_threshold": 0.3, "shade_cast": 0.2, "sag": 0.8, "leaf_load": 0.05, "stiffness": 7.0,
-                   "pipe_exponent": 2.6, "upward": 0.5, "gnarl": 0.12, "clear_trunk": 2.0, "break_threshold": 0.35, "weeping": 0.9, "weeping_order": 3, "irregularity": 0.3, "ground_clearance": 1.2},
+                   "pipe_exponent": 2.6, "upward": 0.5, "crook": 0.12, "clear_trunk": 2.0, "break_threshold": 0.35, "weeping": 0.9, "weeping_order": 3, "irregularity": 0.3, "ground_clearance": 1.2},
         "mesh": {"flare": 1.3, "flare_height": 0.3, "flare_lobes": 3},
         "bark": "birch", "foliage": "birch",
     },
     "weeping_willow": {
         "description": "Weeping willow. An upright trunk with arching limbs and long curtains of shoots that hang to the ground.",
         "age": 25,
-        "params": {"shoot_length": 0.95, "max_height": 12, "reach": 8.0, "side_vigor": 1.05, "branch_angle": 60,
+        "params": {"calendar": "temperate_free", "shoot_length": 0.95, "max_height": 12, "reach": 8.0, "side_vigor": 1.05, "branch_angle": 60,
                    "upward": 0.5, "sag": 0.35, "leaf_load": 0.05, "stiffness": 7.0, "tip_radius": 0.0018,
-                   "node_spacing": 0.2, "shed_threshold": 0.08, "gnarl": 0.1, "clear_trunk": 2.2, "pipe_exponent": 2.0,
-                   "branch_chance": 0.35, "leader_upward": 2.0, "weeping": 2.0, "weeping_order": 3, "break_threshold": 0.15, "trunk_sag": 0.1, "ground_clearance": 0.5, "irregularity": 0.3, "apical_death": 0.0},
+                   "node_spacing": 0.2, "shed_threshold": 0.08, "crook": 0.1, "clear_trunk": 2.2, "pipe_exponent": 2.0,
+                   "budbreak": 0.35, "leader_upward": 2.0, "weeping": 2.0, "weeping_order": 3, "break_threshold": 0.15, "trunk_sag": 0.1, "ground_clearance": 0.5, "irregularity": 0.3, "tip_abortion": 0.0},
         "mesh": {"flare": 1.7, "flare_height": 0.6},
         "bark": "willow", "foliage": "willow",
     },
     "white_poplar": {
         "description": "White poplar. Fast, tall and rather open, with a leaning trunk and an uneven rounded crown.",
         "age": 30,
-        "params": {"shoot_length": 0.8, "max_height": 26, "reach": 5.0, "side_vigor": 0.75, "side_vigor_mature": 1.0,
-                   "maturity_age": 20, "branch_angle": 50, "gnarl": 0.2, "shed_threshold": 0.25, "node_spacing": 0.15,
+        "params": {"calendar": "temperate_free", "shoot_length": 0.8, "max_height": 26, "reach": 5.0, "side_vigor": 0.75, "side_vigor_mature": 1.0,
+                   "maturity_age": 20, "branch_angle": 50, "crook": 0.2, "shed_threshold": 0.25, "node_spacing": 0.15,
                    "clear_trunk": 2.5},
         "bark": "poplar", "foliage": "poplar",
     },
     "lombardy_poplar": {
         "description": "Lombardy poplar. A tall narrow column: every branch turns straight up beside the trunk.",
         "age": 30,
-        "params": {"shoot_length": 0.9, "max_height": 32, "reach": 8.0, "side_vigor": 0.7, "branch_angle": 30,
+        "params": {"calendar": "temperate_free", "shoot_length": 0.9, "max_height": 32, "reach": 8.0, "side_vigor": 0.7, "branch_angle": 30,
                    "branch_angle_variation": 5, "upward": 1.6, "clear_trunk": 0.4, "shed_threshold": 0.2,
-                   "node_spacing": 0.15, "gnarl": 0.06, "sag": 0.2, "phototropism": 0.3, "irregularity": 0.15, "ground_clearance": 0.3},
+                   "node_spacing": 0.15, "crook": 0.06, "sag": 0.2, "phototropism": 0.3, "irregularity": 0.15, "ground_clearance": 0.3},
         "bark": "poplar", "foliage": "poplar",
     },
     "plane": {
         "description": "London plane. A big street tree with a tall trunk, heavy spreading limbs and flaking patchwork bark.",
         "age": 45,
         "params": {"shoot_length": 0.7, "max_height": 32, "reach": 7.5, "side_vigor": 0.7, "side_vigor_mature": 1.0,
-                   "maturity_age": 30, "branch_angle": 55, "gnarl": 0.22, "clear_trunk": 3.5, "node_spacing": 0.15,
+                   "maturity_age": 30, "branch_angle": 55, "crook": 0.22, "clear_trunk": 3.5, "node_spacing": 0.15,
                    "shed_threshold": 0.16, "sag": 0.6, "irregularity": 0.35, "ground_clearance": 2.2},
         "mesh": {"flare": 1.6, "flare_height": 0.6},
         "bark": "plane", "foliage": "plane",
@@ -86,7 +102,7 @@ SPECIES: dict[str, dict] = {
         "age": 35,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.55, "max_height": 24, "reach": 5.5, "side_vigor": 0.75,
                    "side_vigor_mature": 1.05, "maturity_age": 20, "branch_angle": 50, "shade_cast": 0.4,
-                   "shed_threshold": 0.12, "node_spacing": 0.14, "branch_chance": 0.4, "clear_trunk": 2.2},
+                   "shed_threshold": 0.12, "node_spacing": 0.14, "budbreak": 0.4, "clear_trunk": 2.2},
         "bark": "maple", "foliage": "maple",
     },
     "japanese_maple": {
@@ -94,7 +110,7 @@ SPECIES: dict[str, dict] = {
         "age": 25,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.3, "max_height": 7, "reach": 2.8, "side_vigor": 1.0,
                    "side_vigor_mature": 1.1, "branch_angle": 55, "horizontal": 0.7, "node_spacing": 0.07,
-                   "tip_radius": 0.0014, "clear_trunk": 0.6, "gnarl": 0.25, "lateral_planar": 0.5, "branch_chance": 0.4,
+                   "tip_radius": 0.0014, "clear_trunk": 0.6, "crook": 0.25, "lateral_planar": 0.5, "budbreak": 0.4,
                    "shed_threshold": 0.12, "light_cell": 0.2, "upward": 0.2, "ground_clearance": 0.4},
         "mesh": {"flare": 1.4, "flare_height": 0.2},
         "bark": "maple", "foliage": "japanese_maple",
@@ -104,7 +120,7 @@ SPECIES: dict[str, dict] = {
         "age": 45,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.5, "max_height": 26, "reach": 6.0, "side_vigor": 0.8,
                    "side_vigor_mature": 1.05, "maturity_age": 25, "tip_radius": 0.005, "node_spacing": 0.18,
-                   "branch_chance": 0.4, "branch_angle": 55, "sag": 1.1, "upward": 0.9, "leaf_load": 0.12,
+                   "budbreak": 0.4, "branch_angle": 55, "sag": 1.1, "upward": 0.9, "leaf_load": 0.12,
                    "shade_cast": 0.5, "clear_trunk": 2.5, "pipe_exponent": 2.65, "ground_clearance": 1.6},
         "mesh": {"flare": 1.7, "flare_height": 0.6},
         "bark": "chestnut", "foliage": "chestnut",
@@ -114,7 +130,7 @@ SPECIES: dict[str, dict] = {
         "age": 35,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.45, "max_height": 20, "reach": 4.5, "side_vigor": 0.7,
                    "side_vigor_mature": 0.95, "maturity_age": 25, "branch_angle": 38, "upward": 0.8, "shed_threshold": 0.08,
-                   "node_spacing": 0.09, "tip_radius": 0.0018, "lateral_planar": 0.4, "clear_trunk": 1.6, "gnarl": 0.12},
+                   "node_spacing": 0.09, "tip_radius": 0.0018, "lateral_planar": 0.4, "clear_trunk": 1.6, "crook": 0.12},
         "mesh": {"flare": 1.6, "flare_lobes": 7, "flare_lobe_depth": 0.3, "flare_height": 1.2},
         "bark": "hornbeam", "foliage": "hornbeam",
     },
@@ -123,7 +139,7 @@ SPECIES: dict[str, dict] = {
         "age": 40,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.6, "max_height": 30, "reach": 4.5, "side_vigor": 0.55,
                    "side_vigor_mature": 0.85, "maturity_age": 35, "branch_angle": 38, "upward": 0.7, "lateral_planar": 0.5,
-                   "node_spacing": 0.1, "tip_radius": 0.002, "clear_trunk": 3.5, "gnarl": 0.18},
+                   "node_spacing": 0.1, "tip_radius": 0.002, "clear_trunk": 3.5, "crook": 0.18},
         "bark": "elm", "foliage": "elm",
     },
     "wych_elm": {
@@ -145,7 +161,7 @@ SPECIES: dict[str, dict] = {
     "black_alder": {
         "description": "Black alder. A straight trunk to the top with short level branches: a narrow cone for a broadleaf tree.",
         "age": 30,
-        "params": {"shoot_length": 0.7, "max_height": 24, "reach": 3.5, "side_vigor": 0.42, "side_vigor_mature": 0.6,
+        "params": {"calendar": "temperate_free", "shoot_length": 0.7, "max_height": 24, "reach": 3.5, "side_vigor": 0.42, "side_vigor_mature": 0.6,
                    "twig_vigor": 0.8, "maturity_age": 40, "branch_angle": 62, "horizontal": 0.4, "shed_threshold": 0.25,
                    "clear_trunk": 2.0, "node_spacing": 0.13},
         "bark": "alder", "foliage": "alder",
@@ -155,7 +171,7 @@ SPECIES: dict[str, dict] = {
         "age": 40,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.7, "max_height": 30, "reach": 6.0, "side_vigor": 0.7,
                    "side_vigor_mature": 1.0, "maturity_age": 25, "branch_angle": 45, "tip_radius": 0.004,
-                   "node_spacing": 0.18, "branch_chance": 0.35, "upward": 0.9, "sag": 0.9, "shed_threshold": 0.25,
+                   "node_spacing": 0.18, "budbreak": 0.35, "upward": 0.9, "sag": 0.9, "shed_threshold": 0.25,
                    "clear_trunk": 3.0, "shade_cast": 0.35, "pipe_exponent": 2.6},
         "bark": "ash", "foliage": "ash",
     },
@@ -163,17 +179,17 @@ SPECIES: dict[str, dict] = {
         "description": "Saucer magnolia. A small tree, often with several stems, with thick sparse twigs and large flowers in spring.",
         "age": 25,
         "params": {"shoot_length": 0.35, "max_height": 8, "reach": 3.0, "side_vigor": 1.0, "side_vigor_mature": 1.1,
-                   "clear_trunk": 0.6, "branch_angle": 50, "upward": 0.8, "gnarl": 0.2, "tip_radius": 0.004,
-                   "branch_chance": 0.4, "node_spacing": 0.12, "light_cell": 0.2, "ground_clearance": 0.4},
+                   "clear_trunk": 0.6, "branch_angle": 50, "upward": 0.8, "crook": 0.2, "tip_radius": 0.004,
+                   "budbreak": 0.4, "node_spacing": 0.12, "light_cell": 0.2, "ground_clearance": 0.4},
         "mesh": {"flare": 1.4, "flare_height": 0.25},
         "bark": "beech", "foliage": "magnolia",
     },
     "eucalyptus": {
         "description": "Eucalyptus (blue gum type). A tall clean trunk and an open, irregular crown of hanging evergreen leaves.",
         "age": 35,
-        "params": {"shoot_length": 1.0, "max_height": 40, "reach": 6.0, "side_vigor": 0.55, "side_vigor_mature": 0.85,
+        "params": {"calendar": "mediterranean", "shoot_length": 1.0, "max_height": 40, "reach": 6.0, "side_vigor": 0.55, "side_vigor_mature": 0.85,
                    "maturity_age": 35, "branch_angle": 40, "shed_threshold": 0.15, "clear_trunk": 5.0, "leaf_years": 2,
-                   "sag": 1.0, "gnarl": 0.25, "pipe_exponent": 2.5, "branch_chance": 0.6, "node_spacing": 0.18, "shade_cast": 0.4, "upward": 0.8, "irregularity": 0.4},
+                   "sag": 1.0, "crook": 0.25, "pipe_exponent": 2.5, "budbreak": 0.6, "node_spacing": 0.18, "shade_cast": 0.4, "upward": 0.8, "irregularity": 0.4},
         "bark": "eucalyptus", "foliage": "eucalyptus",
     },
     "japanese_cherry": {
@@ -181,24 +197,24 @@ SPECIES: dict[str, dict] = {
         "age": 25,
         "params": {"shoot_length": 0.5, "max_height": 10, "reach": 4.0, "side_vigor": 1.0, "side_vigor_mature": 1.1,
                    "branch_angle": 40, "upward": 0.5, "clear_trunk": 1.8, "tip_radius": 0.0035, "node_spacing": 0.14,
-                   "branch_chance": 0.4, "gnarl": 0.12, "light_cell": 0.25},
+                   "budbreak": 0.4, "crook": 0.12, "light_cell": 0.25},
         "bark": "cherry", "foliage": "cherry",
     },
     "rowan": {
         "description": "Rowan (mountain ash). A small, slender, open tree with ascending branches and red berries in autumn.",
         "age": 25,
         "params": {"shoot_length": 0.45, "max_height": 12, "reach": 2.6, "side_vigor": 0.7, "side_vigor_mature": 0.95,
-                   "branch_angle": 40, "tip_radius": 0.0035, "node_spacing": 0.14, "branch_chance": 0.4,
+                   "branch_angle": 40, "tip_radius": 0.0035, "node_spacing": 0.14, "budbreak": 0.4,
                    "shed_threshold": 0.22, "clear_trunk": 1.6, "light_cell": 0.25},
         "bark": "cherry", "foliage": "rowan",
     },
     "olive": {
         "description": "Olive. A short, thick, twisted trunk under a low gray-green crown of fine evergreen twigs.",
         "age": 60,
-        "params": {"phyllotaxis": "opposite", "shoot_length": 0.3, "max_height": 8, "reach": 3.8, "side_vigor": 1.05,
-                   "gnarl": 0.6, "branch_angle": 60, "clear_trunk": 1.2, "pipe_exponent": 2.3, "girth_gain": 0.08,
+        "params": {"calendar": "mediterranean", "phyllotaxis": "opposite", "shoot_length": 0.3, "max_height": 8, "reach": 3.8, "side_vigor": 1.05,
+                   "crook": 0.6, "branch_angle": 60, "clear_trunk": 1.2, "pipe_exponent": 2.3, "girth_gain": 0.08,
                    "leaf_years": 2, "node_spacing": 0.09, "tip_radius": 0.0014, "shed_threshold": 0.2,
-                   "branch_chance": 0.4, "light_cell": 0.2, "irregularity": 0.4, "ground_clearance": 0.9},
+                   "budbreak": 0.4, "light_cell": 0.2, "irregularity": 0.4, "ground_clearance": 0.9},
         "mesh": {"flare": 2.2, "flare_height": 0.5, "flare_lobes": 7, "flare_lobe_depth": 0.4},
         "bark": "olive", "foliage": "olive",
     },
@@ -208,7 +224,7 @@ SPECIES: dict[str, dict] = {
         "params": {"phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 4, "acrotony": 1.0,
                    "shoot_length": 0.5, "max_height": 26, "reach": 4.5, "side_vigor": 0.5, "side_vigor_mature": 0.85,
                    "twig_vigor": 0.85, "maturity_age": 40, "branch_angle": 70, "leaf_years": 3, "shed_threshold": 0.12,
-                   "upward": 0.6, "tip_radius": 0.004, "node_spacing": 0.16, "gnarl": 0.3, "clear_trunk": 3.0,
+                   "upward": 0.6, "tip_radius": 0.004, "node_spacing": 0.16, "crook": 0.3, "clear_trunk": 3.0,
                    "shade_cast": 0.3, "shed_patience": 1, "horizontal": 0.5, "irregularity": 0.4},
         "bark": "pine", "foliage": "pine",
     },
@@ -235,7 +251,7 @@ SPECIES: dict[str, dict] = {
     "larch": {
         "description": "European larch. A deciduous conifer: a light, open cone with drooping branchlets, gold in autumn.",
         "age": 35,
-        "params": {"phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 3, "interwhorl": 0.5,
+        "params": {"calendar": "larch", "phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 3, "interwhorl": 0.5,
                    "acrotony": 0.8, "shoot_length": 0.7, "max_height": 35, "reach": 4.0, "side_vigor": 0.38,
                    "twig_vigor": 0.8, "branch_angle": 70, "sag": 1.8, "upward": 0.5, "shed_threshold": 0.1,
                    "clear_trunk": 1.5, "tip_radius": 0.002, "node_spacing": 0.14, "irregularity": 0.2, "ground_clearance": 0.6},
@@ -244,9 +260,9 @@ SPECIES: dict[str, dict] = {
     "italian_cypress": {
         "description": "Italian cypress. A dark, dense, pencil-thin column.",
         "age": 35,
-        "params": {"shoot_length": 0.5, "max_height": 25, "reach": 4.0, "side_vigor": 0.55, "twig_vigor": 0.8,
+        "params": {"calendar": "mediterranean", "shoot_length": 0.5, "max_height": 25, "reach": 4.0, "side_vigor": 0.55, "twig_vigor": 0.8,
                    "branch_angle": 28, "branch_angle_variation": 4, "upward": 2.0, "leaf_years": 4, "shed_threshold": 0.05,
-                   "clear_trunk": 0.2, "node_spacing": 0.08, "gnarl": 0.05, "sag": 0.1, "phototropism": 0.2,
+                   "clear_trunk": 0.2, "node_spacing": 0.08, "crook": 0.05, "sag": 0.1, "phototropism": 0.2,
                    "tip_radius": 0.002, "light_cell": 0.2, "irregularity": 0.1, "ground_clearance": 0.1},
         "mesh": {"flare": 1.3, "flare_height": 0.3},
         "bark": "cypress", "foliage": "cypress",
@@ -257,3 +273,77 @@ SPECIES: dict[str, dict] = {
 def describe() -> list[dict]:
     """A short table of the presets, for listing."""
     return [{"name": k, "description": v["description"], "age": v.get("age", 25)} for k, v in SPECIES.items()]
+
+
+#: what a species file may hold, and what kind of value each field takes
+FIELDS = {"description": str, "based_on": str, "age": (int, float), "params": dict, "mesh": dict,
+          "bark": (str, dict), "foliage": (str, dict)}
+
+
+def get(name: str) -> dict:
+    """The preset called ``name``, or the species described by the JSON file at the path ``name``."""
+    if name in SPECIES:
+        return SPECIES[name]
+    if str(name).lower().endswith(".json"):
+        return load(name)
+    raise ValueError(f"Unknown species {name!r}. Give the path of a .json file for a species of your own, "
+                     f"or one of: {', '.join(sorted(SPECIES))}")
+
+
+def title(name: str) -> str:
+    """A short name for a species: the preset's own, or the file name without its folder and ending."""
+    return name if name in SPECIES else os.path.splitext(os.path.basename(str(name)))[0]
+
+
+def load(path: str) -> dict:
+    """Read a species file and check it, so that a mistake is reported with the name of the file."""
+    from .bark_presets import PRESETS as barks
+    from .foliage import PRESETS as leaves
+    from .mesh import MeshParams
+    from .params import TreeParams
+
+    def fault(what):
+        return ValueError(f"Species file {path}: {what}")
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            own = json.load(f)
+    except FileNotFoundError:
+        raise ValueError(f"Species file {path} not found (looked in {os.path.dirname(os.path.abspath(path))})") from None
+    except OSError as exc:
+        raise fault(f"cannot be read ({exc.strerror})") from None
+    except json.JSONDecodeError as exc:
+        raise fault(f"not valid JSON: {exc.msg} at line {exc.lineno}, column {exc.colno}") from None
+    except UnicodeDecodeError:
+        raise fault("not a text file") from None
+    if not isinstance(own, dict):
+        raise fault("must hold one JSON object with fields such as params, bark and foliage")
+    unknown = sorted(set(own) - set(FIELDS))
+    if unknown:
+        raise fault(f"unknown field(s) {', '.join(unknown)}. Known: {', '.join(FIELDS)}")
+    for key, value in own.items():
+        if not isinstance(value, FIELDS[key]) or isinstance(value, bool):
+            wanted = {"age": "a number", "params": "an object", "mesh": "an object"}.get(
+                key, "a preset name or an object" if key in ("bark", "foliage") else "text")
+            raise fault(f"{key} must be {wanted}, not {value!r}")
+    base = own.pop("based_on", None)
+    if base is not None and base not in SPECIES:
+        raise fault(f"based_on {base!r} is not a preset. Known: {', '.join(sorted(SPECIES))}")
+    start = SPECIES[base] if base else {}
+    merged = {**start, **own}
+    for key, params in (("params", TreeParams), ("mesh", MeshParams)):
+        merged[key] = {**start.get(key, {}), **own.get(key, {})}
+        words = [f.name for f in fields(params) if f.type.startswith(("int", "float")) and isinstance(merged[key].get(f.name), str)]
+        if words:
+            raise fault(f"{key}: {', '.join(words)} must be a number")
+        try:
+            params.from_dict(merged[key])
+        except (TypeError, ValueError) as exc:
+            raise fault(f"{key}: {exc}") from None
+    for key, known in (("bark", barks), ("foliage", leaves)):
+        value = merged.setdefault(key, "generic")
+        preset = value if isinstance(value, str) else value.get("preset", "generic")
+        if preset not in known:
+            raise fault(f"{key} {preset!r} is not a preset. Known: {', '.join(sorted(known))}")
+    merged.setdefault("description", title(path))
+    return merged

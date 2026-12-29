@@ -4,13 +4,23 @@
 for geometry and shader trees alike. :func:`scatter_group` builds the reusable scattering group: it
 takes a carrier mesh, sows points on it, drops them onto the ground, thins them, and puts a plant
 on each. :func:`grass_tree` strings one scatter node per layer (tufts, stalks, each flower) together.
+
+In wind every plant model comes in a row of poses, from leaning a little into the wind to bent far
+over (see :mod:`geosky.ground.grass_wind`). The group works out how far each plant is bent at the
+moment "Wind Time" and picks its pose. Far plants are instances of the nearest pose, carried the rest
+of the way by an affine map that was fitted to that pose. Plants within "Smooth Within" are made real
+and moved between their two nearest poses, so nothing jumps up close.
+Where a plant stands, how large it is and which way it faces do not depend on the wind.
 """
 
 from __future__ import annotations
 
+import math
 from statistics import NormalDist
 
 import bpy
+
+from .grass_wind import TABLE_STEP
 
 # Mean and spread of the two-octave noise used for patchiness, measured once, so that a wanted
 # share of the ground can be turned into a noise threshold.
@@ -145,7 +155,6 @@ SCATTER_SOCKETS = [
     ("Height Patches", "NodeSocketFloat", 0.0, "How much height follows the clump pattern"),
     ("Normal Align", "NodeSocketFloat", 0.15, "0 grows straight up, 1 along the ground normal"),
     ("Max Slope", "NodeSocketFloat", 0.9, "Steepest ground that carries grass, radians"),
-    ("Lean", "NodeSocketVector", (0, 0, 0), "Shared lean: horizontal shift per unit height"),
     ("Lean Random", "NodeSocketFloat", 0.1, "Largest random lean"),
     ("Stripe Width", "NodeSocketFloat", 0.0, "Width of mowing stripes in meters, 0 for none"),
     ("Stripe Heading", "NodeSocketVector", (0, 1, 0), "Direction the mower drove"),
@@ -155,11 +164,32 @@ SCATTER_SOCKETS = [
     ("Map Name", "NodeSocketString", "", "Name of that attribute, values 0 to 1"),
 ]
 
+WIND_SOCKETS = [
+    ("Wind Time", "NodeSocketFloat", 0.0, "Seconds since the gust front passed the focus"),
+    ("Wind Heading", "NodeSocketVector", (1, 0, 0), "Unit vector the wind blows toward"),
+    ("Gust Speed", "NodeSocketFloat", 5.0, "Meters a second the gust travels over the field"),
+    ("Gust Length", "NodeSocketFloat", 6.0, "Length of the gust in meters"),
+    ("Turbulence", "NodeSocketFloat", 0.4, "Unevenness of the front and of the push behind it"),
+    ("Steady Bend", "NodeSocketFloat", 0.0, "Bend in the steady wind"),
+    ("Gust Bend", "NodeSocketFloat", 0.0, "Bend added at the height of the gust"),
+    ("Flutter", "NodeSocketFloat", 0.0, "Quivering of single plants while the gust is on them"),
+    ("Swings", "NodeSocketObject", None, "Table of how plants answer the gust, one point per sample"),
+    ("Swing Row", "NodeSocketInt", 0, "First row of the table for this kind of plant"),
+    ("Swing Rate", "NodeSocketFloat", 1.5, "Swings a second of this kind of plant"),
+    ("Shapes", "NodeSocketInt", 1, "Number of plant variants, each with its row of poses"),
+    ("Poses", "NodeSocketInt", 2, "Poses per variant"),
+    ("Pose Low", "NodeSocketFloat", 0.0, "Bend of the first pose"),
+    ("Pose Step", "NodeSocketFloat", 0.1, "Bend from one pose to the next"),
+    ("Drifts", "NodeSocketObject", None, "Table of how each pose moves on as it bends further, one point per pose"),
+    ("Drift Row", "NodeSocketInt", 0, "First row of that table for this layer"),
+    ("Smooth Within", "NodeSocketFloat", 0.0, "Distance from the focus within which plants move smoothly between poses"),
+]
 
-def scatter_group(name: str, sway: float = 0.0, wind=(0.0, 0.0)):
-    """The scattering group. With ``sway`` the lean also moves with scene time, in gusts along ``wind``."""
+
+def scatter_group(name: str, swings: dict | None = None):
+    """The scattering group. ``swings`` describes the response table (samples, rows, start) when there is wind."""
     tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
-    for label, kind, default, text in SCATTER_SOCKETS:
+    for label, kind, default, text in SCATTER_SOCKETS + (WIND_SOCKETS if swings else []):
         s = tree.interface.new_socket(label, in_out="INPUT", socket_type=kind, description=text)
         if default is not None:
             s.default_value = default
@@ -231,13 +261,99 @@ def scatter_group(name: str, sway: float = 0.0, wind=(0.0, 0.0)):
     dry = net.mul(net.math("MAXIMUM", net.sub(dry_noise, 0.52), 0.0), net.add(0.5, net.mul(2.5, g["Dryness"])))
     points = net.store(points, "plant_dry", net.math("ADD", dry, net.mul(0.12, net.sub(1.0, zone)), clamp=True))
 
-    points = net.store(points, "tmp_matrix", _matrix(net, g, flat, zone, clump, sway, wind), "FLOAT4X4")
     variants = net.node("GeometryNodeCollectionInfo", {"Collection": g["Variants"], "Separate Children": True, "Reset Children": True}).outputs[0]
-    placed = net.node("GeometryNodeInstanceOnPoints", {"Points": points, "Instance": variants, "Pick Instance": True, "Instance Index": net.random_index(14)}).outputs[0]
-    placed = net.node("GeometryNodeSetInstanceTransform", {"Instances": placed, "Transform": net.named("tmp_matrix", "FLOAT4X4")}).outputs[0]
+
+    def plant(points, index, matrix):
+        placed = net.node("GeometryNodeInstanceOnPoints", {"Points": points, "Instance": variants, "Pick Instance": True, "Instance Index": index}).outputs[0]
+        return net.node("GeometryNodeSetInstanceTransform", {"Instances": placed, "Transform": matrix}).outputs[0]
+
+    if swings:
+        placed = _windblown(net, g, points, flat, distance, zone, clump, swings, plant)
+    else:
+        points = net.store(points, "tmp_matrix", _matrix(net, g, flat, zone, clump), "FLOAT4X4")
+        placed = plant(points, net.random_index(14), net.named("tmp_matrix", "FLOAT4X4"))
     clean = net.node("GeometryNodeRemoveAttribute", {"Geometry": placed, "Pattern Mode": "Wildcard", "Name": "tmp_*"}).outputs[0]
     net.plug(clean, out.inputs[0])
     return tree
+
+
+def _windblown(net: Net, g, points, flat, distance, zone, clump, swings: dict, plant):
+    """Pick the pose of every plant at this moment and place it."""
+    points = net.store(points, "tmp_bend", _bend(net, g, flat, swings))
+    bend = net.named("tmp_bend")
+    last = net.sub(g["Poses"], 1.0)
+    pose = net.math("MINIMUM", net.math("MAXIMUM", net.div(net.sub(bend, g["Pose Low"]), g["Pose Step"]), 0.0), last)
+    below = net.math("MINIMUM", net.math("FLOOR", pose), net.sub(last, 1.0))
+    nearest = net.math("ROUND", pose)
+    row = net.mul(net.math("MODULO", net.random_index(14), g["Shapes"]), g["Poses"])
+    points = net.store(points, "tmp_between", net.sub(pose, below))
+    points = net.store(points, "tmp_below", net.add(row, below))
+    points = net.store(points, "tmp_nearest", net.add(row, nearest))
+    points = net.store(points, "tmp_matrix", _matrix(net, g, flat, zone, clump, g["Wind Heading"]), "FLOAT4X4")
+    # The nearest pose is carried the rest of the way: 1 + rest * drift, column by column.
+    rest = net.mul(net.sub(pose, nearest), g["Pose Step"])
+    table = net.node("GeometryNodeObjectInfo", {"Object": g["Drifts"]}, transform_space="ORIGINAL").outputs["Geometry"]
+    carry = net.node("FunctionNodeCombineMatrix")
+    for column, name in enumerate(("drift_x", "drift_y", "drift_z", "drift_o")):
+        n = net.node("GeometryNodeSampleIndex", data_type="FLOAT_VECTOR", domain="POINT")
+        for key, value in (("Geometry", table), ("Value", net.named(name, "FLOAT_VECTOR")), ("Index", net.add(g["Drift Row"], net.named("tmp_nearest")))):
+            net.plug(value, n.inputs[key])
+        for line, value in enumerate(net.split(net.vec("SCALE", n.outputs[0], rest))):
+            net.plug(net.add(value, 1.0) if line == column else value, carry.inputs[4 * column + line])
+    matrix = net.node("FunctionNodeMatrixMultiply", {0: net.named("tmp_matrix", "FLOAT4X4"), 1: carry.outputs[0]}).outputs[0]
+    points = net.store(points, "tmp_far_matrix", matrix, "FLOAT4X4")
+
+    split = net.node("GeometryNodeSeparateGeometry", {"Geometry": points, "Selection": net.compare("LESS_THAN", distance, g["Smooth Within"])})
+    near, far = split.outputs[0], split.outputs[1]
+    real = [net.node("GeometryNodeRealizeInstances", {"Geometry": plant(near, index, net.named("tmp_matrix", "FLOAT4X4"))}).outputs[0]
+            for index in (net.named("tmp_below"), net.add(net.named("tmp_below"), 1.0))]
+    # Both copies list the same plants in the same order, so points pair up by their number.
+    here = net.node("GeometryNodeInputPosition").outputs[0]
+    pair = net.node("GeometryNodeSampleIndex", data_type="FLOAT_VECTOR", domain="POINT")
+    for key, value in (("Geometry", real[1]), ("Value", here), ("Index", net.node("GeometryNodeInputIndex").outputs[0])):
+        net.plug(value, pair.inputs[key])
+    share = net.named("tmp_between")
+    moved = net.vec("ADD", net.vec("SCALE", here, net.sub(1.0, share)), net.vec("SCALE", pair.outputs[0], share))
+    smooth = net.node("GeometryNodeSetPosition", {"Geometry": real[0], "Position": moved}).outputs[0]
+    joined = net.node("GeometryNodeJoinGeometry")
+    net.plug(plant(far, net.named("tmp_nearest"), net.named("tmp_far_matrix", "FLOAT4X4")), joined.inputs[0])
+    net.plug(smooth, joined.inputs[0])
+    return joined.outputs[0]
+
+
+def _bend(net: Net, g, flat, swings: dict):
+    """How far each plant is bent at "Wind Time", in the units of :mod:`geosky.ground.grass_wind`."""
+    time, speed, length = g["Wind Time"], g["Gust Speed"], g["Gust Length"]
+    along = net.dot(net.vec("SUBTRACT", flat, g["Focus"]), g["Wind Heading"])
+    # Eddies ride along with the gust and change slowly as they go.
+    eddies = net.vec("SUBTRACT", flat, net.vec("SCALE", g["Wind Heading"], net.mul(speed, time)))
+    eddies = net.vec("ADD", eddies, net.join(0.0, 0.0, net.add(net.mul(net.mul(time, length), 0.05), g["Clump Shift"])))
+    early = net.mul(net.sub(net.noise(eddies, net.div(1.1, length), 1.0), 0.5), net.mul(g["Turbulence"], 2.4))
+    since = net.add(net.sub(time, net.div(along, speed)), net.mul(early, net.div(length, speed)))
+    uneven = net.mul(net.sub(net.noise(net.vec("ADD", eddies, (41.7, 13.9, 5.3)), net.div(3.2, length), 2.0), 0.5), net.mul(g["Turbulence"], 4.5))
+    uneven = net.math("MAXIMUM", net.add(1.0, uneven), 0.2)
+
+    # The answer of a spring with this plant's rate, read from the table.
+    table = net.node("GeometryNodeObjectInfo", {"Object": g["Swings"]}, transform_space="ORIGINAL").outputs["Geometry"]
+    row = net.add(g["Swing Row"], net.math("MODULO", net.random_index(21), float(swings["rows"])))
+    place = net.div(net.sub(since, swings["start"]), TABLE_STEP)
+    place = net.math("MINIMUM", net.math("MAXIMUM", place, 0.0), swings["samples"] - 1.001)
+    first = net.math("FLOOR", place)
+
+    def sample(column):
+        n = net.node("GeometryNodeSampleIndex", data_type="FLOAT", domain="POINT")
+        for key, value in (("Geometry", table), ("Value", net.named("swing")), ("Index", net.add(net.mul(row, float(swings["samples"])), column))):
+            net.plug(value, n.inputs[key])
+        return n.outputs[0]
+
+    answer = net.lerp(sample(first), sample(net.add(first, 1.0)), net.sub(place, first))
+    phase = net.random(0.0, 6.28318, 22)
+    quiver = net.math("SINE", net.add(net.mul(net.mul(time, g["Swing Rate"]), net.random(5.6, 7.0, 23)), phase))
+    push = net.mul(net.mul(g["Gust Bend"], uneven), net.add(answer, net.mul(net.mul(quiver, net.math("ABSOLUTE", answer)), g["Flutter"])))
+    # In the steady wind plants stir a little, each in its own time.
+    stir = net.math("SINE", net.add(net.mul(net.mul(time, g["Swing Rate"]), net.random(1.6, 2.6, 24)), net.mul(phase, 2.0)))
+    steady = net.mul(g["Steady Bend"], net.mul(net.lerp(1.0, uneven, 0.6), net.add(1.0, net.mul(stir, net.mul(g["Flutter"], 1.2)))))
+    return net.mul(net.add(steady, push), net.random(0.82, 1.20, 25))
 
 
 def _zones(net: Net, points, g, flat):
@@ -278,8 +394,12 @@ def _zones(net: Net, points, g, flat):
     return stop.outputs["Geometry"]
 
 
-def _matrix(net: Net, g, flat, zone, clump, sway: float, wind):
-    """Placement of each plant as a shear, so roots follow the slope while blades still grow upward."""
+def _matrix(net: Net, g, flat, zone, clump, heading_to=None):
+    """Placement of each plant as a shear, so roots follow the slope while blades still grow upward.
+
+    In wind the models are posed bending along their own +X, so ``heading_to`` turns that toward the wind, give or
+    take 20 degrees, instead of any way round.
+    """
     n = net.split(net.named("tmp_normal", "FLOAT_VECTOR"))
     nz = net.math("MAXIMUM", net.math("ABSOLUTE", n[2]), 0.2)
     slope_x, slope_y = net.div(net.mul(n[0], -1.0), nz), net.div(net.mul(n[1], -1.0), nz)
@@ -287,9 +407,8 @@ def _matrix(net: Net, g, flat, zone, clump, sway: float, wind):
 
     heading = net.random(0.0, 6.28318, 15)
     amount = net.mul(net.random(0.0, 1.0, 16), g["Lean Random"])
-    lean = net.split(g["Lean"])
-    lean_x = net.add(lean[0], net.mul(net.math("COSINE", heading), amount))
-    lean_y = net.add(lean[1], net.mul(net.math("SINE", heading), amount))
+    lean_x = net.mul(net.math("COSINE", heading), amount)
+    lean_y = net.mul(net.math("SINE", heading), amount)
     # Neighboring mowing stripes lean in opposite directions along the mower's heading.
     mow = net.split(g["Stripe Heading"])
     across = net.sub(net.mul(net.split(flat)[0], mow[1]), net.mul(net.split(flat)[1], mow[0]))
@@ -297,13 +416,6 @@ def _matrix(net: Net, g, flat, zone, clump, sway: float, wind):
     sign = net.math("MAXIMUM", net.math("MINIMUM", net.mul(net.sub(wave, 0.5), 14.0), 1.0), -1.0)
     push = net.mul(net.mul(sign, g["Stripe Lean"]), net.math("GREATER_THAN", g["Stripe Width"], 0.01))
     lean_x, lean_y = net.add(lean_x, net.mul(push, mow[0])), net.add(lean_y, net.mul(push, mow[1]))
-    if sway > 0:
-        time = net.node("GeometryNodeInputSceneTime").outputs["Seconds"]
-        drift = net.join(net.mul(time, -2.2 * wind[0]), net.mul(time, -2.2 * wind[1]), net.mul(time, 0.25))
-        gust = net.sub(net.noise(net.vec("ADD", flat, drift), 0.35, 1.0), 0.38)
-        flutter = net.math("SINE", net.add(net.mul(time, 9.0), net.mul(heading, 3.0)))
-        move = net.mul(sway, net.add(net.mul(gust, 1.6), net.mul(flutter, 0.06)))
-        lean_x, lean_y = net.add(lean_x, net.mul(move, wind[0])), net.add(lean_y, net.mul(move, wind[1]))
     lean_x = net.add(lean_x, net.mul(align, n[0]))
     lean_y = net.add(lean_y, net.mul(align, n[1]))
 
@@ -316,18 +428,33 @@ def _matrix(net: Net, g, flat, zone, clump, sway: float, wind):
     mirror = net.sub(net.mul(net.math("GREATER_THAN", net.random(0.0, 1.0, 18), 0.5), 2.0), 1.0)
     patches = net.mul(g["Height Patches"], net.smooth(clump, NOISE_MEAN - 1.8 * NOISE_SPREAD, NOISE_MEAN + 1.8 * NOISE_SPREAD, -1.0, 1.0))
     tall = net.mul(net.mul(net.random(g["Height Min"], g["Height Max"], 19), net.add(1.0, patches)), net.lerp(0.35, 1.0, zone))
-    turn = net.node("FunctionNodeAxisAngleToRotation", {0: (0, 0, 1), 1: net.random(0.0, 6.28318, 20)}).outputs[0]
-    spin = net.node("FunctionNodeCombineTransform", {"Rotation": turn, "Scale": net.join(net.mul(wide, mirror), wide, tall)}).outputs[0]
+    if heading_to is None:
+        angle, scale = net.random(0.0, 6.28318, 20), net.join(net.mul(wide, mirror), wide, tall)
+    else:
+        to = net.split(heading_to)
+        angle = net.add(net.math("ARCTAN2", to[1], to[0]), net.random(-math.radians(20), math.radians(20), 20))
+        scale = net.join(wide, net.mul(wide, mirror), tall)
+    turn = net.node("FunctionNodeAxisAngleToRotation", {0: (0, 0, 1), 1: angle}).outputs[0]
+    spin = net.node("FunctionNodeCombineTransform", {"Rotation": turn, "Scale": scale}).outputs[0]
     return net.node("FunctionNodeMatrixMultiply", {0: ground.outputs[0], 1: spin}).outputs[0]
 
 
-def grass_tree(name: str, group, layers: list[dict]):
-    """Main tree: one scatter node per layer, joined. Each layer is a dict of socket values."""
+def grass_tree(name: str, group, layers: list[dict], wind: bool = False, play: bool = False):
+    """Main tree: one scatter node per layer, joined. Each layer is a dict of socket values.
+
+    With ``wind`` the tree has an input "Wind Time" that sets the moment of the gust for all layers. With ``play``
+    the seconds of the scene are added to it, so the wind blows along the timeline.
+    """
     tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
     tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    if wind:
+        tree.interface.new_socket(WIND_TIME, in_out="INPUT", socket_type="NodeSocketFloat", description="Seconds since the gust front passed the viewpoint; negative before it arrives")
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     net = Net(tree)
     source = net.node("NodeGroupInput")
+    clock = source.outputs[WIND_TIME] if wind else None
+    if wind and play:
+        clock = net.add(clock, net.node("GeometryNodeInputSceneTime").outputs["Seconds"])
     joined = net.node("GeometryNodeJoinGeometry")
     for i, layer in enumerate(layers):
         n = tree.nodes.new("GeometryNodeGroup")
@@ -337,8 +464,26 @@ def grass_tree(name: str, group, layers: list[dict]):
         for key, value in layer["sockets"].items():
             n.inputs[key].default_value = value
         net.plug(source.outputs[0], n.inputs["Carrier"])
+        if wind:
+            net.plug(clock, n.inputs["Wind Time"])
         net.plug(n.outputs[0], joined.inputs[0])
     out = net.node("NodeGroupOutput")
     net.plug(joined.outputs[0], out.inputs[0])
     source.location, joined.location, out.location = (-200, 0), (600, 0), (800, 0)
     return tree
+
+
+WIND_TIME = "Wind Time"
+
+
+def set_input(modifier, label: str, value) -> None:
+    """Set an input of a geometry nodes modifier by its label."""
+    for item in modifier.node_group.interface.items_tree:
+        if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name == label:
+            inputs = getattr(getattr(modifier, "properties", None), "inputs", None)
+            if inputs is None:  # before Blender 5.2 the inputs were custom properties of the modifier
+                modifier[item.identifier] = value
+            else:
+                getattr(inputs, item.identifier).value = value
+            return
+    raise KeyError(f"{modifier.node_group.name} has no input {label!r}")

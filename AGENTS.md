@@ -65,7 +65,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it.
 - `obstacles`: solid shapes (see `geosky/shapes.py`) that trees grow around and are shaded by.
-- `surround`: shade as if the trees stood in a wood. `wind`: a prevailing wind they lean from.
+- `neighbors`: shade as if the trees stood in a wood. `wind`: a prevailing wind they lean from.
 - `cameras`: a list; each gives one picture. `azimuth`, `lens`, `margin` (1.15 fills the frame
   with the subject, 2 leaves room around it), `eye_height`, or `elevation` for a raised view,
   or an explicit `location` and `look_at`.
@@ -90,11 +90,11 @@ tuning: it draws the wood in seconds.
 | Round crown, heavy limbs, trunk that divides (oak) | raise `side_vigor_mature` toward 1.1 |
 | Outline too smooth, like a clipped dome | raise `irregularity` |
 | Branches too upright or too level | `branch_angle`, then `upward` (turns them up as they grow) and `horizontal` |
-| Stiff and straight, should be crooked | `gnarl` |
+| Stiff and straight, should be crooked | `crook` |
 | Shoots should hang | `weeping` (and `weeping_order` for which branches) |
 | Branches sag too much or too little | `sag`, `stiffness`, `leaf_load` |
-| Crown too dense, no sky showing through | raise `shed_threshold`, lower `branch_chance` |
-| Crown too thin | lower `shed_threshold` and `break_threshold`, raise `branch_chance` |
+| Crown too dense, no sky showing through | raise `shed_threshold`, lower `budbreak` |
+| Crown too thin | lower `shed_threshold` and `break_threshold`, raise `budbreak` |
 | Bare inside, leaves only on the outside | lower `shade_cast` |
 | Branches too low on the trunk | `clear_trunk`; `ground_clearance` trims what hangs low |
 | Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
@@ -117,7 +117,7 @@ before deciding a parameter is wrong: single trees vary, as real ones do.
     {"year": 9, "type": "clear", "shape": {"type": "box", "center": [4, 0, 3], "size": [3, 30, 6]}, "every": 1}
 
 Trees closer than 30 m to each other are grown together and shade each other, so a group
-looks like a group: taller, narrower, bare on the inside. `surround` does the same for a single
+looks like a group: taller, narrower, bare on the inside. `neighbors` does the same for a single
 tree. An obstacle blocks and shades; a wall to the south makes a tree lean north.
 
 ## Reading the report

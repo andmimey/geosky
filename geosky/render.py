@@ -82,10 +82,10 @@ def _enable_gpu() -> bool:
         except TypeError:
             continue
         prefs.get_devices()
-        gpus = [d for d in prefs.devices if d.type != "CPU"]
-        if gpus:
+        # the list holds every card whatever the backend, so only a card of this backend counts
+        if any(d.type == kind for d in prefs.devices):
             for d in prefs.devices:
-                d.use = d.type != "CPU"
+                d.use = d.type == kind
             return True
     return False
 

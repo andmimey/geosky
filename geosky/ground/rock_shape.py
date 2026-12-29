@@ -13,11 +13,15 @@ faces and is then broken and worn the way stone is:
 The surface is extracted with the surface nets method (Gibson, "Constrained elastic surface nets",
 MICCAI 1998), which gives evenly sized four-sided faces, and the points are then moved onto
 the exact surface.
+
+A rock with an ``age`` is cut from its own fresh shape: the solid is what the fresh rock and the
+worn one have in common, in the fresh rock's scale and place. So a sequence of ages shows one
+stone that only ever loses material, standing still.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -200,7 +204,10 @@ class RockField:
         if beds:
             d = d + 0.30 * self._bed_offset(beds, 31) + self._partings(beds, finest)
 
+        # Cracks start as hairlines and are opened by frost and rain.
+        opened = 1.0 if p.age is None else 0.35 + 0.65 * min(1.0, 1.4 * p.age)
         for n, c, width, cseed in self.cracks:
+            width = width * opened
             wander = 0.05 * fbm3(q * 2.2, cseed & 0xFFFF, 3)
             t = np.abs(w @ n.astype(np.float32) - c + wander)
             open_here = np.clip(0.55 + 1.6 * noise3(q * 1.3, (cseed >> 4) & 0xFFFF), 0.0, 1.0)
@@ -407,12 +414,24 @@ def _largest_piece(points: np.ndarray, quads: np.ndarray) -> tuple[np.ndarray, n
     return points[keep], index[quads[keep[quads[:, 0]]]]
 
 
-def make_rock(p, seed: int, size: float | None = None, detail: int | None = None) -> RockMesh:
-    """Shape one rock. ``size`` is its longest side in meters, ``detail`` the cells along that side."""
-    size = size or p.size
-    detail = int(detail or p.detail)
-    field = RockField(p, seed)
-    reach = field.half * 1.16 + 0.08
+class _WornField:
+    """What a fresh rock and its worn self have in common."""
+
+    def __init__(self, fresh: RockField, worn: RockField):
+        self.fresh, self.worn = fresh, worn
+        self.half, self.bed_axis = fresh.half, fresh.bed_axis
+
+    def __call__(self, q: np.ndarray, finest: float = 0.0) -> np.ndarray:
+        return np.maximum(self.fresh(q, finest), self.worn(q, finest))
+
+
+# Cells along the longest side of the coarse rock that settles scale, ground line and which side is up.
+STANCE_DETAIL = 72
+
+
+def _solid(field, half: np.ndarray, detail: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """Sampled field of a rock: values, lowest corner and cell size."""
+    reach = half * 1.16 + 0.08
     cell = 2.0 / detail
     counts = (np.ceil(2.0 * reach / cell / 4.0).astype(int) + 1) * 4 + 1
     lo = -0.5 * (counts - 1) * cell
@@ -423,6 +442,34 @@ def make_rock(p, seed: int, size: float | None = None, detail: int | None = None
             face = [slice(None)] * 3
             face[axis] = end
             values[tuple(face)] = np.maximum(values[tuple(face)], 0.5 * cell)
+    return values, lo, cell
+
+
+def _stance(points: np.ndarray, flip: bool, size: float, sink: float) -> tuple[np.ndarray, np.ndarray]:
+    """Scale per axis and shift that stand a rock of the asked ``size`` on the ground line z = 0."""
+    scale = size / np.ptp(points, axis=0).max() * (np.array([1.0, -1.0, -1.0]) if flip else np.ones(3))
+    points = points * scale
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    shift = -0.5 * (lo + hi)
+    shift[2] = -(lo[2] + _ground_line(points, sink))
+    return scale, shift
+
+
+def make_rock(p, seed: int, size: float | None = None, detail: int | None = None) -> RockMesh:
+    """Shape one rock. ``size`` is its longest side in meters, ``detail`` the cells along that side.
+
+    ``p`` holds the traits to show. When ``p.age`` is set the rock is cut from its fresh shape and keeps that
+    shape's scale and place (see the module docstring).
+    """
+    size = size or p.size
+    field = worn = RockField(p, seed)
+    if p.age is not None:
+        fresh = RockField(replace(p, age=0.0, roundness=0.0, roughness=min(p.roughness, 0.12)), seed)
+        field = _WornField(fresh, worn)
+        values, lo, cell = _solid(fresh, fresh.half, STANCE_DETAIL)
+        points = _largest_piece(*surface_nets(values, lo, cell))[0]
+        stance = _stance(points, p.blocks <= 1 and _top_heavy(values, lo, cell), size, p.sink)
+    values, lo, cell = _solid(field, field.half, int(detail or p.detail))
     points, quads = surface_nets(values, lo, cell)
     points, quads = _largest_piece(points, quads)
     gradient = _gradient(field, points, 0.5 * cell, cell)
@@ -436,16 +483,13 @@ def make_rock(p, seed: int, size: float | None = None, detail: int | None = None
         cavity += weight * np.clip(1.0 - _look_up(values, lo, cell, points + normal * h) / h, 0.0, 1.0)
         edge += weight * np.clip(1.0 + _look_up(values, lo, cell, points - normal * h) / h, 0.0, 1.0)
     bed = points @ field.bed_axis
-    if p.blocks <= 1 and _top_heavy(values, lo, cell):
+    if p.age is None:
         # A rock comes to rest on its broad side.
-        points = points * np.array([1.0, -1.0, -1.0])
-    # Scale so that the longest side is the asked size.
-    scale = size / np.ptp(points, axis=0).max()
-    points, bed = points * scale, bed * scale
-    points[:, 2] -= points[:, 2].min() + _ground_line(points, p.sink)
-    points[:, :2] -= 0.5 * (points[:, :2].min(axis=0) + points[:, :2].max(axis=0))
+        stance = _stance(points, p.blocks <= 1 and _top_heavy(values, lo, cell), size, p.sink)
+    scale, shift = stance
+    points = points * scale + shift
     return RockMesh(points.astype(np.float32), quads.astype(np.int32), cavity.astype(np.float32),
-                    edge.astype(np.float32), bed.astype(np.float32))
+                    edge.astype(np.float32), (bed * abs(scale[0])).astype(np.float32))
 
 
 def _ground_line(points: np.ndarray, sink: float) -> float:

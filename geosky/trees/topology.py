@@ -24,6 +24,16 @@ def path_sum(parent: np.ndarray, values: np.ndarray) -> np.ndarray:
     return acc[:n]
 
 
+def unit_hash(uid: np.ndarray, salt: int = 0) -> np.ndarray:
+    """A random number from 0 to 1 for each id, the same from run to run. Use it for anything a node
+    should keep when the arrays around it are reordered: its bark, the day its leaves fall."""
+    h = (np.asarray(uid).astype(np.uint64) + np.uint64(salt % (1 << 62))) * np.uint64(0x9E3779B97F4A7C15)
+    h ^= h >> np.uint64(29)
+    h *= np.uint64(0xBF58476D1CE4E5B9)
+    h ^= h >> np.uint64(32)
+    return (h & np.uint64(0xFFFFFF)).astype(np.float64) / float(0x1000000)
+
+
 class Topology:
     """Derived structure of a node tree for one moment in time.
 

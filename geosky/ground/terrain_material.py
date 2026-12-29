@@ -14,7 +14,17 @@ from .terrain_nodes import Graph
 SLOPE = "geosky_slope"      # steepness in degrees / 90
 FLOW = "geosky_flow"        # 0 on ridges, 1 in the main drainage lines
 HOLLOW = "geosky_hollow"    # -1 on crests, 0 on even ground, 1 in hollows
-DEPTH = "geosky_depth"      # water depth in meters, on the water surface
+GRAVEL = "geosky_gravel"    # 1 on the bed and bars of a river
+DAMP = "geosky_damp"        # 1 in old channels on a valley floor
+ABOVE = "geosky_above"      # height in meters above the river's water
+REST = "geosky_rest"        # height the textures are laid out by, for land whose height changes with age
+GROUND_LAYERS = {"slope": SLOPE, "flow": FLOW, "hollow": HOLLOW, "gravel": GRAVEL, "damp": DAMP, "above": ABOVE,
+                 "rest": REST}
+# On the water surface:
+DEPTH = "geosky_depth"      # water depth in meters
+FOAM = "geosky_foam"        # 0 on gentle reaches, 1 where the bed is steep
+ALONG = "geosky_along"      # meters up the river
+BESIDE = "geosky_beside"    # meters to the right of its middle line
 
 # Surface colors as linear reflectance.
 TURF_GREEN = (0.105, 0.128, 0.040)
@@ -32,19 +42,33 @@ SCREE_LIGHT = (0.215, 0.190, 0.158)
 SAND_DRY = (0.440, 0.310, 0.180)
 SAND_WET = (0.150, 0.105, 0.066)
 SNOW = (0.82, 0.84, 0.87)
+GRAVEL_DARK = (0.150, 0.142, 0.130)
+GRAVEL_LIGHT = (0.400, 0.380, 0.345)
+RIVER_SAND = (0.330, 0.285, 0.220)
+WATER_DEEP = (0.010, 0.022, 0.024)
+WATER_SILT = (0.170, 0.255, 0.250)
 
 
-def ground_material(p, name: str, water_level: float | None = None, haze: dict | None = None):
-    """Material for the land surface. ``p`` is a TerrainParams."""
+def ground_material(p, name: str, water_level: float | None = None, haze: dict | None = None, river: bool = False,
+                    rest: bool = False):
+    """Material for the land surface. ``p`` is a TerrainParams.
+
+    ``river`` turns on gravel, wet edges and damp ground from the river layers. With ``rest`` the
+    textures are laid out by the stored resting height, so that they stay on the ground while the ground
+    itself rises or sinks from frame to frame.
+    """
     import bpy
 
     mat = bpy.data.materials.new(name)
     g = Graph(mat)
     pos = g.geometry("Position")
-    _, _, height = g.split(pos)
+    east, north_, height = g.split(pos)
+    if rest:
+        pos = g.combine(east, north_, g.attribute(REST))
     slope = g.mul(g.attribute(SLOPE), 90.0)
     flow = g.attribute(FLOW)
     hollow = g.attribute(HOLLOW)
+    damp = g.attribute(DAMP) if river else 0.0
 
     # Shared noises, from field-sized patches down to grain.
     broad = g.noise(pos, 1.0 / 95.0, 4.0, 0.55, distortion=0.4)
@@ -53,7 +77,7 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     thatch = g.noise(pos, 46.0, 3.0, 0.7)
 
     # -------------------------------------------------------------------- turf and heath
-    lush = g.add(g.mul(flow, 0.35), g.mul(hollow, 0.22), g.mul(g.sub(broad, 0.5), 1.7), g.mul(g.sub(patch, 0.5), 0.9),
+    lush = g.add(g.mul(damp, 0.55), g.mul(flow, 0.35), g.mul(hollow, 0.22), g.mul(g.sub(broad, 0.5), 1.7), g.mul(g.sub(patch, 0.5), 0.9),
                  g.mul(g.sub(tuft, 0.5), 0.5))
     straw = g.step(g.sub(0.5, lush), 0.95 - p.dryness * 1.1, 1.45 - p.dryness * 1.1)
     turf = g.mix(g.step(tuft, 0.35, 0.68), TURF_DEEP, TURF_GREEN)
@@ -64,7 +88,8 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     color = g.mix(heath_mask, turf, heath)
     # Rushes and low bushes: separate dark clumps, thick in some places and missing in others.
     clump = g.noise(pos, 1.0 / 2.6, 3.0, 0.6)
-    crowd = g.add(g.mul(g.sub(g.noise(pos, 1.0 / 60.0, 4.0, 0.6), 0.5), 0.75), g.mul(hollow, 0.03), 0.10 * p.scrub)
+    crowd = g.add(g.mul(g.sub(g.noise(pos, 1.0 / 60.0, 4.0, 0.6), 0.5), 0.75), g.mul(hollow, 0.03), 0.10 * p.scrub,
+                  g.mul(damp, 0.055))
     # Close up they would read as stains, so they fade in with distance from the camera.
     away = g.step(g.node("ShaderNodeCameraData").outputs["View Distance"], 80.0, 300.0)
     clump_mask = g.mul(g.step(g.add(clump, crowd), 0.605, 0.645), away, 1.0 if p.scrub > 0.0 else 0.0)
@@ -104,6 +129,10 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     if water_level is not None and p.shingle > 0.0:
         sand_relief = g.mix_value(gravel, sand_relief, soil_relief)
     relief_fine = g.mix_value(sand_mask, relief_fine, sand_relief)
+
+    # -------------------------------------------------------------------------- river gravel
+    if river:
+        color, relief_fine = _river_gravel(g, pos, patch, tuft, color, relief_fine)
 
     # --------------------------------------------------------------------- scree and rock
     # Plants climb far up a face where ledges hold soil, and thin out toward the heights.
@@ -147,6 +176,22 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         surface = add_haze(g, surface, haze)
     g.output(surface)
     return mat
+
+
+def _river_gravel(g: Graph, pos, patch, tuft, color, relief):
+    """Bars and bed of a river: cobbles, strips of sand, dark and wet along the water."""
+    amount = g.add(g.attribute(GRAVEL), g.mul(g.sub(patch, 0.5), 0.55), g.mul(g.sub(tuft, 0.5), 0.35))
+    mask = g.step(amount, 0.42, 0.62)
+    large, tint, _ = g.split(g.voronoi(pos, 3.2, output="Color"))
+    small, _, _ = g.split(g.voronoi(pos, 13.0, output="Color"))
+    stones = g.mix(g.add(g.mul(large, 0.40), g.mul(small, 0.35), g.mul(patch, 0.25)), GRAVEL_DARK, GRAVEL_LIGHT)
+    stones = g.mix(g.step(tint, 0.6, 1.0, 0.0, 0.25), stones, SCREE_LIGHT)
+    drift = g.noise(pos, 1.0 / 19.0, 4.0, 0.6, distortion=0.6)
+    stones = g.mix(g.step(drift, 0.55, 0.66), stones, RIVER_SAND)
+    wet = g.step(g.add(g.attribute(ABOVE), g.mul(g.sub(patch, 0.5), 0.25)), 0.02, 0.22, 1.0, 0.0)
+    stones = g.scale_color(stones, g.step(wet, 0.0, 1.0, 1.0, 0.42))
+    bumps = g.add(g.mul(g.voronoi(pos, 3.2), -0.12), g.mul(g.voronoi(pos, 13.0), -0.035))
+    return g.mix(mask, color, stones), g.mix_value(mask, relief, bumps)
 
 
 def _stony_soil(g: Graph, pos, patch, tuft):
@@ -262,16 +307,26 @@ def add_haze(g: Graph, surface, haze: dict):
     return g.mix_shader(g.mul(mean_lost, seen), surface, glow.outputs[0])
 
 
-def water_material(p, name: str, haze: dict | None = None):
-    """Material for a calm or wind-ruffled water surface, clear at the edge and dark where deep."""
+def water_material(p, name: str, haze: dict | None = None, river: bool = False):
+    """Material for a calm or wind-ruffled water surface, clear at the edge and dark where deep.
+
+    A river has smooth pools and ruffled runs along its length, and white water where it is steep.
+    """
     import bpy
 
     mat = bpy.data.materials.new(name)
     g = Graph(mat)
     pos = g.geometry("Position")
     distance = g.node("ShaderNodeCameraData").outputs["View Distance"]
-    # Wind leaves some areas smooth and others rippled.
-    gusts = g.step(g.noise(pos, 1.0 / 60.0, 3.0, 0.55, distortion=0.5), 0.40, 0.62, 0.25, 1.0)
+    if river:
+        along, beside = g.attribute(ALONG), g.attribute(BESIDE)
+        length = 1.0 / max(3.0 * p.river_width, 6.0)
+        runs = g.noise(g.combine(g.mul(along, length), g.mul(beside, 2.2 * length), 0.0), 1.0, 4.0, 0.62)
+        steep = g.attribute(FOAM)
+        gusts = g.step(g.add(runs, g.mul(steep, 0.4)), 0.42, 0.62, 0.30, 1.0)
+    else:
+        # Wind leaves some areas smooth and others rippled.
+        gusts = g.step(g.noise(pos, 1.0 / 60.0, 3.0, 0.55, distortion=0.5), 0.40, 0.62, 0.25, 1.0)
     swell = g.noise(g.vector("MULTIPLY", pos, (1.0, 1.7, 1.0)), 0.35, 3.0, 0.5)
     ripple = g.noise(g.vector("MULTIPLY", pos, (1.0, 1.5, 1.0)), 2.4, 4.0, 0.6)
     height = g.add(g.mul(swell, 0.20), g.mul(ripple, g.mul(gusts, 0.055)))
@@ -279,7 +334,8 @@ def water_material(p, name: str, haze: dict | None = None):
     normal = g.bump(height, 1.0, g.mul(near, p.waves))
     # Far off the ripples are smaller than a pixel and act as roughness instead.
     rough = g.mul(g.step(distance, 60.0, 1500.0, 0.03, 0.22), g.step(gusts, 0.25, 1.0, 0.5, 1.0), max(p.waves, 0.05))
-    body = g.principled(Base_Color=(0.010, 0.022, 0.024), Roughness=rough, IOR=1.333, Normal=normal,
+    murk = [a + (b - a) * p.water_silt ** 1.5 for a, b in zip(WATER_DEEP, WATER_SILT)]
+    body = g.principled(Base_Color=tuple(murk), Roughness=rough, IOR=1.333, Normal=normal,
                         Specular_IOR_Level=0.5)
     clear = g.node("ShaderNodeBsdfTransparent")
     clear.inputs["Color"].default_value = (0.70, 0.82, 0.80, 1.0)
@@ -290,8 +346,15 @@ def water_material(p, name: str, haze: dict | None = None):
     fresnel.inputs["IOR"].default_value = 1.333
     g.plug(fresnel.inputs["Normal"], normal)
     shallow = g.mix_shader(fresnel.outputs[0], clear.outputs[0], glint.outputs[0])
-    opacity = g.invert(g.math("EXPONENT", g.mul(g.attribute(DEPTH), -1.0 / p.water_clarity)))
+    clarity = p.water_clarity * (1.0 - 0.75 * p.water_silt)
+    opacity = g.invert(g.math("EXPONENT", g.mul(g.attribute(DEPTH), -1.0 / clarity)))
     surface = g.mix_shader(opacity, shallow, body)
+    if river and p.white_water > 0.0:
+        # Streaks a few meters long, drawn out along the current.
+        streaks = g.noise(g.combine(g.mul(along, 0.16), g.mul(beside, 0.55), 0.0), 1.0, 5.0, 0.68, distortion=0.4)
+        white = g.step(g.add(streaks, g.mul(steep, 0.55 * p.white_water)), 0.78, 0.98)
+        froth = g.principled(Base_Color=(0.78, 0.80, 0.80), Roughness=0.7, Normal=normal, Specular_IOR_Level=0.2)
+        surface = g.mix_shader(g.mul(white, 0.9), surface, froth)
     if haze:
         surface = add_haze(g, surface, haze)
     g.output(surface)
