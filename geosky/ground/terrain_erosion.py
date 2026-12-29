@@ -17,7 +17,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 _NEIGHBORS = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
+
+
+def _compiled(h: np.ndarray, cell: float) -> bool:
+    """True where the compiled core stands in: it knows single precision heights and a plain number as cell size."""
+    return native.core is not None and h.dtype == np.float32 and type(cell) in (float, int)
 
 
 def edge_mask(shape: tuple[int, int]) -> np.ndarray:
@@ -39,6 +46,9 @@ def receivers(h: np.ndarray, cell: float, rng: np.random.Generator | None = None
     lower neighbor points to itself.
     """
     ny, nx = h.shape
+    if _compiled(h, cell) and (bias is None or bias.dtype == np.float32):
+        noise = rng.random((8, ny, nx), np.float32) if rng is not None and jitter > 0.0 else None
+        return native.core.receivers(h, cell, cell * np.sqrt(2.0), jitter, noise, bias)
     padded = np.full((ny + 2, nx + 2), np.inf, h.dtype)
     padded[1:-1, 1:-1] = h
     best = np.zeros((ny, nx), h.dtype)
@@ -64,6 +74,8 @@ def accumulate(rcv: np.ndarray, weight: np.ndarray) -> np.ndarray:
 
     After k passes each cell holds the sum over upstream cells less than 2^k steps away.
     """
+    if native.core:
+        return native.core.accumulate(rcv, weight.astype(np.float64))
     n = rcv.size
     total = weight.astype(np.float64).copy()
     ptr = rcv.copy()
@@ -83,6 +95,8 @@ def accumulate(rcv: np.ndarray, weight: np.ndarray) -> np.ndarray:
 
 def solve_upstream(rcv: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Solve ``h = a + b * h[rcv]`` for all cells at once, with ``b`` zero at the roots."""
+    if native.core:
+        return native.core.solve_upstream(rcv, a, b)
     a, b, ptr = a.copy(), b.copy(), rcv.copy()
     index = np.nonzero(b > 0.0)[0]
     while index.size:
@@ -93,6 +107,23 @@ def solve_upstream(rcv: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         a[index], b[index], ptr[index] = a_new, b_new, ptr_new
         index = index[b_new > 1e-12]
     return a
+
+
+def cut_down(h: np.ndarray, uplift: np.ndarray, ratio: np.ndarray, rcv: np.ndarray, fixed: np.ndarray,
+             target: np.ndarray) -> np.ndarray:
+    """One implicit step of the stream power law: the heights after ``uplift`` and incision.
+
+    ``ratio`` is K * A^m / distance for every cell. Cells that are ``fixed`` take the height ``target``.
+    """
+    if _compiled(h, 1.0) and uplift.dtype == target.dtype == np.float32 and ratio.dtype == np.float64:
+        return native.core.cut_down(h, uplift, ratio, rcv, fixed, target)
+    free = ~fixed & (rcv != np.arange(h.size))
+    a = (h + uplift).ravel().astype(np.float64)
+    a[fixed] = target[fixed]
+    b = np.zeros(h.size, np.float64)
+    b[free] = ratio[free] / (1.0 + ratio[free])
+    a[free] /= 1.0 + ratio[free]
+    return solve_upstream(rcv, a, b).reshape(h.shape).astype(np.float32)
 
 
 def blur(h: np.ndarray, sigma: float) -> np.ndarray:
@@ -112,6 +143,8 @@ def blur(h: np.ndarray, sigma: float) -> np.ndarray:
     else:
         weights = np.exp(-0.5 * (offsets / sigma) ** 2)
         weights /= weights.sum()
+    if _compiled(h, 1.0) and radius < min(h.shape):
+        return native.core.blur(h, weights.astype(np.float32))
     out = h
     for axis in (0, 1):
         n = out.shape[axis]
@@ -162,6 +195,8 @@ def fill_pits(h: np.ndarray, slope_step: float = 1e-3, max_passes: int = 400) ->
         water[border] = h[border]
     else:
         water = np.where(edge_mask(h.shape), h, h.max() + 1.0).astype(h.dtype)
+    if _compiled(h, 1.0):
+        return native.core.fill_pits(h, water, slope_step, max_passes)
     for _ in range(max_passes):
         p = np.pad(water, 1, mode="edge")
         low = np.minimum(np.minimum(p[:-2, 1:-1], p[2:, 1:-1]), np.minimum(p[1:-1, :-2], p[1:-1, 2:]))
@@ -183,25 +218,15 @@ def incise(h: np.ndarray, cell: float, uplift: np.ndarray, steps: int, strength:
     and ``slides`` the passes of slumping per step. The edge of the grid keeps its height
     and acts as the river mouth, and so does everything below the height ``sea``.
     """
-    shape = h.shape
-    fixed = edge_mask(shape)
+    fixed = edge_mask(h.shape)
     if sea is not None:
         fixed |= h < sea
-    fixed_flat = fixed.ravel()
-    index = np.arange(h.size)
     rain = np.full(h.size, cell * cell, np.float64)
     border = h.copy()
     for _ in range(steps):
         rcv, dist = receivers(h, cell, rng, jitter=0.6)
         area = accumulate(rcv, rain)
-        f = strength * area ** exponent / dist
-        free = ~fixed_flat & (rcv != index)
-        a = (h + uplift).ravel().astype(np.float64)
-        a[fixed_flat] = border.ravel()[fixed_flat]
-        b = np.zeros(h.size, np.float64)
-        b[free] = f[free] / (1.0 + f[free])
-        a[free] /= 1.0 + f[free]
-        h = solve_upstream(rcv, a, b).reshape(shape).astype(np.float32)
+        h = cut_down(h, uplift, strength * area ** exponent / dist, rcv, fixed.ravel(), border.ravel())
         h = blur(slump(h, cell, tangent, slides), creep / cell)
         h[fixed] = border[fixed]
     return h
@@ -214,6 +239,8 @@ def slump(h: np.ndarray, cell: float, tangent: np.ndarray | float, passes: int, 
     """
     h = h.astype(np.float32).copy()
     tan = np.broadcast_to(np.asarray(tangent, np.float32), h.shape)
+    if _compiled(h, cell) and min(h.shape) > 1:
+        return native.core.slump(h, cell, cell * np.sqrt(2.0), tan, passes, rate * 0.25)
     ny, nx = h.shape
     for _ in range(passes):
         change = np.zeros_like(h)
@@ -244,23 +271,32 @@ def settle(h: np.ndarray, cell: float, tangent: np.ndarray, passes: int, reach: 
     while 8 * factor * cell < reach and min(h.shape) // (2 * factor) >= 32:
         factor *= 2
     while factor > 1:
-        ny, nx = (n // factor * factor for n in h.shape)
-        blocks = (ny // factor, factor, nx // factor, factor)
-        coarse = h[:ny, :nx].reshape(blocks).mean(axis=(1, 3))
-        limit = tangent[:ny, :nx].reshape(blocks).mean(axis=(1, 3))
+        coarse, limit = _block_means(h, factor), _block_means(tangent, factor)
         change = slump(coarse, factor * cell, limit, passes) - coarse
         h = h + _spread(change, factor, h.shape)
         factor //= 2
     return slump(h, cell, tangent, passes)
 
 
+def _block_means(h: np.ndarray, factor: int) -> np.ndarray:
+    """The mean of each block of ``factor`` by ``factor`` cells."""
+    if _compiled(h, 1.0) and factor <= 128:
+        return native.core.block_means(h, factor)
+    ny, nx = (n // factor * factor for n in h.shape)
+    return h[:ny, :nx].reshape(ny // factor, factor, nx // factor, factor).mean(axis=(1, 3))
+
+
 def _spread(change: np.ndarray, factor: int, shape: tuple[int, int]) -> np.ndarray:
     """Linear interpolation of block values, given at block centers, to every cell."""
-    out = change
+    out, places = change, []
     for axis, n in enumerate(shape):
-        pos = np.clip((np.arange(n) + 0.5) / factor - 0.5, 0.0, out.shape[axis] - 1.0)
-        i = np.minimum(pos.astype(np.int64), out.shape[axis] - 2)
-        t = (pos - i).astype(np.float32).reshape((-1, 1) if axis == 0 else (1, -1))
+        pos = np.clip((np.arange(n) + 0.5) / factor - 0.5, 0.0, change.shape[axis] - 1.0)
+        i = np.minimum(pos.astype(np.int64), change.shape[axis] - 2)
+        places += [i, (pos - i).astype(np.float32)]
+    if _compiled(change, 1.0):
+        return native.core.interpolate(change, *places)
+    for axis, (i, t) in enumerate((places[:2], places[2:])):
+        t = t.reshape((-1, 1) if axis == 0 else (1, -1))
         out = np.take(out, i, axis=axis) * (1.0 - t) + np.take(out, i + 1, axis=axis) * t
     return out
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 _TABLE_SIZE = 4096
 _MASK = _TABLE_SIZE - 1
 _tables: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
@@ -40,9 +42,11 @@ def _fade(t: np.ndarray) -> np.ndarray:
 def noise2(x, y, seed: int = 0) -> np.ndarray:
     """Gradient noise at points ``(x, y)``, with a lattice spacing of 1."""
     perm, grad = _table(seed, 2)
-    gx_all, gy_all = grad[:, 0], grad[:, 1]
     x = np.asarray(x, np.float64)
     y = np.asarray(y, np.float64)
+    if native.core and x.ndim:
+        return native.core.noise2(*np.broadcast_arrays(x, y), perm, grad)
+    gx_all, gy_all = grad[:, 0], grad[:, 1]
     xi, yi = np.floor(x), np.floor(y)
     fx, fy = (x - xi).astype(np.float32), (y - yi).astype(np.float32)
     xi, yi = xi.astype(np.int64), yi.astype(np.int64)
@@ -74,6 +78,8 @@ def noise3(p: np.ndarray, seed: int = 0, channels: int = 0) -> np.ndarray:
     """
     perm, grad = _table(seed, 3)
     p = np.asarray(p, np.float32)
+    if native.core and p.ndim > 1:
+        return native.core.noise3(p, perm, grad, channels)
     cell = np.floor(p)
     f = p - cell
     c = cell.astype(np.int64)
@@ -110,8 +116,10 @@ def scars3(p: np.ndarray, seed: int = 0, tilt: float = 0.8) -> np.ndarray:
     search covers the eight nearest cells, as in the cellular basis of Worley (SIGGRAPH 1996).
     """
     perm, grad = _table(seed, 3)
-    offsets = grad * 0.34
     p = np.asarray(p, np.float32)
+    if native.core and p.ndim > 1 and type(tilt) is float:
+        return native.core.scars3(p, perm, grad, tilt)
+    offsets = grad * 0.34
     base = np.floor(p - 0.5)
     c = base.astype(np.int64)
     best = None
@@ -130,8 +138,25 @@ def scars3(p: np.ndarray, seed: int = 0, tilt: float = 0.8) -> np.ndarray:
     return best
 
 
+def _layered2(kind: int, x, y, seed: int, octaves: int, gain: float, lacunarity: float) -> np.ndarray | None:
+    """The sum of octaves in :func:`fbm2` (0), :func:`ridged2` (1) or :func:`billow2` (2) from the compiled core."""
+    x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+    if not native.core or not x.ndim or not octaves:
+        return None
+    rows, amp, freq = [], 1.0, 1.0
+    for i in range(octaves):
+        rows.append((np.cos(0.65 * i), np.sin(0.65 * i), freq, 17.3 * i, -9.1 * i, amp))
+        amp *= gain
+        freq *= lacunarity
+    perms, grads = zip(*(_table(seed + 31 * i, 2) for i in range(octaves)))
+    return native.core.layered2(kind, *np.broadcast_arrays(x, y), np.array(rows), perms, grads)
+
+
 def fbm2(x, y, seed: int = 0, octaves: int = 6, gain: float = 0.5, lacunarity: float = 2.03) -> np.ndarray:
     """Plain layered noise: each octave is ``lacunarity`` times finer and ``gain`` times weaker."""
+    made = _layered2(0, x, y, seed, octaves, gain, lacunarity)
+    if made is not None:
+        return made
     total, amp, freq = 0.0, 1.0, 1.0
     for i in range(octaves):
         # Each octave is turned and shifted so that the lattices never line up.
@@ -148,6 +173,9 @@ def ridged2(x, y, seed: int = 0, octaves: int = 6, gain: float = 0.5, lacunarity
 
     Fine octaves are weighted by the coarse ones, so crests are rough and valleys stay smooth.
     """
+    made = _layered2(1, x, y, seed, octaves, gain, lacunarity)
+    if made is not None:
+        return made
     total, amp, freq, weight = 0.0, 1.0, 1.0, 1.0
     for i in range(octaves):
         c, s = np.cos(0.65 * i), np.sin(0.65 * i)
@@ -162,6 +190,9 @@ def ridged2(x, y, seed: int = 0, octaves: int = 6, gain: float = 0.5, lacunarity
 
 def billow2(x, y, seed: int = 0, octaves: int = 5, gain: float = 0.5, lacunarity: float = 2.03) -> np.ndarray:
     """Billowed noise in about 0..1: rounded domes separated by narrow creases."""
+    made = _layered2(2, x, y, seed, octaves, gain, lacunarity)
+    if made is not None:
+        return made
     total, amp, freq = 0.0, 1.0, 1.0
     for i in range(octaves):
         c, s = np.cos(0.65 * i), np.sin(0.65 * i)

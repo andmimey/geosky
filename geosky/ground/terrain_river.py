@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .. import native
 from . import terrain_erosion as erosion
 from .terrain_noise import noise2
 
@@ -66,6 +67,18 @@ class Course:
         tx, ty = self.tangents()
         return (np.gradient(tx) * ty - np.gradient(ty) * tx) / self.step
 
+    def _nearest(self, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Which point of the line is nearest to each place, and how far away it is."""
+        if native.core:
+            return native.core.nearest(x, y, self.x, self.y)
+        first, gap = np.zeros(x.size, np.int64), np.zeros(x.size)
+        for k in range(0, x.size, 4000):
+            part = slice(k, k + 4000)
+            d = (x[part, None] - self.x) ** 2 + (y[part, None] - self.y) ** 2
+            first[part] = d.argmin(axis=1)
+            gap[part] = np.sqrt(d.min(axis=1))
+        return first, gap
+
     def locate(self, x: np.ndarray, y: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray]:
         """River coordinates ``(s, n)`` of points; ``n`` is infinite beyond ``reach`` meters."""
         shape = np.shape(x)
@@ -83,12 +96,7 @@ class Course:
         node = (j[near].astype(np.int64) * nx + i[near].astype(np.int64))
         used, back = np.unique(node, return_inverse=True)
         lx, ly = x0 + (used % nx) * cell, y0 + (used // nx) * cell
-        first, gap = np.zeros(used.size, np.int64), np.zeros(used.size)
-        for k in range(0, used.size, 4000):
-            part = slice(k, k + 4000)
-            d = (lx[part, None] - self.x) ** 2 + (ly[part, None] - self.y) ** 2
-            first[part] = d.argmin(axis=1)
-            gap[part] = np.sqrt(d.min(axis=1))
+        first, gap = self._nearest(lx, ly)
         close = gap[back] < reach + cell
         near, start = near[close], first[back[close]]
         # Slide along the line until the point lies square to it.
