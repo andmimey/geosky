@@ -270,7 +270,9 @@ def leaf_material(name: str, p, base_color, autumn: float | None) -> bpy.types.M
     hsv = g.node("ShaderNodeHueSaturation")
     g.set(hsv.inputs["Hue"], g.sub(0.5, g.mul(green, 0.014)) if by_twig else 0.5 - 0.014 * green)
     g.set(hsv.inputs["Saturation"], 1.08)
-    g.set(hsv.inputs["Value"], 2.1)
+    # dry leaves are brown right through and pass no more light than before; those just out are pale as they are
+    grown = g.mul(green, g.sub(1.0, g.mul(young, 0.8)))
+    g.set(hsv.inputs["Value"], g.add(2.1, g.mul(grown, p.glow - 2.1)))
     g.set(hsv.inputs["Factor"], 1.0)
     g.set(hsv.inputs["Color"], g.scale_color(color, g.sub(1.0, g.mul(vein, 0.35))) if not needle else color)
     _thin(g, out, surface, hsv.outputs[0], share)

@@ -125,6 +125,7 @@ class FoliageParams(ParamSet):
     underside: float = P(0.55, 0.0, 1.0, "How much of the underside color shows. 1 for silvery undersides (olive, fir).", "color")
     color_variation: float = P(1.0, 0.0, 2.0, "Difference in brightness and hue between leaves and between twigs. 0 looks artificial.", "color")
     translucency: float = P(0.42, 0.0, 0.8, "Share of light that passes through a leaf. Thin leaves (beech, birch, maple) 0.45, leathery ones (olive, magnolia) 0.25.", "color")
+    glow: float = P(2.1, 0.5, 4.0, "Brightness of the light that comes through a leaf, against the color of its upper side. Raise it for a crown lit from the side or from behind. Only green, grown leaves follow it: young and dry ones stay at 2.1.", "color")
     gloss: float = P(0.45, 0.0, 1.0, "Shine of the upper side. 0.2 matte (rowan), 0.7 shiny (pear, magnolia).", "color")
     veins: float = P(9.0, 2.0, 30.0, "Side veins along each half of the blade.", "color")
     vein_slope: float = P(0.8, 0.0, 3.0, "Slant of the side veins toward the tip. 0 runs straight out, 1 at 45 degrees.", "color")

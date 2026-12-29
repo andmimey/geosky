@@ -48,7 +48,7 @@ class LitterParams(ParamSet):
     wind_direction: float = P(100.0, 0.0, 360.0, "Compass bearing the wind blows toward.", "wind")
     gusts: float = P(0.6, 0.0, 2.0, "How unequal the wind is from leaf to leaf. 0 moves the whole crown's shadow of leaves sideways; 1 spreads some far downwind.", "wind")
 
-    follow: float = P(5.0, 0.0, 100.0, "On an island: how many meters below and beyond its edge falling leaves are still shown. They dwindle over the last two. Keep them inside the picture with it.", "wind")
+    follow: float = P(5.0, 0.0, 100.0, "On an island: how many meters below and beyond its edge falling leaves are still shown, at most; each is gone at a distance of its own. A leaf far from the rim reads as a speck, so keep it to a few meters.", "wind")
 
     # ------------------------------------------------------------------ ground
     lift: float = P(0.10, 0.0, 1.0, "Height in meters at which grass holds the leaves that land on it; they lie anywhere from there down. A little less than the height of the grass, 0 on bare ground.", "ground")
@@ -134,7 +134,9 @@ class Litter:
         """Pick the leaves that are shown in the air, so that at most ``airborne`` and ``swept`` are at once."""
         t, p = self.table, self.p
         per_meter = p.airtime / 10.0
-        fall_end = np.where(t["lands"], t["lies_from"], t["lies_from"] + per_meter * p.follow)
+        #: how far past the edge each leaf is followed; it keeps its size to the end, since a dwindling leaf turns into a speck
+        self.last = p.follow * (0.35 + 0.65 * _hash(t["id"], 35))
+        fall_end = np.where(t["lands"], t["lies_from"], t["lies_from"] + per_meter * self.last)
         self.fall_end = fall_end
         self.falls_seen = self._sample(t["lets_go"], fall_end, p.airborne, 11)
         # only leaves seen on their way take the stretched time; the others are down within days, so that the
@@ -145,8 +147,12 @@ class Litter:
         self.wind = np.array([np.sin(a), np.cos(a)])
         self.run = self._run_to_edge(t["land"]) if self.inside is not None else np.full(len(t["id"]), 9.0)
         self.reach = self._reach()
-        self.sweep_end = t["lies_until"] + per_meter * (self.run + p.follow)
-        self.sweeps_seen = t["lands"] & self._sample(np.where(t["lands"], t["lies_until"], 1e9), np.where(t["lands"], self.sweep_end, 1e9), p.swept, 12)
+        self.sweep_end = t["lies_until"] + per_meter * (self.run + self.last)
+        # only in the weeks after they land, while they are dry: later they are sodden and rot where they lie
+        blown = t["lands"] & (t["lies_until"] - t["lies_from"] < 0.08)
+        self.sweeps_seen = blown & self._sample(np.where(blown, t["lies_until"], 1e9), np.where(blown, self.sweep_end, 1e9), p.swept, 12)
+        # and all is still by the end of the year: a few stray leaves off a bare tree read as specks
+        self.sweeps_seen &= np.floor(self.sweep_end) == np.floor(t["lies_from"])
 
     def _sample(self, begin, end, most: int, salt: int) -> np.ndarray:
         """A fixed choice of leaves of which no more than about ``most`` are under way at once."""
@@ -187,7 +193,8 @@ class Litter:
         parts = [self._lying(lying, time), self._falling(falling, time), self._sweeping(swept, time)]
         out = {k: np.concatenate([part[k] for part in parts]) for k in parts[0]}
         out["flying"] = np.concatenate([np.zeros(len(lying), bool), np.ones(len(falling) + len(swept), bool)])
-        return out
+        there = out["scale"] > 0.0
+        return {k: v[there] for k, v in out.items()}
 
     def _rest(self, i: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Where leaves lie, and the way their blades face."""
@@ -212,7 +219,6 @@ class Litter:
         t, p = self.table, self.p
         ids = t["id"][i]
         gone = (time - t["lets_go"][i]) / max(p.airtime / 10.0, 1e-9)          # meters fallen so far
-        total = np.where(t["lands"][i], t["height"][i], t["height"][i] + p.follow)
         # wind is weaker near the ground, so the path steepens as it comes down
         share = np.clip(gone / t["height"][i], 0.0, None)
         carried = t["height"][i] * np.where(share < 1.0, share * (1.25 - 0.25 * share), 1.0 + 0.75 * (share - 1.0))
@@ -233,10 +239,8 @@ class Litter:
         flip = np.where(_hash(ids, 25)[:, None] < 0.45, -1.0, 1.0)
         free = _unit(np.cos(tilt)[:, None] * UP + np.sin(tilt)[:, None] * lean) * flip
         normal = _unit(normal * (1.0 - loose)[:, None] + free * loose[:, None])
-        size = np.clip(gone / 0.25, 0.0, 1.0) * np.clip((total - gone) / np.where(t["lands"][i], 1e-6, 1.8), 0.0, 1.0)
         beyond = np.linalg.norm(position[:, :2] - self.foot[:2], axis=1) - self.reach
-        size = size * np.clip((p.follow - beyond) / 2.0, 0.0, 1.0)
-        return self._pose(i, position, normal, np.zeros(len(i)), size)
+        return self._pose(i, position, normal, np.zeros(len(i)), np.where(beyond < self.last[i], 1.0, 0.0))
 
     def _sweeping(self, i: np.ndarray, time: float) -> dict:
         """Leaves the wind has picked up again: low hops to the edge, then down past it."""
@@ -258,8 +262,7 @@ class Litter:
         ahead = np.array([self.wind[0], self.wind[1], 0.0])
         rolling = _unit(np.cos(turn)[:, None] * UP + np.sin(turn)[:, None] * ahead + 0.3 * _hash(ids, 42)[:, None] * axis)
         normal = _unit(normal * (1.0 - rise)[:, None] + rolling * rise[:, None])
-        size = np.clip((self.run[i] + p.follow - gone) / 2.0, 0.0, 1.0)
-        return self._pose(i, np.stack([x, y, z], axis=1), normal, np.full(len(i), 0.5), size)
+        return self._pose(i, np.stack([x, y, z], axis=1), normal, np.full(len(i), 0.5), np.ones(len(i)))
 
     def _pose(self, i, position, normal, age, size) -> dict:
         ids = self.table["id"][i]
