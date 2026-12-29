@@ -18,7 +18,8 @@ and 64 samples. `final` is 256 samples.
 
 ## Commands
 
-    geosky doctor                              is Blender found and new enough
+    geosky doctor                              is Blender found and new enough, is the compiled core in use
+    geosky native                              build the compiled core (needs Rust; optional, same results, faster)
     geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
@@ -204,7 +205,9 @@ out of range is clamped and reported there, not silently accepted.
 
 ## Cost
 
-A 25-year tree grows in about a second and a 45-year oak in ten; building and rendering one
+With the compiled core (`geosky native`) a 45-year oak grows in about a second, and without it in eight or more.
+A river valley takes 1 to 4 seconds instead of 5 to 25, and a cumulus cloud 3 instead of 9. `geosky doctor` says
+under `compiled_core` whether it is in use; the results are the same either way. Building and rendering one
 tree takes one to two minutes at preview quality. A full scene with terrain, grass and clouds
 takes under a minute at `draft` quality and five to ten at `preview`. Trees over 60 years, and scatters of dozens of old trees, are slow: use
 `copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.
