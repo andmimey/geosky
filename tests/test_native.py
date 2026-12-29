@@ -17,7 +17,7 @@ from geosky import native
 from geosky.ground import grass_geometry, greenery, island, island_shape, rock_shape, rocks, terrain, terrain_noise
 from geosky.ground import terrain_erosion as erosion
 from geosky.ground import terrain_river, terrain_valley
-from geosky.sky import clouds, density, evolution, shell
+from geosky.sky import clouds, density, evolution, sheet, shell
 from geosky.trees import contact, light, sim, store, topology, tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -177,6 +177,7 @@ def test_clouds_are_the_same(monkeypatch):
     settings.pop("anvil")
     both(monkeypatch, lambda: evolution.living_cloud(**settings, time=20.0, wind=[0.6, 0.8]))
     both(monkeypatch, lambda: density.layer_cloud(2500.0, 300.0, 40.0, 3))
+    both(monkeypatch, lambda: sheet.sheet_cloud((5000.0, 4000.0, 600.0), [60.0, 25.0, 25.0], 3, time=17.0, ring=(0.0, 1500.0)))
 
 
 # --------------------------------------------------------------------------------- single functions
