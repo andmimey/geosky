@@ -20,7 +20,8 @@ _tables: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
 def _table(seed: int, dims: int) -> tuple[np.ndarray, np.ndarray]:
     """Permutation and unit gradients for one seed, cached."""
     key = (int(seed), dims)
-    if key not in _tables:
+    made = _tables.get(key)            # held here, because another thread may empty the cache at any time
+    if made is None:
         rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, dims, 7919])
         perm = rng.permutation(_TABLE_SIZE).astype(np.int32)
         if dims == 2:
@@ -31,8 +32,8 @@ def _table(seed: int, dims: int) -> tuple[np.ndarray, np.ndarray]:
             grad /= np.linalg.norm(grad, axis=1, keepdims=True)
         if len(_tables) > 256:
             _tables.clear()
-        _tables[key] = (perm, grad.astype(np.float32))
-    return _tables[key]
+        made = _tables[key] = (perm, grad.astype(np.float32))
+    return made
 
 
 def _fade(t: np.ndarray) -> np.ndarray:

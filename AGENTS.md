@@ -98,7 +98,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   the bark behind a drop on a close-up trunk (`bark.trunk_piece`), use `geosky.wet` from Python: see
   `unroll` and `wet` there.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
-  `distance` and `side` (-1 left edge, 1 right edge) move it.
+  `distance` and `side` (-1 left edge, 1 right edge) move it. `altostratus` is a soft silky sheet that a
+  camera may fly through and `cirrostratus` a thin milky veil high above it; see "A sheet of cloud".
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
   or `{"type": "mesh", "file": "barn.obj"}` for a model of your own, read from beside the spec
   (see `geosky/shapes.py`). `avoid` makes shoots turn away before they touch; `cling` makes them
@@ -111,6 +112,23 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   the water where it passes the stage, `height` meters up, and looks up the valley at the river
   `ahead` meters on (120 and 1500 unless you say otherwise).
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
+
+### A sheet of cloud
+
+`altostratus` is a stack of thin soft veils, drawn into threads by the wind, that a camera can stand above, below or
+inside of. It covers an ellipse as wide as `size` says, finely within `detail_radius` of its `position` and coarser
+beyond, so put `position` where the camera goes through it.
+
+| You see | Change |
+| --- | --- |
+| An even gray or white, like fog | lower `edge_softness` to 0.15, raise `wispiness` to 0.9 and `undulation` to 0.15: the veils come apart and fold |
+| Combed hair or fleece | lower `wispiness` to 0.7, widen `streak_width` |
+| Nothing passes by the camera inside it | `streak_width` 100 to 200, so that several threads fit in the picture |
+| Land too dark under it, or no land to be seen | lower `optical_depth` and `coverage` |
+| It ends below like a floor | raise `trails`, lower `base_water` |
+| The camera comes out in the wrong place | another `seed`, or move `position` by a few hundred meters: the pattern goes with it |
+
+How to film a camera inside it without grain, bands or steps is in the docstring of `geosky/sky/clouds.py`.
 
 ## Steering a tree
 
@@ -192,7 +210,7 @@ be filmed this way:
 
 | Path | What moves |
 | --- | --- |
-| `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace) |
+| `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace). A sheet drifts and its veils slide over each other (`drift`, `shear`, `renewal`) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |

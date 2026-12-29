@@ -1,4 +1,4 @@
-"""Volumetric clouds for Cycles: single cumulus, cumulus fields, stratocumulus decks and cirrus.
+"""Volumetric clouds for Cycles: single cumulus, cumulus fields, stratocumulus decks, soft high sheets and cirrus.
 
 ``build(spec, seed)`` makes a cloud from a small dict::
 
@@ -16,6 +16,9 @@ the same cloud comes back slightly later in its life, so a timelapse is a loop o
 Its shape comes from :mod:`geosky.sky.evolution`. :func:`bake` writes the shape of a later frame
 while the current one renders. A cloud without a time is still and looks as it always did.
 
+A sheet (:mod:`geosky.sky.sheet`, presets ``altostratus`` and ``cirrostratus``) is soft on every side and
+made to be flown through. Its ``time`` lets it drift and slide over itself; see "A camera inside a sheet".
+
 How the light is set up
 -----------------------
 Cloud droplets absorb almost nothing, so the material scatters all light (albedo 1). Two phase
@@ -24,6 +27,35 @@ cloud, and a nearly even one. The even lobe stands in for the hundreds of small 
 real cloud: scattering less often but over wider angles gives almost the same picture (the
 similarity relations of Wyman, Patterson and Wilson 1989) for far fewer bounces. About 24 bounces
 then give white crowns and gray hollows. Fewer than 12 look like wet clay.
+
+A camera inside a sheet
+-----------------------
+Thin cloud right in front of the lens shows every fault: grain, because each ray meets something else on its
+way, steps between voxels, and bands, because the picture is nearly one color. For a sheet at the size of a
+valley, with threads near the camera about 100 m apart::
+
+    {"preset": "altostratus", "size": [3000, 3000, 540], "position": [0, 0, 760], "veils": 6, "streak_width": 110,
+     "streak_length": 1300, "wave_length": 700, "detail_radius": 1500, "resolution": 600}
+
+- Voxels of 5 to 8 m across the wind near the camera: twice ``detail_radius`` divided by ``resolution``. They are
+  2.5 times as long along the wind, where nothing is fine. Against voxels of 4 m, 6 m differ by about as much as
+  the grain does; 12 m blur the threads. Voxels are read with cubic interpolation, so they never show as cells.
+- ``silver_lining`` 0, as in the preset. The narrow forward lobe doubles the grain and adds nothing unless the
+  camera looks toward the sun.
+- Leave Cycles to its default way through a volume. The older one, which marches in even steps
+  (``cycles.volume_biased``), is no less grainy here and leaves pale squares in the far part of a sheet.
+- 48 to 64 samples with the denoiser for a draft, 128 for a final. Two renders of one frame with different seeds
+  then differ by less than 1 step of 255 in a pixel.
+- ``light_bounces`` 12. At this optical depth 48 look the same; 6 are a little darker.
+- No thread turns solid: density bends over toward three times the mean, so light goes at least 50 m between two
+  turns in the preset, many voxels. Raise ``optical_depth`` beyond 10 and that is no longer so.
+- ``visibility`` 0. The haze is meant for clouds that are far away.
+- Save 16 bits, grade, and add half a step of noise before going down to 8 bits, or the white will band.
+- A new ``time`` is a new shape and a new file. When the camera moves tens of meters per frame the sheet may
+  stand still. To let it drift as well, 0.05 to 0.2 minutes per frame is slow, and :func:`bake` prepares the next.
+
+One frame of 960 by 960 pixels and 64 samples took 90 to 150 seconds on an integrated graphics chip, the longest
+with cloud all around. Expect four times that for 1920 by 1920, and eight times with 128 samples.
 """
 
 from __future__ import annotations
@@ -41,13 +73,15 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from . import density as fields
-from . import evolution
+from . import evolution, sheet
 
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
 LIFE_VERSION = 16
-KINDS = ("heap", "field", "layer", "cirrus")
+# And for sheet.py, which makes the soft layered sheets.
+SHEET_VERSION = 1
+KINDS = ("heap", "field", "layer", "cirrus", "sheet")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
 
@@ -55,9 +89,9 @@ FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
 @dataclass
 class CloudParams(ParamSet):
     # ---------------------------------------------------------------- placement
-    kind: str = P("heap", doc="What to build. heap: one cumulus cloud. field: many cumulus clouds that share a base height. layer: a stratocumulus deck. cirrus: a thin sheet of high ice cloud.", group="placement", choices=KINDS)
-    position: list = P([0.0, 0.0, 1000.0], doc="x, y and base height in meters. x and y are the middle of the cloud or field; z is the flat base (the condensation level). Real cumulus bases sit at 600 to 2000 m, lower in damp air; stratocumulus at 500 to 2000 m; cirrus at 6000 to 12000 m. For a side view of a cloud from the ground, stand 4 to 8 times the base height away.", group="placement")
-    size: list = P([900.0, 750.0, 400.0], doc="Width, depth and thickness in meters. Fair-weather cumulus are 200 to 1000 m wide and half as thick; towering cumulus are 1 to 3 km in every direction. For a field, layer or cirrus this is the area covered and the thickness of the largest cloud. Small values such as [3, 2.5, 1.5] give a tabletop cloud with the same look, because density follows optical_depth.", group="placement")
+    kind: str = P("heap", doc="What to build. heap: one cumulus cloud. field: many cumulus clouds that share a base height. layer: a stratocumulus deck. cirrus: a thin sheet of high ice cloud. sheet: thin soft veils one above the other, drawn into long threads, with no hard edge on any side; a camera can pass through it.", group="placement", choices=KINDS)
+    position: list = P([0.0, 0.0, 1000.0], doc="x, y and base height in meters. x and y are the middle of the cloud or field; z is the flat base (the condensation level). Real cumulus bases sit at 600 to 2000 m, lower in damp air; stratocumulus at 500 to 2000 m; cirrus at 6000 to 12000 m. For a sheet z is about where it ends below, with thin trails hanging a little lower; altostratus sits at 2000 to 6000 m. For a side view of a cloud from the ground, stand 4 to 8 times the base height away.", group="placement")
+    size: list = P([900.0, 750.0, 400.0], doc="Width, depth and thickness in meters. Fair-weather cumulus are 200 to 1000 m wide and half as thick; towering cumulus are 1 to 3 km in every direction. For a field, layer or cirrus this is the area covered and the thickness of the largest cloud. A sheet covers an ellipse of this width and depth, fades out over the outer third, and is 300 to 1500 thick. Small values such as [3, 2.5, 1.5] give a tabletop cloud with the same look, because density follows optical_depth.", group="placement")
     rotation: float = P(0.0, -360.0, 360.0, "Turns the whole cloud clockwise seen from above, in degrees. A cheap way to find a better side.", "placement")
 
     # -------------------------------------------------------------------- shape
@@ -68,37 +102,45 @@ class CloudParams(ParamSet):
     billow_size: float = P(0.16, 0.04, 0.5, "Width of the largest billows as a fraction of the cloud's thickness. Smaller makes the cloud look bigger and farther away; use 0.08 to 0.12 for towering clouds.", "shape")
     base_flatness: float = P(0.85, 0.0, 1.0, "1 cuts the underside like a table; 0.5 lets it sag and roll. Real cumulus are close to flat.", "shape")
     lean: float = P(0.0, 0.0, 1.0, "Sideways shift of the crown downwind, as a fraction of the height. 0.2 to 0.4 looks windy.", "shape")
-    wind_azimuth: float = P(80.0, -360.0, 360.0, "Compass direction the wind blows toward. Sets which way lean goes and how cirrus streaks run.", "shape")
+    wind_azimuth: float = P(80.0, -360.0, 360.0, "Compass direction the wind blows toward. Sets which way lean goes and how the streaks of cirrus and of a sheet run.", "shape")
     anvil: float = P(0.0, 0.0, 4.0, "Width of a flat ice anvil at the top, relative to the cloud's width. 0 means none. Use 1.6 to 2.5 on a towering cloud to make a thunderhead.", "shape")
 
     # -------------------------------------------------------------------- edges
-    edge_softness: float = P(0.3, 0.0, 1.0, "Width of the soft edge where the cloud is drying out. 0.1 is crisp all over, 0.3 mixes crisp crowns with soft flanks, 0.8 is hazy.", "edges")
-    wispiness: float = P(0.35, 0.0, 1.0, "Share of the skin that is torn into wisps. 0 for a young, hard-edged cloud, 0.3 to 0.5 for ordinary fair weather, 0.8 for a cloud that is falling apart. For cirrus, how much of the sheet is fine fibers rather than an even veil.", "edges")
+    edge_softness: float = P(0.3, 0.0, 1.0, "Width of the soft edge where the cloud is drying out. 0.1 is crisp all over, 0.3 mixes crisp crowns with soft flanks, 0.8 is hazy. For a sheet, how thick each veil is for its water: 0.15 to 0.2 gives thin veils that fold past each other with clear air between, 0.3 a denser silk, 0.7 an even milky body.", "edges")
+    wispiness: float = P(0.35, 0.0, 1.0, "Share of the skin that is torn into wisps. 0 for a young, hard-edged cloud, 0.3 to 0.5 for ordinary fair weather, 0.8 for a cloud that is falling apart. For cirrus and a sheet, how much of it is fine fibers rather than an even veil. In a sheet 0.4 is an even milk, 0.7 to 0.9 silk with fine threads, 1 combed hair.", "edges")
 
     # -------------------------------------------------------------------- water
-    optical_depth: float = P(120.0, 0.2, 3000.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. For a cloud that fills a large picture use 500 to 900, which keeps the fine billows crisp. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3.", "water")
-    base_water: float = P(0.45, 0.05, 1.0, "Density at the base relative to the crown. Lower lets light through the underside and softens it.", "water")
+    optical_depth: float = P(120.0, 0.2, 3000.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. For a cloud that fills a large picture use 500 to 900, which keeps the fine billows crisp. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3. A sheet 1 to 2 for a veil the land shows through everywhere, 3 for one that closes in places, 6 for a white floor that is dark from below.", "water")
+    base_water: float = P(0.45, 0.05, 1.0, "Density at the base relative to the crown. Lower lets light through the underside and softens it. For a sheet, the water of its lowest veils: 0.2 to 0.5 lets it thin out downward.", "water")
     unevenness: float = P(0.35, 0.0, 1.0, "How much the density varies from place to place inside the cloud. 0 looks like cotton of one grade; 0.3 to 0.5 mixes firm and thin parts.", "water")
 
     # -------------------------------------------------------------------- field
-    coverage: float = P(0.3, 0.02, 1.0, "Share of the area under cloud, for field, layer and cirrus. Field: 0.1 few, 0.3 scattered, 0.5 broken (0.6 is about the most that fits). Layer: 0.7 to 1. Seen from the ground a sky looks fuller toward the horizon than this number.", "field")
+    coverage: float = P(0.3, 0.02, 1.0, "Share of the area under cloud, for field, layer, cirrus and sheet. Field: 0.1 few, 0.3 scattered, 0.5 broken (0.6 is about the most that fits). Layer: 0.7 to 1. Sheet: 0.6 opens it here and there, 0.95 is closed. Seen from the ground a sky looks fuller toward the horizon than this number.", "field")
     cloud_width: list = P([180.0, 1300.0], doc="Smallest and largest cloud width in a field, in meters. Small clouds always outnumber large ones.", group="field")
     clumping: float = P(0.4, 0.0, 1.0, "How strongly the clouds of a field gather in groups with clear lanes between. 0 spreads them evenly.", "field")
     variants: int = P(3, 1, 8, "Different cloud shapes per size class in a field (there are three classes). More looks richer and takes longer to generate.", "field")
     keep_clear: float = P(0.0, 0.0, 20000.0, "Radius in meters around the middle of a field that stays free of clouds, to keep the sun or the sky overhead open.", "field")
-    detail_radius: float = P(6000.0, 100.0, 30000.0, "Field and layer: distance in meters from the middle within which clouds get full detail; beyond it voxels are three times larger. Put the camera near the middle and keep this at 4 to 8 times the base height.", "field")
+    detail_radius: float = P(6000.0, 100.0, 30000.0, "Field, layer and sheet: distance in meters from the middle within which clouds get full detail; beyond it voxels are three times larger. Put the camera near the middle and keep this at 4 to 8 times the base height. For a camera inside a sheet 2000 to 3000 is enough, and smaller gives finer voxels for the same resolution.", "field")
     lump_size: float = P(700.0, 100.0, 5000.0, "Width in meters of the rounded cells of a stratocumulus deck.", "field")
-    streak_length: float = P(5000.0, 200.0, 30000.0, "Length in meters over which a cirrus streak fades out.", "field")
-    curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls.", "field")
+    streak_length: float = P(5000.0, 200.0, 30000.0, "Length in meters over which a cirrus streak fades out, or of the threads of a sheet, about 6 to 10 times streak_width there.", "field")
+    curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls. In a sheet it also turns the threads of the upper veils across those of the lower ones; 0.5 is a gentle weave.", "field")
 
     # --------------------------------------------------------------------- life
-    time: float | None = P(None, 0.0, 600.0, "Age of the cloud in minutes, for kind heap. Empty makes a still cloud from the other settings. With a number the cloud lives: turrets rise out of its top, roll over, sag and fray while new ones follow. Build the same spec and seed at 10.0, 10.5, 11.0 and so on for the frames of a timelapse; steps of 0.2 to 0.6 minutes look smooth. 0 is the first puff, lifetime / 2 a fully grown cloud, and near lifetime only shreds are left. A living cloud has its own shape, not that of the still cloud with the same seed.", "life")
+    time: float | None = P(None, 0.0, 600.0, "Age of the cloud in minutes, for kinds heap and sheet. A sheet has no beginning or end: time only moves it along, see drift, shear and renewal, and empty is the same as 0. For a heap, empty makes a still cloud from the other settings. With a number the cloud lives: turrets rise out of its top, roll over, sag and fray while new ones follow. Build the same spec and seed at 10.0, 10.5, 11.0 and so on for the frames of a timelapse; steps of 0.2 to 0.6 minutes look smooth. 0 is the first puff, lifetime / 2 a fully grown cloud, and near lifetime only shreds are left. A living cloud has its own shape, not that of the still cloud with the same seed.", "life")
     lifetime: float = P(45.0, 5.0, 600.0, "Minutes from the first puff to the last shred. The cloud builds during the first half, holds for a while and falls apart in the last third. Small fair-weather cumulus last 10 to 30, larger ones 40 to 90.", "life")
     turret_life: float = P(14.0, 2.0, 120.0, "Minutes a single turret takes to rise, stall and evaporate. This sets the pace: lower is busier, higher is calmer. Real ones take 5 to 15 on a cloud 1 km wide, and longer on larger clouds.", "life")
     turnover: float = P(1.0, 0.0, 4.0, "How often a turret's skin rolls over from its top to its sides during its life. 0 lets turrets rise like stiff balls, 1 is a gentle roll that the eye can follow, 2 boils.", "life")
-    shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. Older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
-    drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Leave it at 0, or very small, to keep the cloud in the picture.", "life")
+    shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. In a sheet the upper veils slide over the lower ones at this pace; 5 to 10 is right there. In a heap older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
+    drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Of a sheet only the pattern moves, through an area that stays where position puts it; 5 to 20 is right there. For a heap leave it at 0, or very small, to keep the cloud in the picture.", "life")
     scud: float = P(0.5, 0.0, 1.0, "How ragged and mottled the underside is, and how many loose shreds hang under it. 0 leaves a smooth plate, 1 is an unsettled base. The base stays at one height. For a cloud with a time.", "life")
+
+    # ------------------------------------------------------------------- sheet
+    veils: int = P(7, 1, 24, "Number of thin veils a sheet is made of, one above the other. 3 or 4 leaves each one visible, 7 gives a body with depth, 12 and more average out to an even white. A thicker sheet can take more: about one for every 100 m.", "sheet")
+    streak_width: float = P(240.0, 20.0, 5000.0, "Distance in meters between the broadest threads of a sheet; finer ones follow down to a twentieth of it. For a camera inside the sheet use 150 to 300, so that several are in the picture at once. For a sheet that is only seen from afar 400 to 800 is calmer.", "sheet")
+    undulation: float = P(0.1, 0.0, 0.5, "Height of the slow waves and folds of the veils, as a fraction of the sheet's thickness. 0 is a flat plate, 0.1 silk that lies loosely, 0.25 rough.", "sheet")
+    wave_length: float = P(1000.0, 100.0, 20000.0, "Distance in meters from one of those waves to the next, along the wind.", "sheet")
+    trails: float = P(0.8, 0.0, 1.0, "How far the veils trail falling ice below them. It softens the underside: with 0 the sheet ends below as evenly as above, with 1 long wisps hang down in places and lag behind the wind.", "sheet")
+    renewal: float = P(45.0, 2.0, 600.0, "Minutes in which the pattern of a sheet turns into another one while it drifts. 30 to 90 is calm and true to nature; 10 is a visible change of shape in a timelapse.", "sheet")
 
     # -------------------------------------------------------------------- light
     visibility: float = P(120000.0, 0.0, 1000000.0, "Distance in meters at which haze has hidden a cloud. Far clouds take on the color of the sky near the horizon. 120000 is a clean, dry day, 40000 a hazy one. 0 switches haze off, which renders faster and is right for close shots.", "light")
@@ -106,7 +148,7 @@ class CloudParams(ParamSet):
     silver_lining: float = P(0.5, 0.0, 0.8, "Share of the light that droplets send straight on instead of scattering it around. It makes the bright rim of a cloud that stands in front of the sun. With the sun beside or behind the camera the picture hardly depends on it, and 0 renders about twice as fast; the density is adjusted so that the cloud stays as opaque and as bright.", "light")
 
     # ----------------------------------------------------------------- detail
-    resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a layer, across the detailed middle.", "detail")
+    resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a layer or a sheet, across the detailed middle. A sheet with the camera inside wants voxels of 5 to 8 m: twice detail_radius divided by this.", "detail")
     cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file, or the system temp folder if the file is unsaved.", group="detail")
 
 
@@ -152,6 +194,21 @@ PRESETS: dict[str, dict] = {
         "kind": "cirrus", "size": [70000.0, 70000.0, 450.0], "position": [0.0, 0.0, 8500.0], "coverage": 0.45,
         "optical_depth": 1.4, "wispiness": 0.7, "resolution": 1600, "light_bounces": 12,
     },
+    "altostratus": {
+        "description": "A silky sheet of soft veils at middle height, white from above, thin enough in places for the land to show through. For a camera above, inside or below.",
+        "kind": "sheet", "size": [30000.0, 30000.0, 700.0], "position": [0.0, 0.0, 2200.0], "coverage": 0.6, "veils": 7,
+        "streak_length": 2000.0, "streak_width": 180.0, "wispiness": 0.9, "edge_softness": 0.18, "optical_depth": 4.0,
+        "base_water": 0.4, "undulation": 0.15, "wave_length": 1000.0, "trails": 0.8, "drift": 10.0, "shear": 8.0,
+        "renewal": 45.0, "detail_radius": 2500.0, "resolution": 800, "visibility": 0.0,
+        "silver_lining": 0.0, "light_bounces": 12,
+    },
+    "cirrostratus": {
+        "description": "A thin, wide, milky veil of ice high up, with long combed threads. The sun and the blue come through.",
+        "kind": "sheet", "size": [120000.0, 120000.0, 600.0], "position": [0.0, 0.0, 7500.0], "coverage": 0.8, "veils": 4,
+        "streak_length": 9000.0, "streak_width": 900.0, "wispiness": 0.8, "edge_softness": 0.5, "optical_depth": 0.7,
+        "base_water": 0.6, "undulation": 0.12, "wave_length": 3000.0, "trails": 1.0, "drift": 20.0, "shear": 6.0,
+        "renewal": 60.0, "detail_radius": 20000.0, "resolution": 1000, "light_bounces": 12,
+    },
 }
 
 
@@ -190,13 +247,16 @@ def cache_folder(p: CloudParams) -> str:
     return folder
 
 
-def _as_vdb(array: np.ndarray, voxel: float, first=(0, 0, 0)):
+def _as_vdb(array: np.ndarray, voxel, first=(0, 0, 0)):
     """An OpenVDB grid holding ``array``; empty voxels take no space."""
     import openvdb
 
     vdb = openvdb.FloatGrid()
     vdb.copyFromArray(array, ijk=first)
-    vdb.transform = openvdb.createLinearTransform(voxelSize=float(voxel))
+    if isinstance(voxel, tuple):                 # a spacing of its own along each axis
+        vdb.transform = openvdb.createLinearTransform([[voxel[0], 0, 0, 0], [0, voxel[1], 0, 0], [0, 0, voxel[2], 0], [0, 0, 0, 1]])
+    else:
+        vdb.transform = openvdb.createLinearTransform(voxelSize=float(voxel))
     return vdb
 
 
@@ -466,7 +526,7 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     folder = cache_folder(p)
     material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility, p.silver_lining)
     objects, volumes, count = {"heap": _build_heap, "field": _build_field, "layer": _build_layer,
-                               "cirrus": _build_cirrus}[p.kind](p, seed, collection, folder, material)
+                               "cirrus": _build_cirrus, "sheet": _build_sheet}[p.kind](p, seed, collection, folder, material)
     prepare_render(p.light_bounces)
 
     corners = [obj_corner for obj, facts in objects for obj_corner in _corners(obj, facts["bounds"])]
@@ -519,18 +579,19 @@ def _living_shape(p, seed: int) -> tuple:
 
 
 def bake(spec: dict, seed: int = 0) -> str:
-    """Write the density file of a cloud with a ``time`` ahead of :func:`build`. Returns its path.
+    """Write the density file of a cloud with a ``time`` ahead of :func:`build`. Returns its path, or for a sheet,
+    which has two, that of the fine middle.
 
     This does not touch the Blender scene, so it can run in a second thread while a frame renders:
     bake the next frame of a timelapse during the current one and its build takes no time. The spec
     needs a ``cache_dir``.
     """
     p = params_from_spec(spec)
-    if p.kind != "heap" or p.time is None or not p.cache_dir:
-        raise ValueError("bake needs a spec of kind heap with a time and a cache_dir")
-    name, make, settings = _living_shape(p, seed)
+    if p.kind not in ("heap", "sheet") or p.time is None or not p.cache_dir:
+        raise ValueError("bake needs a spec of kind heap or sheet with a time and a cache_dir")
     os.makedirs(p.cache_dir, exist_ok=True)
-    return _cached_file(name, p.cache_dir, make, settings)[0]
+    shapes = _sheet_parts(p, seed) if p.kind == "sheet" else [_living_shape(p, seed)]
+    return [_cached_file(name, p.cache_dir, make, settings)[0] for name, make, settings in shapes][0]
 
 
 def _build_living(p, seed, collection, folder, material):
@@ -634,3 +695,35 @@ def _build_cirrus(p, seed, collection, folder, material):
     volume, facts = _cached_volume("cirrus", folder, lambda: _one_cloud(fields.cirrus_cloud, settings), settings)
     volume.materials.append(material)
     return [(_place("cirrus", volume, collection, p.position, p.rotation), facts)], [facts], 1
+
+
+def _sheet_parts(p, seed: int) -> list[tuple]:
+    """Name, generator and settings of the grids of a sheet, as ``_cached_file`` takes them: a fine middle and
+    a coarse surrounding that fade into each other."""
+    reach = 0.5 * max(p.size[:2])
+    core = min(p.detail_radius, reach)
+    fine = 2.0 * core / p.resolution
+    common = dict(size=p.size, seed=seed, time=round(p.time or 0.0, 4), wind=math.radians(p.wind_azimuth - p.rotation), veils=p.veils,
+                  coverage=p.coverage, streak_length=p.streak_length, streak_width=p.streak_width, curl=p.curl,
+                  wispiness=p.wispiness, undulation=p.undulation, wave_length=p.wave_length, trails=p.trails,
+                  edge_softness=p.edge_softness, unevenness=p.unevenness, drift=p.drift, shear=p.shear, renewal=p.renewal)
+
+    def part(name: str, voxel: float, ring) -> tuple:
+        # Everything in a sheet is longer than it is wide and wider than it is thick, and so are its voxels.
+        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring)
+        return name, lambda: _one_cloud(sheet.sheet_cloud, settings), {**settings, "version": SHEET_VERSION}
+
+    if reach <= core:
+        return [part("sheet", fine, [0.0, math.inf])]
+    return [part("sheet_near", fine, [0.0, core]), part("sheet_far", 3.0 * fine, [core, math.inf])]
+
+
+def _build_sheet(p, seed, collection, folder, material):
+    objects, volumes = [], []
+    for name, make, settings in _sheet_parts(p, seed):
+        volume, facts = _cached_volume(name, folder, make, settings)
+        volume.materials.append(material)
+        # the first axis of the grid is the wind, which blows toward wind_azimuth whatever the rotation of the area
+        objects.append((_place(name, volume, collection, p.position, p.wind_azimuth - 90.0), facts))
+        volumes.append(facts)
+    return objects, volumes, 1

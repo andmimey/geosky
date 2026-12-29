@@ -50,6 +50,18 @@ VIEWS = {
         "specs": [{"preset": "cirrus"}], "seed": 1, "sun": (32, 120),
         "camera": ((0, -3000, 1.7), (0, 3000, 2600), 24), "aspect": 4 / 3,
     },
+    "altostratus": {
+        "specs": [{"preset": "altostratus"}], "seed": 3, "sun": (32, 290),
+        "camera": ((0, -4200, 3700), (365, 0, 2250), 40), "aspect": 4 / 3, "exposure": 0.2,
+    },
+    "inside_altostratus": {
+        "specs": [{"preset": "altostratus"}], "seed": 3, "sun": (32, 290),
+        "camera": ((0, 0, 2530), (340, 940, 2320), 35), "aspect": 4 / 3,
+    },
+    "cirrostratus": {
+        "specs": [{"preset": "cirrostratus"}], "seed": 1, "sun": (32, 120),
+        "camera": ((0, -3000, 1.7), (0, 3000, 2600), 24), "aspect": 4 / 3,
+    },
 }
 
 
