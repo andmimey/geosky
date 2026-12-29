@@ -247,12 +247,33 @@ def test_the_trail_is_wider_where_the_drop_was_slow():
     assert maps["cover"][40:160].sum() > 1.3 * maps["cover"][240:360].sum()
 
 
+def test_the_trail_narrows_toward_the_drop_when_it_creeps_sideways_slowly():
+    line = np.column_stack([np.full(200, 0.05), np.linspace(0.19, 0.01, 200)])
+    plain = trail.trail_map(line, (201, 101), 0.001, width=0.02, uneven=0.0)
+    late = trail.trail_map(line, (201, 101), 0.001, width=0.02, uneven=0.0, lag=2.0)
+    wide = lambda maps, row: ((maps["cover"][row] > 0.5) & (maps["reached"][row] < 0.1)).sum()
+    assert np.array_equal(plain["cover"], late["cover"]) and wide(plain, 95) == wide(plain, 150) == wide(late, 150)
+    assert 0 < wide(late, 95) < 0.6 * wide(late, 150)
+
+
 def test_the_trail_does_not_climb_a_wall():
     relief = np.zeros((101, 101))
     relief[:, 56:] = 0.05
     line = np.column_stack([np.full(90, 0.05), np.linspace(0.095, 0.005, 90)])
     cover = trail.trail_map(line, (101, 101), 0.001, width=0.02, relief=relief, uneven=0.0)["cover"]
     assert cover[50, 58] == 0.0 and cover[50, 42] > 0.5
+
+
+def test_the_skin_of_water_levels_the_grain_and_keeps_the_slope():
+    from geosky.wet import Unrolled
+    x, z = np.meshgrid(np.arange(121) * 0.0005, np.arange(141) * 0.0005)
+    place, normal = np.stack([x, 0.0 * x, z], axis=-1), np.zeros((141, 121, 3)) + [0.0, -1.0, 0.0]
+    grain = 0.0003 * np.random.default_rng(1).normal(size=x.shape)
+    bark = Unrolled(0.5 * z + grain, place, normal, (0, 1, 0, 1), 0.0005)           # stands out more the higher it is
+    rough, smooth = bark.skin(0.0), bark.skin(0.002)
+    want = np.array([0.0, -1.0, -0.5]) / np.hypot(1.0, 0.5)
+    off = lambda skin: np.degrees(np.arccos(np.clip(skin @ want, -1, 1)))[15:-15, 15:-15].mean()
+    assert np.allclose(np.linalg.norm(smooth, axis=-1), 1.0) and off(smooth) < 3.0 < 15.0 < off(rough)
 
 
 def test_a_trail_on_mesh_points():

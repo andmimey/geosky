@@ -217,7 +217,9 @@ def wet(material, trail: dict, film: float = 1.0, soaked: float = 0.25, shine: f
     plug(behind.inputs["From Min"], 0.0)
     plug(behind.inputs["From Max"], soft)
     amount = math("MULTIPLY", math("MULTIPLY", parts.outputs[0], behind.outputs[0]), film, clamp=True)
-    _soak(tree, bsdf, amount, soaked, shine, vector, node, plug)
+    # bark of index 1.5 under a film of water hardly reflects by itself: the light bends too little between the two
+    under = 0.5 if skin is None else 0.5 * ((1.5 - WATER) / (1.5 + WATER)) ** 2 / 0.04
+    _soak(tree, bsdf, amount, soaked, shine, under, vector, node, plug)
     if skin is not None:
         rows, columns = skin.shape[:2]
         normals = bpy.data.images.new("geosky_skin", columns, rows, float_buffer=True, is_data=True)
@@ -231,7 +233,7 @@ def wet(material, trail: dict, film: float = 1.0, soaked: float = 0.25, shine: f
     return front
 
 
-def _soak(tree, bsdf, amount, soaked: float, shine: float, vector, node, plug) -> None:
+def _soak(tree, bsdf, amount, soaked: float, shine: float, mirror: float, vector, node, plug) -> None:
     """Darken the base color and smooth the surface of ``bsdf`` by ``amount``."""
     def before(name):
         socket = bsdf.inputs[name]
@@ -249,7 +251,7 @@ def _soak(tree, bsdf, amount, soaked: float, shine: float, vector, node, plug) -
     for index, value in ((0, amount), (6, dry), (7, darker)):
         plug(color.inputs[index], value if hasattr(value, "is_output") or index == 0 else (*value, 1.0))
     tree.links.new(color.outputs[2], bsdf.inputs["Base Color"])
-    for name, wet_value in (("Roughness", shine), ("Specular IOR Level", 0.5), ("Diffuse Roughness", 0.0)):
+    for name, wet_value in (("Roughness", shine), ("Specular IOR Level", mirror), ("Diffuse Roughness", 0.0)):
         if name not in bsdf.inputs:
             continue
         mix = node("ShaderNodeMix", data_type="FLOAT")

@@ -36,14 +36,15 @@ def half_widths(run: np.ndarray, seconds: np.ndarray | None, width: float, uneve
 
 def trail_map(line: np.ndarray, shape: tuple[int, int], cell: float, width: float = 0.012, seconds: np.ndarray | None = None,
               run: np.ndarray | None = None, relief: np.ndarray | None = None, climb: float = 0.006, soft: float = 0.45, uneven: float = 0.25, seed: int = 0,
-              window=(0.0, 1.0, 0.0, 1.0)) -> dict:
+              lag: float = 0.0, window=(0.0, 1.0, 0.0, 1.0)) -> dict:
     """Maps of the trail along ``line``, (n, 2) places in meters from the lower left corner of a flat map.
 
     ``shape`` is (rows, columns) and ``cell`` the size of a cell in meters. ``seconds``, the time at each point, makes the
     trail wider where the drop was slow. ``run`` is the distance along the way at each point, such as ``Path.along`` in the
     world, which is longer than the flat line; without it the flat line is measured. ``relief`` is the height of the surface in meters: water climbs a
     side no higher than about ``climb``. ``soft`` is the share of the half width over which the edge
-    fades. Returns ``cover`` (0 dry to 1 wet), ``reached`` (meters along the way, in steps of about an eighth of the width) and the ``window`` handed in.
+    fades. Water takes time to creep sideways: with ``lag``, a place that far from the way is wet only when the drop is ``lag``
+    times as far past it, so the trail narrows toward the drop. Returns ``cover`` (0 dry to 1 wet), ``reached`` (meters along the way, in steps of about an eighth of the width) and the ``window`` handed in.
     """
     flat = along(line)
     run = flat if run is None else np.asarray(run, np.float64)
@@ -68,7 +69,7 @@ def trail_map(line: np.ndarray, shape: tuple[int, int], cell: float, width: floa
         part = nearest[j0:j1, i0:i1]
         better = far < part
         part[better] = far[better]
-        reached[j0:j1, i0:i1][better] = run[k]
+        reached[j0:j1, i0:i1][better] = run[k] + (lag * half[k] * far)[better]
     t = np.clip((1.0 + soft - nearest) / (2.0 * soft), 0.0, 1.0)
     return {"cover": (t * t * (3.0 - 2.0 * t)).astype(np.float32), "reached": reached, "window": tuple(window), "length": float(run[-1])}
 
