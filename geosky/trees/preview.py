@@ -67,6 +67,8 @@ def draw(skeletons, path: str | None = None, view: str = "front", size: int = 70
                         yi = np.clip((ty + dy).astype(int), 0, size - 1)
                         np.minimum.at(img, (yi, xi), 0.72)
         has = s.parent >= 0
+        if not has.any():
+            continue                    # a tree that died in the shade of the others
         a, b = s.pos[s.parent[has]], s.pos[has]
         r = s.radius[has]
         ax_, ay_ = to_px(a)

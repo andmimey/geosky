@@ -258,13 +258,14 @@ class Seasons:
 
     @classmethod
     def of(cls, years: list, res: dict, name: str, seed: int = 0, bark_seed: int | None = None, foliage: bool = True,
-           twig_cache: dict | None = None) -> "Seasons":
-        """The same from :class:`~geosky.trees.phenology.Year` objects that follow each other."""
+           twig_cache: dict | None = None, earlier=None) -> "Seasons":
+        """The same from :class:`~geosky.trees.phenology.Year` objects that follow each other. ``earlier`` is what
+        :func:`~geosky.trees.leaf_year.follow` made of the years before them, if there were any."""
         self = cls.__new__(cls)
-        self._set(years, res, name, seed, bark_seed, foliage, twig_cache)
+        self._set(years, res, name, seed, bark_seed, foliage, twig_cache, earlier)
         return self
 
-    def _set(self, years, res, name, seed, bark_seed, foliage, twig_cache) -> None:
+    def _set(self, years, res, name, seed, bark_seed, foliage, twig_cache, earlier=None) -> None:
         from .foliage import YearTwigs
 
         self.years, self.res, self.name, self.seed = years, res, name, seed
@@ -278,7 +279,7 @@ class Seasons:
         placement = {**(self.twigs.placement if self.twigs else {}), "phyllotaxis": res["params"].phyllotaxis}
         for year in years:
             self.crowns.append(Crown(year, placement, evergreen=bool(self.twigs and self.twigs.p.evergreen),
-                                     previous=self.crowns[-1] if self.crowns else None, seed=seed))
+                                     previous=self.crowns[-1] if self.crowns else earlier, seed=seed))
 
     def when(self, time: float) -> tuple[Crown, float]:
         """The year (as a Crown) that ``time`` falls in, and the time within it."""

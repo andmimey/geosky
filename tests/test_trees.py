@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from geosky import shapes, spec
-from geosky.trees import mesh as tmesh, phenology, species, tree
+from geosky.trees import mesh as tmesh, phenology, preview, species, tree
 from geosky.trees.params import TreeParams
 from geosky.trees.sim import Environment, Stand, Tree
 from geosky.trees.species import SPECIES
@@ -118,6 +118,13 @@ def test_neighbors_make_a_tree_narrower():
               for i in range(6)]
     crowded = tree.grow_group([a] + others)[0][0].skeleton()
     assert crowded.metrics()["crown_width_m"] < alone.metrics()["crown_width_m"]
+
+
+def test_a_stand_with_a_dead_tree_can_be_drawn():
+    living, _ = grow(age=6)
+    planted = Tree(TreeParams(), seed=1, origin=(1.0, 0.0, 0.0)).skeleton()
+    assert len(planted) == 1
+    assert (preview.draw([living, planted], view="top", size=80) < 1.0).any()
 
 
 def test_shapes_signed_distance():

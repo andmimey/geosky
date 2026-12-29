@@ -26,7 +26,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from ..paramset import P, ParamSet
-from .leaf_year import END
+from .leaf_year import END, follow
 from .litter import Litter, LitterParams, show_branches
 from .phenology import Year, calendar_for, extension, leaf_state
 from .topology import unit_hash
@@ -109,9 +109,15 @@ class Growth:
     of the first year filmed. ``sampler`` and ``inside`` describe the ground, as for :class:`~geosky.trees.litter.Litter`;
     trees without a height of their own are planted on it. ``keep`` (n, 3) are points that the camera has to
     keep in the picture as well as the trees, such as the outline of an island they stand on.
+
+    Every year of every tree is kept, about 0.3 kB for each node, and a stand of dozens of trees has a million
+    nodes and more. ``part`` (first, last) says which pictures of the film this run will show, by their numbers from 1.
+    The stand then grows as it does for the whole film, but only as far as those pictures need, and keeps only their
+    years. Twigs are the same as in the whole film, so a film can be made in parts. The camera path and the litter
+    look at the whole film: with ``part`` the caller sets the camera, and ``litter`` is refused.
     """
 
-    def __init__(self, specs, film: dict | None = None, env=None, sampler=None, inside=None, keep=None):
+    def __init__(self, specs, film: dict | None = None, env=None, sampler=None, inside=None, keep=None, part=None):
         from . import tree as trees
         from .sim import Environment, Stand, Tree
 
@@ -138,19 +144,8 @@ class Growth:
             t.events = list(spec.get("events", []))
             self.resolved.append(res)
             stand.append(t)
-        shots: list[list] = [[] for _ in specs]
-
-        def keep(st, year):
-            for i, t in enumerate(stand):
-                if year >= start and t.age > 0:
-                    shots[i].append(t.skeleton())
-
-        Stand(stand, env=env).grow(span, on_year=keep)
-        #: per tree, the years filmed, and the time at which the first of them begins
-        self.calendars = [calendar_for(res["params"]) for res in self.resolved]
-        self.lives = [[Year(a, b, cal) for a, b in zip(s[:-1], s[1:])] for s, cal in zip(shots, self.calendars)]
-        self.begins = [self.years - len(life) for life in self.lives]
         self.names = [t.name for t in stand]
+        self.calendars = [calendar_for(res["params"]) for res in self.resolved]
         self.moments = self._moments()
         #: the time of every picture
         self.times = [k + m for k in range(0, self.years, p.every) for m in self.moments]
@@ -158,6 +153,36 @@ class Growth:
             self.times = sorted(float(t) for t in p.times)
             if self.times[0] < 0.0 or self.times[-1] > self.years:
                 raise ValueError(f"times of a film of {self.years} years lie between 0 and {self.years}")
+        self.part = part
+        first, last = 0, self.years - 1
+        if part is not None:
+            if p.litter is not None:
+                raise ValueError("litter needs the whole film: leave out part, or litter")
+            if not 1 <= part[0] <= part[1] <= len(self.times):
+                raise ValueError(f"part {tuple(part)} is not within the pictures 1 to {len(self.times)}")
+            first, last = (min(int(self.times[n - 1]), last) for n in part)
+        #: per tree, the years kept, the time at which the first of them begins, and its twigs before that
+        self.lives: list[list] = [[] for _ in specs]
+        self.begins = [self.years] * len(specs)
+        self.earlier: list = [None] * len(specs)
+        latest: list = [None] * len(specs)
+
+        def keep(st, year):
+            k = year - start                    # the state in which year k of the film begins
+            for i, t in enumerate(stand):
+                if k < 0 or t.age == 0:
+                    continue
+                before, latest[i] = latest[i], t.skeleton()
+                if before is None:
+                    self.begins[i] = max(k, first)
+                    continue
+                passed = Year(before, latest[i], self.calendars[i])
+                if k <= first:
+                    self.earlier[i] = follow(passed, self.earlier[i])
+                else:
+                    self.lives[i].append(passed)
+
+        Stand(stand, env=env).grow(start + last + 1, on_year=keep)
         self._path: dict | None = None
         self._trees: list | None = None
         self._ground: list = []
@@ -181,6 +206,8 @@ class Growth:
         tree grows wider than the other, to keep the group in the middle.
         Returns ``center`` (the point at the foot of the trees), ``distance`` and ``shift``, one per picture.
         """
+        if self.part is not None:
+            raise ValueError("the camera path needs the whole film: leave out part, or set the camera yourself")
         p = self.p
         toward, right = self._axes()
         tan = 18.0 / p.lens                                     # half the longer side of the picture, at distance 1
@@ -251,9 +278,9 @@ class Growth:
         if self._trees is None:
             cache: dict = {}
             self._trees, self._ground = [], []
-            for spec, res, life, name in zip(self.specs, self.resolved, self.lives, self.names):
+            for spec, res, life, name, earlier in zip(self.specs, self.resolved, self.lives, self.names, self.earlier):
                 shown = Seasons.of(life, res, name, seed=int(spec.get("seed", 0)), bark_seed=0, twig_cache=cache,
-                                   foliage=spec.get("foliage_on", True)) if life else None
+                                   foliage=spec.get("foliage_on", True), earlier=earlier) if life else None
                 sheds = shown is not None and self.p.litter is not None and shown.twigs is not None and not shown.twigs.p.evergreen
                 self._trees.append(shown)
                 self._ground.append(_Leaves(shown, self.p.litter, sampler=self.sampler, inside=self.inside) if sheds else None)
