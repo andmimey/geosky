@@ -33,6 +33,9 @@ TURF_STRAW = (0.285, 0.222, 0.105)
 HEATH = (0.105, 0.074, 0.046)
 SCRUB_DARK = (0.026, 0.032, 0.013)
 SCRUB_LIGHT = (0.070, 0.068, 0.028)
+CROWN = 5.0                 # distance between trees in the painted forest, in meters
+FOREST_DARK = (0.012, 0.019, 0.009)
+FOREST_LIGHT = (0.052, 0.068, 0.027)
 SOIL_DARK = (0.070, 0.047, 0.030)
 SOIL_LIGHT = (0.175, 0.125, 0.082)
 ROCK_DARK = (0.044, 0.040, 0.036)
@@ -43,10 +46,11 @@ SAND_DRY = (0.440, 0.310, 0.180)
 SAND_WET = (0.150, 0.105, 0.066)
 SNOW = (0.82, 0.84, 0.87)
 GRAVEL_DARK = (0.150, 0.142, 0.130)
-GRAVEL_LIGHT = (0.400, 0.380, 0.345)
+GRAVEL_LIGHT = (0.350, 0.332, 0.302)
 RIVER_SAND = (0.330, 0.285, 0.220)
+MIST_HEIGHT = 20.0          # meters over which mist on a valley floor thins to a third
 WATER_DEEP = (0.010, 0.022, 0.024)
-WATER_SILT = (0.170, 0.255, 0.250)
+WATER_SILT = (0.230, 0.300, 0.265)
 
 
 def ground_material(p, name: str, water_level: float | None = None, haze: dict | None = None, river: bool = False,
@@ -91,13 +95,20 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     crowd = g.add(g.mul(g.sub(g.noise(pos, 1.0 / 60.0, 4.0, 0.6), 0.5), 0.75), g.mul(hollow, 0.03), 0.10 * p.scrub,
                   g.mul(damp, 0.055))
     # Close up they would read as stains, so they fade in with distance from the camera.
-    away = g.step(g.node("ShaderNodeCameraData").outputs["View Distance"], 80.0, 300.0)
+    distance = g.node("ShaderNodeCameraData").outputs["View Distance"]
+    away = g.step(distance, 80.0, 600.0)
     clump_mask = g.mul(g.step(g.add(clump, crowd), 0.605, 0.645), away, 1.0 if p.scrub > 0.0 else 0.0)
     color = g.mix(g.mul(clump_mask, 0.85), color, g.mix(g.step(tuft, 0.35, 0.65), SCRUB_DARK, SCRUB_LIGHT))
     # Gaps between the blades are dark, tips are light.
     color = g.scale_color(color, g.step(thatch, 0.30, 0.70, 0.45, 1.50))
     relief_fine = g.add(g.mul(tuft, 0.10), g.mul(thatch, 0.018), g.mul(patch, 0.4), g.mul(clump_mask, 0.35),
                         g.mul(heath_mask, g.mul(patch, 0.5)))
+
+    # From some way off single blades are lost and tussocks a stride or two wide give turf its grain.
+    middle = g.step(distance, 40.0, 220.0)
+    tussock = g.noise(pos, 1.0 / 2.4, 5.0, 0.68)
+    color = g.scale_color(color, g.mix_value(middle, 1.0, g.step(tussock, 0.32, 0.68, 0.62, 1.38)))
+    relief_fine = g.add(relief_fine, g.mul(middle, tussock, 0.9))
 
     # -------------------------------------------------------------------------- bare soil
     soil, soil_relief = _stony_soil(g, pos, patch, tuft)
@@ -130,9 +141,19 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         sand_relief = g.mix_value(gravel, sand_relief, soil_relief)
     relief_fine = g.mix_value(sand_mask, relief_fine, sand_relief)
 
+    # Roughness follows the cover: wet stone and damp gullies shine a little, dry ground does not.
+    roughness = 0.95
+    if p.boulders > 0.0:
+        color, relief_fine = _boulders(g, p, pos, broad, g.step(distance, 30.0, 90.0), color, relief_fine)
+
+    # -------------------------------------------------------------------------------- forest
+    if p.forest > 0.0:
+        color, relief_fine = _forest(g, p, pos, height, slope, flow, patch, color, relief_fine, river)
+
     # -------------------------------------------------------------------------- river gravel
     if river:
-        color, relief_fine = _river_gravel(g, pos, patch, tuft, color, relief_fine)
+        color, relief_fine, wet_bank = _river_gravel(g, pos, patch, tuft, color, relief_fine)
+        roughness = g.mix_value(wet_bank, roughness, 0.28)
 
     # --------------------------------------------------------------------- scree and rock
     # Plants climb far up a face where ledges hold soil, and thin out toward the heights.
@@ -145,16 +166,23 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     scree_mask = g.mul(g.step(loose, p.rock_slope - 9.0, p.rock_slope - 3.0), p.scree)
     large, _, _ = g.split(g.voronoi(pos, 1.7, output="Color"))
     small, _, _ = g.split(g.voronoi(pos, 7.0, output="Color"))
-    scree = g.mix(g.add(g.mul(large, 0.5), g.mul(small, 0.5)), SCREE_DARK, SCREE_LIGHT)
+    # Slides of different age and stone size lie side by side, drawn out down the slope.
+    slides = g.noise(g.vector("MULTIPLY", pos, (1.0, 1.0, 0.25)), 1.0 / 17.0, 5.0, 0.66, distortion=0.3)
+    age = g.add(g.mul(g.sub(slides, 0.5), 2.0), g.mul(g.sub(ledges, 0.5), 1.1), g.mul(hollow, -0.10))
+    scree = g.mix(g.add(g.mul(large, 0.35), g.mul(small, 0.35), 0.10, age), g.scale_color(SCREE_DARK, 0.75), SCREE_LIGHT)
     scree_relief = g.add(g.mul(g.voronoi(pos, 1.7), -0.30), g.mul(g.voronoi(pos, 7.0), -0.08))
+    # Little of the sky reaches the bottom of a gully between the loose blocks.
+    scree = g.scale_color(scree, g.step(hollow, 0.15, 1.1, 1.0, 0.74))
     color = g.mix(scree_mask, color, scree)
+    roughness = g.mix_value(scree_mask, roughness, 0.92)
     relief_fine = g.mix_value(scree_mask, relief_fine, scree_relief)
 
     rock, rock_relief = _bedrock(g, pos, broad, patch, hollow, flow)
     rock_mask = g.step(steep, p.rock_slope - 1.5, p.rock_slope + 2.5)
     color = g.mix(rock_mask, color, rock)
     relief_fine = g.mix_value(rock_mask, relief_fine, rock_relief)
-    roughness = 0.95
+    seep = g.step(g.add(hollow, g.mul(flow, 0.6), g.mul(g.sub(ledges, 0.5), 1.6)), 0.45, 1.30)
+    roughness = g.mix_value(rock_mask, roughness, g.mix_value(seep, g.step(tuft, 0.3, 0.7, 0.66, 0.90), 0.38))
 
     # ------------------------------------------------------------------------------- snow
     if p.snow_line is not None:
@@ -168,7 +196,7 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
                           g.step(holds, 54.0, 47.0))
         color = g.mix(snow_mask, color, SNOW)
         relief_fine = g.mix_value(snow_mask, relief_fine, g.mul(patch, 0.25))
-        roughness = g.step(snow_mask, 0.0, 1.0, 0.95, 0.6)
+        roughness = g.mix_value(snow_mask, roughness, g.step(patch, 0.35, 0.65, 0.48, 0.72))
 
     normal = g.bump(relief_fine, 1.0, p.surface_grain)
     surface = g.principled(Base_Color=color, Roughness=roughness, Normal=normal, Specular_IOR_Level=0.25)
@@ -178,20 +206,71 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     return mat
 
 
+def _boulders(g: Graph, p, pos, broad, away, color, relief):
+    """Single gray blocks on open ground, in loose groups. For distances at which only their shape shows."""
+    x, y, _ = g.split(pos)
+    flat = g.vector("ADD", g.combine(x, y, 0.0), g.vector("SCALE", g.noise(pos, 0.7, 3.0, 0.6, color=True), scale=1.1))
+    for spacing, shift in ((9.0, 0.0), (4.0, 31.0)):
+        spot = g.vector("ADD", flat, (shift, shift, 0.0))
+        near = g.voronoi(spot, 1.0 / spacing)
+        pick, shade, girth = g.split(g.voronoi(spot, 1.0 / spacing, output="Color"))
+        chosen = g.step(g.add(pick, g.mul(g.sub(broad, 0.5), 0.9)), 1.0 - 0.30 * p.boulders, 1.02 - 0.30 * p.boulders)
+        inside = g.sub(g.mul(chosen, g.add(0.10, g.mul(girth, 0.16))), near)
+        mask = g.mul(g.step(inside, 0.0, 0.03), away)
+        color = g.mix(mask, color, g.mix(shade, ROCK_LIGHT, SCREE_LIGHT))
+        relief = g.add(relief, g.mul(g.step(inside, 0.0, 0.16), away, 0.30 * spacing))
+    return color, relief
+
+
+def _forest(g: Graph, p, pos, height, slope, flow, patch, color, relief, river: bool):
+    """Conifers seen from afar: a dark, grainy cover with ragged edges, clearings and avalanche tracks."""
+    x, y, _ = g.split(pos)
+    flat = g.combine(x, y, 0.0)              # trees stand upright, so slopes do not stretch the pattern
+    stands = g.noise(flat, 1.0 / 420.0, 6.0, 0.62, distortion=0.5)
+    fringe = g.add(g.mul(g.sub(stands, 0.5), 0.9 * p.relief), g.mul(g.sub(patch, 0.5), 0.12 * p.relief))
+    low = g.step(g.add(height, fringe), p.tree_line - 0.05 * p.relief, p.tree_line + 0.04 * p.relief, 0.0, 1.0)
+    # The denser the forest is meant to be, the smaller the clearings and the steeper the ground it holds.
+    open_ = g.add(g.mul(low, 0.6), g.step(slope, p.rock_slope - 5.0, p.rock_slope + 8.0, 0.0, 0.5),
+                  g.step(flow, 0.62, 0.80, 0.0, 0.25))
+    if river:
+        # Floods and old channels keep the ground along a river open.
+        open_ = g.add(open_, g.step(g.attribute(GRAVEL), 0.02, 0.35, 0.0, 0.4), g.mul(g.attribute(DAMP), 0.30))
+    grows = g.sub(g.add(stands, g.mul(g.sub(patch, 0.5), 0.30)), g.add(open_, 0.68 - 0.42 * p.forest))
+    away = g.step(g.node("ShaderNodeCameraData").outputs["View Distance"], 350.0, 900.0)
+    thick = g.step(grows, -0.045, 0.045)
+    # Single trees stand out along the edges, where the cover breaks up crown by crown.
+    shade, tint, girth = g.split(g.voronoi(flat, 1.0 / CROWN, output="Color"))
+    crown = g.math("DIVIDE", g.voronoi(flat, 1.0 / CROWN), g.add(0.70, g.mul(girth, 0.55)))
+    # Inside a stand the crowns close up; only its rim shows ground between them.
+    closed = g.step(grows, 0.0, 0.10)
+    mask = g.mul(g.step(g.sub(g.mul(thick, 1.35), shade), 0.0, 0.12),
+                 g.math("MAXIMUM", g.step(crown, 0.62, 0.50), closed), away)
+    trees = g.mix(g.add(g.mul(tint, 0.6), g.mul(patch, 0.4)), FOREST_DARK, FOREST_LIGHT)
+    trees = g.scale_color(trees, g.step(crown, 0.0, 0.6, 1.25, 0.35))
+    crowns = g.mul(g.step(crown, 0.0, 0.62, 1.0, 0.0, smooth=False), g.add(3.0, g.mul(tint, 4.0)))
+    return g.mix(mask, color, trees), g.mix_value(mask, relief, crowns)
+
+
 def _river_gravel(g: Graph, pos, patch, tuft, color, relief):
-    """Bars and bed of a river: cobbles, strips of sand, dark and wet along the water."""
+    """Bars and bed of a river: cobbles, strips of sand, dark and wet along the water. Also returns the wet part."""
     amount = g.add(g.attribute(GRAVEL), g.mul(g.sub(patch, 0.5), 0.55), g.mul(g.sub(tuft, 0.5), 0.35))
     mask = g.step(amount, 0.42, 0.62)
     large, tint, _ = g.split(g.voronoi(pos, 3.2, output="Color"))
     small, _, _ = g.split(g.voronoi(pos, 13.0, output="Color"))
-    stones = g.mix(g.add(g.mul(large, 0.40), g.mul(small, 0.35), g.mul(patch, 0.25)), GRAVEL_DARK, GRAVEL_LIGHT)
+    # Floods sort the load: pale bars of clean cobble, darker lanes of coarse stone, tongues of sand.
+    drift = g.noise(pos, 1.0 / 19.0, 5.0, 0.64, distortion=0.8)
+    lanes = g.noise(pos, 1.0 / 47.0, 5.0, 0.62, distortion=1.2)
+    tone = g.add(g.mul(large, 0.35), g.mul(small, 0.25), 0.20, g.mul(g.sub(drift, 0.5), 1.6), g.mul(g.sub(lanes, 0.5), 1.8))
+    stones = g.mix(tone, GRAVEL_DARK, GRAVEL_LIGHT)
     stones = g.mix(g.step(tint, 0.6, 1.0, 0.0, 0.25), stones, SCREE_LIGHT)
-    drift = g.noise(pos, 1.0 / 19.0, 4.0, 0.6, distortion=0.6)
-    stones = g.mix(g.step(drift, 0.55, 0.66), stones, RIVER_SAND)
-    wet = g.step(g.add(g.attribute(ABOVE), g.mul(g.sub(patch, 0.5), 0.25)), 0.02, 0.22, 1.0, 0.0)
-    stones = g.scale_color(stones, g.step(wet, 0.0, 1.0, 1.0, 0.42))
+    stones = g.mix(g.step(drift, 0.57, 0.66), stones, RIVER_SAND)
+    # Willow and herbs take hold on the older, higher parts.
+    herbs = g.mul(g.step(g.add(g.mul(patch, 0.6), g.mul(lanes, 0.7)), 0.70, 0.80), g.step(g.attribute(ABOVE), 0.25, 0.8))
+    stones = g.mix(g.mul(herbs, 0.75), stones, TURF_GREEN)
+    wet = g.step(g.add(g.attribute(ABOVE), g.mul(g.sub(patch, 0.5), 0.5), g.mul(g.sub(lanes, 0.5), 0.8)), 0.10, 0.62, 1.0, 0.0)
+    stones = g.scale_color(stones, g.step(wet, 0.0, 1.0, 1.0, 0.46))
     bumps = g.add(g.mul(g.voronoi(pos, 3.2), -0.12), g.mul(g.voronoi(pos, 13.0), -0.035))
-    return g.mix(mask, color, stones), g.mix_value(mask, relief, bumps)
+    return g.mix(mask, color, stones), g.mix_value(mask, relief, bumps), g.mul(mask, wet)
 
 
 def _stony_soil(g: Graph, pos, patch, tuft):
@@ -295,6 +374,9 @@ def add_haze(g: Graph, surface, haze: dict):
     per_meter = 3.9 / (haze["visibility"] * 1000.0)
     # Blue light scatters most, so dark hills turn blue before they turn pale.
     kept = [g.math("EXPONENT", g.mul(distance, -per_meter * k)) for k in (0.72, 0.95, 1.45)]
+    if haze.get("mist", 0.0) > 0.0:
+        left = _mist(g, haze["mist"])
+        kept = [g.mul(k, left) for k in kept]
     lost = [g.invert(k) for k in kept]
     mean_lost = g.math("MAXIMUM", g.mul(g.add(*lost), 1.0 / 3.0), 1e-5)
     tint = g.vector("SCALE", g.combine(*lost), scale=g.math("DIVIDE", 1.0, mean_lost))
@@ -305,6 +387,42 @@ def add_haze(g: Graph, surface, haze: dict):
     path = g.node("ShaderNodeLightPath")
     seen = g.math("MAXIMUM", path.outputs["Is Camera Ray"], path.outputs["Is Glossy Ray"])
     return g.mix_shader(g.mul(mean_lost, seen), surface, glow.outputs[0])
+
+
+def _mist(g: Graph, amount: float):
+    """Share of the light that comes through the mist on a valley floor, for a camera well above it.
+
+    The mist thins out exponentially with height above the river, so the length of the way through it
+    follows from the height of the ground that is seen and the steepness of the line of sight.
+    """
+    x, y, _ = g.split(g.geometry("Position"))
+    _, _, climb = g.split(g.geometry("Incoming"))
+    above = g.math("MAXIMUM", g.attribute(ABOVE), 0.0)
+    banks = g.step(g.noise(g.combine(x, y, 0.0), 1.0 / 330.0, 5.0, 0.6, distortion=0.4), 0.36, 0.66, 0.25, 1.75)
+    depth = g.mul(g.math("EXPONENT", g.mul(above, -1.0 / MIST_HEIGHT)), banks,
+                  g.math("DIVIDE", 0.13 * amount, g.math("MAXIMUM", climb, 0.05)))
+    seen = g.node("ShaderNodeLightPath").outputs["Is Camera Ray"]
+    return g.math("EXPONENT", g.mul(depth, seen, -1.0))
+
+
+def haze_materials(materials, visibility: float) -> int:
+    """Put the same haze on finished materials of other things, such as trees and rocks. Returns how many it changed.
+
+    ``visibility`` is that of the terrain, in kilometers. Call it once per scene, after everything is
+    built. Materials that are already hazy, or that have no surface shader, are left alone.
+    """
+    sky, done = sky_settings(), 0
+    if sky is None:
+        return 0
+    for mat in {m.name: m for m in materials if m is not None and m.node_tree is not None}.values():
+        out = mat.node_tree.get_output_node("CYCLES")
+        if out is None or not out.inputs["Surface"].links or "geosky_haze_glow" in mat.node_tree.nodes:
+            continue
+        g = Graph(mat, keep=True)
+        hazy = add_haze(g, out.inputs["Surface"].links[0].from_socket, {"sky": sky, "visibility": visibility})
+        g.tree.links.new(hazy, out.inputs["Surface"])
+        done += 1
+    return done
 
 
 def water_material(p, name: str, haze: dict | None = None, river: bool = False):
@@ -323,7 +441,8 @@ def water_material(p, name: str, haze: dict | None = None, river: bool = False):
         length = 1.0 / max(3.0 * p.river_width, 6.0)
         runs = g.noise(g.combine(g.mul(along, length), g.mul(beside, 2.2 * length), 0.0), 1.0, 4.0, 0.62)
         steep = g.attribute(FOAM)
-        gusts = g.step(g.add(runs, g.mul(steep, 0.4)), 0.42, 0.62, 0.30, 1.0)
+        riffle = g.step(g.add(runs, g.mul(steep, 0.4)), 0.46, 0.64)
+        gusts = g.step(riffle, 0.0, 1.0, 0.12, 1.0)
     else:
         # Wind leaves some areas smooth and others rippled.
         gusts = g.step(g.noise(pos, 1.0 / 60.0, 3.0, 0.55, distortion=0.5), 0.40, 0.62, 0.25, 1.0)
@@ -334,8 +453,12 @@ def water_material(p, name: str, haze: dict | None = None, river: bool = False):
     normal = g.bump(height, 1.0, g.mul(near, p.waves))
     # Far off the ripples are smaller than a pixel and act as roughness instead.
     rough = g.mul(g.step(distance, 60.0, 1500.0, 0.03, 0.22), g.step(gusts, 0.25, 1.0, 0.5, 1.0), max(p.waves, 0.05))
+    if river:
+        # Pools mirror the slopes, broken water over the bars spreads the light.
+        rough = g.add(rough, g.mul(riffle, 0.24))
     murk = [a + (b - a) * p.water_silt ** 1.5 for a, b in zip(WATER_DEEP, WATER_SILT)]
-    body = g.principled(Base_Color=tuple(murk), Roughness=rough, IOR=1.333, Normal=normal,
+    tone = tuple(murk) if not river else g.scale_color(tuple(murk), g.step(riffle, 0.0, 1.0, 0.72, 1.45))
+    body = g.principled(Base_Color=tone, Roughness=rough, IOR=1.333, Normal=normal,
                         Specular_IOR_Level=0.5)
     clear = g.node("ShaderNodeBsdfTransparent")
     clear.inputs["Color"].default_value = (0.70, 0.82, 0.80, 1.0)

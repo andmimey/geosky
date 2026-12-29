@@ -23,12 +23,14 @@ from geosky.ground import rocks, terrain  # noqa: E402
 # Picture size, samples and grid points per quality level.
 QUALITY = {"draft": ((640, 480), 24, 385), "preview": ((960, 720), 48, 513), "final": ((1280, 960), 96, 1025)}
 
-# What suits each preset: camera pitch (degrees) and lens, sun (elevation, azimuth), number of stones.
+# What suits each preset: camera pitch (degrees) and lens, sun (elevation, azimuth), number of stones,
+# height of the camera above the ground (eye level if not given) and its turn away from the main view.
 VIEWS = {
     "flat": {"pitch": 1.0, "lens": 35, "sun": (32, 120), "stones": 0},
     "meadow": {"pitch": 0.0, "lens": 35, "sun": (30, 115), "stones": 30},
     "hills": {"pitch": 2.0, "lens": 32, "sun": (28, 110), "stones": 260},
     "mountains": {"pitch": 5.0, "lens": 32, "sun": (32, 120), "stones": 500},
+    "river_valley": {"pitch": -1.5, "lens": 33, "sun": (32, 285), "stones": 0, "height": 160.0, "turn": -15.0},
     "dunes": {"pitch": 0.0, "lens": 32, "sun": (24, 100), "stones": 0},
     "lakeside": {"pitch": 0.0, "lens": 32, "sun": (30, 130), "stones": 300, "stones_at": 10.0},
     "coast": {"pitch": -1.0, "lens": 32, "sun": (30, 130), "stones": 60, "stones_at": 10.0},
@@ -51,8 +53,8 @@ def render_preset(name: str, seed: int, quality: str, out_dir: str, threads: int
                               "clustering": 0.7, "sink": 0.35, "detail": 80, "sampler": ground}, seed)
         print("rocks", json.dumps(stones["report"]))
 
-    eye = float(ground.height_at(0.0, 0.0)) + 1.65
-    bearing = math.radians(terrain.resolve({"preset": name}).view_direction)
+    eye = float(ground.height_at(0.0, 0.0)) + view.get("height", 1.65)
+    bearing = math.radians(terrain.resolve({"preset": name}).view_direction + view.get("turn", 0.0))
     rise = 100.0 * math.tan(math.radians(view["pitch"]))
     target = (100.0 * math.sin(bearing), 100.0 * math.cos(bearing), eye + rise)
     camera = scene.look_at((0.0, 0.0, eye), target, lens=view["lens"])

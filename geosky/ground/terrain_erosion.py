@@ -233,6 +233,38 @@ def slump(h: np.ndarray, cell: float, tangent: np.ndarray | float, passes: int, 
     return h
 
 
+def settle(h: np.ndarray, cell: float, tangent: np.ndarray, passes: int, reach: float) -> np.ndarray:
+    """Slumping that works over whole slopes, up to ``reach`` meters long, whatever the cell size.
+
+    One pass of :func:`slump` moves material by one cell, so on a fine grid a long slope would stay too
+    steep. Here the slope settles first on coarser copies of the land, and only the change is
+    carried back to the fine grid, which keeps the small shapes.
+    """
+    factor = 1
+    while 8 * factor * cell < reach and min(h.shape) // (2 * factor) >= 32:
+        factor *= 2
+    while factor > 1:
+        ny, nx = (n // factor * factor for n in h.shape)
+        blocks = (ny // factor, factor, nx // factor, factor)
+        coarse = h[:ny, :nx].reshape(blocks).mean(axis=(1, 3))
+        limit = tangent[:ny, :nx].reshape(blocks).mean(axis=(1, 3))
+        change = slump(coarse, factor * cell, limit, passes) - coarse
+        h = h + _spread(change, factor, h.shape)
+        factor //= 2
+    return slump(h, cell, tangent, passes)
+
+
+def _spread(change: np.ndarray, factor: int, shape: tuple[int, int]) -> np.ndarray:
+    """Linear interpolation of block values, given at block centers, to every cell."""
+    out = change
+    for axis, n in enumerate(shape):
+        pos = np.clip((np.arange(n) + 0.5) / factor - 0.5, 0.0, out.shape[axis] - 1.0)
+        i = np.minimum(pos.astype(np.int64), out.shape[axis] - 2)
+        t = (pos - i).astype(np.float32).reshape((-1, 1) if axis == 0 else (1, -1))
+        out = np.take(out, i, axis=axis) * (1.0 - t) + np.take(out, i + 1, axis=axis) * t
+    return out
+
+
 def drainage(h: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray]:
     """Receiver index and drained area (square meters) of each cell, with hollows bridged."""
     rcv, _ = receivers(fill_pits(h, max_passes=60), cell)

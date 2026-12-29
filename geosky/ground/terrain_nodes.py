@@ -8,11 +8,15 @@ from __future__ import annotations
 
 
 class Graph:
-    def __init__(self, material):
+    """Node tree of ``material``, emptied first unless ``keep`` is set."""
+
+    def __init__(self, material, keep: bool = False):
         if material.node_tree is None:
             material.use_nodes = True
+        self.material = material
         self.tree = material.node_tree
-        self.tree.nodes.clear()
+        if not keep:
+            self.tree.nodes.clear()
 
     def node(self, kind: str, **settings):
         n = self.tree.nodes.new(kind)

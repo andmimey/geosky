@@ -114,12 +114,13 @@ class Course:
 
 
 def trace(z: np.ndarray, x0: float, y0: float, cell: float, near: tuple[float, float], within: float,
-          smooth: float) -> Course:
+          smooth: float, step: float = np.inf) -> Course:
     """Follow the largest stream that passes within ``within`` meters of ``near``.
 
     Downstream the line runs to the edge of the grid. Upstream it takes the larger branch at every
     confluence until little water is left. ``smooth`` is the length in meters over which the
-    line is evened out, since water on a grid can only run in eight directions.
+    line is evened out, since water on a grid can only run in eight directions. ``step`` limits
+    the distance between its points; a third of the river's width keeps bends round.
     """
     ny, nx = z.shape
     rcv, area = erosion.drainage(z, cell)
@@ -142,7 +143,7 @@ def trace(z: np.ndarray, x0: float, y0: float, cell: float, near: tuple[float, f
         up.append(int(giver[up[-1]]))
     line = np.array(down[::-1] + up[1:])
     px, py = xs[line % nx], ys[line // nx]
-    return smooth_course(px, py, flat[line], smooth, min(cell, 0.15 * smooth))
+    return smooth_course(px, py, flat[line], smooth, min(cell, 0.15 * smooth, step))
 
 
 def smooth_course(x: np.ndarray, y: np.ndarray, area: np.ndarray, smooth: float, step: float) -> Course:
@@ -180,7 +181,10 @@ class River:
         self.width = size * full
         self.depth = 0.035 * self.width ** 0.85 + 0.25
         self.bank = 0.7 + 0.9 * self.depth       # floor above ordinary water, in meters
-        self.band = self.width * (0.62 + 3.0 * p.river_braiding)
+        # A small young stream moves little gravel: its bars and side channels come with its growth.
+        self.grown = float(_smoothstep(0.15, 1.0, size))
+        braiding = p.river_braiding * self.grown
+        self.band = self.width * (0.10 + 0.52 * size + 3.0 * braiding)
         # ---------------------------------------------------------------------------- bends
         room = np.maximum(floor.min(axis=0) - 0.75 * self.width - 0.45 * self.band, 0.0)
         reach = np.clip((12.0 + 3.0 * p.river_braiding) * full, 40.0, None)
@@ -190,25 +194,41 @@ class River:
         swing = np.clip(0.75 + 0.8 * noise2(turns * 0.55, np.full_like(turns, 6.3), seed + 512), 0.15, 1.0)
         most = 0.30 * reach                       # wider swings than this would cut themselves off
         self.offset = smooth_line(p.river_meander * swing * np.minimum(room, most) * np.sin(phase), 0.06 * reach.mean() / step)
+        # A stream that is still small wriggles in short bends of its own; they are lost as it grows.
+        short = 2.0 * np.pi * (3.1 * turns + 0.45 * noise2(turns * 2.3, np.full_like(turns, 9.6), seed + 515))
+        wriggle = np.clip(0.85 + 0.7 * noise2(turns * 1.7, np.full_like(turns, 3.8), seed + 516), 0.35, 1.0) * np.sin(short)
+        self.offset = self.offset + p.river_meander * (1.0 - self.grown) * np.minimum(room, 0.045 * reach) * wriggle
         self.lean = np.gradient(self.offset, step)
+        # The middle line of the channel in river coordinates, so that distances can be taken square to it.
+        arc = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(self.offset), step))])
+        even = np.linspace(0.0, arc[-1], arc.size)
+        self.channel = Course(np.interp(even, arc, self.offset), np.interp(even, arc, s), course.area, float(even[1]))
         curve = course.curvature() + np.gradient(self.lean, step)
         # -1..1: which side is the outside of the bend, and how tight it is.
         self.bend = np.tanh(smooth_line(-curve * 5.5 * self.width, 0.5 * self.width.mean() / step))
+        # The straighter line each bend has swung away from. Between it and the channel lies the bar.
+        self.chord = smooth_line(self.offset, 0.24 * reach.mean() / step)
         # ------------------------------------------------------------------- side channels
         self.threads = []
         if p.river_braiding > 0.0:
-            count = 2 + int(round(5 * p.river_braiding))
+            count = 1 + int(round(5 * p.river_braiding))
             for k in range(count):
-                # Side channels leave the main one and join it again two or three times in every bend.
-                u = turns * (2.3 + 0.45 * k) + 0.7 * k
+                # Side channels leave the main one and join it again once or twice in every bend.
+                u = turns * (1.5 + 0.35 * k) + 0.7 * k
                 wander = 2.0 * noise2(u, np.full_like(u, 2.9 + 3.1 * k), seed + 530 + k)
-                line = self.offset + (0.95 * self.band - 0.1 * self.width) * np.clip(wander, -1.0, 1.0)
+                away = (0.95 * self.band - 0.1 * self.width) * np.tanh(1.4 * wander)
+                # There is no room for them between the main channel and the steep bank outside a bend.
+                away = away * np.where(away * self.bend > 0.0, 1.0 - np.clip(1.6 * np.abs(self.bend), 0.0, 1.0), 1.0)
+                line = self.offset + away
                 flow = 0.16 + 0.42 * np.clip(noise2(u * 0.6, np.full_like(u, 8.1 + 1.7 * k), seed + 560 + k) + 0.35, 0.0, 1.0)
-                strength = _smoothstep(0.0, 0.35, p.river_braiding) * flow
+                strength = _smoothstep(0.0, 0.35, braiding) * flow
                 line = smooth_line(line, 0.4 * self.width.mean() / step)
                 self.threads.append((line, np.gradient(line, step), np.maximum(self.width * strength, 0.5)))
         # Water spread over more channels leaves the main one smaller.
-        self.main = self.width * (1.0 - 0.35 * p.river_braiding)
+        self.main = self.width * (1.0 - 0.35 * braiding)
+        # No stream keeps one width: it spreads out in some places and squeezes through in others.
+        self.main = self.main * (1.0 + 0.45 * noise2(turns * 3.1, np.full_like(turns, 5.2), seed + 513)
+                                 + 0.25 * noise2(turns * 8.3, np.full_like(turns, 7.4), seed + 514))
         # ------------------------------------------------------------------- long profile
         self.level = level
         self.dam = None
@@ -258,11 +278,16 @@ class River:
 
         ``blend`` is the width over which the floor runs out into the slopes, as a share of the
         width of the floor. Returns the new heights, the water height and the covers for the shader:
-        ``gravel`` (0..1), ``damp`` (0..1, old channels and wet ground), ``foam`` (0..1).
+        ``gravel`` (0..1), ``damp`` (0..1, old channels and wet ground), ``foam`` (0..1), and ``above``, meters above the river.
         """
         p = self.p
         level, water, bank, depth = self._at(s, self.level, self.water, self.bank, self.depth)
-        main, band, bend, offset, lean, fall = self._at(s, self.main, self.band, self.bend, self.offset, self.lean, self.fall)
+        offset, fall = self._at(s, self.offset, self.fall)
+        # Position in the channel's own terms: v meters up along it, d meters to its right.
+        far = 3.0 * float(self.band.max()) + 3.0 * float(self.width.max())
+        v, d = self.channel.locate(n, s, far)
+        d = np.where(np.isfinite(d), d, np.sign(n - offset) * far)
+        main, band, bend = self._at(np.interp(v, self.channel.s, self.channel.y), self.main, self.band, self.bend)
         left, right = self._at(s, self.floor[0], self.floor[1])
         side = np.where(n > 0.0, right, left)
         size = np.abs(n)
@@ -274,23 +299,34 @@ class River:
         gravel = np.zeros_like(s)
 
         # The channel. On the inside of a bend the bank gives way to a bar that rises slowly.
-        d = (n - offset) / np.sqrt(1.0 + lean * lean)
         half = 0.5 * main
         q = d / half
         outer = np.sign(d) * bend                 # 1 on the outside of a tight bend, -1 inside
-        bar = band * (0.55 + 0.45 * np.clip(-outer * 2.0, -1.0, 1.0)) + main * 1.6 * np.clip(-outer, 0.0, 1.0)
+        bar = band * (0.55 + 0.45 * np.clip(-outer * 2.0, -1.0, 1.0))
         w = p.river_width
-        bar = bar * (1.0 + 0.6 * noise2(s / (4.5 * w + 1.0), np.sign(d) * 3.3, self.seed + 573)) + 0.10 * main
-        t = np.clip((np.abs(d) - half) / np.maximum(bar, 1e-3), 0.0, 1.5)
+        bar = bar * np.clip(1.0 + 1.3 * noise2(s / (4.5 * w + 1.0), np.sign(d) * 3.3, self.seed + 573), 0.15, None) + (0.03 + 0.17 * self.grown) * main
+        rim = np.maximum(np.abs(d) - half, 0.0) / np.maximum(bar, 1e-3)
+        chord = 1.35 * (np.interp(s, self.s, self.chord) - offset)
+        depth_in = np.where(chord * (n - offset) > 0.0, np.abs(chord) - half, 0.0)
+        inner = np.where(depth_in > 0.2 * main, np.maximum(np.abs(n - offset) - half, 0.0) / np.maximum(depth_in, 1e-3), np.inf)
+        t = np.minimum(np.minimum(rim, inner), 1.5)
         # Floods comb the gravel into long low ribs and hollows along the current.
-        flood = 0.65 * noise2(s / (3.2 * w + 1.0), (n - offset) / (0.42 * w + 1.0), self.seed + 574)
-        flood = flood + 0.35 * noise2(s / (1.1 * w + 1.0), (n - offset) / (0.16 * w + 1.0), self.seed + 575)
-        beach = level + bank * (0.08 + 0.42 * t + 0.55 * flood * np.clip(3.0 * t, 0.0, 1.0))
-        edge = _smoothstep(0.82, 1.12, t + 0.10 * flood)
+        flood = 0.65 * noise2(v / (3.2 * w + 1.0), d / (0.42 * w + 1.0), self.seed + 574)
+        flood = flood + 0.35 * noise2(v / (1.1 * w + 1.0), d / (0.16 * w + 1.0), self.seed + 575)
+        # The outline of a bar is rounder than that: lobes left by single floods. They are laid out along
+        # the river, since the nearest point of the channel jumps from one arm of a bend to the other.
+        lobes = 0.7 * noise2(s / (2.6 * w + 1.0), n / (1.8 * w + 1.0), self.seed + 576)
+        lobes = lobes + 0.3 * noise2(s / (0.9 * w + 1.0), n / (0.7 * w + 1.0), self.seed + 577)
+        # A bank steeper than the cells of the mesh would break into teeth, so it takes some meters to rise.
+        meters = min(5.0, 0.3 * w)
+        edge = np.minimum(*((far_in + 0.30 * lobes - 0.82) / np.maximum(meters / np.maximum(reach, 1e-3), 0.30)
+                            for far_in, reach in ((rim, bar), (inner, depth_in))))
+        edge = _smoothstep(0.0, 1.0, edge)
+        beach = level + bank * (0.08 + 0.42 * t + 0.40 * flood * np.clip(3.0 * t, 0.0, 1.0))
         ground = beach * (1.0 - edge) + ground * edge
-        gravel = 1.0 - _smoothstep(0.60, 1.0, t + 0.55 * flood)
-        # The higher ribs have had time to grow over.
-        gravel = gravel * (1.0 - _smoothstep(0.18, 0.42, flood * _smoothstep(0.15, 0.6, t)))
+        gravel = 1.0 - _smoothstep(0.62, 1.0, t + 0.45 * lobes)
+        # The higher, older parts have had time to grow over.
+        gravel = gravel * (1.0 - _smoothstep(0.22, 0.50, lobes * _smoothstep(0.35, 0.8, t)))
         for line, slant, wide in self.threads:
             middle, tilt, width = self._at(s, line, slant, wide)
             k = (n - middle) / np.sqrt(1.0 + tilt * tilt) / (0.5 * width)
@@ -305,26 +341,29 @@ class River:
         run = np.maximum(blend * side, 2.0 * main)
         keep = _smoothstep(side, side + run, size)
         new = ground * (1.0 - keep) + z * keep
-        # Rock and scree that already stand above the floor stay; only the channel cuts them.
         gravel = gravel * (1.0 - keep)
         ghost = self._ghost(s, n, side)
         if self.dam:
             new, gravel = self._dam_ground(new, z, s, n, gravel)
+        # Height above the river, for wet edges and mist. It runs on over the slopes, so that mist has no edge.
+        above = np.clip(new - water, -20.0, 500.0) + 0.12 * np.maximum(size - side, 0.0)
         # Water stands only on the floor and in the lake, not in hollows of the land beside it.
-        water = np.where(size < side + 0.6 * run, water, -np.inf) if not self.dam else np.where(
-            (size < side + 0.6 * run) | (s > self.dam["at"]), water, -np.inf)
-        out = {"z": new, "water": water, "gravel": gravel, "damp": ghost * (1.0 - keep) * (1.0 - gravel)}
+        water = np.where((size < side) | (s > (self.dam["at"] if self.dam else np.inf)), water, -np.inf)
+        out = {"z": new, "water": water, "gravel": gravel, "above": above,
+               "damp": ghost * (1.0 - keep) * (1.0 - gravel)}
         rough = np.clip(fall * 22.0, 0.0, 1.0) ** 1.5
         out["foam"] = rough * (1.0 - _smoothstep(1.2, 2.5, water - new))
         return out
 
     def _ghost(self, s, n, side) -> np.ndarray:
         """Old channels on the floor: damp, greener strips where the river ran before."""
-        total = np.zeros_like(s)
+        total, w = np.zeros_like(s), self.p.river_width
         for k in range(3):
-            u = s / (14.0 * self.p.river_width + 30.0)
+            u = s / (14.0 * w + 30.0)
             line = 1.5 * noise2(u + 9.0 * k, np.full_like(u, 4.4 + 2.0 * k), self.seed + 590 + k) * side
-            total = np.maximum(total, 1.0 - _smoothstep(0.25, 0.7, np.abs(n - line) / (self.p.river_width + 1.0)))
+            # Only stretches of them are left; the rest has silted up.
+            left = _smoothstep(0.0, 0.30, noise2(s / (7.0 * w + 15.0), np.full_like(s, 1.3 + 2.6 * k), self.seed + 594 + k))
+            total = np.maximum(total, left * (1.0 - _smoothstep(0.15, 0.95, np.abs(n - line) / (w + 1.0))))
         return total
 
     def _dam_ground(self, new, z, s, n, gravel):
@@ -349,7 +388,8 @@ class River:
         """Numbers for the report."""
         at = self._origin()
         width, depth, water = (round(float(np.interp(at, self.s, t)), 2) for t in (self.width, self.depth, self.water))
-        out = {"length_m": round(float(self.s[-1])), "width_here_m": width, "depth_here_m": depth,
+        x, y = (round(float(np.interp(at, self.s, t))) for t in (self.course.x, self.course.y))
+        out = {"length_m": round(float(self.s[-1])), "nearest_point": [x, y], "width_here_m": width, "depth_here_m": depth,
                "water_level_here_m": water, "fall_m": round(float(self.water[-1] - self.water[0]), 1),
                "drains_km2": round(float(np.interp(at, self.s, self.course.area)) / 1e6, 2)}
         if self.dam:

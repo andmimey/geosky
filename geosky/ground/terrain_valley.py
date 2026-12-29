@@ -17,6 +17,9 @@ high the land stands along its rim, and hands over the streams that cross it.
 
 from __future__ import annotations
 
+import hashlib
+import inspect
+import os
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -29,11 +32,15 @@ from .terrain_shape import MESH_REACH, Grid, match_parent, rim_rise, sample_poin
 START = 0.32          # height of the young upland as a share of the final relief
 RISE = 0.70           # rock uplift over the whole run as a share of the final relief
 CHECKPOINTS = 48
+# The parameters that the erosion run depends on. The others only change how the land is dressed.
+RUN_PARAMETERS = ("size", "relief", "feature_size", "roughness", "ridge_sharpness", "view_direction", "shore_distance",
+                  "peaks", "peaks_distance", "erosion", "softness", "talus_angle", "river_width", "river_floor",
+                  "stage_x", "stage_y", "resolution")
 
 
 def river_size(age: float) -> float:
     """Width of the river as a share of its final width: it gains streams as its side valleys grow."""
-    return 0.38 + 0.62 * age ** 0.7
+    return 0.30 + 0.70 * age ** 0.7
 
 
 @dataclass
@@ -48,10 +55,18 @@ class Stage:
 
 
 class ValleyRun:
-    """The erosion history of one valley. ``stage(age)`` gives the land at any age from 0 to 1."""
+    """The erosion history of one valley. ``stage(age)`` gives the land at any age from 0 to 1.
 
-    def __init__(self, p, seed: int, steps: int = 96, until: float = 1.0, relief: float | None = None):
+    With ``cache``, a folder, a finished run is kept there and read back the next time.
+    """
+
+    def __init__(self, p, seed: int, steps: int = 96, until: float = 1.0, relief: float | None = None,
+                 cache: str | None = None):
         self.p, self.seed, self.steps = p, seed, steps
+        kept = self._cache_file(cache, until) if cache else None
+        saved = np.load(kept) if kept and os.path.exists(kept) else None
+        if saved is not None:
+            relief = float(saved["relief"])
         self.relief = self._lift_needed() if relief is None else relief
         az = np.radians(p.view_direction)
         self._up, self._right = (np.sin(az), np.cos(az)), (np.cos(az), -np.sin(az))
@@ -66,21 +81,43 @@ class ValleyRun:
             grid.z = self._young_land(*grid.mesh_axes(), 2.5 * grid.cell)
         wide = self.grids[0]
         near = (p.stage_x, p.stage_y)
-        self.course = rivers.trace(wide.z, wide.x0, wide.y0, wide.cell, near, 1.2 * p.feature_size, 0.16 * p.feature_size)
+        self.course = rivers.trace(wide.z, wide.x0, wide.y0, wide.cell, near, 1.2 * p.feature_size, 0.16 * p.feature_size,
+                                   max(0.35 * p.river_width, 5.0))
         self._profiles()
         self.stages: list[Stage] = []
+        if saved is not None:
+            self.stages = [Stage(float(age), [], [], *self._river_at(float(age))) for age in saved["ages"]]
+            for g in range(len(self.grids)):
+                heights, drains = saved[f"heights{g}"], saved[f"drains{g}"]
+                for k, stage in enumerate(self.stages):
+                    stage.heights.append(heights[k])
+                    stage.drains.append(drains[k].astype(np.float32))
+            return
         self._run(until)
+        if kept:
+            os.makedirs(cache, exist_ok=True)
+            layers = {f"{name}{g}": np.stack([getattr(s, name)[g] for s in self.stages]).astype(kind)
+                      for name, kind in (("heights", np.float32), ("drains", np.float16)) for g in range(len(self.grids))}
+            np.savez(kept, ages=np.array([s.age for s in self.stages]), relief=self.relief, **layers)
+
+    def _cache_file(self, folder: str, until: float) -> str:
+        """Name made from everything the run depends on, the code of the model included."""
+        key = hashlib.sha256(repr([getattr(self.p, k) for k in RUN_PARAMETERS] + [self.seed, self.steps, until]).encode())
+        for part in (inspect.getmodule(ValleyRun), erosion, rivers.trace, rivers.smooth_course, rivers.profile):
+            key.update(inspect.getsource(part).encode())
+        return os.path.join(folder, f"valley_{key.hexdigest()[:16]}.npz")
 
     def _lift_needed(self) -> float:
         """Rise to give the run so that the finished valley has the relief that was asked for.
 
-        Found by a quick run on a coarse grid. How much of the rise is worn away again depends on
-        the seed, on the hardness of the rock and on how steep the slopes may stand.
+        Found by quick runs on a coarse grid. How much of the rise is worn away again depends on
+        the seed, on the hardness of the rock and on how steep the slopes may stand. Crests come out
+        sharper and higher on a finer grid; the factor for that was measured from 129 to 513 points.
         """
-        lift = self.p.relief
+        lift, sharper = self.p.relief, 1.0 + 0.55 * (1.0 - 129.0 / self.p.resolution)
         for _ in range(2):
             trial = ValleyRun(replace(self.p, resolution=129), self.seed, 48, relief=lift)
-            lift *= float(np.clip(self.p.relief / max(trial.measured_relief(), 1e-6), 0.5, 2.0))
+            lift *= float(np.clip(self.p.relief / max(sharper * trial.measured_relief(), 1e-6), 0.4, 2.5))
         return lift
 
     def measured_relief(self) -> float:
@@ -172,7 +209,7 @@ class ValleyRun:
         The rock under the stage is hard, so a shoulder of the valley side is left standing there.
         """
         p, fs = self.p, self.p.feature_size
-        uneven = np.exp(1.5 * fbm2(x / fs * 0.9 + 6.0, y / fs * 0.9, self.seed + 45, 3, gain=0.5))
+        uneven = np.exp(0.9 * fbm2(x / fs * 0.9 + 6.0, y / fs * 0.9, self.seed + 45, 3, gain=0.5))
         r = np.hypot(x - p.stage_x, y - p.stage_y) / (0.16 * fs)
         return (np.clip(uneven, 0.3, 3.0) * (1.0 - 0.8 * np.exp(-r * r))).astype(np.float32)
 
@@ -228,7 +265,7 @@ class ValleyRun:
             wide, fine = works
             # Soil lies deep on young land and creeps, so only the larger side valleys can form at
             # first. As slopes steepen the soil is stripped, and gullies cut the bare rock between them.
-            soil = creep * (0.55 + 2.6 * (1.0 - age) ** 3)
+            soil = creep * (0.45 + 2.7 * (1.0 - age) ** 3)
             wide.step(strength, soil, level, floor)
             fine.follow(wide)
             fine.step(strength, soil, level, floor)
@@ -290,7 +327,7 @@ class _Works:
         self.bias = 1.0 - 0.5 * rng.random((8, *shape), np.float32)
         hard = fbm2(x / (0.12 * p.feature_size), y / (0.12 * p.feature_size), 4021, 3, gain=0.6)
         self.tangent = np.tan(np.radians(p.talus_angle)) * np.clip(1.0 + 0.5 * hard, 0.7, 1.4).astype(np.float32)
-        self.course = run.course
+        self.course, self.slope_length = run.course, 0.35 * p.feature_size
         reach = float(run._floor.max()) + 2.0 * p.river_width + 2.0 * grid.cell
         s, n = run.course.locate(x, y, reach)
         self.near = np.nonzero(np.isfinite(n).ravel())[0]
@@ -298,6 +335,19 @@ class _Works:
         self.edge = erosion.edge_mask(shape).ravel()
         self.rim = self.h.ravel().copy()
         self.rain = np.full(self.h.size, grid.cell ** 2)
+        self.rill = p.feature_size / 110.0
+
+    def cutting_area(self) -> np.ndarray:
+        """Drained area as the rivers feel it, the same on coarse and fine grids.
+
+        On an open slope water runs in sheets and rills, and a cell twice as wide only collects it from
+        twice the width, so there the area counts per ``rill`` meters of width and not per cell (after
+        Pelletier, "Minimizing the grid-resolution dependence of flow-routing algorithms for
+        geomorphic applications", Geomorphology, 2010). In a channel the whole area counts.
+        """
+        first, full = 25.0 * self.rill ** 2, 900.0 * self.rill ** 2
+        channel = np.clip(np.log(self.area / first) / np.log(full / first), 0.0, 1.0)
+        return self.area * (self.rill / self.cell) ** (1.0 - channel)
 
     def follow(self, wide: "_Works") -> None:
         """Take over the height of the rim, and the streams that cross it, from the wide grid."""
@@ -328,7 +378,7 @@ class _Works:
     def step(self, strength: float, creep: float, level: np.ndarray, floor: np.ndarray) -> None:
         """One step of uplift, river incision, landslides and creep."""
         h, course = self.h, self.course
-        receiver, length, area = self.drain()
+        receiver, length, _ = self.drain()
         left, right, height = (np.interp(self.s, course.s, t) for t in (floor[0], floor[1], level))
         on_floor = np.abs(self.n) < np.maximum(np.where(self.n > 0.0, right, left), 0.75 * self.cell)
         ground = height + rivers.FLOOR_FALL * np.abs(self.n)
@@ -336,13 +386,13 @@ class _Works:
         fixed[self.near[on_floor]] = True
         target[self.near[on_floor]] = ground[on_floor]
         free = ~fixed & (receiver != np.arange(h.size))
-        ratio = strength * self.weakness * area ** 0.45 / length
+        ratio = strength * self.weakness * self.cutting_area() ** 0.45 / length
         a = (h + self.lift).ravel().astype(np.float64)
         a[fixed] = target[fixed]
         b = np.zeros(h.size)
         b[free] = ratio[free] / (1.0 + ratio[free])
         a[free] /= 1.0 + ratio[free]
         h = erosion.solve_upstream(receiver, a, b).reshape(h.shape).astype(np.float32)
-        h = erosion.blur(erosion.slump(h, self.cell, self.tangent, 6), creep / self.cell)
+        h = erosion.blur(erosion.settle(h, self.cell, self.tangent, 6, self.slope_length), creep / self.cell)
         h.ravel()[fixed] = target[fixed]
         self.h = h
