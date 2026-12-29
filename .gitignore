@@ -5,3 +5,7 @@ __pycache__/
 /.cache/
 .DS_Store
 *.egg-info/
+/work/
+/native/target/
+/geosky/_core.abi3.so*
+/geosky/_core.pyd*
