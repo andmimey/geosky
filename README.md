@@ -6,25 +6,36 @@ There is no interface. A person or an AI agent writes down what the scene should
 builds it in Blender, renders it, and reports back what it made. The agent looks at the picture
 and the numbers, changes the file, and runs it again.
 
-![A wildflower meadow with an oak, three birches, one cloud and low hills](docs/img/meadow.jpg)
+![An old oak turning russet in golden grass, with yellow birches, boulders and small clouds over blue hills](docs/img/meadow.jpg)
 
 That picture is [`examples/meadow.json`](examples/meadow.json):
 
 ```json
 {
-  "name": "meadow",
-  "seed": 2,
-  "sky": {"sun_elevation": 32, "sun_azimuth": 240},
-  "terrain": {"preset": "meadow"},
+  "name": "meadow", "seed": 5, "season": 0.825,
+  "sky": {"sun_elevation": 16, "sun_azimuth": 65,
+          "high_clouds": 0.3},
+  "terrain": {"preset": "hills", "visibility": 14},
   "trees": [
-    {"species": "english_oak", "age": 30, "position": [0, 0]},
-    {"species": "silver_birch", "count": 3, "area": {"center": [12, 8], "radius": 5}, "spacing": 3, "age_range": [12, 20]}
-  ],
-  "grass": {"preset": "meadow"},
-  "rocks": [{"preset": "boulder"}],
-  "clouds": {"preset": "fair_weather"},
-  "cameras": [{"name": "main", "azimuth": 200, "lens": 40, "margin": 1.25}],
-  "render": {"quality": "preview", "resolution": [1800, 1200]}
+    {"species": "english_oak", "age": 80, "seed": 6,
+     "position": [8, 5], "foliage": {"glow": 3.2},
+     "params": {"shed_threshold": 0.6}},
+    {"species": "silver_birch", "count": 5,
+     "age_range": [24, 36],
+     "area": {"center": [-21, 28], "radius": 9},
+     "foliage": {"autumn_colors": ["#ccb237"]}}],
+  "grass": {"preset": "wild", "clumpiness": 0.6},
+  "rocks": {"preset": "boulder", "count": 6,
+    "size_min": 1, "radius": 9, "x": -4, "y": -21},
+  "clouds": {"preset": "cumulus_field",
+    "cloud_width": [400, 1600], "coverage": 0.1,
+    "size": [12000, 12000, 650], "resolution": 300,
+    "position": [1300, 11200, 2500]},
+  "cameras": {"location": [0, -38], "lens": 28,
+              "look_at": [0, 5, 9]},
+  "render": {"resolution": [1800, 1200],
+             "exposure": 0.9, "quality": "final",
+             "look": "AgX - High Contrast"}
 }
 ```
 
