@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 
 def path_sum(parent: np.ndarray, values: np.ndarray) -> np.ndarray:
     """For every node, the sum of ``values`` over the node and all its ancestors."""
+    if native.core and values.ndim < 3:
+        return native.core.path_sum(parent, np.asarray(values, np.float64))
     n = len(parent)
     anc = np.empty(n + 1, dtype=np.int64)
     anc[:n] = np.where(parent < 0, n, parent)
@@ -47,6 +51,13 @@ class Topology:
         self.n = n
         self.parent = parent
         self.main = main
+        made = native.core.topology(parent, main) if native.core else None
+        #: where the children of each node begin in ``children``; only with the compiled core
+        self.first = self.children = None
+        if made:
+            (self.depth, self.is_main, self.is_head, self.order, self.head, self.index, self.child_count,
+             self.first, self.children) = made
+            return
         self.depth = np.rint(path_sum(parent, np.ones(n))).astype(np.int64) - 1
         order = np.argsort(self.depth, kind="stable")
         counts = np.bincount(self.depth, minlength=1)
@@ -72,6 +83,8 @@ class Topology:
 
     def subtree_sum(self, values: np.ndarray) -> np.ndarray:
         """For every node, the sum of ``values`` over the node and all its descendants."""
+        if self.first is not None and native.core:
+            return native.core.subtree_sum(self.first, self.children, np.asarray(values, np.float64))
         acc = np.array(values, dtype=np.float64, copy=True)
         parent = self.parent
         for lvl in range(len(self.levels) - 1, 0, -1):
@@ -81,10 +94,14 @@ class Topology:
 
     def descendants_of(self, flags: np.ndarray) -> np.ndarray:
         """True for flagged nodes and everything that grows from them."""
+        if self.first is not None and native.core:
+            return native.core.descendants(self.parent, flags)
         return path_sum(self.parent, flags.astype(np.float64)) > 0.5
 
     def choose_main(self, score: np.ndarray, eligible: np.ndarray) -> np.ndarray:
         """Pick, for every node, the eligible child with the highest score (-1 if none)."""
+        if native.core:
+            return native.core.choose_main(self.parent, score, eligible)
         n = self.n
         idx = np.nonzero(eligible & (self.parent >= 0))[0]
         main = np.full(n, -1, dtype=np.int64)

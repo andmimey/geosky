@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 
 class Store:
     """A set of equally long numpy arrays that grow together.
@@ -66,9 +68,12 @@ class Store:
         n_new = int(keep.sum())
         remap = np.full(self._n, -1, dtype=np.int64)
         remap[keep] = np.arange(n_new)
+        if native.core and self._n:
+            native.core.compact([arr[: self._n].reshape(self._n, -1).view(np.uint8) for arr in self._data.values()], keep)
         for name, (dtype, tail, fill) in self._fields.items():
             arr = self._data[name]
-            arr[:n_new] = arr[: self._n][keep]
+            if not native.core:
+                arr[:n_new] = arr[: self._n][keep]
             arr[n_new: self._n] = fill
         self._n = n_new
         return remap

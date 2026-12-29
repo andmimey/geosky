@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 
 def sky_directions(sun_bias=None, direct_fraction: float = 0.0):
     """Sample directions over the sky dome with weights that sum to one.
@@ -91,6 +93,13 @@ class LightField:
             zz, yy, xx = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
             centers = lo + (np.stack([xx, yy, zz], axis=-1) + 0.5) * h
             rho = rho + blockers(centers.reshape(-1, 3)).reshape(nz, ny, nx)
+        if native.core:
+            # Directions of one slope lose the same share in a cell, and only cells that hold something take any.
+            cells = np.flatnonzero(rho)
+            slopes, group = np.unique(self.dirs[:, 2], return_inverse=True)
+            passed = np.exp(-rho.ravel()[cells] * (h / slopes)[:, None])
+            self.exposure, self.direction = native.core.light_sweep(self.shape, cells, passed, group, self.dirs, self.weights)
+            return
         exposure = np.zeros((nz, ny, nx), dtype=np.float64)
         direction = np.zeros((nz, ny, nx, 3), dtype=np.float64)
         for d, w in zip(self.dirs, self.weights):
@@ -125,6 +134,9 @@ class LightField:
         if nz * ny * nx <= 1:
             return (np.full(len(points), self.open_exposure),
                     np.tile(self.open_direction, (len(points), 1)))
+        if native.core:
+            return native.core.light_sample(points, self.origin.tolist(), self.h, self.exposure, self.direction,
+                                            self.open_exposure, self.open_direction.tolist())
         g = (points - self.origin) / self.h
         i = g.astype(np.int64)
         inside = np.all((g >= 0) & (i < np.array([nx, ny, nz])), axis=1)
