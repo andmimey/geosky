@@ -63,6 +63,13 @@ def test_groups_and_flower_zones():
         grass.group_layers(params, 1, [{"kind": "tulip", "x": 0, "y": 0}])
 
 
+def test_a_dense_spike_gives_way_less_than_a_panicle():
+    params, place, _ = grass.resolve({"preset": "meadow", "groups": [{"kind": "spike", "x": 1, "y": 2}, {"kind": "panicle", "x": 0, "y": 1}, {"kind": "poppy", "x": 0, "y": 2}]})
+    spike, panicle, poppy = (l["give"] for l in grass.group_layers(params, 1, place["groups"])[0])
+    assert 0.0 < spike < panicle == poppy == 1.0
+    assert set(grass.STALK_GIVE) == set(grass.STALK_RATE) == set(grass_geometry.SEED_HEADS)
+
+
 def test_a_rock_only_loses_stone_as_it_ages():
     rng = np.random.default_rng(5)
     points = rng.uniform(-1.1, 1.1, (6000, 3))
