@@ -40,22 +40,24 @@ valley, with threads near the camera about 100 m apart::
 - Voxels of 5 to 8 m across the wind near the camera: twice ``detail_radius`` divided by ``resolution``. They are
   2.5 times as long along the wind, where nothing is fine. Against voxels of 4 m, 6 m differ by about as much as
   the grain does; 12 m blur the threads. Voxels are read with cubic interpolation, so they never show as cells.
-- ``silver_lining`` 0, as in the preset. The narrow forward lobe doubles the grain and adds nothing unless the
-  camera looks toward the sun.
+- ``silver_lining`` 0, as in the preset. At 0.5 the narrow forward lobe makes 1.6 to 2.2 times the grain and adds
+  nothing unless the camera looks toward the sun.
 - Leave Cycles to its default way through a volume. The older one, which marches in even steps
-  (``cycles.volume_biased``), is no less grainy here and leaves pale squares in the far part of a sheet.
+  (``cycles.volume_biased``), is no less grainy here and leaves faint squares in the far part of a sheet.
 - 48 to 64 samples with the denoiser for a draft, 128 for a final. Two renders of one frame with different seeds
-  then differ by less than 1 step of 255 in a pixel.
+  then differ by 1 step of 255 or less in most pixels and by 3 or 4 in the worst hundredth.
 - ``light_bounces`` 12. At this optical depth 48 look the same; 6 are a little darker.
 - No thread turns solid: density bends over toward three times the mean, so light goes at least 50 m between two
   turns in the preset, many voxels. Raise ``optical_depth`` beyond 10 and that is no longer so.
 - ``visibility`` 0. The haze is meant for clouds that are far away.
 - Save 16 bits, grade, and add half a step of noise before going down to 8 bits, or the white will band.
 - A new ``time`` is a new shape and a new file. When the camera moves tens of meters per frame the sheet may
-  stand still. To let it drift as well, 0.05 to 0.2 minutes per frame is slow, and :func:`bake` prepares the next.
+  stand still. To let it drift as well take small steps: at ``drift`` 10, 0.01 minutes move it by 6 m.
+  :func:`bake` prepares the next file while a frame renders.
 
-One frame of 960 by 960 pixels and 64 samples took 90 to 150 seconds on an integrated graphics chip, the longest
-with cloud all around. Expect four times that for 1920 by 1920, and eight times with 128 samples.
+On an integrated graphics chip, with 64 samples, a frame of this sheet took 47 seconds at 960 by 960 pixels with
+cloud all around and 32 on the way out of it, and 167 seconds at 1920 by 1920. Twice the samples take about twice
+as long. The preset at its full 30 km took 94 to 160 seconds at 960 by 960, on a busier machine.
 """
 
 from __future__ import annotations
