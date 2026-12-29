@@ -66,8 +66,14 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
   dead branches that came down. It needs the season as a time of year and turns a season word
   into one.
+- `sky`: the sun (`sun_elevation`, `sun_azimuth`), the air, and `high_clouds` (0.2 a few wisps,
+  1 a milky veil) for thin streaks of ice cloud behind everything.
 - `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
-  steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject.
+  steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject. Land with
+  a `visibility` is hazy, and the trees and rocks on it fade into the distance with it.
+  `river_valley` is a mountain valley cut by its river, with an `age` from 0 (a stream in a smooth
+  upland) to 1 (a deep valley, a braided river, snow on the peaks). It is made to be seen from
+  above: `"cameras": [{"location": [0, 0], "eye_height": 150, "look_at": [0, 1000, 130], "lens": 33}]`.
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
   that should stand on a page.
@@ -173,6 +179,7 @@ be filmed this way:
 | `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
+| `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
 | `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |

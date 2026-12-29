@@ -34,13 +34,16 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
         raise ValueError(f"none of the frames asked for is in the sequence, which has 1 to {count}")
     t_start = time.time()
     report, notes, moments, pictures = {}, [], [], {}
+    # a valley that ages is worked out once, as far as its oldest picture
+    ages = spec["sequence"]["vary"].get("terrain.age")
+    oldest = max(specs._between(ages, i, count, "terrain.age") for i in range(count)) if ages else None
     for k in wanted:
         one = specs.at_frame(spec, k - 1)
         if k != wanted[-1]:
             one["export"] = []
         clock = time.time()
         report = build_scene(one, out_dir=out_dir, do_render=do_render, save_blend=save_blend and k == wanted[-1],
-                             quality=quality, base_dir=base_dir, frame=k)
+                             quality=quality, base_dir=base_dir, frame=k, terrain_until=oldest)
         values = {path: specs._between(keys, k - 1, count, path) for path, keys in spec["sequence"]["vary"].items()}
         moments.append({"frame": k, **values, "seconds": round(time.time() - clock, 1)})
         notes += [n for n in report["notes"] if n not in notes]
@@ -67,20 +70,27 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
 
 
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
-                quality: str | None = None, base_dir: str | None = None, frame: int | None = None) -> dict:
+                quality: str | None = None, base_dir: str | None = None, frame: int | None = None,
+                terrain_until: float | None = None) -> dict:
     """Build the scene a spec describes. Returns the report, which is also written to
     ``report.json`` in ``out_dir`` next to the rendered views and the .blend file.
 
     ``base_dir`` is the folder that file names in the spec (a species file, an obstacle mesh) are read
     from when they are not absolute: the folder of the spec file. ``frame`` is set by
-    :func:`build_sequence`: the pictures then carry that number in their names."""
+    :func:`build_sequence`: the pictures then carry that number in their names. So is ``terrain_until``,
+    the greatest age of a valley that the sequence will ask for."""
     t_start = time.time()
     spec = specs.normalize(spec, base_dir=base_dir)
     seed = spec["seed"]
     report: dict = {"name": spec["name"], "seed": seed, "season": spec["season"], "notes": list(spec["notes"]),
                     "parts": {}, "images": {}, "seconds": {}}
     scene.reset()
-    sky = scene.set_sky(**spec["sky"])
+    sky_spec = dict(spec["sky"])
+    high_clouds, high_shift = sky_spec.pop("high_clouds", 0.0), sky_spec.pop("high_clouds_shift", 0.0)
+    sky = scene.set_sky(**sky_spec)
+    if high_clouds:
+        from .ground import terrain_air
+        terrain_air.high_clouds(float(high_clouds), float(high_shift), seed=seed)
     report["parts"]["sky"] = scene.sky_info()
     subjects: list = []
     sampler = None
@@ -99,7 +109,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if spec["terrain"] is not None:
         from .ground import terrain
         with timed("terrain"):
-            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"))
+            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"), until=terrain_until)
         sampler = res.get("sampler")
         ground_obj = res["objects"][0]
         report["parts"]["terrain"] = res["report"]
@@ -238,6 +248,14 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         x, y = float(hi.x) + 1.0, float(lo.y) - 1.0
         z = float(height_at(x, y)) if height_at else 0.0
         scene.add_scale_rod(location=(x, y, z))
+
+    # ---- haze: what stands on hazy land fades into the distance with it
+    if spec["terrain"] is not None:
+        from .ground import terrain, terrain_material
+        visibility = terrain.resolve(dict(spec["terrain"])).visibility
+        if visibility:
+            report["parts"]["haze"] = {"visibility_km": visibility,
+                                       "materials": terrain_material.haze_materials(bpy.data.materials, visibility)}
 
     # ---- output
     if out_dir:

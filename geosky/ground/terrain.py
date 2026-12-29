@@ -206,10 +206,31 @@ def resolve(spec: dict) -> TerrainParams:
 
 # ------------------------------------------------------------------------------ generation
 
-def generate(p: TerrainParams, seed: int = 0) -> Terrain:
-    """Make the land in numpy. Needs no Blender."""
+#: What may differ between two pictures of one valley without the valley being worked out again.
+PER_PICTURE = ("age", "tree_line", "cloud_shift")
+_kept_history: dict = {}
+
+
+def history_of(p: TerrainParams, seed: int = 0, until: float | None = None) -> "History":
+    """The history a valley at ``p.age`` is taken from, kept for the next picture of the same valley.
+
+    ``until`` is the greatest age that will be asked for. A sequence gives it, so that the erosion
+    runs once and every picture measures its heights from the same zero."""
+    from dataclasses import fields
+    end = max(float(until) if until is not None else p.age, p.age)
+    key = repr([(f.name, getattr(p, f.name)) for f in fields(p) if f.name not in PER_PICTURE] + [seed, end])
+    if key not in _kept_history:
+        _kept_history.clear()
+        _kept_history[key] = History(p, seed, until=end)
+    history = _kept_history[key]
+    history.params = p
+    return history
+
+
+def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Terrain:
+    """Make the land in numpy. Needs no Blender. ``until`` is for the pictures of a sequence: see :func:`history_of`."""
     if p.landform == "valley":
-        return History(p, seed, until=p.age).terrain(p.age)
+        return history_of(p, seed, until).terrain(p.age)
     start = time.perf_counter()
     grids = build_grids(p, seed)
     if p.valley_fill > 0.0 and p.erosion > 0.0 and p.landform in ("hills", "mountains"):
@@ -637,14 +658,15 @@ def _facts(p: TerrainParams, grids: list[Grid], sampler: Sampler, water: float |
 
 # --------------------------------------------------------------------------------- Blender
 
-def build(spec: dict, seed: int = 0, collection=None) -> dict:
+def build(spec: dict, seed: int = 0, collection=None, until: float | None = None) -> dict:
     """Make terrain in the current scene.
 
     ``spec`` is ``{"preset": name, ...overrides}``. Returns the objects, a report, and under
     ``"sampler"`` the :class:`~geosky.ground.terrain_mesh.Sampler` that other modules use to stand
-    things on the ground.
+    things on the ground. ``until`` is the greatest ``age`` of a valley that later pictures of the
+    same sequence will ask for.
     """
-    return _to_scene(generate(resolve(spec), seed), seed, collection)
+    return _to_scene(generate(resolve(spec), seed, until), seed, collection)
 
 
 def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
