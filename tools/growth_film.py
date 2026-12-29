@@ -1,11 +1,29 @@
-"""Render one tree at every age from the same camera, as frames for a film of its growth.
+"""Film trees as they grow, as numbered pictures.
 
-    blender --background --factory-startup --python tools/growth_film.py -- '{"species": "english_oak", "age": 45}' out_dir [options as JSON]
+    blender --background --factory-startup --python tools/growth_film.py -- '{"species": "english_oak", "age": 20}' out_dir [options as JSON]
 
-Options: {"step": 1, "resolution": [1280, 960], "samples": 48, "azimuth": 20, "season": "summer",
-          "sky": {...}, "seed": 1, "threads": 0}
-The same seed grown for fewer years gives the same tree when it was younger, so the frames
-join into one continuous growth. Frames are written as frame_0001.png and up; join them with
+Time passes through the seasons: every tree leafs out, makes its shoots, turns, sheds and drops its
+dead branches by its own calendar, and is a little larger each year. Give a list of tree specs to film
+several side by side; they are grown as one stand and shade each other. ``age`` is a tree's age at the
+end of the film.
+
+Options for the film (all of them, with their meaning: geosky.trees.film.FilmParams):
+
+    per_year   pictures a year, 6 by default. They are placed where the trees change, not at even dates.
+    moments    the times of year of those pictures if you want to choose them yourself, 0 for the first of
+               January to 1: [0.12, 0.35, 0.6, 0.84, 0.9, 0.97] is late winter, leaves half out, high
+               summer, turning, half shed, bare. The same in every year.
+    years      growing seasons to film, the last ones; 0 films from the first year.
+    steps      true for the plain view, one picture a year in full leaf and no seasons. With it, moments
+               can name another time of year ([0.85] for autumn color), and every takes only each nth year.
+    litter     {} for leaves that are seen falling and lying on the ground.
+    azimuth, eye_height, lens, fill, foot, side, pull_back    the camera
+
+Options for the picture: {"resolution": [1280, 960], "samples": 48, "exposure": 0.0, "sky": {...}, "threads": 0,
+"transparent": false, "frames": [first, last]}. Pictures that exist are skipped, so a film that was cut
+off can be taken up again; {"force": true} makes them anew. With "transparent" there is no ground.
+
+Pictures are written as frame_0001.png and up; join them with
     ffmpeg -framerate 12 -i out_dir/frame_%04d.png -pix_fmt yuv420p growth.mp4
 """
 
@@ -17,53 +35,30 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import bpy  # noqa: E402
-
 from geosky import render, scene  # noqa: E402
-from geosky.trees import sim, tree  # noqa: E402
+from geosky.trees import film  # noqa: E402
+
+PICTURE = {"resolution": [1280, 960], "samples": 48, "exposure": 0.0, "sky": {"sun_elevation": 35, "sun_azimuth": 140}, "threads": 0,
+           "transparent": False, "frames": None, "force": False}
 
 
 def main() -> None:
     argv = sys.argv[sys.argv.index("--") + 1:]
-    spec = json.loads(argv[0])
-    out = argv[1]
-    opt = json.loads(argv[2]) if len(argv) > 2 else {}
-    os.makedirs(out, exist_ok=True)
-    final_age = int(spec.get("age", 30))
-    ages = list(range(1, final_age + 1, int(opt.get("step", 1))))
-    if ages[-1] != final_age:
-        ages.append(final_age)
-    seed = int(opt.get("seed", spec.get("seed", 1)))
-    season = opt.get("season", "summer")
-
-    # grow once and keep a snapshot of every year
-    res = tree.resolve(spec)
-    t = sim.Tree(res["params"], seed=seed)
-    t.events = list(spec.get("events", []))
-    shots = {}
-    sim.Stand([t]).grow(final_age, on_year=lambda st, year: shots.__setitem__(year, t.skeleton()) if year in ages else None)
-
+    if len(argv) < 2:
+        raise SystemExit(__doc__)
+    specs, out = json.loads(argv[0]), argv[1]
+    options = json.loads(argv[2]) if len(argv) > 2 else {}
+    picture = {key: options.pop(key, value) for key, value in PICTURE.items()}
     scene.reset()
-    scene.set_sky(**opt.get("sky", {"sun_elevation": 35, "sun_azimuth": 140}))
-    scene.add_ground()
-    render.configure(resolution=tuple(opt.get("resolution", (1280, 960))), samples=int(opt.get("samples", 48)),
-                     **({"threads": opt["threads"]} if opt.get("threads") else {}))
-    # frame the camera on the grown tree
-    last = shots[final_age]
-    lo, hi = last.pos.min(axis=0), last.pos.max(axis=0)
-    cam = scene.frame((tuple(lo - 0.5), tuple(hi + 0.8)), azimuth=float(opt.get("azimuth", 20.0)), lens=float(opt.get("lens", 50.0)),
-                      margin=float(opt.get("margin", 1.2)))
-    cache: dict = {}
-    for n, age in enumerate(ages, start=1):
-        built = tree.build_skeleton(shots[age], res, "tree", seed=seed, season=season, twig_cache=cache)
-        path = os.path.join(out, f"frame_{n:04d}.png")
-        render.still(path, camera=cam)
-        print(f"FRAME {n}/{len(ages)} age {age} {built['report']['height_m']} m", flush=True)
-        for obj in built["objects"] + [built["root"]]:
-            data = obj.data
-            bpy.data.objects.remove(obj, do_unlink=True)
-            if data is not None and data.users == 0 and isinstance(data, bpy.types.Mesh):
-                bpy.data.meshes.remove(data)
+    scene.set_sky(**picture["sky"])
+    if not picture["transparent"]:
+        scene.add_ground()
+    grown = film.Growth(specs, options)
+    render.configure(resolution=tuple(picture["resolution"]), samples=int(picture["samples"]), exposure=float(picture["exposure"]),
+                     transparent=picture["transparent"], threads=int(picture["threads"]))
+    first, last = picture["frames"] or (1, len(grown.times))
+    paths = {n: os.path.join(out, f"frame_{n:04d}.png") for n in range(first, last + 1)}
+    grown.shoot(paths, force=picture["force"])
 
 
 if __name__ == "__main__":
