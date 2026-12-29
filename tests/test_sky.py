@@ -47,6 +47,31 @@ def test_places_without_a_bulge_stay_empty():
     assert all((rest == -1).all() for rest in owners[1:])
 
 
+def test_pits_fill_up_and_creases_stay():
+    """A pit too narrow for light is filled; an open surface and a right-angled crease are left alone."""
+    voxel, radii = 4.0, (30.0, 15.0)
+    block = np.zeros((65, 65, 65), np.float32)
+    block[:, :, :33] = 1.0                                  # cloud below, with a pit 28 m wide in its top
+    block[29:36, 29:36, 14:33] = 0.0
+    block[8:11, 20:50, 20:33] = 0.0                         # and a slit 12 m wide
+    evolution.fill_pits(block, voxel, radii)
+    assert block[32, 32, 16:22].min() > 0.3
+    assert block[9, 30:40, 20:24].min() > 0.3
+    assert block[44:54, 10:20, 34:].max() == 0.0
+
+    crease = np.zeros((65, 65, 65), np.float32)
+    crease[:, :, :33] = crease[:33] = 1.0
+    evolution.fill_pits(crease, voxel, radii)
+    assert crease[45:55, 20:45, 34:40].max() == 0.0 and crease[34:40, 20:45, 45:55].max() == 0.0
+
+
+def test_scud_hangs_under_the_base_and_leaves_it_in_place():
+    plain, ragged = (cloud(30.0, scud=amount) for amount in (0.0, 1.0))
+    assert abs(base_height(*ragged) - base_height(*plain)) < 0.04 * SIZE[2]
+    under = [on_lattice(*c)[:, :, :79].sum() for c in (plain, ragged)]
+    assert under[1] > 1.2 * under[0]
+
+
 def test_base_stays_at_one_height():
     heights = [base_height(*cloud(t)) for t in (20.0, 29.0, 38.0)]
     assert max(heights) - min(heights) <= 2 * SIZE[0] / 72

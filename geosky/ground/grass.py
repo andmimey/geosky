@@ -160,6 +160,8 @@ GROUPS = 100  # the first group of a spec has this number, the next one more
 
 # How fast each kind of seed head swings against a plain stem of its height.
 STALK_RATE = {"panicle": 1.05, "spike": 0.95, "rye": 1.1, "oat": 0.85}
+# How far each kind gives way in the same wind. A dense spike stands on a stout stem.
+STALK_GIVE = {"panicle": 1.0, "spike": 0.7, "rye": 1.0, "oat": 1.0}
 
 
 def resolve(spec: dict) -> tuple[GrassParams, dict, list[str]]:
@@ -227,10 +229,10 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
     base = geo.BladeStyle(p.height, width, p.bend, p.dryness, 0.40, p.height_variation, p.mown)
     layers: list[dict] = []
 
-    def layer(name, models, level, density, footprint=0.05, scale=(0.8, 1.25), drift=0.0, drift_size=3.0, clumped=True, start=None, end=None, rate=quick):
+    def layer(name, models, level, density, footprint=0.05, scale=(0.8, 1.25), drift=0.0, drift_size=3.0, clumped=True, start=None, end=None, rate=quick, give=1.0):
         if density > 0 and models:
             layers.append(dict(name=name, models=models, level=level, density=density, footprint=footprint, scale=scale,
-                               drift=drift, drift_size=drift_size, clumped=clumped, start=start, end=end, rate=rate))
+                               drift=drift, drift_size=drift_size, clumped=clumped, start=start, end=end, rate=rate, give=give))
 
     near = breaks[0] if breaks else None
     middle = breaks[1] if breaks else None
@@ -260,7 +262,7 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
         culms = 3
         models = _models(lambda r: geo.stalk_clump(r, kind, p.stalk_height, culms, 0.05, p.dryness, width * 1.2, tone), count, seed, 10 + i)
         layer(f"stalks {kind}", models, NEAR_TO_MIDDLE, p.stalks / culms / len(p.seed_heads), 0.05, (0.8, 1.2), 0.45, 2.6, end=middle,
-              rate=slow * STALK_RATE[kind])
+              rate=slow * STALK_RATE[kind], give=STALK_GIVE[kind])
     if p.tussocks > 0:
         old = replace(base, height=max(p.height * 1.9, 0.2), width=width * 1.05, bend=p.bend * 1.15, dryness=min(1.0, p.dryness + 0.12), fold=0.6, variation=0.35, kinked=0.09)
         models = _models(lambda r: geo.tuft(r, old, 130, 0.10, 0.75, 7), count, seed, 20)
@@ -334,7 +336,7 @@ def group_layers(params: GrassParams, seed: int, groups: list[dict]) -> tuple[li
         cells[level] = polar_cells((x, y), radius, 0.0, (x - radius, y - radius, x + radius, y + radius))
         count = max(1, int(group.get("count", 5)))
         layers.append(dict(name=f"group {i + 1} {kind}", models=_models(build, min(count, p.variants), seed, 200 + i), level=level, density=count / cell_area(cells[level]),
-                           footprint=0.0, scale=(0.9, 1.1), drift=0.0, drift_size=3.0, clumped=False, start=None, end=None, rate=rate))
+                           footprint=0.0, scale=(0.9, 1.1), drift=0.0, drift_size=3.0, clumped=False, start=None, end=None, rate=rate, give=STALK_GIVE.get(kind, 1.0)))
     return layers, cells
 
 
@@ -745,7 +747,7 @@ class Wind:
         reach = SMOOTH_WITHIN * self.zoom if layer["level"] in (NEAR, NEAR_TO_MIDDLE, NEAR_TO_FAR) or layer["level"] >= GROUPS else 0.0
         return {
             "Wind Heading": (math.sin(a), math.cos(a), 0.0), "Gust Speed": p.gust_speed, "Gust Length": p.gust_length, "Turbulence": p.gust_turbulence,
-            "Steady Bend": self.steady, "Gust Bend": self.gust, "Flutter": 0.16 * p.wind_sway,
+            "Steady Bend": self.steady * layer["give"], "Gust Bend": self.gust * layer["give"], "Flutter": 0.16 * p.wind_sway,
             "Swings": table_object, "Swing Row": self.rates.index(round(layer["rate"], 2)) * self.swings["rows"], "Swing Rate": layer["rate"],
             "Shapes": len(layer["models"]), "Poses": len(bends), "Pose Low": float(bends[0]), "Pose Step": float(bends[1] - bends[0]),
             "Drifts": drift_object, "Drift Row": layer["drift_row"], "Smooth Within": reach,

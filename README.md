@@ -88,6 +88,7 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, lakeside, coast | `geosky/ground/terrain*.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
+| Water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
 
 `geosky presets` lists them, `geosky params <part>` explains every parameter, and
 [`docs/reference.md`](docs/reference.md) has all of it on one page.
@@ -200,11 +201,12 @@ than silently drawn.
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
+| `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
 | `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |
 
-The growth simulation, meshing and scene spec need only NumPy, so they also run outside Blender.
+The growth simulation, meshing, the ways of water and the scene spec need only NumPy, so they also run outside Blender.
 
 ## License
 

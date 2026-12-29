@@ -23,6 +23,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
       "neighbors": {"distance": 6},         # shade as if the trees stood in a wood
       "wind": {"azimuth": 270, "strength": 0.4},
+      "water": {"drop": {"on": "trees.0"}},   # where a drop of rain goes that lands there: see report.json
       "cameras": [{"name": "main", "azimuth": 20, "lens": 50}],
       "render": {"quality": "preview", "resolution": [1600, 1200]},
       "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
@@ -35,7 +36,7 @@ path (keys and list positions joined by dots) and gives each a list to pass thro
 picture to the last: two numbers run from one to the other, more numbers are passed at even steps,
 lists of numbers (a position, a color) move part by part, and anything else needs one entry for
 every picture. Whatever has a time can be filmed this way: a cloud's ``time``, the grass's
-``wind_time``, a rock's ``age``, the ``season`` as a time of year, the sun, a camera.
+``wind_time``, a rock's ``age``, a drop's ``time``, the ``season`` as a time of year, the sun, a camera.
 
 Distances are meters, +Z is up, +Y is north, +X is east. Compass bearings (azimuth) are in
 degrees clockwise from north. ``geosky params`` and ``geosky presets`` list what each part
@@ -52,7 +53,7 @@ import random
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
-PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
          "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence")
 
 
@@ -234,6 +235,10 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
             ob["shape"] = {**ob["shape"], "file": _beside(ob["shape"]["file"], base_dir)}
     out["neighbors"] = part(spec.get("neighbors"))
     out["wind"] = part(spec.get("wind"))
+    water = dict(spec.get("water") or {})
+    out["water"] = {"drop": [{"on": d} if isinstance(d, str) else dict(d) for d in as_list(water.pop("drop", None))]}
+    for key in water:
+        notes.append(f"water.{key} ignored (known: drop)")
     out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes, base_dir)
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):

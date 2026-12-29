@@ -45,6 +45,7 @@ class FilmParams(ParamSet):
     moments: list = P([], doc="Times of year of those pictures, 0 for the first of January to 1, the same in every year: [0.12, 0.35, 0.6, 0.84, 0.9, 0.97]. Leave empty to have them placed so that the trees change by about the same amount from each picture to the next.", group="time")
     steps: bool = P(False, doc="True leaves the seasons out: one picture a year, in full leaf, so the trees grow in yearly steps. Use it to compare ages. moments then holds one time of year, summer when empty.", group="time")
     every: int = P(1, 1, 50, "Film only every so many years. For long lives.", "time")
+    times: list = P([], doc="The time of every picture, in years from the first of January of the first year filmed: [0.47, 0.6, 0.85, 1.1]. Use it for a film that starts or ends part way through a year, or that takes more pictures in the years when there is more to see. Leave empty to have the pictures placed by the parameters above; when given, those other than years are not used.", group="time")
 
     # ------------------------------------------------------------------ camera
     azimuth: float = P(180.0, 0.0, 360.0, "Compass bearing of the camera as seen from the trees: 180 stands south of them and looks north.", "camera")
@@ -153,6 +154,10 @@ class Growth:
         self.moments = self._moments()
         #: the time of every picture
         self.times = [k + m for k in range(0, self.years, p.every) for m in self.moments]
+        if p.times:
+            self.times = sorted(float(t) for t in p.times)
+            if self.times[0] < 0.0 or self.times[-1] > self.years:
+                raise ValueError(f"times of a film of {self.years} years lie between 0 and {self.years}")
         self._path: dict | None = None
         self._trees: list | None = None
         self._ground: list = []

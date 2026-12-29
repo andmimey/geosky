@@ -46,7 +46,7 @@ from . import evolution
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
-LIFE_VERSION = 14
+LIFE_VERSION = 16
 KINDS = ("heap", "field", "layer", "cirrus")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
@@ -98,6 +98,7 @@ class CloudParams(ParamSet):
     turnover: float = P(1.0, 0.0, 4.0, "How often a turret's skin rolls over from its top to its sides during its life. 0 lets turrets rise like stiff balls, 1 is a gentle roll that the eye can follow, 2 boils.", "life")
     shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. Older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
     drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Leave it at 0, or very small, to keep the cloud in the picture.", "life")
+    scud: float = P(0.5, 0.0, 1.0, "How ragged and mottled the underside is, and how many loose shreds hang under it. 0 leaves a smooth plate, 1 is an unsettled base. The base stays at one height. For a cloud with a time.", "life")
 
     # -------------------------------------------------------------------- light
     visibility: float = P(120000.0, 0.0, 1000000.0, "Distance in meters at which haze has hidden a cloud. Far clouds take on the color of the sky near the horizon. 120000 is a clean, dry day, 40000 a hazy one. 0 switches haze off, which renders faster and is right for close shots.", "light")
@@ -513,7 +514,7 @@ def _living_shape(p, seed: int) -> tuple:
     settings.pop("anvil")
     wind = math.radians(p.wind_azimuth - p.rotation)
     settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
-                    turnover=p.turnover, wind=[math.sin(wind), math.cos(wind)])
+                    turnover=p.turnover, scud=p.scud, wind=[math.sin(wind), math.cos(wind)])
     return "living_cumulus", lambda: _one_cloud(evolution.living_cloud, settings), {**settings, "version": LIFE_VERSION}
 
 

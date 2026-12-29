@@ -44,6 +44,16 @@ def test_steps_give_one_picture_a_year():
     assert film.Growth(PAIR[0], {"steps": True, "every": 3, "moments": [0.85]}).times == pytest.approx([0.85, 3.85, 6.85, 9.85])
 
 
+def test_times_can_be_given_for_every_picture():
+    times = [0.47, 0.6, 0.85, 1.1, 1.35, 1.4, 1.5, 2.86]
+    grown = film.Growth(PAIR, {"years": 3, "times": times[::-1], "per_year": 6})
+    assert grown.times == pytest.approx(times)
+    path = grown.camera_path()
+    assert len(path["distance"]) == len(path["shift"]) == len(times) and (np.diff(path["distance"]) >= -1e-9).all()
+    with pytest.raises(ValueError):
+        film.Growth(PAIR, {"years": 3, "times": [0.5, 3.2]})
+
+
 @pytest.mark.parametrize("aspect", [1.0, 4 / 3])
 def test_camera_only_moves_back_and_keeps_the_trees_in_the_picture(aspect):
     grown = film.Growth(PAIR, {"years": 8, "lens": 85, "eye_height": 2.0})

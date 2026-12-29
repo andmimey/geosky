@@ -94,6 +94,14 @@ def test_river_on_ordinary_hills():
     assert land.sampler.water_at(here.x[i], here.y[i]) > -1e6 or land.river.p.river_level < 0.3
 
 
+def test_the_ground_answers_for_no_points():
+    # litter asks where its falling leaves are, and on most days there are none in the air
+    land = terrain.generate(terrain.resolve({"preset": "meadow", "resolution": 129}), 1)
+    none = np.zeros(0)
+    assert land.sampler.height_at(none, none).shape == (0,)
+    assert land.sampler.normal_at(none, none).shape == (0, 3)
+
+
 def test_settling_does_not_depend_on_the_grid():
     steep = []
     for n in (65, 257):
