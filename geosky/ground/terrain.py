@@ -710,7 +710,7 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
     report["seconds"]["total"] = round(sum(report["seconds"].values()), 2)
     report["seed"] = seed
     report["notes"] = list(getattr(p, "notes", [])) + _advice(p, terrain, haze)
-    return {"objects": objects, "report": report, "sampler": terrain.sampler}
+    return {"objects": objects, "report": report, "sampler": terrain.sampler, "river": terrain.river}
 
 
 def _attribute(mesh, name: str, values: np.ndarray) -> None:

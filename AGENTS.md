@@ -72,8 +72,10 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject. Land with
   a `visibility` is hazy, and the trees and rocks on it fade into the distance with it.
   `river_valley` is a mountain valley cut by its river, with an `age` from 0 (a stream in a smooth
-  upland) to 1 (a deep valley, a braided river, snow on the peaks). It is made to be seen from
-  above: `"cameras": [{"location": [0, 0], "eye_height": 150, "look_at": [0, 1000, 130], "lens": 33}]`.
+  upland) to 1 (a deep valley, a braided river, snow on the peaks). See it with a camera that
+  follows the water: `"cameras": [{"along": "river", "height": 140, "lens": 33}]`. Use
+  `resolution` 257 while looking for the view and 1025 for the picture: a river is narrower than
+  the cells of a coarse mesh and shows in steps.
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
   that should stand on a page.
@@ -93,7 +95,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   grows up or is felled during the tree's life. `wind`: a prevailing wind they lean from.
 - `cameras`: a list; each gives one picture. `azimuth`, `lens`, `margin` (1.15 fills the frame
   with the subject, 2 leaves room around it), `eye_height`, or `elevation` for a raised view,
-  or an explicit `location` and `look_at`.
+  or an explicit `location` and `look_at`. On land with a river, `"along": "river"` stands over
+  the water where it passes the stage, `height` meters up, and looks up the valley at the river
+  `ahead` meters on (120 and 1500 unless you say otherwise).
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
 
 ## Steering a tree
@@ -187,7 +191,9 @@ be filmed this way:
 Pictures are named `main_0001.png` and so on, and `sheet.png` shows twelve of them side by side:
 look at it first. `geosky build film.json --frames 1,12,24 --quality draft` builds a few moments
 before you pay for all. Every picture is built from nothing with the same seed, so only what you
-vary changes; a sequence costs its number of pictures times one build.
+vary changes; a sequence costs its number of pictures times one build. The cameras stay where the
+first picture put them, so a subject that changes size does not shift the view; to move a camera,
+vary it.
 
 ## Reading the report
 

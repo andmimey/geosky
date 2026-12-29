@@ -37,13 +37,19 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
     # a valley that ages is worked out once, as far as its oldest picture
     ages = spec["sequence"]["vary"].get("terrain.age")
     oldest = max(specs._between(ages, i, count, "terrain.age") for i in range(count)) if ages else None
+    # Cameras stay where the first picture put them, unless the sequence itself moves a camera. Framing
+    # each picture anew would shift the view whenever the subject changes size.
+    pins = None if any(path.split(".")[0] == "cameras" for path in spec["sequence"]["vary"]) else {}
+    if pins is not None and wanted[0] != 1:
+        build_scene(specs.at_frame(spec, 0), out_dir=None, do_render=False, save_blend=False, quality=quality,
+                    base_dir=base_dir, terrain_until=oldest, camera_pins=pins)
     for k in wanted:
         one = specs.at_frame(spec, k - 1)
         if k != wanted[-1]:
             one["export"] = []
         clock = time.time()
         report = build_scene(one, out_dir=out_dir, do_render=do_render, save_blend=save_blend and k == wanted[-1],
-                             quality=quality, base_dir=base_dir, frame=k, terrain_until=oldest)
+                             quality=quality, base_dir=base_dir, frame=k, terrain_until=oldest, camera_pins=pins)
         values = {path: specs._between(keys, k - 1, count, path) for path, keys in spec["sequence"]["vary"].items()}
         moments.append({"frame": k, **values, "seconds": round(time.time() - clock, 1)})
         notes += [n for n in report["notes"] if n not in notes]
@@ -71,14 +77,15 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
 
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
                 quality: str | None = None, base_dir: str | None = None, frame: int | None = None,
-                terrain_until: float | None = None) -> dict:
+                terrain_until: float | None = None, camera_pins: dict | None = None) -> dict:
     """Build the scene a spec describes. Returns the report, which is also written to
     ``report.json`` in ``out_dir`` next to the rendered views and the .blend file.
 
     ``base_dir`` is the folder that file names in the spec (a species file, an obstacle mesh) are read
     from when they are not absolute: the folder of the spec file. ``frame`` is set by
     :func:`build_sequence`: the pictures then carry that number in their names. So is ``terrain_until``,
-    the greatest age of a valley that the sequence will ask for."""
+    the greatest age of a valley that the sequence will ask for, and ``camera_pins``, which holds the
+    cameras of the first picture so that the later ones use the same view."""
     t_start = time.time()
     spec = specs.normalize(spec, base_dir=base_dir)
     seed = spec["seed"]
@@ -95,6 +102,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     subjects: list = []
     sampler = None
     ground_obj = None
+    river, stage = None, (0.0, 0.0)
 
     def timed(label):
         class _T:
@@ -113,6 +121,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         sampler = res.get("sampler")
         ground_obj = res["objects"][0]
         report["parts"]["terrain"] = res["report"]
+        river = res.get("river")
+        land = terrain.resolve(dict(spec["terrain"]))
+        stage = (land.stage_x, land.stage_y)
     elif spec["island"] is not None:
         from .ground import island
         with timed("island"):
@@ -207,7 +218,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         report["parts"]["rocks"] = rock_reports
 
     # ---- cameras first, so grass can be limited to what is seen
-    cameras = _cameras(spec, subjects, ground_obj, height_at, report)
+    cameras = _cameras(spec, subjects, ground_obj, height_at, report, river, stage, camera_pins)
 
     # ---- grass
     if spec["grass"] is not None:
@@ -426,7 +437,21 @@ def _show_obstacle(shape: dict) -> None:
     obj.data.materials.append(mat)
 
 
-def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict) -> list:
+def _over_river(river, stage, height: float, ahead: float) -> tuple[list, list]:
+    """Where a camera stands and looks for a view along a river: over the water where it passes the stage,
+    ``height`` meters above it, aimed up the valley at the river ``ahead`` meters on."""
+    course = river.course
+    here = int(np.argmin(np.hypot(course.x - stage[0], course.y - stage[1])))
+    there = min(here + max(1, int(round(ahead / course.step))), course.x.size - 1)
+    if there - here < 2:  # the stage is at the head of the river: look down it instead
+        there = max(here - max(1, int(round(ahead / course.step))), 0)
+    location = [float(course.x[here]), float(course.y[here]), float(river.level[here]) + height]
+    target = [float(course.x[there]), float(course.y[there]), float(river.level[there]) + 0.6 * height]
+    return location, target
+
+
+def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict, river=None, stage=(0.0, 0.0),
+             pins: dict | None = None) -> list:
     """Create one camera per entry of ``cameras``. Returns ``[(object, entry), ...]``."""
     res = spec["render"].get("resolution", (1280, 960))
     bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y = int(res[0]), int(res[1])
@@ -435,7 +460,15 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict) ->
     for cam in spec["cameras"]:
         name = f"camera_{cam['name']}"
         lens = float(cam.get("lens", 50.0))
-        if "location" in cam:
+        along = cam.get("along")
+        if along is not None and (along != "river" or river is None):
+            report["notes"].append(f"camera {cam['name']!r}: \"along\": \"river\" needs terrain with a river (the preset "
+                                   "river_valley, or river_width on hills and mountains); framing the scene instead")
+            along = None
+        if along:
+            loc, target = _over_river(river, stage, float(cam.get("height", 120.0)), float(cam.get("ahead", 1500.0)))
+            obj = scene.look_at(loc, target, lens=lens, name=name)
+        elif "location" in cam:
             target = cam.get("look_at") or (list(_center(subjects)) if subjects else [0.0, 0.0, 1.5])
             loc = list(cam["location"])
             if len(loc) == 2:
@@ -461,6 +494,11 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict) ->
             obj.data.dof.use_dof = True
             obj.data.dof.focus_distance = float(cam["depth_of_field"].get("distance", 10.0))
             obj.data.dof.aperture_fstop = float(cam["depth_of_field"].get("fstop", 4.0))
+        if pins is not None:
+            if cam["name"] in pins:
+                obj.location, obj.rotation_euler, obj.data.shift_x, obj.data.shift_y = pins[cam["name"]]
+            else:
+                pins[cam["name"]] = (obj.location.copy(), obj.rotation_euler.copy(), obj.data.shift_x, obj.data.shift_y)
         info[cam["name"]] = {"location": [round(v, 2) for v in obj.location], "lens": lens}
         made.append((obj, cam))
     if made:
