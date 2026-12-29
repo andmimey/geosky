@@ -91,6 +91,8 @@ class Graph:
     def ramp(self, fac, colors):
         n = self.node("ShaderNodeValToRGB")
         el = n.color_ramp.elements
+        if len(colors) == 1:  # a new ramp has two stops, and the second would stay white
+            colors = [colors[0]] * 2
         while len(el) < len(colors):
             el.new(0.5)
         for i, c in enumerate(colors):
