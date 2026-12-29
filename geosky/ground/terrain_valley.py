@@ -347,8 +347,12 @@ class _Works:
         geomorphic applications", Geomorphology, 2010). In a channel the whole area counts.
         """
         first, full = 25.0 * self.rill ** 2, 900.0 * self.rill ** 2
-        channel = np.clip(np.log(self.area / first) / np.log(full / first), 0.0, 1.0)
-        return self.area * (self.rill / self.cell) ** (1.0 - channel)
+        share = np.where(self.area < full, self.rill / self.cell, 1.0)
+        # Only between the two, with a little to spare for rounding, does the share need working out.
+        between = np.flatnonzero((self.area > 0.99 * first) & (self.area < 1.01 * full))
+        channel = np.clip(np.log(self.area[between] / first) / np.log(full / first), 0.0, 1.0)
+        share[between] = (self.rill / self.cell) ** (1.0 - channel)
+        return self.area * share
 
     def follow(self, wide: "_Works") -> None:
         """Take over the height of the rim, and the streams that cross it, from the wide grid."""

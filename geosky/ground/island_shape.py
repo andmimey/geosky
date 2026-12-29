@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .. import native
 from .rock_shape import _gradient, _largest_piece, _look_up, _sample_field, surface_nets
 from .terrain_noise import fbm2, fbm3, noise2, noise3, scars3
 
@@ -192,29 +193,7 @@ class _Lattice:
 
     def distance(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Distance to the outside of the kept blocks, and to the joint with the next kept block, in meters."""
-        u = q @ self.to_cell.T
-        base = np.floor(u).astype(np.int64) - self.first
-        n = len(q)
-        best = [np.full(n, 1e6, np.float32) for _ in range(3)]       # nearest kept, second kept, nearest lost
-        who = [np.zeros(n, np.int64) for _ in range(3)]
-        _, ny, nz = self.count
-        limit = self.count - 1
-        for dx in (-1, 0, 1):
-            ix = np.clip(base[:, 0] + dx, 0, limit[0]) * ny * nz
-            for dy in (-1, 0, 1):
-                ixy = ix + np.clip(base[:, 1] + dy, 0, limit[1]) * nz
-                for dz in (-1, 0, 1):
-                    i = ixy + np.clip(base[:, 2] + dz, 0, limit[2])
-                    d = u - self.place[i]
-                    d2 = np.einsum("ij,ij->i", d, d)
-                    kept = self.kept[i]
-                    first = kept & (d2 < best[0])
-                    second = kept & ~first & (d2 < best[1])
-                    best[1] = np.where(first, best[0], np.where(second, d2, best[1]))
-                    who[1] = np.where(first, who[0], np.where(second, i, who[1]))
-                    best[0], who[0] = np.where(first, d2, best[0]), np.where(first, i, who[0])
-                    lost = ~kept & (d2 < best[2])
-                    best[2], who[2] = np.where(lost, d2, best[2]), np.where(lost, i, who[2])
+        best, who = self._nearest(q @ self.to_cell.T)
 
         def face(a, b):
             """Distance to the plane halfway between two lattice points, positive on the side of ``b``."""
@@ -226,6 +205,34 @@ class _Lattice:
         out = np.where(none, 0.6, np.where(all_kept, -0.6, np.clip(face(0, 2), -0.6, 0.6)))
         seam = np.where(best[1] > 1e5, 0.6, np.clip(-face(0, 1), 0.0, 0.6))
         return out.astype(np.float32), seam.astype(np.float32)
+
+    def _nearest(self, u: np.ndarray) -> tuple[list, list]:
+        """Squared distances to the nearest kept block, the second kept one and the nearest lost one, and which they are."""
+        if native.core and u.dtype == np.float32:
+            return native.core.blocks(u, self.place, self.kept, self.first.tolist(), self.count.tolist())
+        base = np.floor(u).astype(np.int64) - self.first
+        n = len(u)
+        best = [np.full(n, 1e6, np.float32) for _ in range(3)]       # nearest kept, second kept, nearest lost
+        who = [np.zeros(n, np.int64) for _ in range(3)]
+        _, ny, nz = self.count
+        limit = self.count - 1
+        for dx in (-1, 0, 1):
+            ix = np.clip(base[:, 0] + dx, 0, limit[0]) * ny * nz
+            for dy in (-1, 0, 1):
+                ixy = ix + np.clip(base[:, 1] + dy, 0, limit[1]) * nz
+                for dz in (-1, 0, 1):
+                    i = ixy + np.clip(base[:, 2] + dz, 0, limit[2])
+                    d = u - self.place[i]
+                    d2 = d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1] + d[:, 2] * d[:, 2]
+                    kept = self.kept[i]
+                    first = kept & (d2 < best[0])
+                    second = kept & ~first & (d2 < best[1])
+                    best[1] = np.where(first, best[0], np.where(second, d2, best[1]))
+                    who[1] = np.where(first, who[0], np.where(second, i, who[1]))
+                    best[0], who[0] = np.where(first, d2, best[0]), np.where(first, i, who[0])
+                    lost = ~kept & (d2 < best[2])
+                    best[2], who[2] = np.where(lost, d2, best[2]), np.where(lost, i, who[2])
+        return best, who
 
 
 class SoilField:

@@ -280,7 +280,7 @@ def settle(h: np.ndarray, cell: float, tangent: np.ndarray, passes: int, reach: 
 
 def _block_means(h: np.ndarray, factor: int) -> np.ndarray:
     """The mean of each block of ``factor`` by ``factor`` cells."""
-    if _compiled(h, 1.0) and factor <= 128:
+    if _compiled(h, 1.0) and h.flags.c_contiguous and factor <= 128:     # another layout adds up in another order
         return native.core.block_means(h, factor)
     ny, nx = (n // factor * factor for n in h.shape)
     return h[:ny, :nx].reshape(ny // factor, factor, nx // factor, factor).mean(axis=(1, 3))

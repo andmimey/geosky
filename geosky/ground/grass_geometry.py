@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from .. import native
 from .grass_wind import AXIS_POINTS
 
 BLADE, PAINT = 0, 1
@@ -92,7 +93,10 @@ class MeshData:
 
     def place_on(self, axis, points) -> np.ndarray:
         """Nearest place, 0 to 1, of each point on its center line."""
-        line = np.concatenate(self.axis_points)[axis]
+        lines = np.concatenate(self.axis_points)
+        if native.core:
+            return native.core.place_on(lines, axis, points)
+        line = lines[axis]
         a, ab = line[:, :-1], np.diff(line, axis=1)
         to = points[:, None] - a
         t = np.clip((to * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-18), 0.0, 1.0)
@@ -354,6 +358,37 @@ def litter(rng, radius: float, count: int, length: float, width: float) -> MeshD
 
 
 # ------------------------------------------------------------------------------- stems and seeds
+def _tubes(paths: np.ndarray, radii: np.ndarray, cos: np.ndarray, sin: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Vertices (n, k, sides, 3) around ``paths`` (n, k, 3) at the angles with ``cos`` and ``sin``, and the quads between them."""
+    if native.core and paths.flags.c_contiguous:         # NumPy adds up a mean in another order for other layouts
+        return native.core.tubes(paths, radii, cos, sin)
+    (n, k), sides = radii.shape, len(cos)
+    tangent = normalize(np.gradient(paths, axis=1))
+    mean = normalize(tangent.mean(axis=1))
+    ref = np.eye(3)[np.argmin(np.abs(mean), axis=1)][:, None, :]
+    side = normalize(np.cross(tangent, ref))
+    other = np.cross(tangent, side)
+    ring = side[:, :, None, :] * cos[None, None, :, None] + other[:, :, None, :] * sin[None, None, :, None]
+    i, j = np.meshgrid(np.arange(k - 1), np.arange(sides), indexing="ij")
+    j2 = (j + 1) % sides
+    one = np.stack([i * sides + j, i * sides + j2, (i + 1) * sides + j2, (i + 1) * sides + j], axis=-1).reshape(-1, 4)
+    quads = (one[None] + (np.arange(n) * k * sides)[:, None, None]).reshape(-1, 4)
+    return paths[:, :, None, :] + ring * radii[:, :, None, None], quads
+
+
+def _spindles(base: np.ndarray, d: np.ndarray, length: np.ndarray, width: np.ndarray, belly: float, flatten: float) -> np.ndarray:
+    """Vertices (n, 6, 3) of spindles: the base, four around the belly, the tip."""
+    if native.core:
+        return native.core.spindles(base, d, length, width, belly, flatten)
+    d = normalize(d)
+    ref = np.eye(3)[np.argmin(np.abs(d), axis=1)]
+    side = normalize(np.cross(d, ref))
+    other = np.cross(d, side)
+    ln, w = length[:, None], width[:, None] / 2
+    mid = base + d * ln * belly
+    return np.stack([base, mid + side * w, mid + other * w * flatten, mid - side * w, mid - other * w * flatten, base + d * ln], axis=1)
+
+
 def add_tubes(mesh: MeshData, paths, radii, color, sides: int = 3, gloss: float = 0.0, axis=None) -> None:
     """Thin stems along ``paths`` (n, k, 3) with ``radii`` broadcast to (n, k).
 
@@ -363,19 +398,9 @@ def add_tubes(mesh: MeshData, paths, radii, color, sides: int = 3, gloss: float 
     n, k = paths.shape[:2]
     if n == 0:
         return
-    tangent = normalize(np.gradient(paths, axis=1))
-    mean = normalize(tangent.mean(axis=1))
-    ref = np.eye(3)[np.argmin(np.abs(mean), axis=1)][:, None, :]
-    side = normalize(np.cross(tangent, ref))
-    other = np.cross(tangent, side)
     a = np.arange(sides) * 2 * np.pi / sides
-    r = np.broadcast_to(np.asarray(radii, float), (n, k))[:, :, None, None]
-    ring = side[:, :, None, :] * np.cos(a)[None, None, :, None] + other[:, :, None, :] * np.sin(a)[None, None, :, None]
-    verts = paths[:, :, None, :] + ring * r
-    i, j = np.meshgrid(np.arange(k - 1), np.arange(sides), indexing="ij")
-    j2 = (j + 1) % sides
-    one = np.stack([i * sides + j, i * sides + j2, (i + 1) * sides + j2, (i + 1) * sides + j], axis=-1).reshape(-1, 4)
-    quads = (one[None] + (np.arange(n) * k * sides)[:, None, None]).reshape(-1, 4)
+    r = np.broadcast_to(np.asarray(radii, float), (n, k))
+    verts, quads = _tubes(paths, r, np.cos(a), np.sin(a))
     col = np.broadcast_to(np.asarray(color, float), (n, k, 4)) if np.ndim(color) != 1 else np.broadcast_to(color, (n, k, 4))
     mesh.add(verts, quads=quads, color=np.repeat(col[:, :, None, :], sides, axis=2).reshape(-1, 4), gloss=gloss,
              axis=None if axis is None else np.repeat(axis, k * sides))
@@ -388,14 +413,8 @@ def add_spindles(mesh: MeshData, base, direction, length, width, color, tip_colo
     n = len(base)
     if n == 0:
         return
-    d = normalize(d)
-    ref = np.eye(3)[np.argmin(np.abs(d), axis=1)]
-    side = normalize(np.cross(d, ref))
-    other = np.cross(d, side)
-    ln = np.broadcast_to(np.asarray(length, float), (n,))[:, None]
-    w = np.broadcast_to(np.asarray(width, float), (n,))[:, None] / 2
-    mid = base + d * ln * belly
-    verts = np.stack([base, mid + side * w, mid + other * w * flatten, mid - side * w, mid - other * w * flatten, base + d * ln], axis=1)
+    length, width = (np.broadcast_to(np.asarray(v, float), (n,)) for v in (length, width))
+    verts = _spindles(base, d, length, width, belly, flatten)
     faces = np.array([[0, 2, 1], [0, 3, 2], [0, 4, 3], [0, 1, 4], [5, 1, 2], [5, 2, 3], [5, 3, 4], [5, 4, 1]])
     tris = (faces[None] + (np.arange(n) * 6)[:, None, None]).reshape(-1, 3)
     col = np.broadcast_to(np.asarray(color, float), (n, 4))
