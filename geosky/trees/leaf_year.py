@@ -16,6 +16,8 @@ with the first leaves gone, or bare with its buds.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
 from .leaf_parts import FLOWER, FOLIAGE, FRUIT, SIDE_BUD
@@ -84,16 +86,23 @@ def _fall_time(cal, share) -> np.ndarray:
     return GUSTY * leaf_fall_time(cal, share) + (1.0 - GUSTY) * steady
 
 
+def follow(year, previous=None) -> SimpleNamespace:
+    """What a :class:`Crown` has to know of the years before its own, for twigs to keep their identity: ``year`` and all
+    that ``previous`` followed. It is small, so the years themselves need not be kept."""
+    crown = Crown(year, {}, previous=previous)
+    return SimpleNamespace(foot=crown.foot, levels=crown.levels, in_after=crown.in_after, end_keys=crown.end_keys)
+
+
 class Crown:
     """All twigs of a tree during one :class:`~geosky.trees.phenology.Year`.
 
     ``placement`` is what ``foliage.make_twigs`` or ``foliage.YearTwigs`` says about placing its
     twigs (side_density, side_angle, level, scale, sleeve). Pass the Crown of the year before as
-    ``previous`` when a sequence crosses the new year, so that twigs keep their identity.
+    ``previous`` when a sequence crosses the new year, or what :func:`follow` keeps of it, so that twigs keep their identity.
     ``at(time)`` gives the tree, its twigs and the state of their leaves at one moment.
     """
 
-    def __init__(self, year, placement: dict, evergreen: bool = False, previous: "Crown | None" = None, seed: int = 0):
+    def __init__(self, year, placement: dict, evergreen: bool = False, previous: "Crown | SimpleNamespace | None" = None, seed: int = 0):
         self.year, self.evergreen, self.seed = year, evergreen, int(seed)
         self.level = float(placement.get("level", 0.5))
         self.side_angle = np.radians(placement.get("side_angle", 50.0))

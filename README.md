@@ -136,7 +136,9 @@ summer and is never bare. An olive grows in spring and again with the autumn rai
 built at any moment of any year, so a film of it growing shows time passing and not a jump a year.
 
 A tree also answers its surroundings. Next to a wall it grows away from the wall. In a wood it
-reaches up and loses its lower branches. Pruning is an event in the file: lift, top, pollard,
+reaches up and loses its lower branches. Where crowns meet they can keep apart, as they do in many
+woods: twigs that knock together in the wind lose their buds, and channels of sky stay open between
+the trees (`crown_shyness`, off unless you ask for it). Pruning is an event in the file: lift, top, pollard,
 coppice, clip to a shape, thin. Each cut wakes buds below it, as it does on a real tree.
 
 ## Everything has a time
@@ -184,6 +186,9 @@ geosky is written from the published work on how trees grow and how to compute i
 - W. Pałubicki and others, "Self-organizing tree models for image synthesis", ACM Transactions on
   Graphics 28(3), 2009. Trees that find their form by competing for light and space.
 
+- F. E. Putz, G. G. Parker and R. M. Archibald, "Mechanical abrasion and intercrown spacing", American
+  Midland Naturalist 112, 1984. Why neighboring crowns keep apart.
+
 The cloud, terrain, grass and rock modules name their sources in their own files.
 
 ## For agents
@@ -206,7 +211,7 @@ than silently drawn.
 | `geosky/scene.py`, `render.py` | Sky, cameras, a scale rod; render settings, image checks, contact sheets |
 | `geosky/paramset.py` | Parameters that carry their own range and description |
 | `geosky/trees/sim.py` | The growth simulation |
-| `geosky/trees/light.py`, `pruning.py` | Shade between trees; pruning events |
+| `geosky/trees/light.py`, `contact.py`, `pruning.py` | Shade between trees; twigs that knock together; pruning events |
 | `geosky/trees/phenology.py`, `litter.py`, `film.py` | The calendar of each species; what a tree has shed; trees filmed through their years |
 | `geosky/trees/species.py` | The species presets |
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
