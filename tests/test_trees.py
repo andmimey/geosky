@@ -416,3 +416,15 @@ def test_new_species_keep_their_proportions(name, wide_for_its_height, bare_stem
     m = sk.metrics()
     assert wide_for_its_height[0] < m["crown_width_m"] / m["height_m"] < wide_for_its_height[1]
     assert bare_stem[0] <= m["first_branch_height_m"] / m["height_m"] < bare_stem[1]
+
+
+def test_needles_set_at_once_stand_as_needles_set_one_by_one():
+    from geosky.trees import leaf_parts as parts
+    rng = np.random.default_rng(2)
+    axes = np.concatenate([parts.unit(rng.normal(size=(500, 3))), [parts.X, -parts.X, parts.Y, parts.Z]])
+    one_by_one = np.array([parts.square_to(parts.X, a) for a in axes])
+    assert np.array_equal(parts.all_square_to(parts.X, axes), one_by_one)
+    path = parts.Path(rng.normal(size=(7, 3)).cumsum(axis=0))
+    f = np.linspace(-0.1, 1.1, 40)
+    for together, single in zip(path.at(f), zip(*(path.at(v) for v in f))):
+        assert np.array_equal(together, np.array(single))

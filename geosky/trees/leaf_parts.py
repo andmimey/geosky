@@ -35,6 +35,18 @@ def square_to(v: np.ndarray, axis: np.ndarray, fallback: np.ndarray | None = Non
     return out / n
 
 
+def all_square_to(v: np.ndarray, axes: np.ndarray) -> np.ndarray:
+    """:func:`square_to` for many unit vectors (n, 3) at once, to the same bits."""
+    # Products of single rows and columns, because these round as ``@`` does for two vectors.
+    out = v - (axes @ v[:, None]) * axes
+    n = np.sqrt(out[:, None, :] @ out[:, :, None])[:, 0]
+    small = n[:, 0] < 1e-3
+    out = out / np.where(small[:, None], 1.0, n)
+    for i in np.flatnonzero(small):
+        out[i] = square_to(v, axes[i])
+    return out
+
+
 def turn(v: np.ndarray, axis: np.ndarray, angle: float) -> np.ndarray:
     """Rotate ``v`` about the unit vector ``axis``."""
     c, s = np.cos(angle), np.sin(angle)
@@ -117,11 +129,11 @@ class Path:
         self.length = float(self.s[-1])
         self.tangents = unit(np.gradient(self.points, axis=0))
 
-    def at(self, f: float) -> tuple[np.ndarray, np.ndarray]:
-        """Position and direction at the fraction ``f`` (0 to 1)."""
+    def at(self, f) -> tuple[np.ndarray, np.ndarray]:
+        """Position and direction at the fraction ``f`` (0 to 1), or at each of an array of them."""
         d = np.clip(f, 0, 1) * self.length
-        p = np.array([np.interp(d, self.s, self.points[:, k]) for k in range(3)])
-        t = np.array([np.interp(d, self.s, self.tangents[:, k]) for k in range(3)])
+        p = np.stack([np.interp(d, self.s, self.points[:, k]) for k in range(3)], axis=-1)
+        t = np.stack([np.interp(d, self.s, self.tangents[:, k]) for k in range(3)], axis=-1)
         return p, unit(t)
 
 
