@@ -318,6 +318,10 @@ class History:
                    for s in self.run.stages]
         return np.polyfit(ages, heights, min(4, len(ages) - 1))
 
+    def river(self, age: float) -> rivers.River | None:
+        """The river at ``age``, without the land around it."""
+        return self._river(age)
+
     def _river(self, age: float) -> rivers.River | None:
         if self.params.river_width <= 0.0:
             return None

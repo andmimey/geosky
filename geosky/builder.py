@@ -52,6 +52,9 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
                              quality=quality, base_dir=base_dir, frame=k, terrain_until=oldest, camera_pins=pins)
         values = {path: specs._between(keys, k - 1, count, path) for path, keys in spec["sequence"]["vary"].items()}
         moments.append({"frame": k, **values, "seconds": round(time.time() - clock, 1)})
+        drops = [d["now"] for d in report["parts"].get("water", []) if "now" in d]
+        if drops:
+            moments[-1]["water"] = drops
         notes += [n for n in report["notes"] if n not in notes]
         for name, image in report["images"].items():
             pictures.setdefault(name, []).append(image)
@@ -103,6 +106,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     sampler = None
     ground_obj = None
     river, stage = None, (0.0, 0.0)
+    wood, stones = [], []             # what a drop of water can land on
 
     def timed(label):
         class _T:
@@ -186,6 +190,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                     edge = tspec.get("trunk_relief_edge")
                     built["objects"].append(bark.displace_trunk(built["objects"][0], height=float(tspec["trunk_relief"]),
                                                                 edge_length=float(edge) if edge else None))
+                wood.append(sk)
                 built["report"]["species"] = specs._species_title(tspec.get("species", "generic"))
                 built["report"]["position"] = [round(float(v), 2) for v in t.origin]
                 built["report"]["notes"] = res["notes"]
@@ -213,6 +218,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 res = rocks.build({**r, "sampler": sampler} if sampler is not None else r, seed=seed + 31 * i,
                                   collection=scene.collection("rocks"))
                 rock_reports.append(res["report"])
+                stones.append(res["objects"][0])
                 if subject:
                     subjects.extend(res["objects"])
         report["parts"]["rocks"] = rock_reports
@@ -267,6 +273,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         if visibility:
             report["parts"]["haze"] = {"visibility_km": visibility,
                                        "materials": terrain_material.haze_materials(bpy.data.materials, visibility)}
+
+    # ---- where a drop of water goes
+    if spec["water"]["drop"]:
+        report["parts"]["water"] = _drops(spec, wood, stones, sampler, river, cameras, report["notes"])
 
     # ---- output
     if out_dir:
@@ -400,6 +410,36 @@ def _place_cloud(clouds, c: dict, cam, index: int) -> dict:
     spot = cam.location + forward * distance + right * (float(side) * half)
     c["position"] = [round(spot.x, 1), round(spot.y, 1), float(p.position[2])]
     return c
+
+
+def _drops(spec: dict, wood: list, stones: list, sampler, river, cameras: list, notes: list) -> list[dict]:
+    """The way of each drop the spec asks for, in the world and in each camera's picture."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from .water import asked
+    from .water.view import View
+
+    def mesh_of(obj):
+        points = np.empty(3 * len(obj.data.vertices), np.float32)
+        obj.data.vertices.foreach_get("co", points)
+        corners = np.empty(len(obj.data.loops), np.int32)
+        obj.data.loops.foreach_get("vertex_index", corners)
+        matrix = np.array(obj.matrix_world)
+        return SimpleNamespace(points=points.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3], quads=corners.reshape(-1, 4))
+
+    bpy.context.view_layer.update()
+    size = spec["render"].get("resolution", (1280, 960))
+    views = {entry["name"]: View.of(obj, size) for obj, entry in cameras}
+    out = []
+    for ask in spec["water"]["drop"]:
+        try:
+            wanted = str(ask.get("on", "")).startswith("rocks")
+            out.append(asked.describe(ask, asked.trace(ask, wood, [mesh_of(s) for s in stones] if wanted else [], sampler, river), views))
+        except ValueError as exc:
+            notes.append(f"water.drop: {exc}")
+    return out
 
 
 def _show_obstacle(shape: dict) -> None:

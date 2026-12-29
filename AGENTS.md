@@ -85,6 +85,17 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   set `dryness` or `flower_density` yourself.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too.
+- `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
+  the first tree and follows it: along the wood while that leads down, off it as a drip where a
+  branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`
+  or `island`, and `at` is the place it lands, `[x, y]` (needed on land). With `ride` (meters) a
+  drop that reaches the river goes that far down it; `reach` (meters) sets how far around `at` the
+  land is searched. Nothing is drawn: `parts.water` in the report has the
+  way as points in the world, a time in seconds and a state for each (`on`, `falling`, `afloat`), and
+  the same points in each camera's picture as shares from its left and top, which do not say whether
+  something stands in front. `time` adds `now`, where the drop is that many seconds after it landed. To wet
+  the bark behind a drop on a close-up trunk (`bark.trunk_piece`), use `geosky.wet` from Python: see
+  `unroll` and `wet` there.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it.
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
@@ -185,6 +196,7 @@ be filmed this way:
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
+| `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
 | `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |
 
