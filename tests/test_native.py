@@ -18,7 +18,7 @@ from geosky.ground import grass_geometry, island, island_shape, rock_shape, rock
 from geosky.ground import terrain_erosion as erosion
 from geosky.ground import terrain_river, terrain_valley
 from geosky.sky import clouds, density, evolution
-from geosky.trees import light, sim, store, topology, tree
+from geosky.trees import contact, light, sim, store, topology, tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 compiled = pytest.mark.skipif(native.core is None, reason=f"the compiled core is {native.state}")
@@ -116,6 +116,14 @@ def test_tree_is_the_same(monkeypatch, spec):
 @compiled
 def test_group_of_trees_is_the_same(monkeypatch):
     specs = [{"species": s, "age": 12, "seed": i, "position": [3.0 * i, 0.5 * i]} for i, s in enumerate(("beech", "norway_maple", "scots_pine"))]
+    both(monkeypatch, lambda: [grown.skeleton() for grown, _ in tree.grow_group(specs)])
+
+
+@compiled
+def test_stand_with_crown_shyness_is_the_same(monkeypatch):
+    shy = {"crown_shyness": 0.7, "shyness_gap": 1.2}
+    specs = [{"species": s, "age": 18, "seed": i, "position": [3.0 * (i % 2), 3.0 * (i // 2)], "params": shy}
+             for i, s in enumerate(("english_oak", "beech", "scots_pine", "ash"))]
     both(monkeypatch, lambda: [grown.skeleton() for grown, _ in tree.grow_group(specs)])
 
 
@@ -225,6 +233,16 @@ def test_light(monkeypatch):
         field.build(points, area, blockers=lambda q: 0.2 * (q[:, 0] > 2.0))
         return field.exposure, field.direction, field.sample(asked)
     both(monkeypatch, make)
+
+
+@compiled
+def test_twigs_within_reach(monkeypatch):
+    rng = np.random.default_rng(6)
+    owner = np.repeat(np.arange(6), 5000)
+    points = rng.normal(size=(30_000, 3)) * [1.5, 1.5, 3.0] + np.stack([owner % 3, owner // 3, 0 * owner], axis=1) * 2.5
+    reach, twig = np.repeat([0.0, 0.1, 0.3, 0.1, 0.2, 0.3], 5000), rng.random(30_000) < 0.4
+    found = both(monkeypatch, lambda: contact.within_reach(points, owner, reach, twig))[""]
+    assert 1000 < found.sum() < 25_000
 
 
 def land(ny: int, nx: int, seed: int = 0) -> np.ndarray:

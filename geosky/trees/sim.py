@@ -14,6 +14,8 @@ A tree is a set of nodes joined by parent links. Each simulated year:
 7. Mechanics. Branches bend under the weight they have gained since last year, against
    the stiffness of the wood they have now, and reaction wood lifts their young ends.
 8. Dominance. At every fork the stronger child becomes the continuation of the axis.
+9. Wind. Where the crowns of neighbors come within reach of each other, twigs knock together
+   and buds are lost (``crown_shyness``, off by default).
 
 Only numpy is needed, so the simulation runs outside Blender too.
 """
@@ -26,6 +28,7 @@ import numpy as np
 
 from .. import native
 from . import pruning
+from .contact import within_reach
 from .light import LightField
 from .params import TreeParams
 from .store import Store
@@ -41,6 +44,11 @@ SPROUTS_PER_METER = 2.5
 CLING_GAP = 0.12
 #: difference in growth strain between reaction wood and the wood opposite it
 REACTION_STRAIN = 0.002
+#: heights of a tree in meters from which its crown begins to swing into its neighbors, and from which it does so fully
+SWINGS = (5.0, 15.0)
+#: How far twigs travel in the wind in each direction, compared with the reach of ``shyness_gap``. The trunk carries
+#: them sideways; a branch that stands out level hardly gives along its length but bobs up and down, which goes further.
+BOB = np.array([1.0, 1.0, 2.0])
 
 NODE_FIELDS = {
     "pos": (np.float64, (3,), 0.0),
@@ -254,6 +262,7 @@ class Tree:
         # features that are off by default draw from their own stream, so that switching one on
         # leaves the rest of the tree as it was
         self._sprout_rng = np.random.default_rng([seed, 1])
+        self._wind_rng = np.random.default_rng([seed, 2])
         start = UP
         if params.lean > 0.0:
             tilt, bearing = np.radians(params.lean), np.radians(params.lean_azimuth)
@@ -899,6 +908,49 @@ class Tree:
         if len(B):
             B.dir = _unit(_rotate(B.dir, total[B.node]))
 
+    # ------------------------------------------------------ neighbors in the wind
+    def _swing(self) -> float:
+        """How close another tree's twigs may come before the two knock together in the wind, in meters."""
+        if self.p.crown_shyness <= 0.0:
+            return 0.0
+        low, high = SWINGS
+        height = float(self.nodes.pos[:, 2].max() - self.origin[2])
+        return self.p.shyness_gap * min(max((height - low) / (high - low), 0.0), 1.0)
+
+    def _outer(self, year: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The nodes that count when crowns meet: which they are, which of them bear leaves that others run into, and
+        which have something to lose, a living tip, a bud or the soft shoot of this ``year``."""
+        N, B = self.nodes, self.buds
+        leafy = self._leafy(year)
+        tender = (N.tip == 1) | (N.birth == year)
+        tender[B.node] = True
+        tender[0] = False
+        at = np.nonzero(leafy | tender)[0]
+        return at, leafy[at], tender[at]
+
+    def _lose_to_wind(self, year: int, touched: np.ndarray) -> None:
+        """Take from the nodes ``touched`` what the knocking of a neighbor's twigs breaks off this ``year``.
+
+        A shoot of this year is still soft and ends where it was hit. An older twig loses its tip and its buds; when
+        nothing alive is left on it, it dries up and falls the year after. The buds behind carry the branch on.
+        """
+        N, B = self.nodes, self.buds
+        hit = touched[self._wind_rng.random(len(touched)) < self.p.crown_shyness]
+        if len(hit) == 0:
+            return
+        struck = np.zeros(len(N), dtype=bool)
+        struck[hit] = True
+        N.tip[struck & (N.tip == 1)] = 2
+        B.compact(~struck[B.node])
+        broken = struck & (N.birth == year)
+        if broken.any():
+            gone = Topology(N.parent, N.main).descendants_of(broken)
+            stubs = ~gone & (N.main >= 0) & gone[np.maximum(N.main, 0)]
+            N.tip[stubs] = 2
+            self._remove(gone)
+            self._dominance(Topology(N.parent, N.main))
+        self.log[-1].update(nodes=len(N), tips=int((N.tip == 1).sum()), height=float(N.pos[:, 2].max() - self.origin[2]))
+
     # --------------------------------------------------------------- dominance
     def _dominance(self, topo: Topology) -> None:
         p, N = self.p, self.nodes
@@ -1021,9 +1073,47 @@ class Stand:
                                  extents=self.env.extents)
             for t in self.trees:
                 t.step(self.year, self.light)
+            self._keep_apart()
             self.year += 1
             if on_year is not None:
                 on_year(self, self.year)
+
+    def _keep_apart(self) -> None:
+        """Crown shyness: what the trees lose where their twigs knock together in the wind.
+
+        In many stands the crowns of neighbors do not touch, and channels of sky run between them. The best supported
+        cause is wear: crowns that sway into each other break twigs and lose buds along the line where they meet.
+        Gaps between black mangroves were wider where the trees swung further (Putz, Parker and Archibald 1984,
+        American Midland Naturalist 112). Lodgepole pines 15 m tall hit their neighbors about once a second in a
+        moderate wind (Rudnicki, Silins, Lieffers and Josi 2001, Trees 15), and groups of them that were tethered so
+        that they could not made a fuller canopy (Meng and others 2006, Journal of Ecology 94). In an old mixed wood
+        more than half the side branches of beech, hornbeam and linden had been broken by wear within six years (Hajek,
+        Seidel and Leuschner 2015, Forest Ecology and Management 348). Eucalyptus is the classic case (Jacobs 1955,
+        Growth Habits of the Eucalypts).
+
+        So at the end of a year's growth every tip, bud and soft new shoot that stands within reach of another tree's
+        leafy twigs is lost with the chance ``crown_shyness``. The reach is ``shyness_gap``, and less for a short tree:
+        pine stands under 10 m show little shyness and those over 15 m a good deal (Rudnicki, Lieffers and Silins, Tree
+        height and bole slenderness control crown shyness in lodgepole pine, University of Alberta). The buds behind
+        grow toward the neighbor again and are met again, so the gap is kept up year after year and not cut once. The
+        other cause that is discussed, shoots that stop in the shade of a neighbor's leaves, needs no rule of its own:
+        the trees of a stand already grow in one light field.
+
+        Left out: a slender tree swings further than a stout one of the same height, the lower crown swings less than
+        the top, and a windy site wears more than a sheltered one. ``shyness_gap`` has to stand for all of that.
+        """
+        trees = [t for t in self.trees if self.year >= t.planted]
+        swing = [t._swing() for t in trees]
+        if len(trees) < 2 or max(swing) <= 0.0:
+            return
+        outer = [t._outer(self.year) for t in trees]
+        size = [len(at) for at, _, _ in outer]
+        near = within_reach(np.concatenate([t.nodes.pos[at] for t, (at, _, _) in zip(trees, outer)]) / BOB,
+                            np.repeat(np.arange(len(trees)), size),
+                            np.repeat(swing, size) * np.concatenate([tender for _, _, tender in outer]),
+                            np.concatenate([leafy for _, leafy, _ in outer]))
+        for t, (at, _, _), mine in zip(trees, outer, np.split(near, np.cumsum(size)[:-1])):
+            t._lose_to_wind(self.year, at[mine])
 
 
 def grow_tree(params: TreeParams, age: int, seed: int = 0, env: Environment | None = None,

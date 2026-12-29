@@ -19,6 +19,7 @@ use pyo3::exceptions::{PyImportError, PyValueError};
 use pyo3::prelude::*;
 
 mod cloud;
+mod contact;
 mod erosion;
 mod grass;
 mod keep;
@@ -32,7 +33,7 @@ static MEMORY: keep::Keep = keep::Keep::new();
 
 /// Counts up whenever a function changes its arguments or its meaning, so that geosky/native.py can tell a
 /// library built from older source and leave it alone.
-const INTERFACE: u32 = 1;
+const INTERFACE: u32 = 2;
 
 /// A NumPy array as a plain slice in row order: borrowed where its memory allows, copied otherwise.
 pub(crate) fn flat<'a, T: Element + Copy, D: Dimension>(a: &'a PyReadonlyArray<'_, T, D>) -> Cow<'a, [T]> {
@@ -76,6 +77,8 @@ mod _core {
 
     #[pymodule_export]
     use super::cloud::{ellipsoid_distance, enlarge, perlin, sample_tile, smoothstep, sphere_distance, trilinear, voxel_centers, worley};
+    #[pymodule_export]
+    use super::contact::within_reach;
     #[pymodule_export]
     use super::erosion::{accumulate, block_means, blur, cut_down, fill_pits, interpolate, nearest, receivers, slump, solve_upstream};
     #[pymodule_export]

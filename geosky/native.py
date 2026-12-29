@@ -21,7 +21,7 @@ import subprocess
 import sys
 
 #: goes up with ``INTERFACE`` in native/src/lib.rs when a compiled function changes its arguments or meaning
-INTERFACE = 1
+INTERFACE = 2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "native")

@@ -146,6 +146,7 @@ tuning: it draws the wood in seconds.
 | Should change character with age (a spire when young, a flat top when old) | `stages`: a list of `{"from_age": 40, "over": 15, "params": {...}}` |
 | Drawn up thin among other trees | `shade_avoidance` |
 | Lower branches should lie flat in the shade (beech, fir) | `shade_plagiotropy` |
+| Crowns of neighbors grow into each other, should keep apart with sky between them | `crown_shyness` 0.8, on every tree of the stand (see below) |
 | Narrow foot and strong top, or a low bushy tree | `apical_control` above or below 0 |
 | Branch ends should turn up while the limb sags (spruce: `sag` 5 with this at 0.6) | `reaction_wood` |
 | Should stand at a slant with a curved butt | `lean`, `lean_azimuth` |
@@ -169,6 +170,25 @@ before deciding a parameter is wrong: single trees vary, as real ones do.
 Trees closer than 30 m to each other are grown together and shade each other, so a group
 looks like a group: taller, narrower, bare on the inside. `neighbors` does the same for a single
 tree. An obstacle blocks and shades; a wall to the south makes a tree lean north.
+
+Crowns that meet grow into each other unless you ask for crown shyness: twigs of neighbors that knock
+together in the wind lose their buds, and channels of sky stay open between the crowns. It is off by
+default for every species. A stand of one age, 36 trees about 6 m apart:
+
+    "trees": [{"species": "english_oak", "age": 60, "count": 36, "spacing": 5,
+               "area": {"center": [0, 0], "radius": 20},
+               "params": {"crown_shyness": 0.8, "shyness_gap": 1.3}}]
+
+- `crown_shyness` is the yearly chance that a tip, bud or new shoot in reach of a neighbor is lost: 0.8
+  to 1 for clean channels, 0.3 to 0.5 for narrower, ragged ones. It is best documented for pines and
+  eucalyptus; beech, hornbeam and linden wear at each other too. A stand loses 5 to 10% of its shoot tips
+  by it, most of them on small trees hemmed in by large ones; a low value costs them more, not less.
+- `shyness_gap` is the distance kept between shoot tips, in meters. Leaves fill part of it: 0.9 gives
+  hairlines, 1.3 channels 0.3 to 0.5 m wide seen from above, 1.8 broad ones.
+- Only a tree that has it gives way, so give it to every tree, also when species are mixed.
+- It comes with height: nothing below 5 m, half the gap at 10 m, all of it from 15 m.
+- Trees at the edge of a stand spread outward: plant a few rows more than the picture shows. Look steeply
+  down on trees of about one height, since a tall tree hides the gap behind it.
 
 ### Time
 
