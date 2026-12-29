@@ -21,6 +21,7 @@ and 64 samples. `final` is 256 samples.
     geosky doctor                              is Blender found and new enough
     geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
     geosky build scene.json [--quality draft]  a whole scene
+    geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
     geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks
     geosky params [part]                       every parameter: default, range, meaning
     geosky skeletons out.png beech ash         growth previews in seconds, no Blender
@@ -48,15 +49,28 @@ degrees) gives shape; a noon sun flattens everything.
 Each part takes `"preset"` plus any of that part's parameters as overrides. Parts you leave out
 are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 
+- `season`: `spring`, `summer`, `autumn` or `winter`, or a time of year from 0 to 1 (0.3 is late
+  April, 0.85 early November). With a time, every tree is shown at that day by its own calendar:
+  an oak half turned, a larch already bare, a spruce unchanged. A tree may give its own `season`.
+
 - `trees`: a list. Each tree has `species`, `age`, `position`, `seed`, `season`, and optional
-  `params` (growth), `mesh`, `bark`, `foliage` overrides, and `events` (pruning). With `count`
+  `params` (growth), `mesh`, `bark`, `foliage` overrides, and `events` (pruning). `species` is a
+  preset name or the path of a JSON file of your own beside the spec, with the same fields as a
+  preset and an optional `"based_on": "english_oak"` to start from one. With `count`
   and `area` it becomes a scatter. With `lineup` you get the same tree at several ages or in
   several seasons side by side. With `copies` the grown tree is repeated as cheap instances.
   `trunk_relief` (meters, for example 3) gives that much of the lower trunk real relief instead
   of shaded relief: use it when the camera stands within a few meters of the bark, and expect
-  the render to take several times longer.
+  the render to take several times longer. For a camera that moves, add `trunk_relief_edge`
+  (meters, for example 0.002) so the trunk is divided the same way in every picture.
+- `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
+  dead branches that came down. It needs the season as a time of year and turns a season word
+  into one.
 - `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
   steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject.
+- `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
+  hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
+  that should stand on a page.
 - `grass`: sown on the terrain, or on its own ground if there is no terrain. It is limited to
   what the main camera sees and thins out with distance. Trunks are kept clear for you. It
   follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
@@ -64,8 +78,12 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `rocks`: a list of single rocks or scatters.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it.
-- `obstacles`: solid shapes (see `geosky/shapes.py`) that trees grow around and are shaded by.
-- `neighbors`: shade as if the trees stood in a wood. `wind`: a prevailing wind they lean from.
+- `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
+  or `{"type": "mesh", "file": "barn.obj"}` for a model of your own, read from beside the spec
+  (see `geosky/shapes.py`). `avoid` makes shoots turn away before they touch; `cling` makes them
+  run along the surface, like a plant trained on a wall.
+- `neighbors`: shade as if the trees stood in a wood. With `from_year` and `until_year` the wood
+  grows up or is felled during the tree's life. `wind`: a prevailing wind they lean from.
 - `cameras`: a list; each gives one picture. `azimuth`, `lens`, `margin` (1.15 fills the frame
   with the subject, 2 leaves room around it), `eye_height`, or `elevation` for a raised view,
   or an explicit `location` and `look_at`.
@@ -102,6 +120,14 @@ tuning: it draws the wood in seconds.
 | Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |
 | Twigs in pairs or in flat sprays | `phyllotaxis` (opposite, distichous), `lateral_planar` |
 | Regular tiers (pine, fir) | `phyllotaxis: whorled`, `acrotony: 1`, `twig_vigor` |
+| Should change character with age (a spire when young, a flat top when old) | `stages`: a list of `{"from_age": 40, "over": 15, "params": {...}}` |
+| Drawn up thin among other trees | `shade_avoidance` |
+| Lower branches should lie flat in the shade (beech, fir) | `shade_plagiotropy` |
+| Narrow foot and strong top, or a low bushy tree | `apical_control` above or below 0 |
+| Branch ends should turn up while the limb sags (spruce: `sag` 5 with this at 0.6) | `reaction_wood` |
+| Should stand at a slant with a curved butt | `lean`, `lean_azimuth` |
+| Should sprout from the trunk after a cut or when a neighbor falls | `epicormic` |
+| Leafs out, turns or sheds at the wrong time | `calendar` (temperate, temperate_oak, conifer, larch, mediterranean, ...) |
 
 A different `seed` gives another individual of the same kind. Look at three or four seeds
 before deciding a parameter is wrong: single trees vary, as real ones do.
@@ -120,6 +146,16 @@ before deciding a parameter is wrong: single trees vary, as real ones do.
 Trees closer than 30 m to each other are grown together and shade each other, so a group
 looks like a group: taller, narrower, bare on the inside. `neighbors` does the same for a single
 tree. An obstacle blocks and shades; a wall to the south makes a tree lean north.
+
+### Time
+
+A tree can be built at any moment of any year. A season given as a time of year shows one moment.
+`geosky film` shows many: it grows the trees once and renders them at six moments of every year
+(more with `--per-year`), placed where the trees change and not at even dates, so the film reads
+as years passing: leaves open, turn and fall, dead branches come down, and the trees are a little
+larger each time. Each species keeps its own calendar, so an evergreen beside a deciduous tree
+changes slowly while its neighbor goes through its year. `--steps` gives the plain view instead,
+one picture a year in full leaf, which is the one to use for comparing ages.
 
 ## Reading the report
 
