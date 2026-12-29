@@ -5,9 +5,11 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
     {
       "name": "oak_meadow",                # used for the output folder and file names
       "seed": 1,                           # changes every random choice in the scene
-      "season": "summer",                  # spring, summer, autumn or winter: trees and grass follow it
+      "season": "summer",                  # spring, summer, autumn or winter: trees and grass follow it.
+                                           # Or a time of year from 0 to 1 (0.3 late April, 0.85 early November)
       "sky": {"sun_elevation": 35, "sun_azimuth": 140},
       "terrain": {"preset": "meadow"},     # or false for a flat plane
+      "island": {"preset": "meadow"},      # instead of terrain: a floating island of soil and rock
       "trees": [
         {"species": "english_oak", "age": 45, "position": [0, 0]},
         {"species": "silver_birch", "age": 20, "count": 5,
@@ -15,6 +17,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
         {"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [40, 0]}
       ],
       "grass": {"preset": "meadow"},
+      "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulders", "center": [6, -4]}],
       "clouds": {"preset": "fair_weather"},
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
@@ -39,7 +42,9 @@ import math
 import random
 
 SEASONS = ("spring", "summer", "autumn", "winter")
-PARTS = ("sky", "terrain", "trees", "grass", "rocks", "clouds", "obstacles", "neighbors", "wind", "cameras",
+#: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
+SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
+PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "cameras",
          "render", "scale_rod", "name", "seed", "season", "ground", "export")
 
 
@@ -52,6 +57,24 @@ def _species_title(name) -> str:
     """A preset's own name, or a species file's name without its folder and ending."""
     name = str(name)
     return os.path.splitext(os.path.basename(name))[0] if name.lower().endswith(".json") else name
+
+
+def is_time(season) -> bool:
+    """True for a season given as a time of year (a number) and not as a word."""
+    return isinstance(season, (int, float)) and not isinstance(season, bool)
+
+
+def _season(value, where: str, notes: list, fallback="summer"):
+    """A season as the spec may give it: one of the four words, or a time of year from 0 to 1."""
+    if is_time(value):
+        if 0.0 <= value <= 1.0:
+            return float(value)
+        notes.append(f"{where} {value!r} is not between 0 and 1; using {value % 1.0:.3f}")
+        return float(value % 1.0)
+    if value in SEASONS:
+        return value
+    notes.append(f"{where} {value!r} is not one of {SEASONS} or a time of year from 0 to 1; using {fallback}")
+    return fallback
 
 
 def _beside(name, base_dir: str | None):
@@ -73,10 +96,7 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
             notes.append(f"unknown key {key!r} ignored (known: {', '.join(PARTS)})")
     out["name"] = str(spec.get("name", "scene"))
     out["seed"] = int(spec.get("seed", 1))
-    season = spec.get("season", "summer")
-    if season not in SEASONS:
-        notes.append(f"season {season!r} is not one of {SEASONS}; using summer")
-        season = "summer"
+    season = _season(spec.get("season", "summer"), "season", notes)
     out["season"] = season
     out["sky"] = dict(spec.get("sky") or {})
 
@@ -93,6 +113,15 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
         return {"preset": value} if isinstance(value, str) else dict(value)
 
     out["terrain"] = part(spec.get("terrain"))
+    out["island"] = part(spec.get("island"))
+    if out["island"] is not None and out["terrain"] is not None:
+        notes.append("both terrain and island given; using the island")
+        out["terrain"] = None
+    out["litter"] = part(spec.get("litter"))
+    if out["litter"] is not None and not is_time(season):
+        # fallen leaves are worked out from the day each one fell, so the season has to be a day
+        notes.append(f"litter needs a time of year: season {season!r} taken as {SEASON_TIMES[season]}")
+        season = out["season"] = SEASON_TIMES[season]
     out["grass"] = part(spec.get("grass"))
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
@@ -123,7 +152,9 @@ def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: s
     taken: list[tuple[float, float, float]] = []
     for n, entry in enumerate(entries):
         entry = {"species": entry} if isinstance(entry, str) else dict(entry)
-        entry.setdefault("season", season)
+        entry["season"] = _season(entry.get("season", season), f"trees[{n}].season", notes, season)
+        if is_time(season) and not is_time(entry["season"]):
+            entry["season"] = SEASON_TIMES[entry["season"]]
         kind = _species_title(entry.get("species", "tree"))
         if str(entry.get("species", "")).lower().endswith(".json"):
             entry["species"] = _beside(entry["species"], base_dir)

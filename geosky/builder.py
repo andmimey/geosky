@@ -56,9 +56,21 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         sampler = res.get("sampler")
         ground_obj = res["objects"][0]
         report["parts"]["terrain"] = res["report"]
+    elif spec["island"] is not None:
+        from .ground import island
+        with timed("island"):
+            res = island.build(spec["island"], seed=seed, collection=scene.collection("island"))
+        sampler = res["sampler"]
+        ground_obj = bpy.data.objects[res["top"]]
+        subjects.extend(res["objects"])
+        report["parts"]["island"] = res["report"]
+        if spec["grass"] is None:
+            report["notes"].append("the island's top is bare without grass: add \"grass\": {\"preset\": \"meadow\"}")
     elif spec["grass"] is None or spec.get("ground") is not None:
         ground_obj = scene.add_ground(**(spec.get("ground") or {}))
     height_at = (lambda x, y: sampler.height_at(x, y)) if sampler is not None else None
+    # where there is ground at all: an island has an edge
+    on_ground = getattr(sampler, "on_turf", None)
 
     # ---- trees
     exclusions = []
@@ -82,8 +94,24 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("trees_build"):
             for tspec, (t, res) in zip(spec["trees"], grown):
                 sk = t.skeleton()
-                built = tree.build_skeleton(sk, res, tspec["name"], seed=int(tspec["seed"]), season=tspec["season"], bark_seed=seed,
-                                            collection=coll, foliage=tspec.get("foliage_on", True), twig_cache=cache)
+                if specs.is_time(tspec["season"]):
+                    # at a time of year the tree is part way through its last year of growth
+                    from .trees.phenology import Year, calendar_for
+                    whole = tree.Seasons.of([Year(t.before, sk, calendar_for(res["params"]))], res, tspec["name"],
+                                            seed=int(tspec["seed"]), bark_seed=seed,
+                                            foliage=tspec.get("foliage_on", True), twig_cache=cache)
+                    built = whole.show(tspec["season"], coll)
+                    sk = built["skeleton"]
+                    if spec["litter"] is not None:
+                        from .trees import litter
+                        fallen = litter.Litter(whole, spec["litter"], sampler=sampler, inside=on_ground, seed=int(tspec["seed"]))
+                        built["report"]["litter"] = fallen.show(tspec["season"], scene.collection("litter"))["report"]
+                        litter.show_branches(whole, tspec["season"], sampler=sampler, inside=on_ground,
+                                             collection=scene.collection("litter"))
+                else:
+                    built = tree.build_skeleton(sk, res, tspec["name"], seed=int(tspec["seed"]), season=tspec["season"],
+                                                bark_seed=seed, collection=coll, foliage=tspec.get("foliage_on", True),
+                                                twig_cache=cache)
                 if tspec.get("trunk_relief"):
                     # real relief on the lower trunk, for a camera that stands close to it
                     from .trees import bark
@@ -125,7 +153,11 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         g = dict(spec["grass"])
         if ground_obj is not None and "on" not in g and "area" not in g:
             g["on"] = ground_obj.name
-        _grass_season(g, spec["season"], grass)
+        if specs.is_time(spec["season"]):
+            from .ground.grass_year import through_year
+            g = through_year(g, spec["season"])
+        else:
+            _grass_season(g, spec["season"], grass)
         # no grass under a trunk, and thinner grass in the shade of a crown
         keep_out = list(g.get("exclude", []))
         for x, y, r, crown in exclusions:

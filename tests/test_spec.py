@@ -52,3 +52,41 @@ def test_a_scatter_keeps_its_trees_apart():
     for i, a in enumerate(spots):
         for b in spots[i + 1:]:
             assert (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 >= 4 ** 2 - 1e-6
+
+
+def test_a_season_may_be_a_time_of_year():
+    out = specs.normalize({"season": 0.85, "trees": ["english_oak", {"species": "larch", "season": "winter"}]})
+    assert out["season"] == 0.85
+    assert out["trees"][0]["season"] == 0.85
+    # a word beside a time is turned into a day of that season, so that every tree is built the same way
+    assert out["trees"][1]["season"] == specs.SEASON_TIMES["winter"]
+    assert out["notes"] == []
+
+
+def test_a_season_that_is_neither_is_reported():
+    out = specs.normalize({"season": "monsoon", "trees": [{"species": "rowan", "season": 3.25}]})
+    assert out["season"] == "summer"
+    assert out["trees"][0]["season"] == 0.25
+    assert len(out["notes"]) == 2
+
+
+def test_litter_turns_a_season_word_into_a_day():
+    out = specs.normalize({"season": "autumn", "litter": True, "trees": ["english_oak"]})
+    assert out["litter"] == {}
+    assert out["season"] == out["trees"][0]["season"] == specs.SEASON_TIMES["autumn"]
+    assert any("litter needs a time of year" in note for note in out["notes"])
+
+
+def test_the_days_that_stand_for_the_seasons_fall_in_them():
+    from geosky.trees.leaf_year import season_at
+    from geosky.trees.phenology import CALENDARS
+
+    for word, day in specs.SEASON_TIMES.items():
+        assert season_at(CALENDARS["temperate"], day) == word
+        assert season_at(CALENDARS["temperate_oak"], day) == word
+
+
+def test_an_island_takes_the_place_of_terrain():
+    out = specs.normalize({"island": "meadow", "terrain": "hills", "grass": "meadow"})
+    assert out["island"] == {"preset": "meadow"} and out["terrain"] is None
+    assert any("island" in note for note in out["notes"])
