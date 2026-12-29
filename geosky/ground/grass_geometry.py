@@ -433,16 +433,19 @@ def frame_of(axis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 # Seed heads are papery chaff: most of the light goes through, which is why they shine against the sun.
 def _spike(mesh, rng, path, size, color, tip):
     """Dense cylinder of spikelets with short bristles, as on timothy and foxtail."""
-    n = int(np.clip(size * 3000, 110, 300))
+    n = int(np.clip(size * 5200, 190, 460))
     s = np.linspace(0, 1, n)
     pos, tan = along_path(path, 1 - size / _length(path) * (1 - s))
     side, other, _ = frame_of(tan.mean(axis=0))
     a = np.arange(n) * 2.39996 + rng.normal(0, 0.2, n)
     out = side * np.cos(a)[:, None] + other * np.sin(a)[:, None]
-    girth = 0.0034 * np.sqrt(np.clip(np.minimum(s * 9, (1 - s) * 5), 0.15, 1))[:, None]
+    girth = 0.0032 * np.sqrt(np.clip(np.minimum(s * 9, (1 - s) * 5), 0.15, 1))[:, None]
+    # The spikelets sit so close that no sky shows between them.
+    core = np.linspace(0, n - 1, 9).astype(int)
+    add_tubes(mesh, pos[core][None], girth[core][None, :, 0] * 0.95, rgba(np.asarray(color) * 0.8, 0.5), sides=6)
     d = normalize(tan * 0.9 + out * 0.8)
     shade = rng.uniform(0.75, 1.2, n)[:, None] * [1, 1, 1, 0] + [0, 0, 0, 1]
-    add_spindles(mesh, pos + out * girth, d, rng.uniform(0.0036, 0.0052, n), 0.0016, rgba(color, 0.7) * shade, rgba(tip, 0.85))
+    add_spindles(mesh, pos + out * girth, d, rng.uniform(0.0036, 0.0052, n), 0.0021, rgba(color, 0.7) * shade, rgba(tip, 0.85))
     bristle = pos + out * girth + d * 0.003
     add_tubes(mesh, np.stack([bristle, bristle + normalize(d + out * 0.3) * rng.uniform(0.003, 0.006, n)[:, None]], axis=1), [[0.00016, 0.00005]], rgba(tip, 0.85))
 

@@ -73,9 +73,10 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 
 ## Steering a tree
 
-A tree is grown year by year: buds open into shoots, shoots compete for light, shaded branches
-are dropped, wood thickens and bends under its weight. You do not model a shape; you set the
-rules and the age, and look at what grows. The same seed and age always give the same tree, and
+A tree lives through its years. Each spring the buds that had enough light break into shoots;
+through the summer every leaf shades the ones behind it and wood is laid down; branches left in
+deep shade die back and fall, and limbs settle under the weight they have gained. You do not
+model a shape; you set the rules and the age, and look at what grows. The same seed and age always give the same tree, and
 the same seed at a lower age is the same tree when it was younger.
 
 Start from the nearest species and override under `"params"`. Use `geosky skeletons` while

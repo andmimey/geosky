@@ -65,7 +65,7 @@ words about anything that looks off. If Blender is somewhere else, set `GEOSKY_B
 
 No photographs are used. Leaves, bark, rock and ground are all made by the program.
 
-![Every species at its preset age, as a silhouette with a person for scale](docs/img/species.png)
+![Every species at its preset age, as a silhouette beside a 2 m rod](docs/img/species.png)
 
 Every species at its preset age, drawn in seconds by `geosky skeletons` without Blender.
 
@@ -75,17 +75,52 @@ Every species at its preset age, drawn in seconds by `geosky skeletons` without 
 
 ## How a tree grows
 
-Nothing is modeled by hand. A tree starts as one bud and is grown a year at a time:
+Nothing is modeled by hand. A tree starts as one bud and lives through its years, and each year
+has its seasons:
 
-1. Every bud reads how much sky it can see, through its own tree and its neighbors.
-2. Branches left in deep shade are dropped.
-3. Shoot tips get vigor in proportion to their light, less for each step down from the trunk.
-4. Buds open or stay dormant, and new shoots grow, steered by gravity, light and chance.
-5. The wood thickens, bends under the weight it has gained, and sets.
+- **Spring.** Buds that saw enough sky last summer break. Shoots lengthen, and leaves open along
+  them as they go.
+- **Summer.** Every leaf shades the ones behind it. Each bud reads how much open sky it can still
+  see, through its own crown and its neighbors, and that decides what it can do next year. Wood is
+  laid down, so trunk and limbs thicken, and branches settle under the weight they have gained.
+- **Autumn.** A deciduous tree turns and sheds, over weeks, in bunches as the wind takes the
+  leaves. An evergreen lets go of its oldest leaves only.
+- **Winter.** Branches that spent too long in deep shade have died back. They break off and come
+  down.
 
-So a tree answers its surroundings. Next to a wall it grows away from the wall. In a wood it
-reaches up and drops its lower branches. Pruning is an event in the file: lift, top, pollard,
+When these things happen depends on where the tree is from, so each species keeps a calendar. An
+oak leafs out late, makes its shoot in a few weeks and a second, shorter one in high summer. A
+birch grows for as long as the weather holds. A spruce pushes one flush of pale shoots in early
+summer and is never bare. An olive grows in spring and again with the autumn rain. A tree can be
+built at any moment of any year, so a film of it growing shows time passing and not a jump a year.
+
+A tree also answers its surroundings. Next to a wall it grows away from the wall. In a wood it
+reaches up and loses its lower branches. Pruning is an event in the file: lift, top, pollard,
 coppice, clip to a shape, thin. Each cut wakes buds below it, as it does on a real tree.
+
+## Sources
+
+geosky is written from the published work on how trees grow and how to compute it. The main ones:
+
+- K. Shinozaki, K. Yoda, K. Hozumi and T. Kira, "A quantitative analysis of plant form: the pipe
+  model theory", Japanese Journal of Ecology 14, 1964. How branch cross-sections add up.
+- H. Honda, "Description of the form of trees by the parameters of the tree-like body", Journal of
+  Theoretical Biology 31, 1971. Branch angles and length ratios as the description of a tree.
+- F. Hallé, R. A. A. Oldeman and P. B. Tomlinson, Tropical Trees and Forests: An Architectural
+  Analysis, Springer, 1978. Leaders and laterals, rhythmic growth, reiteration after damage.
+- R. Borchert and H. Honda, "Control of development in the bifurcating branch system of Tabebuia
+  rosea", Botanical Gazette 145, 1984. Sharing growth between a leader and its side branches.
+- P. Prusinkiewicz and A. Lindenmayer, The Algorithmic Beauty of Plants, Springer, 1990.
+- A. Takenaka, "A simulation model of tree architecture development based on growth response to
+  local light environment", Journal of Plant Research 107, 1994. Growth and branch death from the
+  light each shoot gets.
+- P. Prusinkiewicz, M. James and R. Měch, "Synthetic topiary", SIGGRAPH 1994. Pruning to a shape.
+- C. Jirasek, P. Prusinkiewicz and B. Moulia, "Integrating biomechanics into developmental plant
+  models expressed using L-systems", Plant Biomechanics 2000. Bending under weight.
+- W. Pałubicki and others, "Self-organizing tree models for image synthesis", ACM Transactions on
+  Graphics 28(3), 2009. Trees that find their form by competing for light and space.
+
+The cloud, terrain, grass and rock modules name their sources in their own files.
 
 ## For agents
 
