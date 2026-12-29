@@ -221,7 +221,9 @@ class Graph:
                 if waiting[src] == 0:
                     ready.append(src)
         rows: dict = {}
+        places: list = []
         for node in self.nodes:
             col = depth[node]
-            node.location = (-col * dx, -rows.get(col, 0) * dy)
+            places += (-col * dx, -rows.get(col, 0) * dy)
             rows[col] = rows.get(col, 0) + 1
+        self.nodes.foreach_set("location", places)     # one by one, Blender would look the whole tree over each time
