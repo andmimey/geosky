@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .leaf_outline import FlatLeaf, palmate_leaf, simple_leaf
-from .leaf_parts import (FLOWER, FRUIT, PART, SIDE_BUD, WOOD, X, Y, Z, Path, TwigMesh, ball, blade, branchlets, cone, curved_path, needles, petal,
+from .leaf_parts import (FLOWER, FRUIT, PART, SIDE_BUD, WOOD, X, Y, Z, Path, TwigMesh, all_square_to, ball, blade, branchlets, cone, curved_path, needles, petal,
                          ribbon, spindle, square_to, tube, turn, unit)
 
 GOLDEN = np.radians(137.508)
@@ -488,18 +488,10 @@ class TwigBuilder:
             return
         f = start + (1 - start) * (np.arange(n) + rng.random(n)) / n
         az = np.arange(n) * GOLDEN + rng.normal(0, 0.25, n) + rng.random() * 6.28
-        base, tang, radial, up = [], [], [], []
-        for fi, a in zip(f, az):
-            q, t = path.at(fi)
-            u = square_to(X, t)
-            s = np.cross(t, u)
-            # combing: needles below and above are turned out to the two sides
-            r = unit(np.cos(a) * (1 - 0.92 * p.comb) * u + np.sin(a) * s + 0.25 * p.comb * u)
-            base.append(q)
-            tang.append(t)
-            radial.append(r)
-            up.append(u)
-        base, tang, radial, up = map(np.array, (base, tang, radial, up))
+        base, tang = path.at(f)
+        up = all_square_to(X, tang)
+        # combing: needles below and above are turned out to the two sides
+        radial = unit((np.cos(az) * (1 - 0.92 * p.comb))[:, None] * up + np.sin(az)[:, None] * np.cross(tang, up) + 0.25 * p.comb * up)
         length = p.needle_length * size * self.stage.leaf_scale
         if p.leaf_type == "tuft":
             self._tufts(m, base, tang, radial, length, width)

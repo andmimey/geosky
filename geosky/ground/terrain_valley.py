@@ -336,6 +336,7 @@ class _Works:
         self.rim = self.h.ravel().copy()
         self.rain = np.full(self.h.size, grid.cell ** 2)
         self.rill = p.feature_size / 110.0
+        self.inside = self.rim_cells = None      # which cells of the wide grid lie inside this one, and the cells of its rim
 
     def cutting_area(self) -> np.ndarray:
         """Drained area as the rivers feel it, the same on coarse and fine grids.
@@ -346,24 +347,29 @@ class _Works:
         geomorphic applications", Geomorphology, 2010). In a channel the whole area counts.
         """
         first, full = 25.0 * self.rill ** 2, 900.0 * self.rill ** 2
-        channel = np.clip(np.log(self.area / first) / np.log(full / first), 0.0, 1.0)
-        return self.area * (self.rill / self.cell) ** (1.0 - channel)
+        share = np.where(self.area < full, self.rill / self.cell, 1.0)
+        # Only between the two, with a little to spare for rounding, does the share need working out.
+        between = np.flatnonzero((self.area > 0.99 * first) & (self.area < 1.01 * full))
+        channel = np.clip(np.log(self.area[between] / first) / np.log(full / first), 0.0, 1.0)
+        share[between] = (self.rill / self.cell) ** (1.0 - channel)
+        return self.area * share
 
     def follow(self, wide: "_Works") -> None:
         """Take over the height of the rim, and the streams that cross it, from the wide grid."""
         g, w = self.grid, wide.grid
-        n = g.z.shape[0]
-        at = np.nonzero(self.edge)[0]
+        n, m = g.z.shape[0], w.z.shape[0]
+        if self.inside is None:
+            self.rim_cells = np.nonzero(self.edge)[0]
+            cells = np.arange(wide.h.size)
+            cx, cy = w.x0 + (cells % m) * w.cell, w.y0 + (cells // m) * w.cell
+            self.inside = (cx > g.x0) & (cy > g.y0) & (cx < g.x0 + g.extent) & (cy < g.y0 + g.extent)
+        at = self.rim_cells
         x, y = g.x0 + (at % n) * g.cell, g.y0 + (at // n) * g.cell
         self.rim[at] = sample_points(Grid(w.x0, w.y0, w.cell, wide.h), x, y)
-        m = w.z.shape[0]
-        cells = np.arange(wide.h.size)
-        cx, cy = w.x0 + (cells % m) * w.cell, w.y0 + (cells // m) * w.cell
-        inside = (cx > g.x0) & (cy > g.y0) & (cx < g.x0 + g.extent) & (cy < g.y0 + g.extent)
-        enters = np.nonzero(~inside & inside[wide.receiver])[0]
+        enters = np.nonzero(~self.inside & self.inside[wide.receiver])[0]
         self.rain[:] = g.cell ** 2
-        i = np.clip(np.rint((cx[enters] - g.x0) / g.cell), 0, n - 1).astype(np.int64)
-        j = np.clip(np.rint((cy[enters] - g.y0) / g.cell), 0, n - 1).astype(np.int64)
+        i = np.clip(np.rint((w.x0 + (enters % m) * w.cell - g.x0) / g.cell), 0, n - 1).astype(np.int64)
+        j = np.clip(np.rint((w.y0 + (enters // m) * w.cell - g.y0) / g.cell), 0, n - 1).astype(np.int64)
         np.add.at(self.rain, j * n + i, wide.area[enters])
 
     def drain(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -385,14 +391,8 @@ class _Works:
         fixed, target = self.edge.copy(), self.rim.copy()
         fixed[self.near[on_floor]] = True
         target[self.near[on_floor]] = ground[on_floor]
-        free = ~fixed & (receiver != np.arange(h.size))
         ratio = strength * self.weakness * self.cutting_area() ** 0.45 / length
-        a = (h + self.lift).ravel().astype(np.float64)
-        a[fixed] = target[fixed]
-        b = np.zeros(h.size)
-        b[free] = ratio[free] / (1.0 + ratio[free])
-        a[free] /= 1.0 + ratio[free]
-        h = erosion.solve_upstream(receiver, a, b).reshape(h.shape).astype(np.float32)
+        h = erosion.cut_down(h, self.lift, ratio, receiver, fixed, target)
         h = erosion.blur(erosion.settle(h, self.cell, self.tangent, 6, self.slope_length), creep / self.cell)
         h.ravel()[fixed] = target[fixed]
         self.h = h

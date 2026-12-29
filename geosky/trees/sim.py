@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .. import native
 from . import pruning
 from .light import LightField
 from .params import TreeParams
@@ -77,11 +78,15 @@ BUD_FIELDS = {
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
+    if native.core and v.ndim == 2:
+        return native.core.units(v)
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
 def _perp(target: np.ndarray, heading: np.ndarray) -> np.ndarray:
     """The part of ``target`` that is square to ``heading``."""
+    if native.core and target.ndim == 2:
+        return native.core.perps(target, heading)
     return target - (target * heading).sum(axis=-1, keepdims=True) * heading
 
 
@@ -275,6 +280,8 @@ class Tree:
 
     def _segment_lengths(self) -> np.ndarray:
         N = self.nodes
+        if native.core:
+            return native.core.segments(N.parent, N.pos)[1]
         par = np.where(N.parent >= 0, N.parent, 0)
         seg = np.linalg.norm(N.pos - N.pos[par], axis=1)
         seg[N.parent < 0] = 0.0
@@ -797,6 +804,9 @@ class Tree:
     # ----------------------------------------------------------------- bending
     def _torque(self, topo: Topology, year: int) -> np.ndarray:
         p, N = self.p, self.nodes
+        if native.core and topo.first is not None:
+            return native.core.torque(N.parent, topo.first, topo.children, N.pos, N.radius, self._leafy(year), N.tip,
+                                      p.wood_density * np.pi, p.leaf_load, p.node_spacing)
         par = np.where(N.parent >= 0, N.parent, 0)
         s = N.pos - N.pos[par]
         s[N.parent < 0] = 0.0
@@ -815,8 +825,13 @@ class Tree:
             return
         parent = N.parent
         par = np.where(parent >= 0, parent, 0)
+        if native.core and p.sag > 0.0:
+            inertia, leader = np.pi * N.radius ** 4 / 4.0, self._rank_order(topo) == 0
         for _ in range(2 if p.sag > 0.0 else 0):
             torque = self._torque(topo, year)
+            if native.core:
+                self._turn(native.core.settle(parent, N.pos, torque, N.tset, inertia, leader, 0.6 * p.sag, p.stiffness * 1e9, p.trunk_sag))
+                continue
             s = N.pos - N.pos[par]
             s[parent < 0] = 0.0
             length = np.linalg.norm(s, axis=1)
@@ -862,11 +877,22 @@ class Tree:
     def _turn(self, omega: np.ndarray) -> None:
         """Rotate every segment by ``omega`` (axis times angle), carrying along all that grows from it."""
         N, B, parent = self.nodes, self.buds, self.nodes.parent
+        omega[parent < 0] = 0.0
+        total = path_sum(parent, omega)
+        if native.core:
+            s = native.core.segments(parent, N.pos)[0]
+            angle = native.core.lengths(total)
+            turn = (total, angle, np.cos(angle), np.sin(angle))
+            native.core.rotate(s, *turn)
+            N.pos = N.pos[0] + path_sum(parent, s)
+            native.core.rotate(N.heading, *turn, unit_length=True)
+            native.core.rotate(N.ref, *turn, unit_length=True)
+            if len(B):
+                native.core.rotate(B.dir, *turn, at=B.node, unit_length=True)
+            return
         par = np.where(parent >= 0, parent, 0)
         s = N.pos - N.pos[par]
         s[parent < 0] = 0.0
-        omega[parent < 0] = 0.0
-        total = path_sum(parent, omega)
         N.pos = N.pos[0] + path_sum(parent, _rotate(s, total))
         N.heading = _unit(_rotate(N.heading, total))
         N.ref = _unit(_rotate(N.ref, total))

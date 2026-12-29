@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from .. import native
 from .terrain_noise import fbm3, noise3, scars3
 
 
@@ -41,8 +42,22 @@ class RockMesh:
 
 def _smooth_max(a: np.ndarray, b: np.ndarray, k) -> np.ndarray:
     """Larger of two distances, with the crease between them rounded over a width ``k``."""
+    if (native.core and isinstance(a, np.ndarray) and isinstance(b, np.ndarray) and a.dtype == b.dtype == np.float64 and a.shape == b.shape
+            and (type(k) is float or isinstance(k, np.ndarray) and k.dtype == np.float32 and k.shape == a.shape)):
+        return native.core.smooth_max(a, b, k)
     h = np.clip(0.5 + 0.5 * (a - b) / k, 0.0, 1.0)
     return b + (a - b) * h + k * h * (1.0 - h)
+
+
+def _add_face(before, along: np.ndarray, r2: np.ndarray, offset, curve, relief, rounding: np.ndarray) -> np.ndarray:
+    """Distance to a face at ``offset`` that bulges by ``curve``, rounded into the faces ``before`` it."""
+    if (native.core and along.ndim == 1 and along.dtype == r2.dtype == rounding.dtype == np.float32
+            and isinstance(offset, np.float64) and isinstance(curve, np.float64) and (relief is None or relief.dtype == np.float64)):
+        return native.core.add_face(before, along, r2, offset, curve, relief, rounding)
+    face = along - offset + curve * (r2 - along * along)
+    if relief is not None:
+        face = face + relief
+    return face if before is None else _smooth_max(face, before, rounding)
 
 
 def _smooth_min(a: np.ndarray, b: np.ndarray, k) -> np.ndarray:
@@ -183,13 +198,12 @@ class RockField:
             r2 = np.einsum("...i,...i", local, local)
             db = None
             for f, (n, c, curve) in enumerate(zip(block.normals, block.offsets, block.curves)):
-                along = local @ n.astype(np.float32)
-                face = along - c + 0.5 * curve * (r2 - along * along)
+                relief = None
                 if beds:
                     # Beds show on faces that cut across them, not on faces that follow them.
                     across = 1.0 - abs(float(n @ self.bed_axis)) ** 4
-                    face = face + across * self._bed_offset(beds, f)
-                db = face if db is None else _smooth_max(face, db, rounding)
+                    relief = across * self._bed_offset(beds, f)
+                db = _add_face(db, local @ n.astype(np.float32), r2, c, 0.5 * curve, relief, rounding)
             d = db if d is None else np.minimum(d, db)
         # Wear takes off whatever sticks out beyond a rounded envelope.
         envelope = self.half * (1.42 - 0.40 * p.roundness)

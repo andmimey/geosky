@@ -7,7 +7,8 @@
     geosky params [part]                    list parameters with ranges and meanings
     geosky reference                        write docs/reference.md
     geosky skeletons out.png [species ...]  fast growth previews without Blender
-    geosky doctor                           check that Blender is found and new enough
+    geosky doctor                           check that Blender is found and new enough, and whether the compiled core is in use
+    geosky native                           build the compiled core, which makes the slow parts faster (needs Rust)
 """
 
 from __future__ import annotations
@@ -170,9 +171,26 @@ def cmd_doctor(a) -> int:
     except (IndexError, ValueError):
         version = (0, 0)
     ok = version >= MIN_BLENDER
+    from . import native
     print(json.dumps({"blender": path, "version": line, "ok": ok,
-                      "note": "" if ok else f"geosky needs Blender {MIN_BLENDER[0]}.{MIN_BLENDER[1]} or newer"}, indent=1))
+                      "note": "" if ok else f"geosky needs Blender {MIN_BLENDER[0]}.{MIN_BLENDER[1]} or newer",
+                      "compiled_core": native.report()}, indent=1))
     return 0 if ok else 1
+
+
+def cmd_native(a) -> int:
+    from . import native
+    try:
+        path = native.build(a.portable)
+    except (RuntimeError, subprocess.CalledProcessError) as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return 1
+    # Asked of a new Python, since this one looked for the core before it was built.
+    check = "import json; from geosky import native; print(json.dumps(native.report()))"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (ROOT, os.environ.get("PYTHONPATH")) if p)}
+    result = json.loads(subprocess.run([sys.executable, "-c", check], env=env, capture_output=True, text=True, check=True).stdout)
+    print(json.dumps({"built": path, "compiled_core": result}, indent=1))
+    return 0 if result["in_use"] or "GEOSKY_NATIVE" in os.environ else 1
 
 
 def main(argv=None) -> int:
@@ -227,8 +245,11 @@ def main(argv=None) -> int:
     s.add_argument("out")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_skeletons)
-    d = sub.add_parser("doctor", help="check the Blender install")
+    d = sub.add_parser("doctor", help="check the Blender install and the compiled core")
     d.set_defaults(fn=cmd_doctor)
+    n = sub.add_parser("native", help="build the compiled core (needs Rust)")
+    n.add_argument("--portable", action="store_true", help="for any processor of this kind, not only this one; somewhat slower")
+    n.set_defaults(fn=cmd_native)
     a = ap.parse_args(argv)
     return a.fn(a)
 

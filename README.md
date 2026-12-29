@@ -59,6 +59,34 @@ A build writes its pictures, a `.blend` file and `report.json` into `out/<name>/
 what was made (heights, trunk diameters, counts, timings, image brightness) and notes in plain
 words about anything that looks off. If Blender is somewhere else, set `GEOSKY_BLENDER` to it.
 
+### The compiled core
+
+The slowest loops also exist in Rust, in `native/`. They are optional: geosky does everything
+without them, and gives the same trees, land, rocks, grass and clouds, number for number. To build
+them, install [Rust](https://rustup.rs) 1.88 or later and run
+
+```
+geosky native                        # about 20 seconds; the first time it downloads the crates it needs
+```
+
+One build serves your own Python and Blender's. `geosky doctor` says whether the core is in use, and
+`GEOSKY_NATIVE=0` switches it off. Build again after you update geosky. The build is tuned to the
+processor it runs on; add `--portable` for a file that also runs on other machines with the same system.
+
+| Work, on a desktop with 8 cores | NumPy | Compiled |
+| --- | --- | --- |
+| English oak grown to 45 years | 8.1 s | 1.2 s |
+| Six trees of 25 to 30 years, grown together | 5.2 s | 1.0 s |
+| River valley, whole history, 257 points across | 5.4 s | 1.4 s |
+| The same at 513 points | 25 s | 4.0 s |
+| Hills | 10 s | 1.7 s |
+| One cumulus cloud | 9.4 s | 2.6 s |
+| One moment of a cloud that changes with time | 5.1 s | 4.3 s |
+| One boulder | 2.8 s | 0.9 s |
+| Models for a meadow's grass and flowers | 1.5 s | 0.8 s |
+
+These are the times to work the shapes out. Rendering takes as long as before.
+
 ## What it makes
 
 | Part | Presets | Where |
@@ -186,6 +214,7 @@ than silently drawn.
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
+| `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |
 
 The growth simulation, meshing, the ways of water and the scene spec need only NumPy, so they also run outside Blender.
