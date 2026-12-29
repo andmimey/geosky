@@ -200,6 +200,11 @@ larger each time. Each species keeps its own calendar, so an evergreen beside a 
 changes slowly while its neighbor goes through its year. `--steps` gives the plain view instead,
 one picture a year in full leaf, which is the one to use for comparing ages.
 
+A stand of dozens of trees fills the memory if every year of it is kept. From Python,
+`film.Growth(specs, {"years": 45, "times": [...]}, part=(1, 8))` grows the same stand and keeps only the
+years of pictures 1 to 8, so the film is made a few pictures at a time. The trees and their twigs are the
+same in every part; you set the camera, and there is no `litter`.
+
 Everything else that has a time is filmed from the spec itself, with a `sequence`:
 
     "clouds": [{"preset": "mediocris", "time": 33}],

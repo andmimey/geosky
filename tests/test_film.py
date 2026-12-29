@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from geosky.trees import film
+from geosky.trees.leaf_year import Crown
 from geosky.trees.phenology import CALENDARS
 
 PAIR = [{"species": "english_oak", "age": 12, "seed": 5, "position": [-2.5, -2.0]},
@@ -73,6 +74,30 @@ def test_camera_only_moves_back_and_keeps_the_trees_in_the_picture(aspect):
         assert 0.0 < x.min() and x.max() < 1.0
         assert 0.0 < y.min() and y.max() < 1.0 / aspect
         assert y.min() * aspect == pytest.approx(p.foot, abs=0.05)
+
+
+def test_a_film_can_be_made_in_parts():
+    whole = film.Growth(PAIR, {"per_year": 3})
+    part = film.Growth(PAIR, {"per_year": 3}, part=(20, 23))
+    assert part.times == whole.times and [len(life) for life in part.lives] == [2, 2] and part.begins == [6, 6]
+    placement = {"side_density": 0.5, "phyllotaxis": "spiral"}
+    for i in range(2):
+        crowns = [None]
+        for year in whole.lives[i]:
+            crowns.append(Crown(year, placement, previous=crowns[-1], seed=4))
+        again = part.earlier[i]
+        for n, year in enumerate(part.lives[i]):
+            again = Crown(year, placement, previous=again, seed=4)
+            (sk, points, rows, _), (sk2, points2, rows2, _) = (c.at(0.6) for c in (crowns[1 + part.begins[i] - whole.begins[i] + n], again))
+            assert np.array_equal(sk.pos, sk2.pos) and np.array_equal(points.forward, points2.forward)
+    early = film.Growth(PAIR, {"per_year": 3}, part=(1, 4))
+    assert [len(life) for life in early.lives] == [2, 0], "the younger tree is not planted yet"
+    with pytest.raises(ValueError, match="whole film"):
+        part.camera_path()
+    with pytest.raises(ValueError, match="not within"):
+        film.Growth(PAIR, {"per_year": 3}, part=(20, 99))
+    with pytest.raises(ValueError, match="litter"):
+        film.Growth(PAIR, {"per_year": 3, "litter": {}}, part=(1, 4))
 
 
 def test_parameters_are_documented():
