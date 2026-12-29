@@ -34,6 +34,7 @@ accepts; docs/reference.md has the same in one file.
 from __future__ import annotations
 
 import json
+import os
 import math
 import random
 
@@ -44,11 +45,27 @@ PARTS = ("sky", "terrain", "trees", "grass", "rocks", "clouds", "obstacles", "ne
 
 def load(path: str) -> dict:
     with open(path) as f:
-        return normalize(json.load(f))
+        return normalize(json.load(f), base_dir=os.path.dirname(os.path.abspath(path)))
 
 
-def normalize(spec: dict) -> dict:
-    """Fill in defaults and expand shorthand. Returns a new dict with a ``notes`` list."""
+def _species_title(name) -> str:
+    """A preset's own name, or a species file's name without its folder and ending."""
+    name = str(name)
+    return os.path.splitext(os.path.basename(name))[0] if name.lower().endswith(".json") else name
+
+
+def _beside(name, base_dir: str | None):
+    """A file named in a spec, read from the folder of the spec unless its path is absolute."""
+    if not base_dir or not isinstance(name, str) or os.path.isabs(name):
+        return name
+    return os.path.join(base_dir, name)
+
+
+def normalize(spec: dict, base_dir: str | None = None) -> dict:
+    """Fill in defaults and expand shorthand. Returns a new dict with a ``notes`` list.
+
+    ``base_dir`` is the folder of the spec file: a species file (``"species": "my_oak.json"``) and an
+    obstacle mesh (``"file": "barn.obj"``) are looked for there."""
     notes = []
     out = dict(spec)
     for key in spec:
@@ -80,9 +97,12 @@ def normalize(spec: dict) -> dict:
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
+    for ob in out["obstacles"]:
+        if isinstance(ob["shape"], dict) and "file" in ob["shape"]:
+            ob["shape"] = {**ob["shape"], "file": _beside(ob["shape"]["file"], base_dir)}
     out["neighbors"] = part(spec.get("neighbors"))
     out["wind"] = part(spec.get("wind"))
-    out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes)
+    out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes, base_dir)
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):
         cam.setdefault("name", "main" if i == 0 else f"view{i + 1}")
@@ -97,13 +117,16 @@ def normalize(spec: dict) -> dict:
     return out
 
 
-def expand_trees(entries: list, seed: int, season: str, notes: list) -> list[dict]:
+def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: str | None = None) -> list[dict]:
     """Turn tree entries into one dict per tree, scattering those that ask for a ``count``."""
     trees = []
     taken: list[tuple[float, float, float]] = []
     for n, entry in enumerate(entries):
         entry = {"species": entry} if isinstance(entry, str) else dict(entry)
         entry.setdefault("season", season)
+        kind = _species_title(entry.get("species", "tree"))
+        if str(entry.get("species", "")).lower().endswith(".json"):
+            entry["species"] = _beside(entry["species"], base_dir)
         lineup = entry.pop("lineup", None)
         if lineup:
             # the same tree at several ages or in several seasons, side by side
@@ -117,7 +140,7 @@ def expand_trees(entries: list, seed: int, season: str, notes: list) -> list[dic
                     one = dict(entry)
                     one.update({"position": [x0 + gap * k, y0], "season": sn, "alone": True,
                                 "seed": entry.get("seed", seed * 1000 + n),
-                                "name": f"{entry.get('species', 'tree')}_{len(trees) + 1}"})
+                                "name": f"{kind}_{len(trees) + 1}"})
                     if a is not None:
                         one["age"] = int(a)
                     trees.append(one)
@@ -131,7 +154,7 @@ def expand_trees(entries: list, seed: int, season: str, notes: list) -> list[dic
             pos = list(entry.get("position", (0.0, 0.0)))
             entry["position"] = [float(pos[0]), float(pos[1])] + [float(v) for v in pos[2:3]]
             entry.setdefault("seed", seed * 1000 + n)
-            entry.setdefault("name", f"{entry.get('species', 'tree')}_{len(trees) + 1}")
+            entry.setdefault("name", f"{kind}_{len(trees) + 1}")
             taken.append((entry["position"][0], entry["position"][1], spacing))
             trees.append(entry)
             continue
@@ -156,7 +179,7 @@ def expand_trees(entries: list, seed: int, season: str, notes: list) -> list[dic
             tree["seed"] = seed * 1000 + n * 97 + placed
             if age_range:
                 tree["age"] = rng.randint(int(age_range[0]), int(age_range[1]))
-            tree["name"] = f"{entry.get('species', 'tree')}_{len(trees) + 1}"
+            tree["name"] = f"{kind}_{len(trees) + 1}"
             taken.append((x, y, spacing))
             trees.append(tree)
             placed += 1

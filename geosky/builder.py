@@ -21,11 +21,14 @@ SEASON_DRYNESS = {"autumn": (0.45, 0.2), "winter": (0.75, 0.3)}
 
 
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
-                quality: str | None = None) -> dict:
+                quality: str | None = None, base_dir: str | None = None) -> dict:
     """Build the scene a spec describes. Returns the report, which is also written to
-    ``report.json`` in ``out_dir`` next to the rendered views and the .blend file."""
+    ``report.json`` in ``out_dir`` next to the rendered views and the .blend file.
+
+    ``base_dir`` is the folder that file names in the spec (a species file, an obstacle mesh) are read
+    from when they are not absolute: the folder of the spec file."""
     t_start = time.time()
-    spec = specs.normalize(spec)
+    spec = specs.normalize(spec, base_dir=base_dir)
     seed = spec["seed"]
     report: dict = {"name": spec["name"], "seed": seed, "season": spec["season"], "notes": list(spec["notes"]),
                     "parts": {}, "images": {}, "seconds": {}}
@@ -85,7 +88,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                     # real relief on the lower trunk, for a camera that stands close to it
                     from .trees import bark
                     built["objects"].append(bark.displace_trunk(built["objects"][0], height=float(tspec["trunk_relief"])))
-                built["report"]["species"] = tspec.get("species", "generic")
+                built["report"]["species"] = specs._species_title(tspec.get("species", "generic"))
                 built["report"]["position"] = [round(float(v), 2) for v in t.origin]
                 built["report"]["notes"] = res["notes"]
                 tree_reports.append(built["report"])
@@ -287,7 +290,7 @@ def _place_cloud(clouds, c: dict, cam, index: int) -> dict:
 
 
 def _show_obstacle(shape: dict) -> None:
-    """Draw box, cylinder and sphere obstacles as plain gray solids so that renders show them."""
+    """Draw an obstacle as a plain gray solid, so that renders show what the trees answered."""
     kind = shape.get("type")
     mat = bpy.data.materials.get("geosky_obstacle")
     if mat is None:
@@ -300,7 +303,7 @@ def _show_obstacle(shape: dict) -> None:
         bpy.ops.mesh.primitive_cube_add(size=1.0, location=tuple(shape["center"]))
         obj = bpy.context.object
         obj.scale = tuple(shape["size"])
-        obj.rotation_euler = (0.0, 0.0, -math.radians(float(shape.get("rotation", 0.0))))
+        obj.rotation_euler = (0.0, 0.0, math.radians(float(shape.get("rotation", 0.0))))
     elif kind == "sphere":
         bpy.ops.mesh.primitive_uv_sphere_add(radius=float(shape["radius"]), location=tuple(shape["center"]))
         obj = bpy.context.object
@@ -308,6 +311,13 @@ def _show_obstacle(shape: dict) -> None:
         b, h = shape["base"], float(shape["height"])
         bpy.ops.mesh.primitive_cylinder_add(radius=float(shape["radius"]), depth=h, location=(b[0], b[1], b[2] + h / 2))
         obj = bpy.context.object
+    elif kind == "mesh":
+        from . import shapes
+        corners, faces = shapes.triangles(shape)
+        data = bpy.data.meshes.new("obstacle")
+        data.from_pydata([tuple(map(float, v)) for v in corners], [], [tuple(map(int, f)) for f in faces])
+        obj = bpy.data.objects.new("obstacle", data)
+        bpy.context.scene.collection.objects.link(obj)
     else:
         return
     obj.name = "obstacle"

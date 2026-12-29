@@ -26,7 +26,8 @@ def main() -> int:
             with open(args["spec"]) as f:
                 spec = json.load(f)
             result = builder.build_scene(spec, out_dir=args.get("out"), do_render=args.get("render", True),
-                                         save_blend=args.get("blend", True), quality=args.get("quality"))
+                                         save_blend=args.get("blend", True), quality=args.get("quality"),
+                                         base_dir=args.get("base") or os.path.dirname(os.path.abspath(args["spec"])))
         elif command == "catalog":
             from geosky import catalog
             result = catalog.collect()

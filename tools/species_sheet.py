@@ -21,18 +21,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from geosky.text import draw_text  # noqa: E402
 from geosky.trees import preview, tree  # noqa: E402
+from geosky.trees import species as kinds  # noqa: E402
 from geosky.trees.species import SPECIES  # noqa: E402
 
 
 def _one(job):
     name, age, seed, extent, size = job
-    spec = {"species": name, "age": age or SPECIES[name].get("age", 25), "seed": seed}
+    spec = {"species": name, "age": age or kinds.get(name).get("age", 25), "seed": seed}
     grown, _, _ = tree.grow(spec)
     sk = grown.skeleton()
     m = sk.metrics()
     img = preview.draw(sk, extent=extent, size=size)
     rgb = np.repeat(img[:, :, None], 3, axis=2).astype(np.float32)
-    draw_text(rgb, name.replace("_", " "), 8, 8, scale=2)
+    draw_text(rgb, kinds.title(name).replace("_", " "), 8, 8, scale=2)
     draw_text(rgb, f"{m['age_years']} y  {m['height_m']:.1f} x {m['crown_width_m']:.1f} m  d {m['trunk_diameter_cm']:.0f} cm  {m['nodes'] // 1000}k", 8, 28, scale=1)
     return name, m, rgb[:, :, 0]
 

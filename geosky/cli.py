@@ -51,6 +51,7 @@ def cmd_build(a) -> int:
         spec = json.load(f)
     out = a.out or os.path.join("out", str(spec.get("name", os.path.splitext(os.path.basename(a.spec))[0])))
     result = run_blender("build", {"spec": os.path.abspath(a.spec), "out": os.path.abspath(out), "render": not a.no_render,
+                                   "base": getattr(a, "base", None) or os.path.dirname(os.path.abspath(a.spec)),
                                    "blend": not a.no_blend, "quality": a.quality}, quiet=not a.verbose)
     print(json.dumps(result if a.full else _brief(result), indent=1))
     return 1 if "error" in result else 0
@@ -71,13 +72,15 @@ def _brief(report: dict) -> dict:
 
 
 def cmd_tree(a) -> int:
-    spec = {"name": a.name or a.species, "seed": a.seed, "season": a.season, "scale_rod": a.rod,
+    from .trees.species import title
+    spec = {"name": a.name or title(a.species), "seed": a.seed, "season": a.season, "scale_rod": a.rod,
             "trees": [{"species": a.species, **({"age": a.age} if a.age else {})}],
             "cameras": [{"name": f"az{az}", "azimuth": az} for az in ((20, 110, 200, 290) if a.views == 4 else (20,))],
             "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(spec, f)
     a.spec, a.no_render, a.no_blend, a.full, a.verbose = f.name, False, a.no_blend, False, False
+    a.base = os.getcwd()  # a species file is named from where the command is run, not from the temporary spec
     a.out = a.out or os.path.join("out", spec["name"])
     try:
         return cmd_build(a)
