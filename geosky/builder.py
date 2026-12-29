@@ -255,6 +255,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         cloud_reports = []
         with timed("clouds"):
             for i, c in enumerate(spec["clouds"]):
+                if "around" in c:
+                    c = _cloud_around(clouds, c, report["parts"].get("rocks", []), len(spec["rocks"]))
+                    if c is None:
+                        continue
                 c = _place_cloud(clouds, c, cameras[0][0] if cameras else None, i)
                 res = clouds.build(c, seed=seed + 101 * i, collection=scene.collection("clouds"))
                 cloud_reports.append(res["report"])
@@ -381,6 +385,22 @@ def _copies(built: dict, tspec: dict, origin, height_at, seed: int) -> list:
         bpy.context.scene.collection.objects.link(inst)
         made.append(inst)
     return made
+
+
+def _cloud_around(clouds, c: dict, rock_reports: list, count: int) -> dict | None:
+    """Fit clouds to the rock that ``around`` names ("rocks.0"): around the ball in it, outside what grows on it.
+    None while there are no clouds yet, which is when a film may still show a rock that is not round."""
+    c = dict(c)
+    name = str(c.pop("around"))
+    part, _, index = name.partition(".")
+    if part != "rocks" or not (index or "0").isdigit() or int(index or 0) >= count:
+        raise ValueError(f"clouds go around a rock of this scene, for example \"rocks.0\", not {name!r}")
+    facts = rock_reports[int(index or 0)]
+    if "ball" not in facts:
+        if c.get("coverage") == 0:
+            return None
+        raise ValueError(f"{name} is not round: give it \"wear\" (1 is a ball) before clouds go around it")
+    return clouds.fit_around(c, facts["ball"]["middle"], facts["ball"]["radius_m"])
 
 
 def _place_cloud(clouds, c: dict, cam, index: int) -> dict:

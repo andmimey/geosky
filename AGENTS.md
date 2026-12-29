@@ -85,7 +85,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
   set `dryness` or `flower_density` yourself.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
-  rocks; with trees, mark a rock `"subject": true` to have it framed too.
+  rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
+  `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
+  paints), `wet` lets it glisten and `lift` floats it. See "A small world".
 - `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
   branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`
@@ -98,7 +100,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   the bark behind a drop on a close-up trunk (`bark.trunk_piece`), use `geosky.wet` from Python: see
   `unroll` and `wet` there.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
-  `distance` and `side` (-1 left edge, 1 right edge) move it.
+  `distance` and `side` (-1 left edge, 1 right edge) move it. `{"preset": "small_world", "around": "rocks.0"}`
+  puts small clouds all around a rock.
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
   or `{"type": "mesh", "file": "barn.obj"}` for a model of your own, read from beside the spec
   (see `geosky/shapes.py`). `avoid` makes shoots turn away before they touch; `cling` makes them
@@ -195,6 +198,8 @@ be filmed this way:
 | `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
+| `rocks.0.wear` | 0 to 1: the rock loses its corners, then its edges, until it is a ball |
+| `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
 | `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
@@ -207,6 +212,26 @@ before you pay for all. Every picture is built from nothing with the same seed, 
 vary changes; a sequence costs its number of pictures times one build. The cameras stay where the
 first picture put them, so a subject that changes size does not shift the view; to move a camera,
 vary it.
+
+### A small world
+
+A boulder that weathers until it is a ball, greens over and gathers its own clouds, in one film:
+
+    {
+      "rocks": [{"preset": "boulder", "age": 0.3, "wear": 0, "greenery": 0, "lift": 0, "debris": 0, "moss": 0}],
+      "clouds": [{"preset": "small_world", "around": "rocks.0", "time": 0, "coverage": 0}],
+      "sequence": {"frames": 24, "vary": {
+        "rocks.0.age": [0.3, 1, 1, 1], "rocks.0.wear": [0, 0.4, 0.8, 1], "rocks.0.lift": [0, 0.1, 0.2, 0.2],
+        "rocks.0.greenery": [0, 0.2, 0.6, 0.9],
+        "clouds.0.time": [0, 20], "clouds.0.coverage": [0, 0, 0.1, 0.36]}}
+    }
+
+The ball is about as wide as the boulder was high, since stone is only lost. `greenery` is the share of the stone that
+is covered, `greenery_height` how tall the moss gets in the hollows (0.03 m on a boulder of 1.5 m; keep it near 1/30 of
+the ball), and it wants a `detail` of 200 or more. The clouds are fitted to the ball: their sizes in the preset are for a ball 1 m
+across, and any length you give yourself is taken as it is. Film `coverage` from 0 and they gather. A camera can go into
+them: `near` puts a finer grid where it does, and the camera then wants a `clip_start` far below 0.05 (from Python). The
+report gives the middle and radius of the ball under `parts.rocks`.
 
 ## Reading the report
 

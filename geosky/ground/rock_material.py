@@ -12,6 +12,7 @@ from .terrain_nodes import Graph
 CAVITY = "geosky_cavity"
 EDGE = "geosky_edge"
 BED = "geosky_bed"
+GROWTH = "geosky_growth"
 
 # Stone types: (dark, light, second mineral, stain), as linear reflectance.
 STONES = {
@@ -153,8 +154,20 @@ def rock_material(p, name: str):
         thick = g.step(hold, 0.76 - 0.85 * p.moss, 0.98 - 0.85 * p.moss)
         relief = g.mix_value(moss_mask, relief, g.add(0.014, g.mul(tuft, 0.022), g.mul(cushion, 0.02), g.mul(sprigs, -0.004)))
         roughness = g.mix_value(moss_mask, roughness, 1.0)
+    if p.greenery > 0.0:
+        # Under and around living moss the stone carries a film of roots, algae and soil, thickest where the moss is oldest.
+        film_edge = g.add(g.attribute(GROWTH), g.mul(g.sub(mottled, 0.5), 0.5), g.mul(g.sub(g.noise(pos, 60.0, 3.0, 0.7), 0.5), 0.4))
+        rooted = g.step(film_edge, 0.02, 0.22)
+        color = g.mix(g.mul(rooted, 0.92), color, g.mix(g.step(mottled, 0.35, 0.65), (0.030, 0.034, 0.012), (0.070, 0.085, 0.022)))
+        roughness = g.mix_value(rooted, roughness, 0.95)
     soil_edge = g.add(over_ground, g.mul(g.sub(mottled, 0.5), 0.12 * p.size), g.mul(g.sub(cloud, 0.5), 0.10 * p.size))
-    color = g.mix(g.step(soil_edge, 0.0, 0.07 * p.size, 0.75, 0.0), color, SOIL_STAIN)
+    # The stain of the ground wears off with the stone it is on.
+    color = g.mix(g.step(soil_edge, 0.0, 0.07 * p.size, 0.75 * (1.0 - min(1.0, 2.0 * p.wear)), 0.0), color, SOIL_STAIN)
+    if p.wet > 0.0:
+        # Water fills the pores of the stone: it reflects less from inside and more from its skin.
+        soaked = g.mul(g.step(g.add(g.mul(cavity, 0.8), mottled), 0.25, 0.85, 0.45, 1.0), p.wet)
+        color = g.scale_color(color, g.invert(g.mul(soaked, 0.42)))
+        roughness = g.mix_value(soaked, roughness, 0.30)
 
     normal = g.bump(relief, fit, p.surface_grain)
     sheen = g.mul(moss_mask, 0.35) if p.moss > 0.0 else 0.0

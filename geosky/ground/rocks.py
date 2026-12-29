@@ -8,6 +8,10 @@ z = 0 without one.
 ``age`` carries one rock from fresh fracture to old boulder. The preset and the other parameters
 describe the rock at age 1; a younger rock has the same faces, breaks and cracks for the same seed,
 only sharper, cleaner and a little larger, since weather takes stone away and never adds any.
+
+``wear`` goes on where ``age`` ends and turns the rock into a ball. ``greenery`` covers it with moss that
+stands on the stone as real plants (geosky.ground.greenery). With both at 1, ``lift`` to float it and clouds of
+kind ``shell`` around it (geosky.sky.clouds) the boulder is a small green world.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..paramset import P, ParamSet
+from . import greenery
 from .rock_shape import RockMesh, make_rock
 
 STONE_TYPES = ("granite", "limestone", "sandstone", "slate", "basalt")
@@ -27,6 +32,8 @@ STONE_TYPES = ("granite", "limestone", "sandstone", "slate", "basalt")
 class RockParams(ParamSet):
     # ------------------------------------------------------------------- age
     age: float | None = P(None, 0.0, 1.0, "Weathering of one rock through time, for a sequence or to make a rock fresher. 0 is broken today: sharp edges, clean stone. By 0.2 edges are blunt and stained, from there on lichen spreads, from 0.4 moss, and 1 is the rock exactly as the other parameters describe it. Same seed, same rock. Leave it empty for no change.", "age")
+
+    wear: float = P(0.0, 0.0, 1.0, "Weathering beyond age 1, until the rock is a ball. Corners go first, then edges, and the faces swell into a sphere, as granite boulders rot. 0 leaves the rock as it is, 0.4 is a rounded boulder, 1 a ball with the last of its ledges and cracks, about as wide as the rock was high. Only stone is lost, so it can be filmed; set age too, to keep the rock in its place.", "age")
 
     # ------------------------------------------------------------------ form
     size: float = P(1.5, 0.01, 40.0, "Longest side in meters. In a scatter this is the size of the largest rock.", "form")
@@ -55,13 +62,21 @@ class RockParams(ParamSet):
     weathering: float = P(0.5, 0.0, 1.0, "Stains, rain streaks and lighter worn edges. 0 is freshly quarried.", "material")
     lichen: float = P(0.35, 0.0, 1.0, "Cover of pale and ochre lichen spots on exposed sides.", "material")
     moss: float = P(0.25, 0.0, 1.0, "Cover of moss on surfaces that face up, in cracks and near the ground. 0 for dry places, 0.6 for damp woodland.", "material")
+    wet: float = P(0.0, 0.0, 1.0, "Wetness, as after rain or in mist. Stone darkens and shines a little, more in its hollows, and greenery glistens. 0 is dry, 0.4 damp, 1 dripping.", "material")
     surface_grain: float = P(1.0, 0.0, 2.0, "Strength of the finest surface texture in the shader.", "material")
+
+    # ------------------------------------------------------------- greenery
+    greenery: float = P(0.0, 0.0, 1.0, "Share of the stone under living moss that stands on it as real plants: cushions, tufts of leafy shoots, and taller growth in the hollows. It starts in the hollows and on ledges, spreads from there and thickens behind its edge; the steepest and most exposed stone stays bare longest. 0.15 is a first few patches, 0.5 half covered, 0.9 all but the crags. On a rock worn to a ball it grows all round, away from the middle. This is geometry on top of the moss setting, which only paints: use it where the camera is within some meters.", "greenery")
+    greenery_height: float = P(0.03, 0.002, 1.0, "Height in meters of the tallest greenery, in the hollows. On open stone it stays at a third of this. 0.01 is a tight carpet, 0.03 a deep wood moss.", "greenery")
+    greenery_density: float = P(1.0, 0.1, 4.0, "How close the plants stand. 1 closes the cover; 0.4 lets the stone show between them and renders with less memory.", "greenery")
 
     # ------------------------------------------------------------- placement
     x: float = P(0.0, -4000.0, 4000.0, "East position in meters of the rock, or of the center of the scatter.", "placement")
     y: float = P(0.0, -4000.0, 4000.0, "North position in meters.", "placement")
     turn: float = P(0.0, -360.0, 360.0, "Rotation of a single rock about the vertical, in degrees clockwise seen from above.", "placement")
     sink: float = P(0.18, 0.0, 0.8, "Share of the height that sits below the ground. 0.1 for a rock that fell, 0.3 and more for one the soil has grown around. At 0 rocks look placed by hand.", "placement")
+
+    lift: float = P(0.0, -100.0, 1000.0, "Raises a single rock by this many meters above the place where it lies, to let it float.", "placement")
 
     debris: int = P(0, 0, 400, "Broken pieces and pebbles lying around the foot of a single rock. 30 to 80 ties a boulder to the ground.", "placement")
 
@@ -225,9 +240,9 @@ def _clear_of(xy: np.ndarray, sizes: np.ndarray, places: np.ndarray, placed_size
 
 # ----------------------------------------------------------------------------------- Blender
 
-def _mesh_object(rock: RockMesh, name: str, material):
+def _mesh_object(rock: RockMesh, name: str, material, growth: np.ndarray | None = None):
     import bpy
-    from .rock_material import BED, CAVITY, EDGE
+    from .rock_material import BED, CAVITY, EDGE, GROWTH
 
     mesh = bpy.data.meshes.new(name)
     mesh.vertices.add(len(rock.points))
@@ -238,7 +253,8 @@ def _mesh_object(rock: RockMesh, name: str, material):
     mesh.polygons.foreach_set("loop_start", np.arange(0, rock.quads.size, 4, dtype=np.int32))
     mesh.update(calc_edges=True)
     mesh.shade_smooth()
-    for attribute, values in ((CAVITY, rock.cavity), (EDGE, rock.edge), (BED, rock.bed)):
+    layers = [(CAVITY, rock.cavity), (EDGE, rock.edge), (BED, rock.bed)] + ([(GROWTH, growth)] if growth is not None else [])
+    for attribute, values in layers:
         mesh.attributes.new(attribute, "FLOAT", "POINT").data.foreach_set("value", values)
     mesh.materials.append(material)
     return bpy.data.objects.new(name, mesh)
@@ -277,6 +293,9 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     p = aged(p)
     sampler = spec.get("sampler")
     target = collection or bpy.context.scene.collection
+    if p.count > 1 and p.greenery > 0.0:
+        notes.append("greenery grows on a single rock; it is left out of a scatter")
+        p = replace(p, greenery=0.0)
     material = rock_material(p, f"rock_{p.stone}")
     if p.count <= 1:
         objects, report = _build_single(p, seed, sampler, target, material)
@@ -289,19 +308,29 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
 
 
 def _build_single(p: RockParams, seed: int, sampler, target, material) -> tuple[list, dict]:
+    from mathutils import Vector
+
     rock = make_rock(p, seed)
-    obj = _mesh_object(rock, "rock", material)
+    cover = greenery.grow(rock, p, seed) if p.greenery > 0.0 else None
+    obj = _mesh_object(rock, "rock", material, cover.growth if cover else None)
     target.objects.link(obj)
     z, normal = _ground(sampler, p.x, p.y)
-    _place(obj, p.x, p.y, float(z[0]), normal[0], -np.radians(p.turn))
+    _place(obj, p.x, p.y, float(z[0]) + p.lift, normal[0], -np.radians(p.turn))
     span = np.ptp(rock.points, axis=0)
     report = {"rocks": 1, "size_m": [round(float(s), 3) for s in span],
               "height_above_ground_m": round(float(rock.points[:, 2].max()), 3),
               "vertices": len(rock.points), "triangles": 2 * len(rock.quads)}
     objects = [obj]
+    if rock.middle is not None:
+        # for what is to go around the rock: clouds, a camera
+        report["ball"] = {"middle": [round(float(v), 4) for v in obj.matrix_world @ Vector(rock.middle)], "radius_m": round(rock.ball, 4)}
+    if cover:
+        plants, facts = greenery.build(rock, cover, p, seed, obj, target)
+        objects += plants
+        report["greenery"] = facts
     if p.debris > 0:
         pieces = replace(p, count=p.debris, size=0.16 * p.size, size_min=0.012 * p.size, size_falloff=1.6, sink=0.3,
-                         blocks=1, clearing=0.0, debris=0, detail=max(50, p.detail // 2), roundness=0.6 * p.roundness)
+                         blocks=1, clearing=0.0, debris=0, detail=max(50, p.detail // 2), roundness=0.6 * p.roundness, wear=0.0, greenery=0.0)
         points = _debris_points(pieces, rock, p, seed)
         more, facts = _place_instances(pieces, points, seed + 1, sampler, target, material)
         objects += more

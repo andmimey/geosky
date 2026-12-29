@@ -94,11 +94,12 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Trees | 32 species, from English oak to umbrella thorn | `geosky/trees/` |
 | Bark | 21 kinds | `geosky/trees/bark*.py` |
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
-| Clouds | fair weather to thunderhead, fields, layers, cirrus | `geosky/sky/` |
+| Clouds | fair weather to thunderhead, fields, layers, cirrus, small clouds around a ball | `geosky/sky/` |
 | Grass and wildflowers | lawn, park, meadow, dry field, wild | `geosky/ground/grass*.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, lakeside, coast | `geosky/ground/terrain*.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
+| Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |
 | Water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
 
 `geosky presets` lists them, `geosky params <part>` explains every parameter, and
@@ -148,7 +149,7 @@ Each part can be built at one moment and filmed through many.
 | Trees | `age` is the year and `season`, from 0 to 1, the day of the year, by each species' own calendar. `litter` shows the leaves and dead branches that came down |
 | Clouds | `time`, in minutes of the cloud's life: turrets rise, roll over, fray and are replaced |
 | Grass | `wind_time`, in seconds: a gust crosses the field and the grass springs back |
-| Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss |
+| Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss. `wear` goes on from there until the rock is a ball, and `greenery` covers it |
 | Terrain | `age` of a `river_valley`: the river cuts its valley, worked out by erosion |
 
 A `sequence` in the scene file names the values that move, and geosky builds one picture for each

@@ -1,4 +1,4 @@
-"""Volumetric clouds for Cycles: single cumulus, cumulus fields, stratocumulus decks and cirrus.
+"""Volumetric clouds for Cycles: single cumulus, cumulus fields, stratocumulus decks, cirrus, and small clouds around a ball.
 
 ``build(spec, seed)`` makes a cloud from a small dict::
 
@@ -15,6 +15,12 @@ the same cloud comes back slightly later in its life, so a timelapse is a loop o
 
 Its shape comes from :mod:`geosky.sky.evolution`. :func:`bake` writes the shape of a later frame
 while the current one renders. A cloud without a time is still and looks as it always did.
+
+One kind goes around a ball, for example a rock that has worn into a small world: ``shell``, a thin broken layer with
+banks and swirls, as on a planet seen from space (:mod:`geosky.sky.shell`). In a scene spec, ``"around": "rocks.0"``
+fits it to a rock::
+
+    {"preset": "small_world", "around": "rocks.0", "time": 30}
 
 How the light is set up
 -----------------------
@@ -41,13 +47,15 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from . import density as fields
-from . import evolution
+from . import evolution, shell
 
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
 LIFE_VERSION = 16
-KINDS = ("heap", "field", "layer", "cirrus")
+# And for shell.py, which puts clouds around a ball.
+SHELL_VERSION = 1
+KINDS = ("heap", "field", "layer", "cirrus", "shell")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
 
@@ -55,9 +63,9 @@ FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
 @dataclass
 class CloudParams(ParamSet):
     # ---------------------------------------------------------------- placement
-    kind: str = P("heap", doc="What to build. heap: one cumulus cloud. field: many cumulus clouds that share a base height. layer: a stratocumulus deck. cirrus: a thin sheet of high ice cloud.", group="placement", choices=KINDS)
-    position: list = P([0.0, 0.0, 1000.0], doc="x, y and base height in meters. x and y are the middle of the cloud or field; z is the flat base (the condensation level). Real cumulus bases sit at 600 to 2000 m, lower in damp air; stratocumulus at 500 to 2000 m; cirrus at 6000 to 12000 m. For a side view of a cloud from the ground, stand 4 to 8 times the base height away.", group="placement")
-    size: list = P([900.0, 750.0, 400.0], doc="Width, depth and thickness in meters. Fair-weather cumulus are 200 to 1000 m wide and half as thick; towering cumulus are 1 to 3 km in every direction. For a field, layer or cirrus this is the area covered and the thickness of the largest cloud. Small values such as [3, 2.5, 1.5] give a tabletop cloud with the same look, because density follows optical_depth.", group="placement")
+    kind: str = P("heap", doc="What to build. heap: one cumulus cloud. field: many cumulus clouds that share a base height. layer: a stratocumulus deck. cirrus: a thin sheet of high ice cloud. shell: a thin broken layer around a ball, such as a rock worn round, in banks and swirls like the weather of a planet.", group="placement", choices=KINDS)
+    position: list = P([0.0, 0.0, 1000.0], doc="x, y and base height in meters. x and y are the middle of the cloud or field; z is the flat base (the condensation level). Real cumulus bases sit at 600 to 2000 m, lower in damp air; stratocumulus at 500 to 2000 m; cirrus at 6000 to 12000 m. For a side view of a cloud from the ground, stand 4 to 8 times the base height away. For a shell this is the middle of the ball.", group="placement")
+    size: list = P([900.0, 750.0, 400.0], doc="Width, depth and thickness in meters. Fair-weather cumulus are 200 to 1000 m wide and half as thick; towering cumulus are 1 to 3 km in every direction. For a field, layer or cirrus this is the area covered and the thickness of the largest cloud. For a shell it is the diameter of the ball, twice, and the greatest thickness of the clouds. Small values such as [3, 2.5, 1.5] give a tabletop cloud with the same look, because density follows optical_depth.", group="placement")
     rotation: float = P(0.0, -360.0, 360.0, "Turns the whole cloud clockwise seen from above, in degrees. A cheap way to find a better side.", "placement")
 
     # -------------------------------------------------------------------- shape
@@ -81,7 +89,7 @@ class CloudParams(ParamSet):
     unevenness: float = P(0.35, 0.0, 1.0, "How much the density varies from place to place inside the cloud. 0 looks like cotton of one grade; 0.3 to 0.5 mixes firm and thin parts.", "water")
 
     # -------------------------------------------------------------------- field
-    coverage: float = P(0.3, 0.02, 1.0, "Share of the area under cloud, for field, layer and cirrus. Field: 0.1 few, 0.3 scattered, 0.5 broken (0.6 is about the most that fits). Layer: 0.7 to 1. Seen from the ground a sky looks fuller toward the horizon than this number.", "field")
+    coverage: float = P(0.3, 0.0, 1.0, "Share of the area under cloud, for field, layer, cirrus and shell. A shell can be filmed from 0 up: its clouds gather. Field: 0.1 few, 0.3 scattered, 0.5 broken (0.6 is about the most that fits). Layer: 0.7 to 1. Seen from the ground a sky looks fuller toward the horizon than this number.", "field")
     cloud_width: list = P([180.0, 1300.0], doc="Smallest and largest cloud width in a field, in meters. Small clouds always outnumber large ones.", group="field")
     clumping: float = P(0.4, 0.0, 1.0, "How strongly the clouds of a field gather in groups with clear lanes between. 0 spreads them evenly.", "field")
     variants: int = P(3, 1, 8, "Different cloud shapes per size class in a field (there are three classes). More looks richer and takes longer to generate.", "field")
@@ -89,15 +97,22 @@ class CloudParams(ParamSet):
     detail_radius: float = P(6000.0, 100.0, 30000.0, "Field and layer: distance in meters from the middle within which clouds get full detail; beyond it voxels are three times larger. Put the camera near the middle and keep this at 4 to 8 times the base height.", "field")
     lump_size: float = P(700.0, 100.0, 5000.0, "Width in meters of the rounded cells of a stratocumulus deck.", "field")
     streak_length: float = P(5000.0, 200.0, 30000.0, "Length in meters over which a cirrus streak fades out.", "field")
-    curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls.", "field")
+    curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls. In a shell, how far the banks are wound into swirls: 0 is plain patches, 1 like a planet, 2 marbled.", "field")
+    bands: float = P(1.7, 1.0, 6.0, "Shell: how far the clouds are drawn out from east to west. 1 is the same in all directions, 1.7 like the Earth, 4 like a gas planet.", "field")
+
+    broken: float = P(0.7, 0.0, 1.0, "Shell: how far its banks are broken up into small clouds with gaps between them. 0 leaves smooth closed sheets, 0.7 gives fields and flocks with a few closed hearts, 1 almost only small clouds.", "field")
+    grain: float = P(0.05, 0.005, 0.5, "Shell: width of those small clouds as a share of the ball's diameter; half and quarter sizes are mixed in. It sets how large the ball looks: 0.03 is a planet, 0.1 a marble. A grid cell should be a tenth of it or less (resolution).", "field")
+    gap: float = P(0.06, 0.0, 1.0, "Shell: height of the cloud bases above the ball, as a share of its diameter. Leave room for hills and plants: 0.03 hugs the ground, 0.1 floats well clear of it and shows its shadow.", "field")
+
+    near: list | None = P(None, doc="Shell: a round piece in finer detail, for a camera that goes into the clouds there: latitude, compass bearing, radius in meters, and how many times finer. For example [40, 230, 0.15, 4]. It stays in its place while the clouds drift through.", group="field")
 
     # --------------------------------------------------------------------- life
-    time: float | None = P(None, 0.0, 600.0, "Age of the cloud in minutes, for kind heap. Empty makes a still cloud from the other settings. With a number the cloud lives: turrets rise out of its top, roll over, sag and fray while new ones follow. Build the same spec and seed at 10.0, 10.5, 11.0 and so on for the frames of a timelapse; steps of 0.2 to 0.6 minutes look smooth. 0 is the first puff, lifetime / 2 a fully grown cloud, and near lifetime only shreds are left. A living cloud has its own shape, not that of the still cloud with the same seed.", "life")
+    time: float | None = P(None, 0.0, 600.0, "Age of the cloud in minutes, for kinds heap and shell. A shell has no beginning or end; it only changes. Empty makes a still cloud from the other settings. With a number the cloud lives: turrets rise out of its top, roll over, sag and fray while new ones follow. Build the same spec and seed at 10.0, 10.5, 11.0 and so on for the frames of a timelapse; steps of 0.2 to 0.6 minutes look smooth. 0 is the first puff, lifetime / 2 a fully grown cloud, and near lifetime only shreds are left. A living cloud has its own shape, not that of the still cloud with the same seed. The clouds of a wrap each have their own age; when one is gone another forms near it, so time can run on.", "life")
     lifetime: float = P(45.0, 5.0, 600.0, "Minutes from the first puff to the last shred. The cloud builds during the first half, holds for a while and falls apart in the last third. Small fair-weather cumulus last 10 to 30, larger ones 40 to 90.", "life")
     turret_life: float = P(14.0, 2.0, 120.0, "Minutes a single turret takes to rise, stall and evaporate. This sets the pace: lower is busier, higher is calmer. Real ones take 5 to 15 on a cloud 1 km wide, and longer on larger clouds.", "life")
     turnover: float = P(1.0, 0.0, 4.0, "How often a turret's skin rolls over from its top to its sides during its life. 0 lets turrets rise like stiff balls, 1 is a gentle roll that the eye can follow, 2 boils.", "life")
     shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. Older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
-    drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Leave it at 0, or very small, to keep the cloud in the picture.", "life")
+    drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. The clouds of a shell go around the ball toward the east, whatever wind_azimuth says. Leave it at 0, or very small, to keep the cloud in the picture.", "life")
     scud: float = P(0.5, 0.0, 1.0, "How ragged and mottled the underside is, and how many loose shreds hang under it. 0 leaves a smooth plate, 1 is an unsettled base. The base stays at one height. For a cloud with a time.", "life")
 
     # -------------------------------------------------------------------- light
@@ -106,7 +121,7 @@ class CloudParams(ParamSet):
     silver_lining: float = P(0.5, 0.0, 0.8, "Share of the light that droplets send straight on instead of scattering it around. It makes the bright rim of a cloud that stands in front of the sun. With the sun beside or behind the camera the picture hardly depends on it, and 0 renders about twice as fast; the density is adjusted so that the cloud stays as opaque and as bright.", "light")
 
     # ----------------------------------------------------------------- detail
-    resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a layer, across the detailed middle.", "detail")
+    resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a layer, across the detailed middle; for a shell, across the ball (300 for a draft, 500 for a ball that fills the picture).", "detail")
     cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file, or the system temp folder if the file is unsaved.", group="detail")
 
 
@@ -152,7 +167,28 @@ PRESETS: dict[str, dict] = {
         "kind": "cirrus", "size": [70000.0, 70000.0, 450.0], "position": [0.0, 0.0, 8500.0], "coverage": 0.45,
         "optical_depth": 1.4, "wispiness": 0.7, "resolution": 1600, "light_bounces": 12,
     },
+    "small_world": {
+        "description": "The broken cloud layer of a planet around a ball one meter across, such as a mossy boulder worn round.",
+        "kind": "shell", "position": [0.0, 0.0, 0.5], "size": [1.0, 1.0, 0.024], "coverage": 0.45, "gap": 0.022, "broken": 0.9, "grain": 0.034,
+        "puffiness": 0.4, "billow_size": 0.16, "edge_softness": 1.0, "wispiness": 0.8, "unevenness": 0.3, "base_water": 0.5, "curl": 1.0,
+        "optical_depth": 3.6, "visibility": 0.0, "silver_lining": 0.3, "drift": 0.0001, "resolution": 640,
+    },
 }
+
+
+def fit_around(spec: dict, middle, radius: float) -> dict:
+    """``spec`` for clouds around a ball, moved and scaled to one: a copy in which the preset's lengths are in proportion to it.
+
+    Lengths that the spec gives itself are kept."""
+    name = spec.get("preset", "small_world")
+    if name not in PRESETS:
+        raise ValueError(f"Unknown cloud preset {name!r}. Known: {sorted(PRESETS)}")
+    values = PRESETS[name]
+    if values.get("kind") != "shell" or spec.get("kind", "shell") != "shell":
+        raise ValueError("only clouds of kind shell go around something, for example the preset small_world")
+    ratio = 2.0 * float(radius) / values["size"][0]
+    fitted = {"preset": name, "position": [float(v) for v in middle], "size": [v * ratio for v in values["size"]], "drift": values["drift"] * ratio}
+    return {**fitted, **spec}
 
 
 def params_from_spec(spec: dict) -> CloudParams:
@@ -466,18 +502,18 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     folder = cache_folder(p)
     material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility, p.silver_lining)
     objects, volumes, count = {"heap": _build_heap, "field": _build_field, "layer": _build_layer,
-                               "cirrus": _build_cirrus}[p.kind](p, seed, collection, folder, material)
+                               "cirrus": _build_cirrus, "shell": _build_shell}[p.kind](p, seed, collection, folder, material)
     prepare_render(p.light_bounces)
 
     corners = [obj_corner for obj, facts in objects for obj_corner in _corners(obj, facts["bounds"])]
-    lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
+    box = [[round(float(v), 3) for v in end(corners, axis=0)] for end in (np.min, np.max)] if corners else None
     report = {
         "kind": p.kind,
         "clouds": count,
-        "bounding_box": [[round(float(v), 3) for v in lo], [round(float(v), 3) for v in hi]],
-        "base_height": p.position[2],
+        "bounding_box": box,
+        "base_height": p.position[2] if p.kind != "shell" else 0.5 * p.size[0] * 2.0 * p.gap,
         "voxels": sum(f["voxels"] for f in volumes),
-        "voxel_size": round(min(f["voxel_size"] for f in volumes), 5),
+        "voxel_size": round(min((f["voxel_size"] for f in volumes), default=0.0), 5),
         "extinction_per_meter": p.optical_depth / p.size[2],
         "cache_files": [f["file"] for f in volumes],
         "cache_reused": all(f["reused"] for f in volumes),
@@ -526,8 +562,11 @@ def bake(spec: dict, seed: int = 0) -> str:
     needs a ``cache_dir``.
     """
     p = params_from_spec(spec)
-    if p.kind != "heap" or p.time is None or not p.cache_dir:
-        raise ValueError("bake needs a spec of kind heap with a time and a cache_dir")
+    if p.kind not in ("heap", "shell") or p.time is None or not p.cache_dir:
+        raise ValueError("bake needs a spec of kind heap or shell with a time and a cache_dir")
+    if p.kind == "shell":
+        os.makedirs(p.cache_dir, exist_ok=True)
+        return [_cached_file(name, p.cache_dir, make, settings)[0] for name, make, settings in _shell_parts(p, seed)][-1]
     name, make, settings = _living_shape(p, seed)
     os.makedirs(p.cache_dir, exist_ok=True)
     return _cached_file(name, p.cache_dir, make, settings)[0]
@@ -543,6 +582,49 @@ def _build_living(p, seed, collection, folder, material):
     wind, gone = math.radians(p.wind_azimuth), p.drift * p.time * 60.0
     position = (p.position[0] + gone * math.sin(wind), p.position[1] + gone * math.cos(wind), p.position[2])
     return [(_place("cumulus", volume, collection, position, p.rotation), facts)], [facts], 1
+
+
+def _shell_look(p, seed: int) -> dict:
+    """What a cloud shell looks like, for shell.Weather. Lengths are in units of the ball's radius."""
+    ball, base = 0.5 * p.size[0], 1.0 + 2.0 * p.gap
+    minutes = 0.0 if p.time is None else round(p.time, 4)
+    return dict(seed=seed, minutes=minutes, coverage=p.coverage, base=base, thickness=p.size[2] / ball, stretch=p.bands, curl=p.curl,
+                puffiness=p.puffiness, billow_size=p.billow_size, edge_softness=p.edge_softness, wispiness=p.wispiness,
+                unevenness=p.unevenness, base_water=p.base_water, broken=p.broken, grain=2.0 * p.grain,
+                turn=p.drift * 60.0 * minutes / (ball * base))
+
+
+def _shell_parts(p, seed: int) -> list[tuple]:
+    """The grids of a cloud shell, one or two of them, each as a name, a generator and its settings."""
+    look, ball, voxel = _shell_look(p, seed), 0.5 * p.size[0], p.size[0] / p.resolution
+    pieces, window = [("shell", voxel, False)], None
+    if p.near:
+        latitude, bearing, reach, finer = (float(v) for v in p.near)
+        window = (shell.direction(latitude, bearing), reach)
+        pieces.append(("shell_near", voxel / finer, True))
+    parts = []
+    for name, spacing, inside in pieces:
+        make = lambda spacing=spacing, inside=inside: shell.gathered(shell.Weather(**look, finest=spacing / ball), radius=ball, voxel=spacing,
+                                                                     window=window, only_window=inside)
+        key = {**look, "radius": ball, "voxel": spacing, "inside": inside, "window": p.near, "version": [SHELL_VERSION, LIFE_VERSION]}
+        parts.append((name, make, key))
+    return parts
+
+
+def _build_shell(p, seed, collection, folder, material):
+    """A broken layer around a ball, with a finer grid where the camera goes in."""
+    import bpy
+
+    objects, volumes = [], []
+    for name, make, settings in _shell_parts(p, seed):
+        volume, facts = _cached_volume(name, folder, make, settings)
+        if not facts["voxels"]:                         # a clear sky, as at the start of a film in which clouds gather
+            bpy.data.volumes.remove(volume)
+            continue
+        volume.materials.append(material)
+        objects.append((_place(name, volume, collection, p.position, p.rotation), facts))
+        volumes.append(facts)
+    return objects, volumes, min(1, len(objects))
 
 
 def _build_field(p, seed, collection, folder, material):

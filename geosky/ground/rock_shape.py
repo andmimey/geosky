@@ -17,6 +17,12 @@ the exact surface.
 A rock with an ``age`` is cut from its own fresh shape: the solid is what the fresh rock and the
 worn one have in common, in the fresh rock's scale and place. So a sequence of ages shows one
 stone that only ever loses material, standing still.
+
+``wear`` goes on from there. Water reaches a corner from three sides, an edge from two and a face from
+one, so corners rot first and a block ends as a ball: spheroidal weathering, which leaves round
+boulders in granite country. Here a ball closes in on the rock from outside. The first thing it touches
+are the corners, and at the end it is about the largest ball that was in the stone from the start, with
+the remains of the deepest ledges and cracks in it.
 """
 
 from __future__ import annotations
@@ -38,6 +44,9 @@ class RockMesh:
     cavity: np.ndarray    # (n,) 0 on open faces, 1 deep in cracks and corners
     edge: np.ndarray      # (n,) 0 on faces, 1 on sharp outer edges
     bed: np.ndarray       # (n,) position across the layering, in meters
+    middle: np.ndarray | None = None    # (3,) middle of the largest ball in the rock, in meters
+    ball: float = 0.0     # radius of that ball in meters
+    solid: "Solid | None" = None        # the sampled solid, kept for what grows on the rock
 
 
 def _smooth_max(a: np.ndarray, b: np.ndarray, k) -> np.ndarray:
@@ -439,8 +448,113 @@ class _WornField:
         return np.maximum(self.fresh(q, finest), self.worn(q, finest))
 
 
+class _BallField:
+    """A rock on its way to becoming a ball: the solid it has in common with a ball that closes in on it.
+
+    ``wear`` is 0 for the untouched rock and 1 for the ball. The solid at one wear holds the solid at every greater
+    wear, because the ball only shrinks and the seam between the two only widens.
+    """
+
+    # The seam between ball and rock at the end, in units of half the rock's length. It is narrow, so that what is left
+    # of ledges and cracks keeps its edges.
+    SEAM = 0.10
+    # Relief on the ball, so that it stays a stone: low hills, sharp-edged knobs in three sizes, and the rock's own weathering.
+    HILLS, KNOBS, RELIEF = 0.012, ((0.30, 0.040), (0.14, 0.021), (0.065, 0.010)), 0.9
+
+    def __init__(self, field, stone: RockField, wear: float, middle: np.ndarray, radius: float, reach: float):
+        """``middle`` and ``radius`` are the ball at wear 1. ``reach`` is how far from the middle the rock extends."""
+        self.field, self.stone, self.half, self.bed_axis = field, stone, field.half, field.bed_axis
+        self.middle = np.asarray(middle, np.float32)
+        self.seam = 0.04 + (self.SEAM - 0.04) * wear
+        outside = reach + 0.12                          # where the ball does not touch the rock yet
+        self.radius = outside + (radius - outside) * wear
+
+    def __call__(self, q: np.ndarray, finest: float = 0.0) -> np.ndarray:
+        q = np.asarray(q, np.float32)
+        out = q - self.middle
+        away = np.sqrt((out * out).sum(axis=-1))
+        hills = self.HILLS * (0.6 + self.stone.p.irregularity) * noise3(q * 2.6, self.stone.seed + 170)
+        ball = away - self.radius + 2.0 * hills + self.RELIEF * self.stone._weathering(q, finest)
+        for k, (width, depth) in enumerate(self.KNOBS):
+            if width > 5.0 * finest:
+                # Folded noise: round-backed knobs with narrow clefts between them.
+                ball += depth * (0.55 - 2.2 * np.abs(noise3(q / width + 5.1 * k, self.stone.seed + 180 + k)))
+        inner = self.field(q, finest)
+        return _smooth_max(np.asarray(ball, np.float64), np.asarray(inner, np.float64), self.seam)
+
+
+def _largest_ball(values: np.ndarray, lo: np.ndarray, cell: float, points: np.ndarray, inside: float = 0.94) -> tuple[np.ndarray, float]:
+    """Middle and radius of the largest ball of which the share ``inside`` of the surface lies in the solid.
+
+    Asking for a little less than all of it lets a ball reach over a notch or a crack, which it then keeps as a hollow.
+    """
+    way = np.random.default_rng(12).normal(size=(240, 3))
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    # Candidates are the deepest places, thinned to a few hundred.
+    deep = np.argwhere(values < 0.55 * values.min())
+    deep = lo + deep[:: max(1, len(deep) // 400)] * cell
+    reach = np.sqrt(((deep[:, None] - points[None, ::max(1, len(points) // 1500)]) ** 2).sum(axis=2)).min(axis=1)
+    order = np.argsort(-reach)[:60]
+    best, radius = deep[order[0]], float(reach[order[0]])
+    for spot in deep[order]:
+        # Grow this ball in small steps as long as it beats the best one so far.
+        while (_look_up(values, lo, cell, spot + (radius + 0.01) * way) < 0.0).mean() >= inside:
+            best, radius = spot, radius + 0.01
+    return best, radius
+
+
 # Cells along the longest side of the coarse rock that settles scale, ground line and which side is up.
 STANCE_DETAIL = 72
+
+
+@dataclass
+class Solid:
+    """The lattice of distances a rock was cut from, to be read at places given in the rock's own meters."""
+
+    values: np.ndarray
+    lo: np.ndarray
+    cell: float
+    scale: np.ndarray
+    shift: np.ndarray
+
+    def distance(self, points: np.ndarray) -> np.ndarray:
+        """Distance to the stone in meters, negative inside. Far from the surface it is only roughly right."""
+        size = abs(float(self.scale[0]))
+        return size * _look_up(self.values, self.lo, self.cell, (points - self.shift) / self.scale)
+
+    def facing(self, points: np.ndarray, over: float) -> np.ndarray:
+        """Direction away from the stone at each point, with dents smaller than ``over`` meters left out."""
+        slope = np.stack([self.distance(points + step) - self.distance(points - step) for step in over * np.eye(3)], axis=1)
+        return slope / np.maximum(np.linalg.norm(slope, axis=1, keepdims=True), 1e-9)
+
+    def hollow(self, points: np.ndarray, facing: np.ndarray, over: float) -> np.ndarray:
+        """How enclosed each point is at the size ``over`` in meters: 0 on a flat or bulging face, 1 deep in a corner."""
+        return np.clip(1.0 - self.distance(points + over * facing) / over, 0.0, 1.0)
+
+    def cast(self, middle: np.ndarray, way: np.ndarray, reach: float) -> np.ndarray:
+        """The outermost place on the stone in each direction ``way`` (unit vectors) from ``middle``, or NaN where
+        there is none. The search starts ``reach`` meters out."""
+        far = np.full(len(way), float(reach))
+        outside = far.copy()
+        size = abs(float(self.scale[0])) * self.cell
+        for _ in range(120):
+            gap = self.distance(middle + far[:, None] * way)
+            going = (gap > 0.0) & (far > 0.0)
+            if not going.any():
+                break
+            outside[going] = far[going]
+            # The distances are not exact, so go a little less than they allow.
+            far[going] -= np.maximum(0.6 * gap[going], 0.05 * size)
+        # Now each ray has a place outside and one inside; close in on the surface between them.
+        inside = np.maximum(far, 0.0)
+        for _ in range(12):
+            half = 0.5 * (inside + outside)
+            within = self.distance(middle + half[:, None] * way) < 0.0
+            inside, outside = np.where(within, half, inside), np.where(within, outside, half)
+        far = np.where(far > 0.0, 0.5 * (inside + outside), far)
+        spots = middle + far[:, None] * way
+        spots[far <= 0.0] = np.nan
+        return spots
 
 
 def _solid(field, half: np.ndarray, detail: int) -> tuple[np.ndarray, np.ndarray, float]:
@@ -483,6 +597,17 @@ def make_rock(p, seed: int, size: float | None = None, detail: int | None = None
         values, lo, cell = _solid(fresh, fresh.half, STANCE_DETAIL)
         points = _largest_piece(*surface_nets(values, lo, cell))[0]
         stance = _stance(points, p.blocks <= 1 and _top_heavy(values, lo, cell), size, p.sink)
+    middle, radius = None, 0.0
+    if p.wear > 0.0 or p.greenery > 0.0:
+        # The rock before it was worn settles where the ball will be, and where the worn rock stays.
+        if p.age is None:
+            values, lo, cell = _solid(field, field.half, STANCE_DETAIL)
+            points = _largest_piece(*surface_nets(values, lo, cell))[0]
+        middle, radius = _largest_ball(values, lo, cell, points)
+        if p.wear > 0.0:
+            if p.age is None:
+                stance = _stance(points, p.blocks <= 1 and _top_heavy(values, lo, cell), size, p.sink)
+            field = _BallField(field, worn, p.wear, middle, radius, float(np.linalg.norm(points - middle, axis=1).max()))
     values, lo, cell = _solid(field, field.half, int(detail or p.detail))
     points, quads = surface_nets(values, lo, cell)
     points, quads = _largest_piece(points, quads)
@@ -497,13 +622,16 @@ def make_rock(p, seed: int, size: float | None = None, detail: int | None = None
         cavity += weight * np.clip(1.0 - _look_up(values, lo, cell, points + normal * h) / h, 0.0, 1.0)
         edge += weight * np.clip(1.0 + _look_up(values, lo, cell, points - normal * h) / h, 0.0, 1.0)
     bed = points @ field.bed_axis
-    if p.age is None:
+    if p.age is None and p.wear <= 0.0:
         # A rock comes to rest on its broad side.
         stance = _stance(points, p.blocks <= 1 and _top_heavy(values, lo, cell), size, p.sink)
     scale, shift = stance
     points = points * scale + shift
+    if middle is not None:
+        middle, radius = middle * scale + shift, radius * abs(float(scale[0]))
+    solid = Solid(values, lo, cell, scale, shift) if p.greenery > 0.0 else None
     return RockMesh(points.astype(np.float32), quads.astype(np.int32), cavity.astype(np.float32),
-                    edge.astype(np.float32), (bed * abs(scale[0])).astype(np.float32))
+                    edge.astype(np.float32), (bed * abs(scale[0])).astype(np.float32), middle, radius, solid)
 
 
 def _ground_line(points: np.ndarray, sink: float) -> float:

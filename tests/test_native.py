@@ -14,10 +14,10 @@ import numpy as np
 import pytest
 
 from geosky import native
-from geosky.ground import grass_geometry, island, island_shape, rock_shape, rocks, terrain, terrain_noise
+from geosky.ground import grass_geometry, greenery, island, island_shape, rock_shape, rocks, terrain, terrain_noise
 from geosky.ground import terrain_erosion as erosion
 from geosky.ground import terrain_river, terrain_valley
-from geosky.sky import clouds, density, evolution
+from geosky.sky import clouds, density, evolution, shell
 from geosky.trees import light, sim, store, topology, tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -136,7 +136,7 @@ def test_land_is_the_same(monkeypatch, preset):
 
 
 @compiled
-@pytest.mark.parametrize("spec", [{"preset": "boulder"}, {"preset": "slate"}, {"preset": "boulder", "age": 0.6}], ids=str)
+@pytest.mark.parametrize("spec", [{"preset": "boulder"}, {"preset": "slate"}, {"preset": "boulder", "age": 0.6}, {"preset": "boulder", "age": 1, "wear": 0.7}], ids=str)
 def test_rock_is_the_same(monkeypatch, spec):
     both(monkeypatch, lambda: rock_shape.make_rock(rocks.aged(rocks.resolve(dict(spec))), 1, detail=40))
 
@@ -185,6 +185,26 @@ def some_tree(n: int, seed: int = 0):
     main[parent[child]] = child
     main[rng.random(n) < 0.1] = -1
     return parent, main, rng
+
+
+@compiled
+def test_moss_is_the_same(monkeypatch):
+    def grown():
+        p = rocks.aged(rocks.resolve({"preset": "boulder", "age": 1, "wear": 0.8, "greenery": 0.6, "greenery_density": 0.2, "detail": 40}))
+        rock = rock_shape.make_rock(p, 1)
+        cover = greenery.grow(rock, p, 1)
+        return cover, greenery.plants(rock, cover, p, 1)
+
+    both(monkeypatch, grown)
+
+
+@compiled
+def test_cloud_shell_is_the_same(monkeypatch):
+    way = np.random.default_rng(6).normal(size=(3000, 3)).astype(np.float32)
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    look = dict(seed=3, minutes=12.0, coverage=0.4, base=1.1, thickness=0.1, stretch=1.7, curl=1.0, puffiness=0.7, billow_size=0.2,
+                edge_softness=0.6, wispiness=0.6, unevenness=0.3, base_water=0.5, broken=0.7, grain=0.1, turn=0.2, finest=0.012)
+    both(monkeypatch, lambda: [shell.Weather(**look)(way * np.float32(1.1 + 0.1 * h)) for h in (0.1, 0.5, 0.9)])
 
 
 @compiled
