@@ -84,7 +84,10 @@ class Topology:
     def subtree_sum(self, values: np.ndarray) -> np.ndarray:
         """For every node, the sum of ``values`` over the node and all its descendants."""
         if self.first is not None and native.core:
-            return native.core.subtree_sum(self.first, self.children, np.asarray(values, np.float64))
+            values = np.asarray(values, np.float64)
+            if values.ndim > 1:
+                return np.stack([self.subtree_sum(column) for column in np.moveaxis(values, -1, 0)], axis=-1)
+            return native.core.subtree_sum(self.first, self.children, values)
         acc = np.array(values, dtype=np.float64, copy=True)
         parent = self.parent
         for lvl in range(len(self.levels) - 1, 0, -1):
