@@ -326,13 +326,37 @@ def netted_crust(site: Site, p, under: Layer) -> Layer:
     # The layers, from the innermost out: share of the depth, how far back from the furrow the edge
     # lies, how ragged it is, and the size of its breaks. Thick layers break off at a slope.
     depth = site.size.min(1.6) * p.furrow_depth * amount
-    profile, outer = 0.0, None
+    edges = []
     for share, back, ragged, breaks, detail in ((0.42, 0.01, 0.20, 0.40, 1.5), (0.26, 0.045, 0.32, 0.40, 2.0),
                                                 (0.19, 0.075, 0.62, 0.45, 3.0), (0.13, 0.11, 0.60 + 1.1 * p.flakes, 0.65, 4.0)):
         rough = g.noise(site.at(breaks * w, 1.5 * breaks * w), detail=detail, rough=0.55) - 0.5
-        slope = 0.012 + 0.20 * share
-        outer = (away + rough * ragged - back).step(-slope, slope)
-        profile = outer * share + profile
+        edges.append((share, rough * ragged - back))
+
+    def broken(away):
+        """The share of the depth that stands at this distance from the furrow, and what is left of the outermost layer."""
+        profile, outer = 0.0, None
+        for share, aside in edges:
+            slope = 0.012 + 0.20 * share
+            outer = (away + aside).step(-slope, slope)
+            profile = outer * share + profile
+        return profile, outer
+
+    profile, outer = broken(away)
+    if true_depth:
+        # The walls are as rough as the ridges: torn fibers, crumbs and the ends of thin cork layers. A bump there cannot stand
+        # out from the trunk, or it would become a spike, so the wall itself moves to and fro. The noise is read at the place
+        # on the wall, further in the deeper it is, or it would be drawn out into streaks from the top of the wall to its foot.
+        on_wall = site.around * ((profile - 1.0) * depth / site.size)
+        lookups, site.lookups = site.lookups, 60     # leave the places of all other noise as they are with bump
+        tear = g.noise(site.at(0.0030, 0.016, on_wall), detail=4.0, rough=0.62) - 0.5
+        chip = g.noise(site.at(0.0085, 0.011, on_wall), detail=3.0, rough=0.60) - 0.5
+        site.lookups = lookups
+        profile, outer = broken(away + tear * (0.0042 / (w * site.size)) + chip * (0.0085 / (w * site.size)))
+        # Cork layers of a few millimeters end in small ledges.
+        steps = profile * 9.0 + chip * 1.6
+        ledge = steps.floor() + (steps - steps.floor()).step(0.30, 0.70)
+        wall = profile.step(0.02, 0.14) * profile.step(0.98, 0.86)
+        profile = (profile + ((ledge - chip * 1.6) / 9.0 - profile) * (0.75 * wall)).max(0.0).min(1.0)
     fallen = 1.0 - outer                     # the outermost layer is gone here
     deep = away.linear(0.0, -0.12)           # 1 in the middle of an open furrow
     present = (amount + patch * 0.5).step(0.10, 0.22) * amount.step(0.0, 0.08)
@@ -387,6 +411,13 @@ def netted_crust(site: Site, p, under: Layer) -> Layer:
     # The cork shows its yearly layers on the walls, as thin bands of lighter and darker brown.
     band = g.random(((profile + lump * 0.25) * 13.0).floor() + (rand * 9.0).floor() * 17.0)
     color = color * g.lerp(band.linear(0.0, 1.0, 0.72, 1.30), 1.0, profile.step(0.70, 0.98))
+    if true_depth:
+        # A wall that has stood open for years is as gray as the ridge, and only fresh breaks are brown; torn fibers catch the light.
+        lookups, site.lookups = site.lookups, 70
+        stood = g.noise(site.at(0.022, 0.05, on_wall), detail=4.0, rough=0.62).step(0.38, 0.60) * (1.0 - profile.step(0.80, 1.0))
+        site.lookups = lookups
+        color = g.lerp(color, g.color(p.crust_color2) * chip.linear(-0.2, 0.2, 0.55, 1.45), stood * 0.75)
+        color = color * g.lerp(tear.linear(-0.20, 0.20, 0.50, 1.50), 1.0, profile.step(0.70, 0.98))
     color = g.lerp(under.color, color, present)
     # The walls darken with depth. With bump they cast no shadow, so the dark reaches further up.
     color = g.lerp(p.furrow_color, color, profile.step(0.0, 0.55 if true_depth else 0.90))
