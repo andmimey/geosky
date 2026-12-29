@@ -25,11 +25,15 @@ from .topology import unit_hash
 
 END, SIDE, SLEEVE = 0, 1, 2
 NEVER = 9.0
+#: Added to the number of a side twig for the other one of its pair, on species with opposite buds.
+TWIN = 1 << 40
 
 #: Shares of what decides the order in which twigs turn: how exposed a twig is, which limb it is on, chance.
 TURN_ORDER = (0.50, 0.30, 0.20)
 #: Share of a leaf's day of falling that its twig decides; the rest belongs to the leaf.
 FALL_TOGETHER = 0.62
+#: How much of the fall comes in windy spells; the rest comes down steadily, most of it in the middle of the season.
+GUSTY = 0.40
 
 
 def season_at(cal, time: float) -> str:
@@ -73,6 +77,13 @@ def _patches(points: np.ndarray, size: float, seed: int) -> np.ndarray:
     return total
 
 
+def _fall_time(cal, share) -> np.ndarray:
+    """The day by which ``share`` of the year's leaves are down: windy spells over a steady fall between them."""
+    x = 2.0 * np.asarray(share, dtype=np.float64) - 1.0
+    steady = cal.leaf_fall[0] + (cal.leaf_fall[1] - cal.leaf_fall[0]) * (0.5 + 0.5 * np.sign(x) * np.abs(x) ** 1.35)
+    return GUSTY * leaf_fall_time(cal, share) + (1.0 - GUSTY) * steady
+
+
 class Crown:
     """All twigs of a tree during one :class:`~geosky.trees.phenology.Year`.
 
@@ -87,6 +98,7 @@ class Crown:
         self.level = float(placement.get("level", 0.5))
         self.side_angle = np.radians(placement.get("side_angle", 50.0))
         self.scale = float(placement.get("scale", 1.0))
+        self.phyllotaxis = placement.get("phyllotaxis", "spiral")
         self.cal = year.cal
         b, a = year.before, year.after
         self.top = int(max(b.uid.max(), a.uid.max())) + 1
@@ -94,6 +106,17 @@ class Crown:
         self.in_after[a.uid] = np.arange(len(a))
         self.in_before = np.full(self.top, -1, np.int64)
         self.in_before[b.uid] = np.arange(len(b))
+        # The node each shoot set out from, and what its side twigs take for level: 0 the ground, 1 the level its
+        # branch set out with, 2 east and west. Settled once and kept, though the wood bends and other branches lead.
+        self.foot, self.levels = np.arange(self.top), np.zeros(self.top, np.int8)
+        self.foot[a.uid] = a.uid[a.head]
+        steep = np.abs(a.heading[:, 2]) >= 0.9
+        self.levels[a.uid] = np.where(steep, np.where(steep[a.head], 2, 1), 0)
+        if previous is not None:
+            n = min(len(previous.foot), self.top)
+            known = previous.in_after[:n] >= 0
+            self.foot[:n] = np.where(known, previous.foot[:n], self.foot[:n])
+            self.levels[:n] = np.where(known, previous.levels[:n], self.levels[:n])
         rows = [self._end_rows(previous)]
         if placement.get("sleeve") is not None:
             rows.append(self._wood_rows(SLEEVE, 1.0))
@@ -186,12 +209,20 @@ class Crown:
         ia, ib = self.in_after[now], self.in_before[gone]
         before = np.where(y.was[ia] >= 0, b.light[np.maximum(y.was[ia], 0)], a.light[ia])
         m, e = len(now), len(gone)
-        return {"kind": np.full(m + e, kind, np.int8), "key": np.concatenate([now, gone]),
-                "anchor": np.concatenate([now, gone]), "born": np.concatenate([born, np.full(e, -1.0)]),
-                "drop": np.concatenate([np.full(m, NEVER), self._drop_time(gone)]),
-                "leafy": np.concatenate([np.ones(m, bool), np.full(e, self.evergreen)]),
-                "light": np.concatenate([np.stack([before, a.light[ia]], 1), np.repeat(b.light[ib, None], 2, 1)]),
-                "place": np.concatenate([a.pos[ia], b.pos[ib]])}
+
+        def rows(offset):
+            return {"kind": np.full(m + e, kind, np.int8), "key": np.concatenate([now, gone]) + offset,
+                    "anchor": np.concatenate([now, gone]), "born": np.concatenate([born, np.full(e, -1.0)]),
+                    "drop": np.concatenate([np.full(m, NEVER), self._drop_time(gone + offset)]),
+                    "leafy": np.concatenate([np.ones(m, bool), np.full(e, self.evergreen)]),
+                    "light": np.concatenate([np.stack([before, a.light[ia]], 1), np.repeat(b.light[ib, None], 2, 1)]),
+                    "place": np.concatenate([a.pos[ia], b.pos[ib]])}
+
+        one = rows(0)
+        if kind != SIDE or self.phyllotaxis != "opposite":
+            return one
+        other = rows(TWIN)
+        return {k: np.concatenate([one[k], other[k]]) for k in one}
 
     def _drop_time(self, keys: np.ndarray) -> np.ndarray:
         """When a twig that carries no more leaves comes off: with the old needles of an evergreen, else over winter
@@ -215,9 +246,9 @@ class Crown:
         opens = leaf_out_time(cal, _rank(0.6 * _rank(_patches(self._place, 1.2, self.seed + 1)) + 0.4 * _hash(key, 37)))
         # leaves on wood made this year open once the shoot has reached them
         self.opens = np.where(self.born > 0.0, np.maximum(self.born + 0.01, np.where(self.evergreen, 0.0, opens)), opens)
-        # the share of all leaves that are down as a function of time, inverted from phenology
+        # the share of all leaves that are down as a function of time
         share = np.linspace(0.0, 1.0, 2049)
-        self._fall_share = (leaf_fall_time(cal, share) + share * 1e-9, share)
+        self._fall_share = (_fall_time(cal, share) + share * 1e-9, share)
 
     def fallen_share(self, time):
         """Share of the year's leaves that are down at ``time``."""
@@ -225,7 +256,7 @@ class Crown:
 
     def leaf_fall_time(self, twig: np.ndarray, leaf_rank: np.ndarray) -> np.ndarray:
         """When a leaf lets go, from its twig (a row of this crown) and its place 0 to 1 in the twig's own order."""
-        return leaf_fall_time(self.cal, FALL_TOGETHER * self.fall_rank[twig] + (1.0 - FALL_TOGETHER) * leaf_rank)
+        return _fall_time(self.cal, FALL_TOGETHER * self.fall_rank[twig] + (1.0 - FALL_TOGETHER) * leaf_rank)
 
     def leaves(self, time: float) -> dict:
         """The state of every twig's leaves at ``time``, as arrays of 0 to 1.
@@ -294,6 +325,8 @@ class Crown:
 
         side = kind == SIDE
         out = _unit(chance - (chance * h).sum(1, keepdims=True) * h)
+        if self.phyllotaxis in ("distichous", "opposite"):
+            out = np.where(side[:, None], self._in_rows(sk, node, h, key >= TWIN), out)
         angle = self.side_angle + 0.15 * _normal(key, 53)
         forward = np.where(side[:, None], _unit(np.cos(angle)[:, None] * h + np.sin(angle)[:, None] * out), forward)
 
@@ -321,6 +354,20 @@ class Crown:
         light = self._light[rows, 0] + (self._light[rows, 1] - self._light[rows, 0]) * w
         return TwigPoints(position=position, forward=forward, up=up, scale=scale, kind=kind, light=light,
                           rand=self.rand[rows], length=length, node=node)
+
+    def _in_rows(self, sk, node: np.ndarray, h: np.ndarray, twin: np.ndarray) -> np.ndarray:
+        """Direction square to the shoot ``h`` in which each side twig stands: left and right in turn in a level plane
+        (distichous), or in pairs, each square to the last (opposite). This is the rule of ``mesh.twig_points``."""
+        here = np.zeros(self.top, np.int64)
+        here[sk.uid] = np.arange(len(sk))
+        uid = sk.uid[node]
+        levels = self.levels[uid][:, None]
+        kept = np.cross(UP, sk.heading[here[self.foot[uid]]])
+        ref = np.where(levels == 1, kept - (kept * h).sum(1, keepdims=True) * h, np.where(levels == 2, np.cross(np.array([1.0, 0.0, 0.0]), h), np.cross(UP, h)))
+        ref = _unit(ref)
+        turn = np.pi if self.phyllotaxis == "distichous" else np.pi / 2
+        phi = (sk.depth[node] * turn + np.pi * twin)[:, None]
+        return np.cos(phi) * ref + np.sin(phi) * np.cross(h, ref)
 
 
 # ------------------------------------------------------------------------------------ twig models

@@ -38,15 +38,15 @@ class IslandParams(ParamSet):
     raggedness: float = P(0.6, 0.0, 1.0, "How unevenly the ground came away: wandering edges, blocks missing from corners, gullies in the soil. 0.2 is calm, 1 is shattered.", "form")
 
     # ------------------------------------------------------------------- soil
-    soil_depth: float = P(1.3, 0.1, 10.0, "Mean thickness in meters of the soil over the rock.", "soil")
-    topsoil: float = P(0.6, 0.0, 3.0, "Thickness in meters of the dark band under the turf.", "soil")
+    soil_depth: float = P(1.6, 0.1, 10.0, "Mean thickness in meters of the soil over the rock.", "soil")
+    topsoil: float = P(0.8, 0.0, 3.0, "Thickness in meters of the dark band under the turf.", "soil")
     overhang: float = P(0.35, 0.0, 1.5, "Meters by which the turf reaches out over the soil that crumbled away below it.", "soil")
     topsoil_color: list = P([0.034, 0.022, 0.014], doc="Dark upper soil as linear RGB.", group="soil")
-    subsoil_color: list = P([0.200, 0.122, 0.064], doc="Paler soil below it as linear RGB. Loam [0.20, 0.12, 0.065], chalky [0.36, 0.30, 0.21], red clay [0.25, 0.10, 0.05].", group="soil")
-    stones: int = P(170, 0, 3000, "Loose stones that stick out of the soil.", "soil")
+    subsoil_color: list = P([0.172, 0.114, 0.066], doc="Paler soil below it as linear RGB. Loam [0.17, 0.11, 0.065], chalky [0.36, 0.30, 0.21], red clay [0.25, 0.10, 0.05].", group="soil")
+    stones: int = P(300, 0, 3000, "Loose stones that stick out of the soil.", "soil")
     stone_size: float = P(0.55, 0.02, 4.0, "Longest side in meters of the largest of them; most are far smaller.", "soil")
-    roots: int = P(46, 0, 1000, "Thick torn roots that hang out of the soil, each with its own side roots. 0 for bare ground, 40 under one tree, 120 under a thicket.", "soil")
-    root_length: float = P(1.3, 0.05, 10.0, "Length in meters of the longer ones.", "soil")
+    roots: int = P(80, 0, 1000, "Thick torn roots that hang out of the soil, each with its own side roots. 0 for bare ground, 40 under one tree, 120 under a thicket.", "soil")
+    root_length: float = P(1.5, 0.05, 10.0, "Length in meters of the longer ones.", "soil")
     fringe: float = P(45.0, 0.0, 400.0, "Hair roots per meter of edge, hanging from the underside of the turf.", "soil")
 
     # ------------------------------------------------------------------- rock
@@ -136,11 +136,14 @@ def build(spec: dict | None = None, seed: int = 0, collection=None) -> dict:
     stone = RockParams.from_dict({"stone": p.stone, "size": 1.2, "grain_size": 0.004, "speckle": 0.5, "weathering": p.weathering, "lichen": p.lichen,
                                   "moss": 0.0, "strata": 0.4, "bed_thickness": 0.5, "veins": 0.15})
     from .rock_material import BED, CAVITY, EDGE, rock_material
-    keel = show("island_rock", rock.points - foot, rock.quads, rock_material(stone, "island_rock"), **{CAVITY: rock.cavity, EDGE: rock.edge, BED: rock.bed})
+    keel = show("island_rock", rock.points - foot, rock.quads, _soiled(rock_material(stone, "island_rock"), p),
+                **{CAVITY: rock.cavity, EDGE: rock.edge, BED: rock.bed, "gs_depth": rock.depth})
     keel.location = tuple(foot)
     earth = show("island_soil", soil.points, soil.quads, soil_material("island_soil", p), **{CAVITY: soil.cavity, EDGE: soil.edge, "gs_depth": soil.depth})
     top = show("island_top", *shape.turf(plan, max(p.detail * 1.5, 0.05)), None)
-    objects = [top, earth, keel]
+    torn, faces = shape.lip(plan, max(p.detail, 0.03))
+    felt = show("island_lip", torn, faces, earth.data.materials[0], **{CAVITY: np.full(len(torn), 0.3), EDGE: np.full(len(torn), 0.2), "gs_depth": np.full(len(torn), 0.1)})
+    objects = [top, felt, earth, keel]
     hanging = shape.roots(plan, soil)
     if hanging:
         offset = np.cumsum([0] + [len(v) for v, _ in hanging[:-1]])
@@ -193,12 +196,12 @@ def _loose_stones(p: IslandParams, soil: shape.Solid, seed: int, target) -> list
     if weight.sum() <= 0:
         return []
     pick = rng.choice(len(soil.points), p.stones, p=weight / weight.sum())
-    k = 1.7
-    small = 0.09
+    k = 1.4
+    small = 0.20
     size = p.stone_size * (small ** -k + rng.random(p.stones) * (1.0 - small ** -k)) ** (-1.0 / k)
     out = []
     for i, s in zip(pick, size):
-        at = soil.points[i] - soil.normal[i] * s * rng.uniform(0.05, 0.28)
+        at = soil.points[i] - soil.normal[i] * s * rng.uniform(-0.02, 0.22)
         obj = bpy.data.objects.new("island_stone", shapes[int(rng.integers(len(shapes)))])
         obj.matrix_world = Matrix.LocRotScale(Vector(at), Euler(rng.uniform(0.0, 2.0 * np.pi, 3)), Vector((s,) * 3))
         target.objects.link(obj)
@@ -233,23 +236,50 @@ def soil_material(name: str, p: IslandParams):
     # iron stains and gray streaks along the layers
     x, y, z = g.split(where)
     layers = g.noise(g.combine(g.mul(x, 0.35), g.mul(y, 0.35), g.mul(z, 2.6)), 1.7, 4.0, 0.62)
-    sub = g.mix(g.step(layers, 0.55, 0.70, 0.0, 0.55), sub, (0.19, 0.082, 0.030))
+    sub = g.mix(g.step(layers, 0.55, 0.70, 0.0, 0.55), sub, (0.165, 0.082, 0.036))
     sub = g.mix(g.step(layers, 0.44, 0.34, 0.0, 0.40), sub, (0.165, 0.135, 0.100))
     # tongues of dark soil reach down old root channels
     channels = g.noise(g.combine(g.mul(x, 3.2), g.mul(y, 3.2), g.mul(z, 0.7)), 1.0, 3.0, 0.6)
-    level = g.add(depth, g.mul(g.sub(broad, 0.5), -0.75 * p.topsoil), g.mul(g.sub(channels, 0.5), -1.9 * p.topsoil), g.mul(g.sub(crumbs, 0.5), 0.18))
-    color = g.mix(g.step(level, 0.80 * p.topsoil, 1.35 * p.topsoil), top, sub)
+    level = g.add(depth, g.mul(g.sub(broad, 0.5), -0.6 * p.topsoil), g.mul(g.sub(channels, 0.5), -1.3 * p.topsoil), g.mul(g.sub(crumbs, 0.5), 0.18))
+    # the first of it is behind the turf, which hangs over the edge
+    hidden = 0.30 * p.overhang / 0.35 + 0.05
+    color = g.mix(g.step(level, hidden + 0.55 * p.topsoil, hidden + 1.10 * p.topsoil), top, sub)
     # grit and small stones
-    pebble = g.voronoi(where, 21.0)
-    kind, tint, _ = g.split(g.voronoi(where, 21.0, output="Color"))
-    stones = g.mul(g.step(pebble, 0.34, 0.27), g.step(kind, 0.80, 0.84))
+    lumpy = g.vector("ADD", where, g.vector("SCALE", g.noise(where, 30.0, 2.0, color=True), scale=0.035))
+    pebble = g.voronoi(lumpy, 17.0)
+    kind, tint, _ = g.split(g.voronoi(lumpy, 17.0, output="Color"))
+    # one cell in five holds a stone, each of its own size
+    stones = g.step(g.sub(g.mul(g.step(kind, 0.80, 1.0), 0.40), pebble), 0.0, 0.05)
     color = g.mix(stones, color, g.mix(tint, (0.17, 0.145, 0.115), (0.40, 0.37, 0.31)))
     color = g.mix(g.step(grain, 0.60, 0.76, 0.0, 0.35), color, tuple(min(1.0, 1.9 * c) for c in pale))
     # damp in the hollows, dry and dusty where it sticks out
     color = g.scale_color(color, g.step(cavity, 0.15, 0.85, 1.05, 0.40))
     color = g.scale_color(color, g.step(edge, 0.30, 0.85, 1.0, 1.25))
-    height = g.add(g.mul(crumbs, 0.030), g.mul(grain, 0.007), g.mul(stones, 0.010))
+    height = g.add(g.mul(crumbs, 0.045), g.mul(grain, 0.009), g.mul(stones, 0.012))
     g.output(g.principled(Base_Color=color, Roughness=0.96, Specular_IOR_Level=0.12, Normal=g.bump(height, 1.0, 0.8)))
+    return mat
+
+
+def _soiled(mat, p: IslandParams):
+    """The rock material ``mat`` with what the ground leaves on it: earth washed down from above that stays on
+    ledges and in joints, thick under the soil and gone a few meters below, and a warm stain all over."""
+    from .rock_material import CAVITY
+    from .terrain_nodes import Graph
+
+    g = Graph.__new__(Graph)            # goes on drawing in the finished node tree
+    g.tree = mat.node_tree
+    surface = next(n for n in g.tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+    clean = surface.inputs["Base Color"].links[0].from_socket
+    where, depth, cavity = g.geometry("Position"), g.attribute("gs_depth"), g.attribute(CAVITY)
+    _, _, up = g.split(g.geometry("Normal"))
+    broad, fine = g.noise(where, 1.4, 4.0, 0.62), g.noise(where, 11.0, 5.0, 0.68)
+    x, y, z = g.split(where)
+    runs = g.noise(g.combine(g.mul(x, 2.4), g.mul(y, 2.4), g.mul(z, 0.35)), 1.0, 4.0, 0.6)
+    near = g.step(g.add(depth, g.mul(g.sub(runs, 0.5), 3.2)), 1.15 * p.soil_depth, 1.15 * p.soil_depth + 2.2, 1.0, 0.0)
+    hold = g.add(g.mul(up, 0.45), g.mul(cavity, 0.55), g.mul(near, 0.95), g.mul(g.sub(fine, 0.5), 1.1), g.mul(g.sub(broad, 0.5), 0.8))
+    warm = g.vector("MULTIPLY", clean, g.mix(g.step(broad, 0.35, 0.65), (1.10, 0.97, 0.80), (1.02, 0.97, 0.90)))
+    earth = g.mix(g.step(fine, 0.35, 0.7), tuple(0.55 * c for c in p.subsoil_color), tuple(1.15 * c for c in p.subsoil_color))
+    g.plug(surface.inputs["Base Color"], g.mix(g.step(hold, 0.62, 1.05, 0.0, 0.88), warm, earth))
     return mat
 
 

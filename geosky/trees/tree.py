@@ -19,7 +19,6 @@ from .mesh import MeshParams
 from .params import TreeParams
 from .phenology import Year, calendar_for
 from .sim import Environment, Stand, Tree
-from .species import SPECIES
 
 
 def resolve(spec: dict) -> dict:
@@ -181,7 +180,8 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
         from . import build as tbuild
         pts = tmesh.twig_points(sk, side_density=twigs.get("side_density", 0.5),
                                 sleeves=twigs.get("sleeve") is not None, seed=seed,
-                                level=twigs.get("level", 0.5), side_angle=twigs.get("side_angle", 50.0))
+                                level=twigs.get("level", 0.5), side_angle=twigs.get("side_angle", 50.0),
+                                phyllotaxis=res["params"].phyllotaxis)
         pts.scale = pts.scale * twigs.get("scale", 1.0)
         count = 0
         for kind, key_name in ((0, "end"), (1, "side"), (2, "sleeve")):
@@ -243,7 +243,7 @@ class Seasons:
     def __init__(self, spec: dict, seed: int = 0, env: Environment | None = None, years: int = 1):
         res = resolve(spec)
         seed = int(spec.get("seed", seed))
-        age = int(spec.get("age", SPECIES[spec.get("species", "generic")].get("age", 25)))
+        age = _age(spec)
         tree = Tree(res["params"], seed=seed, origin=_origin(spec), env=env, name=spec.get("name", spec.get("species", "tree")))
         tree.events = list(spec.get("events", []))
         stand = Stand([tree], env=env)
@@ -275,7 +275,7 @@ class Seasons:
             self.twigs = (twig_cache or {}).get(key) or YearTwigs(res["foliage"], seed=seed)
             if twig_cache is not None:
                 twig_cache[key] = self.twigs
-        placement = self.twigs.placement if self.twigs else {}
+        placement = {**(self.twigs.placement if self.twigs else {}), "phyllotaxis": res["params"].phyllotaxis}
         for year in years:
             self.crowns.append(Crown(year, placement, evergreen=bool(self.twigs and self.twigs.p.evergreen),
                                      previous=self.crowns[-1] if self.crowns else None, seed=seed))

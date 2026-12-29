@@ -258,9 +258,9 @@ class SoilField:
         f = np.maximum(under + (side - under) * h + k * h * (1.0 - h), lid).astype(np.float32)
         near = np.abs(f) < 0.5
         s = q[near]
-        clods = 0.085 * scars3(s * 3.1, self.seed + 75, 0.4) + 0.045 * scars3(s * 8.5, self.seed + 76, 0.4)
-        crumbs = 0.05 * fbm3(s * 2.2, self.seed + 77, 3, 0.6) + 0.018 * fbm3(s * 13.0, self.seed + 78, 2)
-        f[near] += (0.5 + 0.7 * p.raggedness) * (crumbs + clods - 0.03) * np.clip(4.0 * below[near], 0.15, 1.0)
+        clods = 0.13 * scars3(s * 2.9, self.seed + 75, 0.5) + 0.065 * scars3(s * 7.5, self.seed + 76, 0.5)
+        crumbs = 0.07 * fbm3(s * 2.0, self.seed + 77, 4, 0.62) + 0.022 * fbm3(s * 12.0, self.seed + 78, 2)
+        f[near] += (0.5 + 0.7 * p.raggedness) * (crumbs + clods - 0.04) * np.clip(4.0 * below[near], 0.15, 1.0)
         return f
 
 
@@ -302,7 +302,7 @@ def _in_parts(field, most: int = 400_000):
 # ------------------------------------------------------------------------------------------- turf
 
 def turf(plan: Plan, cell: float) -> tuple[np.ndarray, np.ndarray]:
-    """The lid of the island as (points, quads): a round sheet that rolls over at the edge and turns under."""
+    """The lid of the island as (points, quads): a round sheet that rolls over at the edge. Grass grows on it."""
     p = plan.p
     around = int(np.ceil(2.0 * np.pi * p.radius / cell / 4.0)) * 4
     angle = np.arange(around) * 2.0 * np.pi / around
@@ -311,13 +311,10 @@ def turf(plan: Plan, cell: float) -> tuple[np.ndarray, np.ndarray]:
     radius = edge[None, :] * inner[:, None]
     x, y = radius * np.cos(angle), radius * np.sin(angle)
     z = plan.height(x, y)
-    # the lip: down a hand's breadth, ragged, and back in under the grass
-    thick = 0.13 + 0.10 * noise2(9.0 * np.cos(angle) + 2.0, 9.0 * np.sin(angle), plan.seed + 81)
-    for down, back in ((0.35, -0.01), (0.8, 0.02), (1.0, 0.10), (0.75, 0.45)):
-        r = edge - back
-        x = np.vstack([x, r * np.cos(angle)])
-        y = np.vstack([y, r * np.sin(angle)])
-        z = np.vstack([z, z[len(inner) - 1] - down * thick])
+    # the last strip bends down and in, to disappear in the lip
+    x = np.vstack([x, (edge - 0.02) * np.cos(angle)])
+    y = np.vstack([y, (edge - 0.02) * np.sin(angle)])
+    z = np.vstack([z, z[-1] - 0.05])
     points = np.concatenate([[[0.0, 0.0, float(plan.height(0.0, 0.0))]], np.stack([x, y, z], axis=-1).reshape(-1, 3)])
     rings = len(x)
     i, j = np.meshgrid(np.arange(rings - 1), np.arange(around), indexing="ij")
@@ -327,6 +324,29 @@ def turf(plan: Plan, cell: float) -> tuple[np.ndarray, np.ndarray]:
     j = np.arange(0, around, 2)
     middle = np.stack([np.zeros(len(j), int), 1 + j, 1 + (j + 1) % around, 1 + (j + 2) % around], axis=-1)
     return points, np.concatenate([middle, quads])
+
+
+def lip(plan: Plan, cell: float) -> tuple[np.ndarray, np.ndarray]:
+    """The torn edge of the turf as (points, quads): a ragged curtain of dark earth and root felt that hangs from the
+    rim, longer in some places than in others, and closes to the soil behind it."""
+    p = plan.p
+    around = int(np.ceil(2.0 * np.pi * p.radius / cell))
+    angle = np.arange(around) * 2.0 * np.pi / around
+    edge, c, s = plan.edge(angle), np.cos(angle), np.sin(angle)
+    ax, ay = p.radius * c, p.radius * s             # meters along the rim, for the noise
+    length = 0.15 + 0.16 * noise2(ax / 1.1, ay / 1.1, plan.seed + 81) + 0.12 * noise2(ax / 0.32, ay / 0.32, plan.seed + 82) + 0.05 * noise2(ax / 0.11, ay / 0.11, plan.seed + 83)
+    length = np.maximum(length, 0.03)
+    rim = plan.height(edge * c, edge * s)
+    down = np.array([0.0, 0.15, 0.32, 0.50, 0.68, 0.85, 1.0, 0.97, 0.85, 0.70])
+    back = np.array([0.025, 0.0, 0.0, 0.01, 0.025, 0.045, 0.08, 0.16, 0.30, 0.60])
+    r = edge[None, :] - back[:, None]
+    points = np.stack([r * c, r * s, rim[None, :] - 0.01 - down[:, None] * length[None, :]], axis=-1).reshape(-1, 3)
+    lumps = 0.075 * noise3(points / 0.30, plan.seed + 84) + 0.035 * noise3(points / 0.10, plan.seed + 85)
+    lumps *= np.repeat(np.clip(6.0 * down, 0.0, 1.0), around)
+    points += lumps[:, None] * np.stack([np.tile(c, len(down)), np.tile(s, len(down)), np.zeros(len(points))], axis=1)
+    i, j = np.meshgrid(np.arange(len(down) - 1), np.arange(around), indexing="ij")
+    k = (j + 1) % around
+    return points, np.stack([i * around + j, (i + 1) * around + j, (i + 1) * around + k, i * around + k], axis=-1).reshape(-1, 4)
 
 
 # ------------------------------------------------------------------------------------------ roots

@@ -162,7 +162,7 @@ PRESETS: dict[str, dict] = {
         "leaf_length": 0.098, "leaf_width": 0.66, "widest": 0.62, "base_point": 0.8, "tip_point": 0.45, "lobes": 4,
         "lobe_depth": 0.6, "lobe_forward": 0.25, "stalk": 0.06, "leaves": 34, "side_leaves": 6, "tip_cluster": 1.0,
         "fold": 0.20, "curl": 0.35, "ruffle": 0.03, "droop": 0.25, "veins": 5.0, "vein_slope": 0.9, "leaf_angle": 58,
-        "leaf_color": "#4d6334", "spring_color": "#8f9a44", "underside_color": "#84946f", "gloss": 0.5,
+        "leaf_color": "#4d6334", "spring_color": "#8b9150", "underside_color": "#84946f", "gloss": 0.5,
         "autumn_colors": ["#7c7a34", "#a87c2c", "#96602a", "#7b4a24", "#5f3d22"], "stem_color": "#6d6350",
         "spring_size": 0.68,
     },
@@ -614,6 +614,7 @@ class YearTwigs:
                 data = {k: (np.zeros((3, *v.shape[1:]), v.dtype) if k not in ("tris", "uv", "mat") else v) for k, v in data.items()}
                 data.update(tris=np.array([[0, 1, 2]]), uv=np.zeros((1, 3, 2)), mat=np.array([STEM]))   # an empty instance
             obj = self._made[name] = bpy.data.objects.new(name, _to_mesh(name, data, self.materials))
+            obj.use_fake_user = True    # it is kept between moments at which no twig shows it
         return obj
 
     def place(self, name: str, points, keys: np.ndarray, state: dict, season: str = "summer", collection=None) -> list:
