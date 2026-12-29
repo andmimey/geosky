@@ -81,11 +81,11 @@ class BarkParams(ParamSet):
     inner_color: list = P([0.16, 0.085, 0.05], doc="Color of freshly broken bark, seen on the flanks of furrows and where flakes have dropped. Usually redder.")
     furrow_color: list = P([0.035, 0.026, 0.02], doc="Color at the bottom of cracks and furrows.")
     ridge_width: float = P(0.04, 0.004, 0.3, "Width of a ridge or plate in meters, on a trunk 50 cm thick.")
-    ridge_length: float = P(0.22, 0.004, 3.0, "Length of a ridge or plate along the trunk in meters. Five times the width gives interlaced ridges, one to two times gives plates, twenty times gives strips.")
+    ridge_length: float = P(0.22, 0.004, 3.0, "Length of a ridge or plate along the trunk in meters. Five times the width gives interlaced ridges, one to two times gives plates, twenty times gives strips. In netted crust it is the distance over which furrows sway and close: raise it for longer, straighter ridges.")
     furrow_depth: float = P(0.018, 0.0, 0.10, "Depth of the furrows in meters on a trunk 50 cm thick. The main control of how rough the tree looks from afar.")
-    furrow_width: float = P(0.45, 0.02, 1.0, "Share of the ridge width taken up by the furrow. 0.1 is a thin crack between flat plates, 0.6 an open valley between rounded ridges.")
+    furrow_width: float = P(0.45, 0.02, 1.0, "Share of the ridge width taken up by the furrow. 0.1 is a thin crack between flat plates, 0.6 an open valley between rounded ridges. In netted crust it widens the narrow and the large furrows alike.")
     wander: float = P(0.6, 0.0, 2.0, "How much the ridges weave from side to side. 0 is straight, 1 is gnarled.")
-    irregular: float = P(0.5, 0.0, 1.0, "How uneven the furrows are: at 0 every furrow has the same depth, at 1 many fade out and neighboring ridges fuse.")
+    irregular: float = P(0.5, 0.0, 1.0, "How uneven the furrows are: at 0 every furrow has the same depth, at 1 many fade out and neighboring ridges fuse. In netted crust it closes the narrow furrows: at 0 nearly all are open, at 1 about two thirds.")
     open_furrows: float = P(0.5, 0.0, 1.0, "Netted crust: how much of the bark is parted by large furrows that open into upright lenses. 0 leaves only the narrow cracks between ridges, 1 is the deeply split trunk of a very old tree.")
     cross_cracks: float = P(0.35, 0.0, 1.0, "Smaller cracks that cut the ridges into blocks.")
     flakes: float = P(0.3, 0.0, 1.0, "Thin layers lying on the plates like torn paper, seen as steps on their surface. High for pine and larch.")
@@ -107,6 +107,7 @@ class BarkParams(ParamSet):
     lichen_coat: float = P(0.0, 0.0, 1.0, "Thin dusty lichen spread over the ridge tops in lichen_color, leaving the furrows bare. 0.3 pale patches here and there, 0.7 the chalky gray-green of an old oak in clean air. Raises the contrast between ridges and furrows.", "weathering")
     algae: float = P(0.25, 0.0, 1.0, "Green film on the north side and in shade.", "weathering")
     moss: float = P(0.0, 0.0, 1.0, "Cushions of moss at the foot, in furrows and on the upper side of limbs.", "weathering")
+    damp: float = P(0.0, 0.0, 1.0, "Moisture left by rain in upright tracks, in netted crust only in the furrows: darker bark with a soft shine. 0 is dry, 0.5 the day after rain, 1 soaked.", "weathering")
     damp_foot: float = P(0.35, 0.0, 1.0, "Darkens the lowest half meter of the trunk, where rain splashes and soil keeps it moist.", "weathering")
 
     # ----------------------------------------------------------------- output

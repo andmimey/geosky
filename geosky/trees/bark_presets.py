@@ -10,11 +10,12 @@ PRESETS: dict[str, dict] = {
     "oak": {
         "description": "Thick gray-brown ridges that part and join in one net, broken into layered blocks, between deep dark furrows. Smooth gray limbs.",
         "crust": "netted",
-        "ridge_width": 0.034, "ridge_length": 0.17, "furrow_depth": 0.024, "furrow_width": 0.5,
-        "wander": 0.7, "irregular": 0.5, "open_furrows": 0.5, "cross_cracks": 0.6, "flakes": 0.4, "grain": 0.0020,
-        "crust_color": [0.33, 0.30, 0.25], "crust_color2": [0.24, 0.20, 0.155],
-        "inner_color": [0.22, 0.135, 0.085], "furrow_color": [0.030, 0.022, 0.016],
-        "crust_start": 0.035, "crust_full": 0.2, "lichen_coat": 0.35, "lichen_color": [0.40, 0.42, 0.34],
+        "ridge_width": 0.032, "ridge_length": 0.16, "furrow_depth": 0.024, "furrow_width": 0.5,
+        "wander": 0.7, "irregular": 0.6, "open_furrows": 0.4, "cross_cracks": 0.65, "flakes": 0.75, "flake_height": 0.0018,
+        "grain": 0.0028, "plate_contrast": 0.5,
+        "crust_color": [0.32, 0.285, 0.235], "crust_color2": [0.20, 0.142, 0.092],
+        "inner_color": [0.225, 0.118, 0.062], "furrow_color": [0.045, 0.031, 0.022],
+        "crust_start": 0.035, "crust_full": 0.2, "lichen": 0.4, "lichen_coat": 0.35, "lichen_color": [0.40, 0.415, 0.35],
         "skin_color": [0.19, 0.18, 0.155], "skin_color2": [0.12, 0.115, 0.09],
     },
     "beech": {

@@ -314,92 +314,110 @@ def netted_crust(site: Site, p, under: Layer) -> Layer:
     amount = (site.radius * (1.0 + patch * 0.9)).linear(p.crust_start, p.crust_full)
 
     # Distance to the nearest furrow edge, in ridge widths: above 0 on the ridges, below 0 in a furrow.
-    away = _cracks(site, p, w, l, warp, 0.11 * p.furrow_width).min(_lenses(site, p, warp))
+    # Two sets of narrow furrows, unlike in spacing and leaning against each other, cut the bark into
+    # long pieces with pointed ends; a few wide ones run between them.
+    opens = 1.35 - 0.7 * p.irregular
+    away = _furrows(site, w, 1.5, l, warp, 0.47, opens, 0.24 * p.furrow_width, 0.30)
+    away = away.min(_furrows(site, w, 2.1, 1.4 * l, warp, 0.47, opens, 0.24 * p.furrow_width, -0.35))
+    if p.open_furrows > 0:
+        away = away.min(_furrows(site, w, 2.6, 1.4 * l, warp, 0.26, p.open_furrows, 0.80 * p.furrow_width, 0.0))
     away = away + (1.0 - amount) * 0.12   # young crust is only cracked
 
     # The layers, from the innermost out: share of the depth, how far back from the furrow the edge
-    # lies, how ragged it is, and the size of its breaks.
-    profile, top, outer = 0.0, None, None
-    for share, back, ragged, size in ((0.40, 0.02, 0.22, 0.30), (0.26, 0.09, 0.34, 0.38), (0.19, 0.17, 0.55, 0.50), (0.15, 0.25, 0.60 + 1.1 * p.flakes, 0.75)):
-        rough = g.noise(site.at(size * w, 2.2 * size * w), detail=5.0, rough=0.62) - 0.5
-        layer = (away + rough * ragged - back).step(-0.022, 0.022)
-        profile = layer * share + profile
-        top, outer = outer, layer
+    # lies, how ragged it is, and the size of its breaks. Thick layers break off at a slope.
+    depth = site.size.min(1.6) * p.furrow_depth * amount
+    profile, outer = 0.0, None
+    for share, back, ragged, breaks, detail in ((0.42, 0.01, 0.20, 0.40, 1.5), (0.26, 0.045, 0.32, 0.40, 2.0),
+                                                (0.19, 0.075, 0.62, 0.45, 3.0), (0.13, 0.11, 0.60 + 1.1 * p.flakes, 0.65, 4.0)):
+        rough = g.noise(site.at(breaks * w, 1.5 * breaks * w), detail=detail, rough=0.55) - 0.5
+        slope = 0.012 + 0.20 * share
+        outer = (away + rough * ragged - back).step(-slope, slope)
+        profile = outer * share + profile
     fallen = 1.0 - outer                     # the outermost layer is gone here
     deep = away.linear(0.0, -0.12)           # 1 in the middle of an open furrow
     present = (amount + patch * 0.5).step(0.10, 0.22) * amount.step(0.0, 0.08)
     profile = g.lerp(1.0, profile, present)
 
-    # Level cracks break the ridges into blocks that have settled and tilted a little.
-    fray = (g.noise(site.at(0.30 * w), detail=4.0, rough=0.62, color=True) - (0.5, 0.5, 0.5)) * (0.55 * w)
-    q, seam = site.cells(2.3 * w, 1.5 * w, warp + fray)
+    # Level cracks break the ridges into blocks that have settled and tilted a little, and hairlines
+    # divide the blocks.
+    fray = (g.noise(site.at(0.30 * w), detail=4.0, rough=0.60, color=True) - (0.5, 0.5, 0.5)) * (0.50 * w)
+    q, seam = site.cells(2.1 * w, 1.25 * w, warp + fray)
     block = g.voronoi(q)
     rand, rand2, turn = g.split(block["Color"])
     dx, dy, _ = g.split(q - block["Position"])
     edge = g.voronoi(q, "DISTANCE_TO_EDGE")["Distance"].min(seam)
-    open_ = g.noise(site.at(1.5 * w, 1.5 * w), detail=2.0).step(0.58 - 0.30 * p.cross_cracks, 0.74 - 0.30 * p.cross_cracks)
-    crack = edge.step(0.045, 0.008) * open_ * profile.step(0.35, 0.7) * present
+    open_ = g.noise(site.at(1.5 * w, 1.5 * w), detail=2.0)
+    crack = edge.step(0.045, 0.008) * open_.step(0.58 - 0.30 * p.cross_cracks, 0.74 - 0.30 * p.cross_cracks)
     settle = ((rand - 0.5) * 0.7 + (turn - 0.5) * dx * 0.8 - (rand2 - 0.3) * dy * 0.8) * edge.step(0.0, 0.05)
+    q, seam = site.cells(0.50 * w, 0.75 * w, warp + fray)
+    hair = g.voronoi(q, "DISTANCE_TO_EDGE")["Distance"].min(seam).step(0.07, 0.0)
+    hair = hair * open_.step(0.62, 0.42) * p.cross_cracks
+    crack = crack.max(hair * 0.55) * profile.step(0.35, 0.7) * present
+
+    # Thin flakes lie on the ridges like torn paper, longer than wide.
+    scale1 = g.noise(site.at(0.30 * w, 1.05 * w, warp), detail=5.0, rough=0.62).step(0.485, 0.505)
+    scale2 = g.noise(site.at(0.13 * w, 0.50 * w), detail=4.0, rough=0.60).step(0.50, 0.53)
+    flake = scale1 * 0.6 + scale2 * 0.4
 
     # Crumbs and torn fibers. A wall covers little of the undisplaced surface, so noise read there is
     # drawn out into streaks; reading it where the wall really is, further in, keeps it even.
-    depth = site.size.min(1.6) * p.furrow_depth * amount
     inward = site.around * ((profile - 1.0) * depth / site.size) if true_depth else None
-    lump = g.noise(site.at(0.36 * w, 0.55 * w, inward), detail=5.0, rough=0.6) - 0.5
-    crumb = g.noise(site.at(0.0042, 0.0062, inward), detail=4.0, rough=0.72) - 0.5
-    fiber = g.noise(site.at(0.0022, 0.030, inward), detail=3.0, rough=0.6) - 0.5
+    lump = g.noise(site.at(0.45 * w, 0.80 * w, inward), detail=3.0, rough=0.55) - 0.5
+    crumb = g.noise(site.at(0.0036, 0.0080, inward), detail=4.0, rough=0.70) - 0.5
+    fiber = g.noise(site.at(0.0022, 0.026, inward), detail=3.0, rough=0.6) - 0.5
 
-    height = (profile - 1.0) * depth + away.linear(0.0, 0.5) * (0.14 * depth) + depth * 0.7
+    height = (profile - 1.0) * depth + away.linear(0.0, 0.5) * (0.12 * depth) + depth * 0.7
     height = height + settle * (0.16 * p.cross_cracks + 0.04) * depth * profile
-    height = height + lump * (0.26 * depth) - deep * (0.18 * depth) * present
-    height = height + (crumb * g.lerp(1.0, 0.45, fallen) + fiber * g.lerp(0.25, 1.0, fallen)) * (p.grain * 2.2) * amount
-    height = height - crack * (0.20 * depth).min(0.008)
+    height = height + lump * (0.16 * depth) - deep * (0.18 * depth) * present
+    height = height + flake * (2.4 * p.flake_height * p.flakes) * profile * present
+    grit = crumb * g.lerp(0.75, 0.40, fallen) + fiber * g.lerp(0.75, 1.0, fallen)
+    # Grit on a steep wall would stand out from it as long spikes.
+    height = height + grit * profile.linear(0.35, 1.0, 0.25, 1.0) * (p.grain * 2.2) * amount
+    height = height - crack * (0.16 * depth).min(0.0055)
 
     # Weathered gray outside, second color from block to block, brown where a layer has just come off.
     tone = patch.linear(-0.14, 0.14, 0.0, 0.75) + (rand - 0.5) * (1.2 * p.plate_contrast)
     color = g.lerp(p.crust_color, p.crust_color2, tone)
-    fresh = g.noise(site.at(0.9 * w, 1.6 * w), detail=3.0, rough=0.6).step(0.44, 0.60)
-    bare = fallen * fresh.linear(0.0, 1.0, 0.30, 0.90)
+    fresh = g.noise(site.at(0.8 * w, 1.5 * w), detail=4.0, rough=0.6).step(0.42, 0.60)
+    bare = (fallen * 0.8).max((1.0 - flake) * (1.1 * p.flakes)) * fresh.linear(0.0, 1.0, 0.25, 1.0)
     color = g.lerp(color, p.inner_color, bare * present)
     color = color * rand2.linear(0.0, 1.0, 1.0 - 0.45 * p.plate_contrast, 1.0 + 0.45 * p.plate_contrast)
-    relief = crumb * g.lerp(1.0, 0.5, fallen) + fiber * g.lerp(0.2, 0.8, fallen)
-    color = color * relief.linear(-0.22, 0.22, 0.62, 1.38) * lump.linear(-0.22, 0.22, 0.80, 1.20)
+    color = color * flake.linear(0.0, 1.0, 1.0 - 0.45 * p.flakes, 1.0 + 0.30 * p.flakes)
+    color = color * grit.linear(-0.22, 0.22, 0.60, 1.40) * lump.linear(-0.22, 0.22, 0.85, 1.15)
+    # The cork shows its yearly layers on the walls, as thin bands of lighter and darker brown.
+    band = g.random(((profile + lump * 0.25) * 13.0).floor() + (rand * 9.0).floor() * 17.0)
+    color = color * g.lerp(band.linear(0.0, 1.0, 0.72, 1.30), 1.0, profile.step(0.70, 0.98))
     color = g.lerp(under.color, color, present)
     # The walls darken with depth. With bump they cast no shadow, so the dark reaches further up.
-    color = g.lerp(p.furrow_color, color, profile.step(0.0, 0.62 if true_depth else 0.90))
-    color = g.lerp(color, p.furrow_color, crack * 0.85)
+    color = g.lerp(p.furrow_color, color, profile.step(0.0, 0.55 if true_depth else 0.90))
+    color = g.lerp(color, g.color(p.furrow_color) * 0.6, crack * 0.85)
     height = g.lerp(under.height, height, present)
-    return Layer(color, height, g.lerp(under.rough, 0.95, amount), profile * crack.linear(0.0, 1.0, 1.0, 0.0))
+    # Weathered cork is chalky. Where a flake has just come off it is smoother, and so are the fibers on a wall.
+    rough = g.lerp(0.96, 0.74, bare.max((1.0 - profile) * 0.8)) + grit.linear(-0.22, 0.22, 0.06, -0.06)
+    return Layer(color, height, g.lerp(under.rough, rough, amount), (profile - bare * 0.25) * crack.linear(0.0, 1.0, 1.0, 0.0))
 
 
-def _cracks(site: Site, p, width: float, length: float, warp, half: float):
-    """Distance to the edge of cracks that part the bark into long pieces, in ridge widths. ``half`` is
-    half the width of an open crack; where a crack stays shut the pieces beside it are one."""
+def _furrows(site: Site, width: float, spacing: float, length: float, warp, sway: float, opens: float, half: float,
+             lean: float):
+    """Distance to the edge of a set of upright furrows, in ridge widths of ``width`` meters.
+
+    The furrows run ``spacing`` ridge widths apart, climb aside by ``lean`` of that over ``length``
+    meters, and sway to and fro by ``sway`` of it, each on its own, so that neighbors meet and part.
+    Each is open for part of its way only (``opens``: 0 hardly anywhere, 1 nearly everywhere), where it
+    widens to ``half`` ridge widths on either side; toward its ends it narrows to a point.
+    """
     g = site.g
-    q, seam = site.cells(width, length, warp)
-    cell = g.voronoi(q)
-    # Cells are stretched along the trunk. The direction to the next cell gives the true distance.
-    nx, ny, _ = g.split(g.normalize(g.voronoi(q, "F2")["Position"] - cell["Position"]))
-    ny = ny * (width / length)
-    edge = g.voronoi(q, "DISTANCE_TO_EDGE")["Distance"] * (nx * nx + ny * ny) ** -0.5
-    shut = g.noise(site.at(1.5 * width, 0.7 * length), detail=1.5).step(0.68 - 0.24 * p.irregular, 0.80 - 0.24 * p.irregular)
-    return edge.min(seam) - half + shut * 0.45
-
-
-def _lenses(site: Site, p, warp):
-    """Distance to the edge of the large furrows, in ridge widths. They open along upright lines, each
-    for part of its way, and close to a point where the ridges beside them join."""
-    g = site.g
-    w, l = p.ridge_width * 1.7, p.ridge_length
-    q, seam = site.cells(w, l, warp)
+    q, seam = site.cells(spacing * width, length, warp)
     x, y, _ = g.split(q)
-    line = x.floor()
-    # Every line opens and closes at heights of its own, and leans to and fro on its way.
-    aside = (g.noise(g.vec(line * 3.71, y * 0.9, line * 5.13 + 40.0), detail=1.0) - 0.5) * 1.1
-    opening = g.noise(g.vec(line * 7.31, y * 1.05, line * 3.17), detail=1.5, rough=0.4)
-    opening = opening.linear(0.66 - 0.36 * p.open_furrows, 0.98 - 0.36 * p.open_furrows)
-    away = (x.fract() - 0.5 - aside).abs().min(seam + 0.2)
-    return (away * 1.7 - opening * (0.62 * p.furrow_width)) + opening.step(0.10, 0.0) * 0.5
+    x = x + (site.z / length) * lean if lean else x
+    away = seam * spacing - 0.03
+    for step in (0.0, 1.0):   # the furrow to the left and the one to the right
+        line = x.floor() + step
+        aside = (g.noise(g.vec(line * 3.71, y * 1.2, line * 5.13 + 40.0), detail=1.0) - 0.5) * (2.4 * sway)
+        opening = g.noise(g.vec(line * 7.31, y * 1.2, line * 3.17), detail=1.5, rough=0.4)
+        opening = opening.linear(0.70 - 0.40 * opens, 1.10 - 0.40 * opens)
+        away = away.min((x - line - aside).abs() * spacing - opening * half + opening.step(0.10, 0.0) * 0.5)
+    return away
 
 
 def weathering(site: Site, p, layer: Layer) -> Layer:
@@ -416,28 +434,41 @@ def weathering(site: Site, p, layer: Layer) -> Layer:
     old = site.radius.step(0.004, 0.03)
     trunk = site.order.step(0.6, 0.4)
     foot = site.height.step(1.0, 0.0) * trunk
+    netted = isinstance(layer.top, S)        # only netted crust tells ridge tops from furrows
     if p.algae > 0:
         wet = ny * 0.35 + nz * 0.15 + shade * 0.35 + foot * 0.45 + (broad - 0.5) * 1.6
         film = wet.step(0.1, 0.9) * old * p.algae
         color = g.lerp(color, color * (0.80, 1.12, 0.42) + (0.004, 0.010, 0.0), film)
+        rough = g.lerp(rough, 0.70, film) if netted else rough
     if p.lichen > 0:
         spots = g.noise(site.at(0.035, 0.045), detail=6.0, rough=0.62)
         cut = 0.70 - 0.16 * p.lichen - (broad - 0.5) * 0.35
         crusted = g.op("SUBTRACT", spots, cut).step(0.0, 0.035) * old
+        if netted:
+            crusted = crusted * layer.top.step(0.65, 0.95)
         color = g.lerp(color, g.color(p.lichen_color) * spots.linear(0.5, 0.8, 1.15, 0.7), crusted * 0.75)
         height = height + crusted * 0.0006
+        rough = g.lerp(rough, 1.0, crusted) if netted else rough
     if p.lichen_coat > 0:
         patch = g.noise(site.at(0.10, 0.20), detail=7.0, rough=0.66)
         dust = g.noise(site.at(0.0028, 0.0028), detail=2.0, rough=0.6)
         # Dusty lichens need light and rain-dry bark: ridge tops, never the bottom of a furrow.
         cut = 0.74 - 0.42 * p.lichen_coat
         coat = (patch + (dust - 0.5) * 0.10).step(cut, cut + 0.13) * old
-        if isinstance(layer.top, S):
-            coat = coat * layer.top.step(0.55, 0.93)
+        if netted:
+            coat = coat * layer.top.step(0.65, 0.95)
         tint = g.color(p.lichen_color) * dust.linear(0.3, 0.7, 0.82, 1.18) * patch.linear(0.4, 0.7, 0.9, 1.1)
         # A thin coat lets the tones of the bark show through.
         color = g.lerp(color, g.lerp(tint, color * 1.6, 0.25), coat * 0.8)
         height = height + coat * (dust - 0.2) * 0.0010
+        rough = g.lerp(rough, 1.0, coat) if netted else rough
+    if p.damp > 0:
+        # Rain runs down the furrows in tracks, and the bark there is the last to dry.
+        track = g.noise(site.at(0.07, 0.9), detail=3.0, rough=0.55).step(0.62 - 0.30 * p.damp, 0.80 - 0.30 * p.damp)
+        low = 1.0 - layer.top.step(0.35, 0.95) if netted else 1.0
+        moist = track * low * old * p.damp
+        color = color * (1.0 - moist * 0.45)
+        rough = g.lerp(rough, 0.42, moist)
     if p.damp_foot > 0:
         damp = (site.height + (broad - 0.5) * 0.9).step(0.7, 0.0) * trunk
         color = color * damp.linear(0.0, 1.0, 1.0, 1.0 - 0.55 * p.damp_foot)
