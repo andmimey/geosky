@@ -2,6 +2,7 @@
 
     blender --background --factory-startup --python examples/rocks_demo.py -- --out /tmp/rocks --scene group
     blender --background --factory-startup --python examples/rocks_demo.py -- --out /tmp/rocks --scene presets
+    blender --background --factory-startup --python examples/rocks_demo.py -- --out /tmp/rocks --scene ages
 """
 
 import argparse
@@ -18,6 +19,7 @@ from geosky import render, scene  # noqa: E402
 from geosky.ground import rocks, terrain  # noqa: E402
 
 # Picture size, samples, rock mesh detail.
+AGES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 QUALITY = {"draft": ((640, 480), 24, 80), "preview": ((960, 720), 48, 120), "final": ((1280, 960), 96, 200)}
 
 
@@ -79,19 +81,37 @@ def render_presets(seed: int, quality: str, out_dir: str, threads: int) -> list[
     return paths
 
 
+def render_ages(seed: int, quality: str, out_dir: str, threads: int) -> list[str]:
+    """The same boulder from the day it broke to an old, overgrown stone."""
+    resolution, samples, detail = QUALITY[quality]
+    ground = _stage(seed)["sampler"]
+    render.configure(resolution=resolution, samples=samples, threads=threads)
+    bpy.context.scene.view_settings.exposure = 0.9
+    paths = []
+    for age in AGES:
+        made = rocks.build({"preset": "boulder", "facets": 11, "jointing": 0.45, "breaks": 4, "cracks": 2, "roundness": 0.5, "lichen": 0.7,
+                            "moss": 0.5, "debris": 0, "detail": detail, "sampler": ground, "age": age}, seed + 3)
+        print("rock", age, json.dumps(made["report"]))
+        scene.look_at((0.0, -4.6, float(ground.height_at(0.0, -4.6)) + 1.5), (0.0, 0.0, 0.4), lens=60)
+        paths.append(render.still(os.path.join(out_dir, f"rock_age_{int(100 * age):03d}.png")))
+        for obj in made["objects"]:
+            bpy.data.objects.remove(obj)
+    return paths
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=os.path.join(os.getcwd(), "renders"))
-    parser.add_argument("--scene", choices=("group", "presets"), default="group")
+    parser.add_argument("--scene", choices=("group", "presets", "ages"), default="group")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--quality", choices=sorted(QUALITY), default="draft")
     parser.add_argument("--threads", type=int, default=0)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
-    make = render_group if args.scene == "group" else render_presets
+    make = {"group": render_group, "presets": render_presets, "ages": render_ages}[args.scene]
     paths = make(args.seed, args.quality, args.out, args.threads)
     if len(paths) > 1:
         sheet = os.path.join(args.out, "rocks_sheet.png")
-        print(render.contact_sheet(paths, sheet, labels=list(rocks.PRESETS), columns=3))
+        print(render.contact_sheet(paths, sheet, labels=list(rocks.PRESETS) if args.scene == "presets" else [f"age {a}" for a in AGES], columns=3))
 
 
 if __name__ == "__main__":

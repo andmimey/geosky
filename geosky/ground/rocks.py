@@ -26,7 +26,7 @@ STONE_TYPES = ("granite", "limestone", "sandstone", "slate", "basalt")
 @dataclass
 class RockParams(ParamSet):
     # ------------------------------------------------------------------- age
-    age: float | None = P(None, 0.0, 1.0, "Weathering of one rock through time, for a sequence or to make a rock fresher. 0 is broken today: sharp edges, clean stone. By 0.3 edges are blunt and stained, from 0.35 lichen spreads, from 0.5 moss, and 1 is the rock exactly as the other parameters describe it. Same seed, same rock. Leave it empty for no change.", "age")
+    age: float | None = P(None, 0.0, 1.0, "Weathering of one rock through time, for a sequence or to make a rock fresher. 0 is broken today: sharp edges, clean stone. By 0.2 edges are blunt and stained, from there on lichen spreads, from 0.4 moss, and 1 is the rock exactly as the other parameters describe it. Same seed, same rock. Leave it empty for no change.", "age")
 
     # ------------------------------------------------------------------ form
     size: float = P(1.5, 0.01, 40.0, "Longest side in meters. In a scatter this is the size of the largest rock.", "form")
@@ -142,8 +142,8 @@ FRESH = {
     "roundness": (0.0, 0.0, 1.0, 0.8),
     "roughness": (0.12, 0.0, 0.9, 1.0),
     "weathering": (0.0, 0.05, 0.75, 1.0),
-    "lichen": (0.0, 0.30, 1.0, 1.2),
-    "moss": (0.0, 0.45, 1.0, 1.1),
+    "lichen": (0.0, 0.20, 1.0, 1.0),
+    "moss": (0.0, 0.35, 1.0, 0.85),
 }
 
 

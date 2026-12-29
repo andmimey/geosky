@@ -183,6 +183,8 @@ WIND_SOCKETS = [
     ("Drifts", "NodeSocketObject", None, "Table of how each pose moves on as it bends further, one point per pose"),
     ("Drift Row", "NodeSocketInt", 0, "First row of that table for this layer"),
     ("Smooth Within", "NodeSocketFloat", 0.0, "Distance from the focus within which plants move smoothly between poses"),
+    ("Shutter Time", "NodeSocketFloat", 0.0, "Seconds between the whole frame and the instant that is sampled for motion blur"),
+    ("Blur Within", "NodeSocketFloat", 1e6, "Distance from the focus within which plants move while the shutter is open"),
 ]
 
 
@@ -279,8 +281,14 @@ def scatter_group(name: str, swings: dict | None = None):
 
 def _windblown(net: Net, g, points, flat, distance, zone, clump, swings: dict, plant):
     """Pick the pose of every plant at this moment and place it."""
-    points = net.store(points, "tmp_bend", _bend(net, g, flat, swings))
+    # A plant that moves while the shutter is open costs the renderer a record of its own, and a field has hundreds
+    # of thousands. Far ones would blur by less than they are wide, so they hold still until the next frame.
+    open_time = net.mul(g["Shutter Time"], net.math("LESS_THAN", distance, g["Blur Within"]))
+    points = net.store(points, "tmp_bend", _bend(net, g, flat, swings, net.add(g["Wind Time"], open_time)))
     bend = net.named("tmp_bend")
+    # Near plants show their own bent blades; the shader has to help where a blade is thinner than a pixel.
+    far_off = net.smooth(distance, net.mul(g["Smooth Within"], 1.5), net.add(net.mul(g["Smooth Within"], 7.0), 1e-3), 0.3, 1.0)
+    points = net.store(points, "plant_laid", net.mul(net.smooth(bend, 0.10, 0.85), far_off))
     last = net.sub(g["Poses"], 1.0)
     pose = net.math("MINIMUM", net.math("MAXIMUM", net.div(net.sub(bend, g["Pose Low"]), g["Pose Step"]), 0.0), last)
     below = net.math("MINIMUM", net.math("FLOOR", pose), net.sub(last, 1.0))
@@ -321,9 +329,9 @@ def _windblown(net: Net, g, points, flat, distance, zone, clump, swings: dict, p
     return joined.outputs[0]
 
 
-def _bend(net: Net, g, flat, swings: dict):
-    """How far each plant is bent at "Wind Time", in the units of :mod:`geosky.ground.grass_wind`."""
-    time, speed, length = g["Wind Time"], g["Gust Speed"], g["Gust Length"]
+def _bend(net: Net, g, flat, swings: dict, time):
+    """How far each plant is bent at ``time``, in the units of :mod:`geosky.ground.grass_wind`."""
+    speed, length = g["Gust Speed"], g["Gust Length"]
     along = net.dot(net.vec("SUBTRACT", flat, g["Focus"]), g["Wind Heading"])
     # Eddies ride along with the gust and change slowly as they go.
     eddies = net.vec("SUBTRACT", flat, net.vec("SCALE", g["Wind Heading"], net.mul(speed, time)))
@@ -350,9 +358,10 @@ def _bend(net: Net, g, flat, swings: dict):
     phase = net.random(0.0, 6.28318, 22)
     quiver = net.math("SINE", net.add(net.mul(net.mul(time, g["Swing Rate"]), net.random(5.6, 7.0, 23)), phase))
     push = net.mul(net.mul(g["Gust Bend"], uneven), net.add(answer, net.mul(net.mul(quiver, net.math("ABSOLUTE", answer)), g["Flutter"])))
-    # In the steady wind plants stir a little, each in its own time.
+    # In the steady wind plants stir a little, each in its own time. Hardly any of the gust's unevenness is felt
+    # there, or calm grass would twitch as eddies fly past.
     stir = net.math("SINE", net.add(net.mul(net.mul(time, g["Swing Rate"]), net.random(1.6, 2.6, 24)), net.mul(phase, 2.0)))
-    steady = net.mul(g["Steady Bend"], net.mul(net.lerp(1.0, uneven, 0.6), net.add(1.0, net.mul(stir, net.mul(g["Flutter"], 1.2)))))
+    steady = net.mul(g["Steady Bend"], net.mul(net.lerp(1.0, uneven, 0.15), net.add(1.0, net.mul(stir, net.mul(g["Flutter"], 1.2)))))
     return net.mul(net.add(steady, push), net.random(0.82, 1.20, 25))
 
 
@@ -452,9 +461,11 @@ def grass_tree(name: str, group, layers: list[dict], wind: bool = False, play: b
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     net = Net(tree)
     source = net.node("NodeGroupInput")
-    clock = source.outputs[WIND_TIME] if wind else None
+    clock, shutter = (source.outputs[WIND_TIME] if wind else None), None
     if wind and play:
-        clock = net.add(clock, net.node("GeometryNodeInputSceneTime").outputs["Seconds"])
+        now = net.node("GeometryNodeInputSceneTime").outputs
+        whole = net.mul(net.math("ROUND", now["Frame"]), net.div(now["Seconds"], now["Frame"]))
+        clock, shutter = net.add(clock, whole), net.sub(now["Seconds"], whole)
     joined = net.node("GeometryNodeJoinGeometry")
     for i, layer in enumerate(layers):
         n = tree.nodes.new("GeometryNodeGroup")
@@ -466,6 +477,8 @@ def grass_tree(name: str, group, layers: list[dict], wind: bool = False, play: b
         net.plug(source.outputs[0], n.inputs["Carrier"])
         if wind:
             net.plug(clock, n.inputs["Wind Time"])
+            if shutter is not None:
+                net.plug(shutter, n.inputs["Shutter Time"])
         net.plug(n.outputs[0], joined.inputs[0])
     out = net.node("NodeGroupOutput")
     net.plug(joined.outputs[0], out.inputs[0])

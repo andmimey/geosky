@@ -132,7 +132,7 @@ def drift_between(poses: list[np.ndarray], step: float) -> np.ndarray:
 def gust_push(since: np.ndarray, duration: float, count: int = 1, seed: int = 0) -> np.ndarray:
     """Push of a train of gusts, 0 to 1, against the seconds ``since`` the first front passed.
 
-    Each gust rises within a third of its ``duration`` and dies away more slowly. Later gusts follow
+    Each gust rises within half of its ``duration`` and dies away more slowly. Later gusts follow
     unevenly and with uneven strength.
     """
     rng = np.random.default_rng([int(seed) & 0x7FFFFFFF, 4703])
@@ -140,8 +140,8 @@ def gust_push(since: np.ndarray, duration: float, count: int = 1, seed: int = 0)
     for k in range(max(1, int(count))):
         strength = 1.0 if k == 0 else rng.uniform(0.55, 1.0)
         x = (since - start) / duration
-        rise = np.clip((x + 0.15) / 0.45, 0.0, 1.0)
-        fall = np.clip((x - 0.25) / 0.95, 0.0, 1.0)
+        rise = np.clip((x + 0.20) / 0.58, 0.0, 1.0)
+        fall = np.clip((x - 0.25) / 1.0, 0.0, 1.0)
         total = np.maximum(total, strength * rise * rise * (3 - 2 * rise) * (1 - fall * fall * (3 - 2 * fall)))
         start += duration * rng.uniform(1.4, 2.4)
     return total

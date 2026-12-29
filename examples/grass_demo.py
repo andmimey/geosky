@@ -1,4 +1,4 @@
-"""Render the grass presets: a lawn, a park, a meadow, a dry field, rough ground and a 50 m field.
+"""Render the grass presets: a lawn, a park, a meadow, a gust crossing one, a dry field, rough ground and a 50 m field.
 
 Run from anywhere::
 
@@ -46,6 +46,12 @@ SHOTS = {
     "dry_field": {
         "spec": {"preset": "dry_field", "area": FIELD, "view": True, "wind_lean": 0.12}, "seed": 1,
         "sun": (22, 300), "camera": ((0, -3, 0.8), (0, 0, 0.5), 35), "exposure": 0.2,
+    },
+    "gust": {  # the front has crossed half of the far slope; move wind_time to see it earlier or later
+        "spec": {"preset": "meadow", "area": {"center": [0, 0], "size": 500, "hollow": {"rise": 4, "distance": 36}}, "view": True, "radius": 160,
+                 "height": 0.29, "groups": [{"kind": "poppy", "x": 0.5, "y": 1.4, "radius": 0.15, "count": 3}],
+                 "wind_direction": 105, "wind_lean": 0.05, "gust_strength": 0.5, "gust_speed": 8.5, "gust_length": 12, "gust_sheen": 0.7, "wind_time": -0.5},
+        "seed": 1, "sun": (32, 305), "camera": ((0, 0, 0.42), (0, 10, 1.2), 35), "exposure": 0.8,
     },
     "wild": {
         "spec": {"preset": "wild", "area": FIELD, "view": True}, "seed": 1,

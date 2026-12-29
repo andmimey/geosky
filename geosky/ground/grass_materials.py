@@ -30,7 +30,17 @@ def _plant(net: Net, name: str):
     return net.add(net.attribute(name, "INSTANCER")["Factor"], net.attribute(name)["Factor"])
 
 
-def blade_material(name: str, hue: float, dryness: float, lightness: float, variation: float, translucency: float, gloss: float):
+def _sheen(net: Net, color, amount: float):
+    """Paler color on plants that the wind has bent over: their blades lie broadside to the sky."""
+    if amount <= 0:
+        return color
+    laid = net.mul(_plant(net, "plant_laid"), amount)
+    gray = net.dot(color, (0.30, 0.55, 0.15))
+    pale = net.vec("ADD", net.vec("SCALE", color, 1.45), net.vec("SCALE", net.join(1.0, 1.0, 0.75), net.mul(gray, 0.45)))
+    return net.color(color, pale, laid)
+
+
+def blade_material(name: str, hue: float, dryness: float, lightness: float, variation: float, translucency: float, gloss: float, sheen: float = 0.0):
     """Blade shader: pale root, green middle, yellower tip, withered parts in straw and brown."""
     mat, net, out = _new(name)
     along, across, rand = net.split(net.attribute("blade")["Vector"])[:3]
@@ -59,7 +69,7 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
     straw = net.color(tuple(STRAW), tuple(BROWN), net.smooth(net.math("FRACT", net.mul(rand, 13.7)), 0.35, 1.0))
     straw = net.color(straw, tuple(BROWN * 0.8), net.mul(net.sub(1.0, net.smooth(along, 0.0, 0.35)), 0.6))
     color = net.color(green, straw, dead)
-    color = net.vec("SCALE", color, level)
+    color = _sheen(net, net.vec("SCALE", color, level), sheen)
     through = net.vec("MULTIPLY", color, tuple(np.array([1.12, 1.10, 0.55]) * translucency))
     through = net.vec("SCALE", through, net.sub(1.0, net.mul(dead, 0.5)))
     rough = net.lerp(0.42, 0.75, dead)
@@ -68,7 +78,7 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
     return mat
 
 
-def paint_material(name: str):
+def paint_material(name: str, sheen: float = 0.0):
     """Shader for parts that carry their own color; alpha is the share of light passing through.
 
     Green tissue passes on more light than petals do and shifts it toward yellow, as the blades around it
@@ -80,8 +90,9 @@ def paint_material(name: str):
     tint = _plant(net, "plant_tint")
     color = net.vec("SCALE", paint["Color"], net.add(0.88, net.mul(tint, 0.24)))
     share = paint["Alpha"]
-    red, leafy, blue = net.split(paint["Color"])[:3]
-    leafy = net.smooth(net.div(leafy, net.math("MAXIMUM", net.math("MAXIMUM", red, blue), 1e-3)), 1.10, 1.45)
+    red, green, blue = net.split(paint["Color"])[:3]
+    leafy = net.smooth(net.div(green, net.math("MAXIMUM", net.math("MAXIMUM", red, blue), 1e-3)), 1.10, 1.45)
+    color = net.color(color, _sheen(net, color, sheen), leafy)
     front = net.vec("SCALE", color, net.sub(1.0, net.mul(net.mul(share, 0.55), net.sub(1.0, leafy))))
     back = net.vec("SCALE", color, net.mul(share, 0.80))
     back = net.vec("MULTIPLY", back, net.join(net.lerp(1.0, 2.9, leafy), net.lerp(1.0, 2.8, leafy), net.lerp(1.0, 1.4, leafy)))
