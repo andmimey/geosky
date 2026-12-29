@@ -88,6 +88,28 @@ def cmd_tree(a) -> int:
         os.unlink(f.name)
 
 
+def cmd_film(a) -> int:
+    """Film trees as they grow: numbered pictures in which time passes through each tree's seasons."""
+    from .trees.species import title
+    trees = [{"species": name, "seed": a.seed + i, "position": [i * a.spacing, 0.0], **({"age": a.age} if a.age else {})}
+             for i, name in enumerate(a.species)]
+    options = {"years": a.years, "per_year": a.per_year, "steps": a.steps, "transparent": a.transparent,
+               "resolution": list(a.resolution), "samples": a.samples, "force": a.force}
+    if a.litter:
+        options["litter"] = {}
+    out = os.path.abspath(a.out or os.path.join("out", "film_" + "_".join(title(n) for n in a.species)))
+    cmd = [find_blender(), "--background", "--factory-startup", "--python-exit-code", "1", "--python",
+           os.path.join(ROOT, "tools", "growth_film.py"), "--", json.dumps(trees), out, json.dumps(options)]
+    proc = subprocess.run(cmd, stdout=None if a.verbose else subprocess.PIPE, stderr=None if a.verbose else subprocess.STDOUT, text=True)
+    made = sorted(n for n in os.listdir(out) if n.endswith(".png")) if os.path.isdir(out) else []
+    result = {"folder": out, "pictures": len(made), "first": made[0] if made else None, "last": made[-1] if made else None}
+    if proc.returncode:
+        result["error"] = f"Blender exited with code {proc.returncode}"
+        result["log"] = "\n".join((proc.stdout or "").splitlines()[-25:])
+    print(json.dumps(result, indent=1))
+    return 1 if proc.returncode else 0
+
+
 def _catalog() -> dict:
     return run_blender("catalog", {})
 
@@ -159,6 +181,22 @@ def main(argv=None) -> int:
     t.add_argument("--no-blend", action="store_true")
     t.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the tree, to read its size against")
     t.set_defaults(fn=cmd_tree)
+    f = sub.add_parser("film", help="trees growing through the seasons, as numbered pictures")
+    f.add_argument("species", nargs="+", help="one or more species, filmed side by side as one stand")
+    f.add_argument("--age", type=int, help="age at the end of the film (default: each species' own)")
+    f.add_argument("--years", type=int, default=0, help="growing seasons to film, the last ones (default: the whole life)")
+    f.add_argument("--per-year", type=int, default=6, help="pictures a year, placed where the trees change (default 6)")
+    f.add_argument("--steps", action="store_true", help="the plain view: one picture a year in full leaf, no seasons")
+    f.add_argument("--litter", action="store_true", help="show leaves falling and lying, and the dead branches that came down")
+    f.add_argument("--transparent", action="store_true", help="no ground and no sky behind the trees")
+    f.add_argument("--spacing", type=float, default=7.0, help="meters between the trees (default 7)")
+    f.add_argument("--seed", type=int, default=1)
+    f.add_argument("--resolution", type=int, nargs=2, default=[1280, 960], metavar=("WIDTH", "HEIGHT"))
+    f.add_argument("--samples", type=int, default=48)
+    f.add_argument("--force", action="store_true", help="render pictures that exist already")
+    f.add_argument("--out", help="output folder (default out/film_<species>)")
+    f.add_argument("--verbose", action="store_true", help="show Blender's own output")
+    f.set_defaults(fn=cmd_film)
     for name, fn in (("presets", cmd_presets), ("params", cmd_params)):
         p = sub.add_parser(name, help=f"list {name}")
         p.add_argument("part", nargs="?")
