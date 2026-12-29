@@ -49,6 +49,8 @@ def worley_tile(size: int = 96, cells: int = 8, seed: int = 0) -> np.ndarray:
     axis = (np.arange(size, dtype=np.float32) + 0.5) * (cells / size)
     cell = np.floor(axis).astype(np.int32)
     frac = axis - cell
+    if native.core:
+        return native.core.worley(pts, cell, frac)
     best = np.full((size, size, size), 9.0, np.float32)
     for dx in (-1, 0, 1):
         ix = (cell + dx) % cells
@@ -74,6 +76,9 @@ def perlin_tile(size: int = 96, cells: int = 8, seed: int = 0) -> np.ndarray:
     i0 = np.floor(axis).astype(np.int32)
     f = axis - i0
     fade = f * f * f * (f * (f * 6 - 15) + 10)
+    if native.core:
+        out = native.core.perlin(g, i0, f, fade)
+        return out / out.std()
     out = np.zeros((size, size, size), np.float32)
     for cx in (0, 1):
         ix, wx, fx = (i0 + cx) % cells, (fade if cx else 1 - fade), f - cx
@@ -105,7 +110,7 @@ def _threaded(job, count: int) -> np.ndarray:
 def _trilinear(field: np.ndarray, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
     """Read ``field`` at fractional index positions, wrapping around at the edges."""
     if native.core and field.dtype == np.float32 and x.dtype == y.dtype == z.dtype and x.dtype in (np.float32, np.float64):
-        return native.core.trilinear(field, x, y, z)
+        return native.core.trilinear(field, x, y, z, False)
     nx, ny, nz = field.shape
     flat = field.ravel()
     axes = []
@@ -155,7 +160,14 @@ def perlin_fbm(points: np.ndarray, cell_size: float, octaves: int, rng: np.rando
     return total / math.sqrt(power)
 
 
+def _plain(x) -> bool:
+    """True for an array of single or double precision numbers, which is what the compiled core takes."""
+    return isinstance(x, np.ndarray) and x.dtype in (np.float32, np.float64)
+
+
 def smoothstep(x: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    if native.core and _plain(x) and type(lo) is type(hi) is float:
+        return native.core.smoothstep(x, lo, hi - lo, True)
     t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
@@ -176,6 +188,8 @@ class Grid:
 
     def points(self, flat_index: np.ndarray) -> np.ndarray:
         """Positions (N, 3) of voxels given by flat index."""
+        if native.core and flat_index.dtype == np.int64 and self.origin.dtype == np.float32 and type(self.voxel) is float:
+            return native.core.voxel_centers(flat_index, self.shape, self.origin.tolist(), self.voxel)
         ijk = np.unravel_index(flat_index, self.shape)
         return np.stack([self.origin[a] + self.voxel * ijk[a].astype(np.float32) for a in range(3)], axis=1)
 
@@ -275,8 +289,10 @@ def sphere_distance(spheres: np.ndarray, grid: Grid, reach: float, blend: float 
 
     ``blend`` in meters rounds the creases where spheres meet (a polynomial smooth minimum).
     """
-    field = np.full(grid.shape, reach, np.float32)
     axes = grid.axes()
+    if native.core and all(a.dtype == np.float32 for a in (spheres, *axes)) and type(reach) is type(blend) is float:
+        return native.core.sphere_distance(spheres, *axes, reach, blend)
+    field = np.full(grid.shape, reach, np.float32)
     for x, y, z, r in spheres:
         lim = r + reach
         cut = [slice(int(np.searchsorted(a, c - lim)), int(np.searchsorted(a, c + lim)))
@@ -302,6 +318,8 @@ def ellipsoid_distance(points: np.ndarray, center, radii) -> np.ndarray:
     is kept at or above the distance to the lens's footprint and to its top and bottom planes.
     """
     radii = np.asarray(radii, np.float32)
+    if native.core and points.dtype == np.float32:
+        return native.core.ellipsoid_distance(points, np.asarray(center, np.float32).tolist(), radii.tolist())
     offset = points - np.asarray(center, np.float32)
 
     def first_order(p: np.ndarray, r: np.ndarray) -> np.ndarray:

@@ -49,7 +49,8 @@ from functools import lru_cache
 
 import numpy as np
 
-from .density import Grid, _rotation, ellipsoid_distance, trim
+from .. import native
+from .density import Grid, _plain, _rotation, ellipsoid_distance, trim
 
 WORKERS = 8
 TILE, CELLS = 72, 8                     # voxels and noise cells along one side of a noise tile
@@ -57,6 +58,8 @@ MIXED = 5                               # bulges whose billows may mix in one pl
 
 
 def smoothstep(x, lo: float, hi: float):
+    if native.core and _plain(x) and type(lo) is type(hi) is float:
+        return native.core.smoothstep(x, lo, 1.0 / (hi - lo), False)
     t = np.clip((x - lo) * (1.0 / (hi - lo)), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
@@ -66,6 +69,8 @@ def smoothstep(x, lo: float, hi: float):
 
 def _read(field: np.ndarray, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
     """Trilinear reading of ``field`` at fractional index positions, wrapping around at the edges."""
+    if native.core and field.dtype == np.float32 and x.dtype == y.dtype == z.dtype and x.dtype in (np.float32, np.float64):
+        return native.core.trilinear(field, x, y, z, True)
     nx, ny, nz = field.shape
     flat = field.ravel()
     spots = []
@@ -104,6 +109,8 @@ def moving_worley(seed: int, phase: float) -> np.ndarray:
     axis = (np.arange(TILE, dtype=np.float32) + 0.5) * (CELLS / TILE)
     cell = np.floor(axis).astype(np.int32)
     frac = axis - cell
+    if native.core:
+        return native.core.worley(pts, cell, frac)
     best = np.full((TILE, TILE, TILE), 9.0, np.float32)
     for dx in (-1, 0, 1):
         ix = (cell + dx) % CELLS
@@ -134,6 +141,8 @@ def moving_perlin(seed: int, phase: float) -> np.ndarray:
     i0 = np.floor(axis).astype(np.int32)
     f = axis - i0
     fade = f * f * f * (f * (f * 6 - 15) + 10)
+    if native.core:
+        return native.core.perlin(g, i0, f, fade) / 0.27
     out = np.zeros((TILE, TILE, TILE), np.float32)
     for cx in (0, 1):
         ix, wx, fx = (i0 + cx) % CELLS, (fade if cx else 1 - fade), f - cx

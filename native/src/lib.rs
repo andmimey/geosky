@@ -20,9 +20,11 @@ use pyo3::prelude::*;
 
 mod cloud;
 mod erosion;
+mod grass;
 mod keep;
 mod light;
 mod noise;
+mod rock;
 mod tree;
 
 #[global_allocator]
@@ -73,13 +75,17 @@ mod _core {
     use super::*;
 
     #[pymodule_export]
-    use super::cloud::{enlarge, sample_tile, trilinear};
+    use super::cloud::{ellipsoid_distance, enlarge, perlin, sample_tile, smoothstep, sphere_distance, trilinear, voxel_centers, worley};
     #[pymodule_export]
     use super::erosion::{accumulate, block_means, blur, cut_down, fill_pits, interpolate, nearest, receivers, slump, solve_upstream};
+    #[pymodule_export]
+    use super::grass::{place_on, spindles, tubes};
     #[pymodule_export]
     use super::light::{light_sample, light_sweep};
     #[pymodule_export]
     use super::noise::{layered2, noise2, noise3, scars3};
+    #[pymodule_export]
+    use super::rock::{add_face, blocks, smooth_max};
     #[pymodule_export]
     use super::tree::{choose_main, compact, descendants, lengths, path_sum, perps, rotate, segments, settle, subtree_sum, topology, torque, units};
 
