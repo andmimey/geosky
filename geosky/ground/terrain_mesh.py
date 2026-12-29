@@ -179,6 +179,8 @@ class Sampler:
                 out = np.zeros((x.size, *values.shape[1:]), np.float64)
             out[inside] = values
             todo &= ~inside
+        if out is None:  # asked about no points at all, as litter does when no leaf is in the air
+            out = np.asarray(pick(0, self.levels[0], x, y), np.float64)
         return out.reshape((*shape, *out.shape[1:]))
 
     def height_at(self, x, y) -> np.ndarray:
