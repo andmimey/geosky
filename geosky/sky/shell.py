@@ -50,11 +50,12 @@ class Weather:
 
     def __init__(self, *, seed: int, minutes: float, coverage: float, base: float, thickness: float, stretch: float, curl: float,
                  puffiness: float, billow_size: float, edge_softness: float, wispiness: float, unevenness: float, base_water: float,
-                 broken: float, grain: float, turn: float, finest: float):
+                 broken: float, grain: float, turn: float, finest: float, skin: float | None = None):
         """``base`` and ``thickness`` in radii. ``turn`` is how far the wind has carried the layer east, in radians.
         ``broken`` is how far the banks are broken up, and ``grain`` the width of the small clouds in radii.
-        ``finest`` is the spacing of the grid: noise finer than that is left out."""
-        self.__dict__.update({k: v for k, v in locals().items() if k not in ("self", "finest")})
+        ``finest`` is the spacing of the grid: noise finer than that is left out. ``skin`` is the spacing that the width of the
+        soft edge goes by, if it is another one: a fine piece in a coarse layer keeps the edges of the rest."""
+        self.__dict__.update({k: v for k, v in locals().items() if k not in ("self", "finest", "skin")})
         octaves = lambda cell, most: int(min(most, max(1, math.floor(math.log2(cell / (2.2 * finest))) + 1)))
         noise = lambda k, size, most, gain=0.5, grain=(1.0, 1.0, 1.0): Fbm(seed * 8 + k, size[0], octaves(size[0], most), minutes, size[1], gain, grain)
         jobs = [lambda k=k: noise(k, BROAD, 3) for k in (1, 2, 3)] + [lambda k=k: noise(k, FINE, 3) for k in (4, 5, 6)]
@@ -64,7 +65,7 @@ class Weather:
         with ThreadPoolExecutor(WORKERS) as pool:
             made = list(pool.map(lambda job: job(), jobs))
         self.broad, self.fine, self.banks, self.fray, self.heads, self.flocks = made[:3], made[3:6], made[6], made[7], made[8:13], made[13:]
-        self.finest = finest
+        self.finest, self.skin = finest, skin or finest
         # The noise has a standard deviation near 1, so a share of the sky is a level of it.
         self.level = NormalDist().inv_cdf(1.0 - min(max(coverage, 1e-4), 0.999)) if coverage < 1.0 else -3.0
 
@@ -119,7 +120,7 @@ class Weather:
             size *= 0.5
         torn = self.wispiness * (1.0 - 0.75 * full)
         skin += (0.10 + 0.42 * torn) * np.clip(self.fray(points), -2.5, 2.5)
-        wide = 1.5 * self.finest / self.thickness + self.edge_softness * (0.30 + 0.70 * (1.0 - full))
+        wide = 1.5 * self.skin / self.thickness + self.edge_softness * (0.30 + 0.70 * (1.0 - full))
         solid = smoothstep(-skin / wide, 0.0, 1.0)
         # A bank thins out toward its rim to a veil that the land shows through.
         veil = 0.06 + 0.94 * full ** (0.5 + 1.5 * self.edge_softness)

@@ -101,7 +101,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   `unroll` and `wet` there.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it. `{"preset": "small_world", "around": "rocks.0"}`
-  puts small clouds all around a rock.
+  puts the broken cloud layer of a planet around a rock.
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
   or `{"type": "mesh", "file": "barn.obj"}` for a model of your own, read from beside the spec
   (see `geosky/shapes.py`). `avoid` makes shoots turn away before they touch; `cling` makes them
@@ -247,8 +247,9 @@ A boulder that weathers until it is a ball, greens over and gathers its own clou
     {
       "rocks": [{"preset": "boulder", "age": 0.3, "wear": 0, "greenery": 0, "lift": 0, "debris": 0, "moss": 0}],
       "clouds": [{"preset": "small_world", "around": "rocks.0", "time": 0, "coverage": 0}],
+      "cameras": [{"azimuth": 180, "elevation": 14, "margin": 1.5}],
       "sequence": {"frames": 24, "vary": {
-        "rocks.0.age": [0.3, 1, 1, 1], "rocks.0.wear": [0, 0.4, 0.8, 1], "rocks.0.lift": [0, 0.1, 0.2, 0.2],
+        "rocks.0.age": [0.3, 1, 1, 1], "rocks.0.wear": [0, 0.4, 0.8, 1], "rocks.0.lift": [0, 0.4, 0.8, 0.8],
         "rocks.0.greenery": [0, 0.2, 0.6, 0.9],
         "clouds.0.time": [0, 20], "clouds.0.coverage": [0, 0, 0.1, 0.36]}}
     }

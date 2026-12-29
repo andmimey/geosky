@@ -604,9 +604,9 @@ def _shell_parts(p, seed: int) -> list[tuple]:
         pieces.append(("shell_near", voxel / finer, True))
     parts = []
     for name, spacing, inside in pieces:
-        make = lambda spacing=spacing, inside=inside: shell.gathered(shell.Weather(**look, finest=spacing / ball), radius=ball, voxel=spacing,
+        make = lambda spacing=spacing, inside=inside: shell.gathered(shell.Weather(**look, finest=spacing / ball, skin=voxel / ball), radius=ball, voxel=spacing,
                                                                      window=window, only_window=inside)
-        key = {**look, "radius": ball, "voxel": spacing, "inside": inside, "window": p.near, "version": [SHELL_VERSION, LIFE_VERSION]}
+        key = {**look, "radius": ball, "voxel": spacing, "skin": voxel, "inside": inside, "window": p.near, "version": [SHELL_VERSION, LIFE_VERSION]}
         parts.append((name, make, key))
     return parts
 
