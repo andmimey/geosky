@@ -23,7 +23,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "cameras": [{"name": "main", "azimuth": 20, "lens": 50}],
       "render": {"quality": "preview", "resolution": [1600, 1200]},
       "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
-      "scale_figure": true
+      "scale_rod": true
     }
 
 Distances are meters, +Z is up, +Y is north, +X is east. Compass bearings (azimuth) are in
@@ -39,7 +39,7 @@ import random
 
 SEASONS = ("spring", "summer", "autumn", "winter")
 PARTS = ("sky", "terrain", "trees", "grass", "rocks", "clouds", "obstacles", "neighbors", "wind", "cameras",
-         "render", "scale_figure", "name", "seed", "season", "ground", "export")
+         "render", "scale_rod", "name", "seed", "season", "ground", "export")
 
 
 def load(path: str) -> dict:
@@ -91,7 +91,7 @@ def normalize(spec: dict) -> dict:
     render.setdefault("quality", "preview")
     render.setdefault("resolution", [1280, 960])
     out["render"] = render
-    out["scale_figure"] = bool(spec.get("scale_figure", False))
+    out["scale_rod"] = bool(spec.get("scale_rod", False))
     out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
     out["notes"] = notes
     return out

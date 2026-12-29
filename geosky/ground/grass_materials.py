@@ -69,15 +69,22 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
 
 
 def paint_material(name: str):
-    """Shader for parts that carry their own color; alpha is the share of light passing through."""
+    """Shader for parts that carry their own color; alpha is the share of light passing through.
+
+    Green tissue passes on more light than petals do and shifts it toward yellow, as the blades around it
+    do, so that herbs do not stand out dark and bluish where the sun shines through the grass.
+    """
     mat, net, out = _new(name)
     paint = net.attribute("paint")
     gloss = net.attribute("gloss")["Factor"]
     tint = _plant(net, "plant_tint")
     color = net.vec("SCALE", paint["Color"], net.add(0.88, net.mul(tint, 0.24)))
     share = paint["Alpha"]
-    front = net.vec("SCALE", color, net.sub(1.0, net.mul(share, 0.55)))
+    red, leafy, blue = net.split(paint["Color"])[:3]
+    leafy = net.smooth(net.div(leafy, net.math("MAXIMUM", net.math("MAXIMUM", red, blue), 1e-3)), 1.10, 1.45)
+    front = net.vec("SCALE", color, net.sub(1.0, net.mul(net.mul(share, 0.55), net.sub(1.0, leafy))))
     back = net.vec("SCALE", color, net.mul(share, 0.80))
+    back = net.vec("MULTIPLY", back, net.join(net.lerp(1.0, 2.9, leafy), net.lerp(1.0, 2.8, leafy), net.lerp(1.0, 1.4, leafy)))
     surface = _surface(net, front, back, net.lerp(0.65, 0.25, gloss), net.lerp(0.20, 0.60, gloss))
     net.plug(surface, out.inputs["Surface"])
     return mat

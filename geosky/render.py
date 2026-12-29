@@ -33,7 +33,8 @@ def configure(
     threads: int = 0,
 ) -> None:
     """Set the render engine and quality. ``device`` is ``"CPU"``, ``"GPU"`` or ``None`` for the
-    ``GEOSKY_DEVICE`` environment variable (CPU when unset)."""
+    ``GEOSKY_DEVICE`` environment variable (CPU when unset). ``threads`` limits the processor
+    threads used; 0 reads ``GEOSKY_THREADS``, and without that uses them all."""
     scene = bpy.context.scene
     r = scene.render
     r.engine = engine
@@ -43,6 +44,7 @@ def configure(
     r.image_settings.file_format = "PNG"
     r.image_settings.color_mode = "RGBA" if transparent else "RGB"
     r.image_settings.compression = 30
+    threads = threads or int(os.environ.get("GEOSKY_THREADS", "0") or 0)
     if threads:
         r.threads_mode = "FIXED"
         r.threads = threads

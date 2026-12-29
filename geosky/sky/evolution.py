@@ -242,7 +242,7 @@ def thermals(c: Climate, minutes: float) -> Bulges:
     half = 0.46 * np.array([w, d])
     parts = []
     for family, count, life, tall, wide in ((1, c.towers, c.turret_life, 0.95, 1.0),
-                                            (2, 3 * c.towers, 0.75 * c.turret_life, 0.30, 0.52)):
+                                            (2, 4 * c.towers, 0.75 * c.turret_life, 0.32, 0.60)):
         pace = life / count                                 # minutes between two births
         k = np.arange(math.floor((minutes - 1.4 * life) / pace) - 1, math.ceil(minutes / pace) + 2)
         born = (k + 0.7 * (draw(c.seed, family, k, 1) - 0.5)) * pace
@@ -428,7 +428,7 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
     lo = (everything.center - everything.radius[:, None])[big].min(0) - pad
     hi = (everything.center + everything.radius[:, None])[big].max(0) + pad
     grow = float(footprint(climate, minutes))
-    foot = np.array([0.45 * w * grow, 0.45 * d * grow, 0.09 * scale * (1.0 - smoothstep(minutes / lifetime, 0.8, 1.0))])
+    foot = np.array([0.36 * w * grow, 0.36 * d * grow, 0.09 * scale * (1.0 - smoothstep(minutes / lifetime, 0.8, 1.0))])
     lo[:2], hi[:2] = np.minimum(lo[:2], -foot[:2] - pad), np.maximum(hi[:2], foot[:2] + pad)
     lo[2] = -0.10 * scale - 3 * voxel
     snap = 8 * voxel
@@ -497,12 +497,13 @@ class _Skin:
         jobs = [lambda: moving_perlin(seed + 40, round(minutes / 16.0, 5)),
                 lambda: Fbm(seed + 60, 0.50 * scale, 3, minutes, 24.0),
                 lambda: Fbm(seed + 61, 0.45 * scale, 2, minutes, 30.0),
-                lambda: Fbm(seed + 62, 0.50 * scale, 2, minutes, 90.0)]
+                lambda: Fbm(seed + 62, 0.50 * scale, 2, minutes, 90.0),
+                lambda: Fbm(seed + 64, 0.45 * scale, 2, minutes, 60.0)]
         jobs += [lambda m=m: moving_worley(seed + 50 + m, round(minutes / (18.0 * 2 ** (-2 * m / 3)), 5)) for m in range(5)]
         # One octave each, so that they can be made side by side.
         with ThreadPoolExecutor(WORKERS) as pool:
             fibers = pool.submit(Fbm, seed + 63, 0.24 * scale, 5, minutes, 14.0, 0.65, (1.6, 1.6, 0.8))
-            self.shape_noise, self.patches, self.water, self.roll, *self.lumps = pool.map(lambda job: job(), jobs)
+            self.shape_noise, self.patches, self.water, self.roll, self.outline, *self.lumps = pool.map(lambda job: job(), jobs)
             self.fibers = fibers.result()
 
     def __call__(self, pts: np.ndarray) -> np.ndarray:
@@ -510,7 +511,9 @@ class _Skin:
         at = (pts - self.half.origin) / np.float32(self.half.voxel)
         first = _clamped(self.first, at)
         # A lens at the condensation level ties the feet of the thermals into one flat base.
+        # Its outline is uneven, so that it never shows as a plate between them.
         lens = ellipsoid_distance(pts, (0.0, 0.0, 0.03 * scale), np.maximum(self.foot, 1.0))
+        lens += np.float32(0.09 * scale) * self.outline(pts * np.float32((1, 1, 0)))
         out = np.zeros(len(pts), np.float32)
         base = min(self.height, 0.6 * scale)
         k_base = (0.05 + 0.45 * (1.0 - self.base_flatness)) * base

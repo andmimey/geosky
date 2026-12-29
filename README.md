@@ -104,7 +104,7 @@ than silently drawn.
 | `geosky/cli.py` | The `geosky` command; starts Blender for anything that needs it |
 | `geosky/spec.py` | The scene file: its keys, defaults, and how trees are scattered |
 | `geosky/builder.py` | Builds a scene in Blender from a spec, renders it, writes the report |
-| `geosky/scene.py`, `render.py` | Sky, cameras, a scale figure; render settings, image checks, contact sheets |
+| `geosky/scene.py`, `render.py` | Sky, cameras, a scale rod; render settings, image checks, contact sheets |
 | `geosky/paramset.py` | Parameters that carry their own range and description |
 | `geosky/trees/sim.py` | The growth simulation |
 | `geosky/trees/light.py`, `pruning.py` | Shade between trees; pruning events |

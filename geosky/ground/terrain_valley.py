@@ -17,7 +17,7 @@ high the land stands along its rim, and hands over the streams that cross it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -50,8 +50,9 @@ class Stage:
 class ValleyRun:
     """The erosion history of one valley. ``stage(age)`` gives the land at any age from 0 to 1."""
 
-    def __init__(self, p, seed: int, steps: int = 96, until: float = 1.0):
+    def __init__(self, p, seed: int, steps: int = 96, until: float = 1.0, relief: float | None = None):
         self.p, self.seed, self.steps = p, seed, steps
+        self.relief = self._lift_needed() if relief is None else relief
         az = np.radians(p.view_direction)
         self._up, self._right = (np.sin(az), np.cos(az)), (np.cos(az), -np.sin(az))
         wide_extent = float(np.clip(3.4 * p.size, 6.0 * p.feature_size, 60000.0))
@@ -59,7 +60,8 @@ class ValleyRun:
         for extent, n in ((wide_extent, min(p.resolution, 449)), (p.size, p.resolution)):
             self.grids.append(Grid(-extent / 2, -extent / 2, extent / (n - 1), np.zeros((n, n), np.float32)))
         self._bend0 = 0.0
-        self._bend0 = float(self._trough(np.zeros(1), np.zeros(1))[0][0]) - p.shore_distance / p.feature_size
+        at_stage = float(self._trough(np.full(1, p.stage_x), np.full(1, p.stage_y))[0][0])
+        self._bend0 = p.shore_distance / p.feature_size - at_stage
         for grid in self.grids:
             grid.z = self._young_land(*grid.mesh_axes(), 2.5 * grid.cell)
         wide = self.grids[0]
@@ -68,6 +70,23 @@ class ValleyRun:
         self._profiles()
         self.stages: list[Stage] = []
         self._run(until)
+
+    def _lift_needed(self) -> float:
+        """Rise to give the run so that the finished valley has the relief that was asked for.
+
+        Found by a quick run on a coarse grid. How much of the rise is worn away again depends on
+        the seed, on the hardness of the rock and on how steep the slopes may stand.
+        """
+        lift = self.p.relief
+        for _ in range(2):
+            trial = ValleyRun(replace(self.p, resolution=129), self.seed, 48, relief=lift)
+            lift *= float(np.clip(self.p.relief / max(trial.measured_relief(), 1e-6), 0.5, 2.0))
+        return lift
+
+    def measured_relief(self) -> float:
+        """Height of the highest ground of the detailed area above the river at the stage."""
+        here = np.argmin(np.hypot(self.course.x - self.p.stage_x, self.course.y - self.p.stage_y))
+        return float(np.percentile(self.stages[-1].heights[1], 99.5) - self.stages[-1].level[here])
 
     # ------------------------------------------------------------------------ the young land
 
@@ -80,8 +99,27 @@ class ValleyRun:
         """Signed distance across the valley from its winding middle line, and distance along it."""
         along, across = self._along(x, y)
         bend = 0.62 * noise2(along * 0.62, np.full_like(along, 3.3), self.seed + 71)
-        bend = bend + 0.22 * noise2(along * 1.5, np.full_like(along, 5.1), self.seed + 72)
+        bend = bend + 0.26 * noise2(along * 1.5, np.full_like(along, 5.1), self.seed + 72)
+        if self.p.peaks > 0.0:
+            # The river comes around the foot of the high peaks, on the side it already flows on.
+            bend = bend - 1.15 * smoothstep(-1.9, -0.2, along - self._peaks_at())
         return across - bend + self._bend0, along
+
+    def _peaks_at(self) -> float:
+        """Distance up the valley to the high peaks, measured from the origin in feature sizes."""
+        stage, _ = self._along(self.p.stage_x, self.p.stage_y)
+        return stage + self.p.peaks_distance / self.p.feature_size
+
+    def _massif(self, x, y) -> np.ndarray:
+        """0..1: the rise of the high peaks at the head of the view, a broad block with a few summits."""
+        if self.p.peaks <= 0.0:
+            return np.zeros_like(x)
+        along, across = self._along(x, y)
+        _, middle = self._along(self.p.stage_x, self.p.stage_y)
+        u, v = along - self._peaks_at(), across - middle
+        r = np.hypot(u / 1.05, v / 0.95)
+        block = np.exp(-(r / 0.80) ** 2)
+        return block * (0.70 + 0.55 * np.clip(ridged2(u * 0.9 + 3.0, v * 0.9, self.seed + 35, 3, gain=0.45), 0.0, 1.3))
 
     def _headland(self, along) -> np.ndarray:
         """0 at the lower end of the detailed area, 1 at its upper end."""
@@ -97,7 +135,8 @@ class ValleyRun:
         p = self.p
         across, along = self._trough(x, y)
         bowl = 1.0 - np.exp(-(np.abs(across) / 0.95) ** 1.6)
-        height = p.relief * START * bowl * self._swell(x, y) * (0.75 + 0.6 * self._headland(along))
+        height = self.relief * START * bowl * self._swell(x, y) * (0.75 + 0.6 * self._headland(along))
+        height = height + self.relief * START * 1.5 * p.peaks * self._massif(x, y)
         # Shallow creases between broad swells. The first side streams gather in them, and because a
         # stream deepens its own bed they are still the main side valleys at the end.
         u, v = warp2(x / p.feature_size, y / p.feature_size, self.seed + 11, amount=0.30)
@@ -105,12 +144,12 @@ class ValleyRun:
         for k, (scale, share) in enumerate(((0.95, 1.0), (2.1, 0.42))):
             n = noise2(u * scale + 11.0 * k, v * scale, self.seed + 41 + k)
             creases = creases + share * np.sqrt(n * n + 0.02)
-        height = height + p.relief * START * 0.62 * creases * smoothstep(0.05, 0.6, np.abs(across))
+        height = height + self.relief * START * 0.62 * creases * smoothstep(0.05, 0.6, np.abs(across))
         height = height + 0.018 * p.feature_size * along
         wavelength, k = 0.5 * p.feature_size, 0
         while wavelength > narrowest:
             c, s = np.cos(1.1 * k), np.sin(1.1 * k)
-            size = 0.16 * (0.3 + p.roughness) * START * p.relief * (wavelength / p.feature_size) ** 0.95
+            size = 0.16 * (0.3 + p.roughness) * START * self.relief * (wavelength / p.feature_size) ** 0.95
             height = height + size * noise2((c * x - s * y) / wavelength + 3.1 * k, (s * x + c * y) / wavelength, self.seed + 300 + k)
             wavelength *= 0.52
             k += 1
@@ -124,7 +163,18 @@ class ValleyRun:
         even = 1.0 - p.ridge_sharpness
         pattern = (0.55 + 0.5 * even + (1.3 - even) * crest) * (0.8 + 0.6 * self._headland(along))
         pattern = pattern * (0.4 + 0.6 * smoothstep(0.0, 0.5, np.abs(across)))
-        return (RISE * p.relief * pattern).astype(np.float32)
+        pattern = pattern + 1.3 * p.peaks * self._massif(x, y)
+        return (RISE * self.relief * pattern).astype(np.float32)
+
+    def _weakness(self, x, y) -> np.ndarray:
+        """How easily rivers cut the rock, around 1. Uneven rock is what makes side valleys differ in size.
+
+        The rock under the stage is hard, so a shoulder of the valley side is left standing there.
+        """
+        p, fs = self.p, self.p.feature_size
+        uneven = np.exp(1.5 * fbm2(x / fs * 0.9 + 6.0, y / fs * 0.9, self.seed + 45, 3, gain=0.5))
+        r = np.hypot(x - p.stage_x, y - p.stage_y) / (0.16 * fs)
+        return (np.clip(uneven, 0.3, 3.0) * (1.0 - 0.8 * np.exp(-r * r))).astype(np.float32)
 
     # ------------------------------------------------------------------------- the main river
 
@@ -140,7 +190,7 @@ class ValleyRun:
         grade = 0.006 * np.clip(course.area / course.area[here], 1e-3, None) ** -0.45
         old = np.cumsum(np.minimum(grade, 0.16)) * course.step
         old = old - old[here] + young[here]
-        self._young, self._old = young, np.minimum(old, young + 0.04 * p.relief)
+        self._young, self._old = young, np.minimum(old, young + 0.04 * self.relief)
         s = course.s / p.feature_size
         rows = [0.80 + 0.75 * noise2(s * 1.15, np.full_like(s, row), self.seed + 90) for row in (2.2, 8.8)]
         size = np.clip(course.area / course.area[here], 0.02, 1.6) ** 0.35
@@ -154,16 +204,16 @@ class ValleyRun:
     def _river_at(self, age: float) -> tuple[np.ndarray, np.ndarray]:
         settle = age * (2.0 - age)
         level = self._young + (self._old - self._young) * settle
-        first = 0.9 * self.p.river_width * river_size(age)
+        first = np.maximum(0.9 * self.p.river_width * river_size(age), 0.42 * self._floor)
         return level, first + np.maximum(self._floor - first, 0.0) * age ** 1.25
 
     # ------------------------------------------------------------------------------- the run
 
     def _run(self, until: float) -> None:
         p, course = self.p, self.course
-        rate = RISE * p.relief / self.steps
+        rate = RISE * self.relief / self.steps
         reference_area = (p.feature_size / 3.0) ** 2
-        reference_slope = 0.55 * p.relief / p.feature_size
+        reference_slope = 0.55 * self.relief / p.feature_size
         strength = 5.5 * p.erosion ** 1.5 * rate / (reference_slope * reference_area ** 0.45)
         creep = p.softness * 0.022 * p.feature_size * np.sqrt(78.0 / self.steps)
         works = [_Works(self, grid, n) for n, grid in enumerate(self.grids)]
@@ -176,9 +226,12 @@ class ValleyRun:
             age = step / self.steps
             level, floor = self._river_at(age)
             wide, fine = works
-            wide.step(strength, creep, level, floor)
+            # Soil lies deep on young land and creeps, so only the larger side valleys can form at
+            # first. As slopes steepen the soil is stripped, and gullies cut the bare rock between them.
+            soil = creep * (0.55 + 2.6 * (1.0 - age) ** 3)
+            wide.step(strength, soil, level, floor)
             fine.follow(wide)
-            fine.step(strength, creep, level, floor)
+            fine.step(strength, soil, level, floor)
             if step % every == 0 or step == last:
                 self.stages.append(Stage(age, [w.h.copy() for w in works], [w.log_area() for w in works], level, floor))
 
@@ -216,7 +269,7 @@ class ValleyRun:
         x, y = grid.mesh_axes()
         across, along = self._trough(x, y)
         fs = self.p.feature_size
-        z = self.p.relief * START * self._swell(x, y) * (1.0 - np.exp(-(np.abs(across) / 0.95) ** 1.6)) * 1.35
+        z = self.relief * START * self._swell(x, y) * (1.0 - np.exp(-(np.abs(across) / 0.95) ** 1.6)) * 1.35
         z = z + 0.018 * fs * np.clip(along, None, 12.0) + rim_rise(x, y, 0.012)
         grid.z = z.astype(np.float32)
         grid.layers["flow"] = np.zeros_like(grid.z)
@@ -232,6 +285,7 @@ class _Works:
         x, y = grid.mesh_axes()
         shape = self.h.shape
         self.lift = run._uplift(x, y) / run.steps
+        self.weakness = run._weakness(x, y).ravel()
         rng = np.random.default_rng([run.seed & 0xFFFFFFFF, 60 + index])
         self.bias = 1.0 - 0.5 * rng.random((8, *shape), np.float32)
         hard = fbm2(x / (0.12 * p.feature_size), y / (0.12 * p.feature_size), 4021, 3, gain=0.6)
@@ -282,7 +336,7 @@ class _Works:
         fixed[self.near[on_floor]] = True
         target[self.near[on_floor]] = ground[on_floor]
         free = ~fixed & (receiver != np.arange(h.size))
-        ratio = strength * area ** 0.45 / length
+        ratio = strength * self.weakness * area ** 0.45 / length
         a = (h + self.lift).ravel().astype(np.float64)
         a[fixed] = target[fixed]
         b = np.zeros(h.size)

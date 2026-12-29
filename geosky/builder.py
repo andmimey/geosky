@@ -146,11 +146,11 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 cloud_reports.append(res["report"])
         report["parts"]["clouds"] = cloud_reports
 
-    if spec["scale_figure"] and subjects:
+    if spec["scale_rod"] and subjects:
         lo, hi = scene.bounds(subjects)
         x, y = float(hi.x) + 1.0, float(lo.y) - 1.0
         z = float(height_at(x, y)) if height_at else 0.0
-        scene.add_scale_figure(location=(x, y, z), facing=cameras[0][1].get("azimuth", 20.0) if cameras else 0.0)
+        scene.add_scale_rod(location=(x, y, z))
 
     # ---- output
     if out_dir:

@@ -430,6 +430,7 @@ def frame_of(axis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return side, np.cross(axis, side), axis
 
 
+# Seed heads are papery chaff: most of the light goes through, which is why they shine against the sun.
 def _spike(mesh, rng, path, size, color, tip):
     """Dense cylinder of spikelets with short bristles, as on timothy and foxtail."""
     n = int(np.clip(size * 3000, 110, 300))
@@ -441,9 +442,9 @@ def _spike(mesh, rng, path, size, color, tip):
     girth = 0.0034 * np.sqrt(np.clip(np.minimum(s * 9, (1 - s) * 5), 0.15, 1))[:, None]
     d = normalize(tan * 0.9 + out * 0.8)
     shade = rng.uniform(0.75, 1.2, n)[:, None] * [1, 1, 1, 0] + [0, 0, 0, 1]
-    add_spindles(mesh, pos + out * girth, d, rng.uniform(0.0036, 0.0052, n), 0.0016, rgba(color, 0.3) * shade, rgba(tip, 0.5))
+    add_spindles(mesh, pos + out * girth, d, rng.uniform(0.0036, 0.0052, n), 0.0016, rgba(color, 0.7) * shade, rgba(tip, 0.85))
     bristle = pos + out * girth + d * 0.003
-    add_tubes(mesh, np.stack([bristle, bristle + normalize(d + out * 0.3) * rng.uniform(0.003, 0.006, n)[:, None]], axis=1), [[0.00016, 0.00005]], rgba(tip, 0.6))
+    add_tubes(mesh, np.stack([bristle, bristle + normalize(d + out * 0.3) * rng.uniform(0.003, 0.006, n)[:, None]], axis=1), [[0.00016, 0.00005]], rgba(tip, 0.85))
 
 
 def _panicle(mesh, rng, path, size, color, tip, droop=0.35, dense=1.0, seed_length=0.0042):
@@ -465,7 +466,7 @@ def _panicle(mesh, rng, path, size, color, tip, droop=0.35, dense=1.0, seed_leng
             jitter = rng.normal(0, 0.55, (n, 3))
             aim = normalize(d + jitter)
             add_spindles(mesh, at + aim * 0.0015, aim, seed_length * rng.uniform(0.75, 1.25, n), seed_length * 0.36,
-                         rgba(color, 0.35) * np.append(np.full(3, rng.uniform(0.8, 1.2)), 1), rgba(tip, 0.4))
+                         rgba(color, 0.75) * np.append(np.full(3, rng.uniform(0.8, 1.2)), 1), rgba(tip, 0.85))
 
 
 def _rye(mesh, rng, path, size, color, tip):
@@ -478,7 +479,7 @@ def _rye(mesh, rng, path, size, color, tip):
     big = (0.013 * (1 - 0.45 * s))[:, None]
     for k, (up, out) in enumerate(((0.95, 0.30), (0.85, 0.52), (0.95, 0.12))):
         d = normalize(tan * up + side * sign * out)
-        add_spindles(mesh, pos + d * big * 0.16 * k, d, big[:, 0] * rng.uniform(0.75, 1.05, n), 0.0024, rgba(color, 0.35), rgba(tip, 0.45), flatten=0.6)
+        add_spindles(mesh, pos + d * big * 0.16 * k, d, big[:, 0] * rng.uniform(0.75, 1.05, n), 0.0024, rgba(color, 0.7), rgba(tip, 0.85), flatten=0.6)
 
 
 def _oat(mesh, rng, path, size, color, tip):
@@ -497,8 +498,8 @@ def _oat(mesh, rng, path, size, color, tip):
         n = 5
         fan = normalize(d + rng.normal(0, 0.16, (n, 3)))
         start = branch[-1] + d * np.linspace(0, 0.009, n)[:, None]
-        add_spindles(mesh, start, fan, rng.uniform(0.010, 0.014, n), 0.0028, rgba(color, 0.5), rgba(tip, 0.6))
-        add_tubes(mesh, np.stack([start + fan * 0.010, start + fan * 0.022], axis=1), [[0.00016, 0.00006]], rgba(tip, 0.6))
+        add_spindles(mesh, start, fan, rng.uniform(0.010, 0.014, n), 0.0028, rgba(color, 0.8), rgba(tip, 0.9))
+        add_tubes(mesh, np.stack([start + fan * 0.010, start + fan * 0.022], axis=1), [[0.00016, 0.00006]], rgba(tip, 0.85))
 
 
 def _length(path) -> float:
@@ -507,10 +508,10 @@ def _length(path) -> float:
 
 SEED_HEADS = {
     # name: (builder, head size as a share of stalk height, min and max head size in m, green color, ripe color)
-    "panicle": (_panicle, 0.20, 0.05, 0.17, (0.250, 0.175, 0.125), (0.56, 0.44, 0.26)),
-    "spike": (_spike, 0.11, 0.035, 0.10, (0.210, 0.220, 0.115), (0.56, 0.45, 0.27)),
-    "rye": (_rye, 0.24, 0.06, 0.18, (0.190, 0.215, 0.080), (0.58, 0.45, 0.25)),
-    "oat": (_oat, 0.24, 0.07, 0.20, (0.250, 0.230, 0.110), (0.62, 0.50, 0.29)),
+    "panicle": (_panicle, 0.20, 0.05, 0.17, (0.330, 0.240, 0.175), (0.66, 0.53, 0.33)),
+    "spike": (_spike, 0.11, 0.035, 0.10, (0.290, 0.300, 0.160), (0.66, 0.54, 0.34)),
+    "rye": (_rye, 0.24, 0.06, 0.18, (0.260, 0.290, 0.115), (0.67, 0.53, 0.31)),
+    "oat": (_oat, 0.24, 0.07, 0.20, (0.330, 0.305, 0.155), (0.70, 0.57, 0.35)),
 }
 
 

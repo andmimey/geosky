@@ -46,7 +46,9 @@ class TerrainParams(ParamSet):
     valley: float = P(0.6, 0.0, 1.0, "Depth of a broad winding valley that runs through the origin. Raise it to stand in open ground with high land on both sides; 0 leaves the hills where they fall.", "landform")
     view_direction: float = P(0.0, 0.0, 360.0, "Compass bearing in degrees of the main view. The valley runs this way, and the land is moved so that the origin is a good place to stand and look in this direction: even ground, open foreground, high land behind. Point the camera along it.", "landform")
     wind_direction: float = P(90.0, 0.0, 360.0, "For dunes and sand ripples: compass bearing the wind blows toward. The steep faces lie on that side.", "landform")
-    shore_distance: float = P(25.0, 0.0, 2000.0, "For lake and coast: distance in meters from the origin north to the waterline. For valley: distance from the origin to the middle of the river, which passes on the left of someone looking up the valley.", "landform")
+    shore_distance: float = P(25.0, 0.0, 2000.0, "For lake and coast: distance in meters from the origin north to the waterline. For valley: distance from the stage to the middle of the river, which passes on the left of someone looking up the valley.", "landform")
+    peaks: float = P(0.0, 0.0, 1.5, "For valley: a group of high peaks that closes the view up the valley, 0 for none. 0.5 stands a little above the other mountains, 1 towers over them. The river comes around its foot.", "landform")
+    peaks_distance: float = P(5500.0, 500.0, 12000.0, "Distance in meters from the stage to the high peaks, along view_direction. About three times feature_size looks natural.", "landform")
     horizon_relief: float = P(0.0, 0.0, 2500.0, "Height in meters of extra distant hills a few kilometers out. Use 40 to 150 to close the view on flat ground, 0 for an open horizon.", "landform")
 
     # ---------------------------------------------------------------- erosion
@@ -258,23 +260,31 @@ class History:
         for age in (0.0, 0.5, 1.0):
             valley.build(age)
 
-    ``sink`` is how far, in meters, the river cuts down over the run as seen by a camera that does
-    not move. With 0 the river keeps its height and the mountains rise around it.
+    The heights are those seen by someone who stands at the stage the whole time: the ground there
+    stays near z = 0 while the river sinks away below and the mountains rise around. Give ``sink``
+    to set by how many meters the river sinks instead (0 keeps it at one height).
     """
 
-    def __init__(self, spec, seed: int = 0, sink: float = 0.0, until: float = 1.0):
+    def __init__(self, spec, seed: int = 0, sink: float | None = None, until: float = 1.0):
         self.params = spec if isinstance(spec, TerrainParams) else resolve(spec)
         if self.params.landform != "valley":
             raise ValueError("Only the landform 'valley' has a history")
         start = time.perf_counter()
         self.seed, self.sink, self.until, self.memo = seed, sink, until, {}
         self.run = ValleyRun(self.params, seed, until=until)
-        p = self.params
-        self._datum = 0.0
         self._last, _, _ = self.run.land(until)
-        x, y, z = (np.array([v]) for v in (p.stage_x, p.stage_y, 0.0))
-        self._datum = float(_with_river(self._river(until), x, y, view.sample_nested(self._last, x, y), {})[0][0])
+        self._datum = self._ground_at_stage()
         self.seconds = time.perf_counter() - start
+
+    def _ground_at_stage(self) -> np.ndarray:
+        """Coefficients of a smooth curve through the height of the stage at every kept age."""
+        p = self.params
+        x, y = np.array([p.stage_x]), np.array([p.stage_y])
+        ages = np.array([s.age for s in self.run.stages])
+        fine = self.run.grids[1]
+        heights = [sample_points(Grid(fine.x0, fine.y0, fine.cell, erosion.blur(s.heights[1], 40.0 / fine.cell)), x, y)[0]
+                   for s in self.run.stages]
+        return np.polyfit(ages, heights, min(4, len(ages) - 1))
 
     def _river(self, age: float) -> rivers.River | None:
         if self.params.river_width <= 0.0:
@@ -285,7 +295,9 @@ class History:
                             size=river_size(age))
 
     def _zero(self, age: float) -> float:
-        return self._datum - self.sink * (1.0 - age / self.until)
+        if self.sink is None:
+            return float(np.polyval(self._datum, age))
+        return float(np.polyval(self._datum, self.until)) - self.sink * (1.0 - age / self.until)
 
     def terrain(self, age: float) -> Terrain:
         """The land at ``age`` (0 to ``until``) in numpy."""

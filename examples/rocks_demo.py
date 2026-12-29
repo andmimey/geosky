@@ -1,4 +1,4 @@
-"""Render rock presets one by one, or a group of three boulders on open ground with a figure for scale.
+"""Render rock presets one by one, or a group of three boulders on open ground with a rod for scale.
 
     blender --background --factory-startup --python examples/rocks_demo.py -- --out /tmp/rocks --scene group
     blender --background --factory-startup --python examples/rocks_demo.py -- --out /tmp/rocks --scene presets
@@ -30,7 +30,7 @@ def _stage(seed: int) -> dict:
 
 
 def render_group(seed: int, quality: str, out_dir: str, threads: int) -> list[str]:
-    """Three rocks of different sizes among smaller stones, with a standing figure."""
+    """Three rocks of different sizes among smaller stones, with a 2 m rod."""
     resolution, samples, detail = QUALITY[quality]
     ground = _stage(seed)["sampler"]
     placed = [
@@ -45,7 +45,7 @@ def render_group(seed: int, quality: str, out_dir: str, threads: int) -> list[st
                           "clearing": 1.2, "clustering": 0.6, "sink": 0.35, "detail": 60, "sampler": ground}, seed)
     print("stones", json.dumps(stones["report"]))
     x, y = -1.45, 0.35
-    scene.add_scale_figure((x, y, float(ground.height_at(x, y))), facing=180)
+    scene.add_scale_rod((x, y, float(ground.height_at(x, y))))
     eye = (0.3, -7.2, float(ground.height_at(0.3, -7.2)) + 1.6)
     scene.look_at(eye, (0.2, 0.0, 0.72), lens=50).data.clip_end = 200000.0
     render.configure(resolution=resolution, samples=samples, threads=threads)

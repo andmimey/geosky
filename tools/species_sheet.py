@@ -4,7 +4,7 @@
     python3 tools/species_sheet.py out.png english_oak beech    # some of them
     python3 tools/species_sheet.py out.png beech --age 60 --seed 3 --extent 30
 
-Each tile shows the tree from the front with a 1.75 m figure for scale, and its name, age,
+Each tile shows the tree from the front beside a 2 m rod for scale, and its name, age,
 height and crown width. This is the fast way to tune growth parameters: a tile takes seconds.
 """
 

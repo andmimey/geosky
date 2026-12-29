@@ -13,7 +13,7 @@ from .grass_geometry import (
     MeshData, add_blades, add_spindles, add_tubes, along_path, disc, frame_of, grid_quads, normalize, rgba, smoothstep, stem_path,
 )
 
-LEAF = np.array([0.100, 0.165, 0.040])
+LEAF = np.array([0.114, 0.174, 0.041])
 STEM = np.array([0.120, 0.170, 0.055])
 GOLD = np.array([0.84, 0.66, 0.030])
 
@@ -235,10 +235,10 @@ def _seed_clock(mesh, rng, top, axis):
 
 def _trefoil(mesh, rng, at, size, tone, pale=True):
     """A clover leaf: three notched leaflets, each with a pale chevron."""
-    base = tone(np.array([0.092, 0.160, 0.042]) * rng.uniform(0.8, 1.25))
+    base = tone(np.array([0.120, 0.180, 0.041]) * rng.uniform(0.8, 1.25))
     def color(s, v):
-        mark = np.exp(-((s - 0.42 - 0.16 * np.abs(v)) / 0.09) ** 2) * (0.75 if pale else 0.25)
-        return base * (1 + mark[..., None] * np.array([0.7, 0.5, 1.0]))
+        mark = np.exp(-((s - 0.42 - 0.16 * np.abs(v)) / 0.09) ** 2) * (0.60 if pale else 0.25)
+        return base * (1 + mark[..., None] * np.array([0.7, 0.5, 0.7]))
     ring_petals(mesh, rng, at, _heading(rng, rng.uniform(0, 0.45)), 3, size, size * 1.0, lambda s: np.sin(np.pi * np.clip(0.06 + 0.72 * s, 0, 1)) ** 0.9 * (1 - 0.25 * smoothstep(0.85, 1, s)),
                 color, base_radius=0.0004, tilt=0.12, curve=-0.2, cup=0.28, rows=6, cols=5, notch=0.10, jitter=0.1, translucency=0.4, gloss=0.15)
 

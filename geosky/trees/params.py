@@ -17,7 +17,7 @@ def P(default, lo=None, hi=None, doc: str = "", group: str = "growth", choices=N
 
 
 #: settled when the tree is planted, so a stage cannot change them
-PLANTING = ("stages", "lean", "lean_azimuth", "light_cell")
+PLANTING = ("stages", "lean", "lean_azimuth", "light_cell", "calendar")
 
 
 @dataclass
@@ -48,7 +48,7 @@ class TreeParams(ParamSet):
     break_threshold: float = P(0.3, 0.02, 1.0, "Light a dormant bud needs before it can open, as a fraction of full light. Higher keeps the inside of the crown bare.", "branching")
     bud_longevity: int = P(4, 1, 60, "Years a side bud can wait before it opens. Its chance halves with every year of waiting, so high numbers matter mostly after a cut, when old buds are called on.", "branching")
     tip_abortion: float = P(0.02, 0.0, 1.0, "Yearly share of shoot tips that abort. The nearest living side bud then carries the branch on, which gives the forked, zigzag limbs of oak, linden and elm. 0 keeps every axis running straight.", "branching")
-    epicormic: float = P(0.0, 0.0, 1.0, "How readily old wood on the trunk and limbs sprouts when light suddenly reaches shaded bark (a neighbor falls, the crown is cut) or the crown above dies back. 0.7 to 1 for trees that sprout freely (oak, linden, plane, eucalyptus, willow, elm), 0.1 to 0.3 for ash, birch and maple, 0 for beech and most conifers. Coast redwood is the conifer that sprouts. The sprouts are not held to clear_trunk; a lift event takes them off.", "branching")
+    epicormic: float = P(0.0, 0.0, 1.0, "How readily old wood on the trunk and limbs sprouts when light suddenly reaches shaded bark (a neighbor falls, the crown is cut) or the crown above dies back. 0.7 to 1 for trees that sprout freely (oak, linden, plane, eucalyptus, willow, elm), 0.1 to 0.3 for ash, birch and maple, 0 for beech and most conifers. Coast redwood is the conifer that sprouts. The sprouts are not held to clear_trunk (a lift event takes them off), but ground_clearance trims those near the ground.", "branching")
     lateral_planar: float = P(0.0, 0.0, 1.0, "How much side branches keep their own side shoots in a flat, level plane. 1 gives flat sprays (beech, spruce); 0 lets them point any way.", "branching")
 
     # ---------------------------------------------------------------- direction
@@ -84,7 +84,7 @@ class TreeParams(ParamSet):
     leaf_load: float = P(0.06, 0.0, 1.0, "Weight of foliage, in kg per meter of leafy shoot.", "wood")
     sag: float = P(0.5, 0.0, 20.0, "Multiplier on bending under weight. 0 switches sagging off; 1 is plain beam bending; above 1 for weeping forms. Trees resist some of the load with reaction wood, so values below 1 are normal.", "wood")
     trunk_sag: float = P(0.1, 0.0, 1.0, "How much of the sag applies to the trunk. Trunks hold themselves upright with reaction wood, so this is small.", "wood")
-    reaction_wood: float = P(0.0, 0.0, 3.0, "How strongly branches lift their young outer ends. Wood laid down on one side of a branch pulls or pushes it upward, most where the branch is thin and thickening fast, while the heavy inner part goes on sagging. 1 is about what wood mechanics predicts. Raise it for the upswept twigs of ash, the long sweep of old oak limbs, or spruce boughs that dip and rise again. Hanging shoots (weeping) are left alone.", "wood")
+    reaction_wood: float = P(0.0, 0.0, 3.0, "How strongly branches lift their young outer ends. Wood laid down on one side of a branch pulls or pushes it upward, most where the branch is thin and thickening fast, while the heavy inner part goes on sagging. 1 is about what wood mechanics predicts. Try 1 for the upswept ends of ash, 0.5 for the sweep of old oak limbs. For boughs that dip and rise again raise sag with it: 0.6 with a sag of 5 for spruce, 0.7 with 3 for larch. Hanging shoots (weeping) are left alone.", "wood")
 
     def validate(self) -> list[str]:
         """Clamp numbers to their range, check the stages, and return a note for each change."""

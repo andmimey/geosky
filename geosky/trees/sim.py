@@ -736,10 +736,8 @@ class Tree:
             for j in range(int(counts.max()) if len(last) else 0):
                 sel = last[counts > j]
                 base = phi[act][sel]
-                if True:
-                    # on side branches start the ring level, so that two buds sit left and right
-                    lateral = order[sel] > 0
-                    base = np.where(lateral, 0.0, base)
+                # on side branches start the ring level, so that two buds sit left and right
+                base = np.where(order[sel] > 0, 0.0, base)
                 sets.append((sel, base + 2 * np.pi * j / counts[counts > j]))
             if p.interwhorl > 0.0:
                 between = np.nonzero(~is_last & (rng.random(len(idx)) < p.interwhorl))[0]
@@ -826,9 +824,10 @@ class Tree:
 
         New wood that shrinks or swells along one side curves a branch by an amount that grows
         with the strain and with this year's girth growth, and falls with the square of the radius
-        (Almeras and Fournier 2009, Journal of Theoretical Biology 256). So thin young wood
-        turns up within a few years, while the old inner part of a limb hardly moves. The pull
-        fades as a segment nears the steep angle at which a branch is content.
+        (Almeras and Fournier 2009, Journal of Theoretical Biology 256). At the base of a branch
+        that pull is used up in holding the load, so what is left over lifts the outer part, which
+        carries little. It fades as a segment nears the angle its species rests at (Digby and Firn
+        1995, Plant, Cell and Environment 18), taken as somewhat steeper than its buds set out.
         """
         p, N = self.p, self.nodes
         par = np.where(N.parent >= 0, N.parent, 0)
@@ -836,9 +835,11 @@ class Tree:
         along = _unit(s)
         order = self._rank_order(topo)
         curving = (order > 0) & (N.parent >= 0) & ((p.weeping <= 0.0) | (order < p.weeping_order))
-        content = np.clip((0.8 - along[:, 2]) / 0.8, 0.0, 1.0)
+        rest = np.radians(np.clip(90.0 - p.branch_angle + 30.0, 20.0, 80.0))
+        content = np.clip((rest - np.arcsin(np.clip(along[:, 2], -1.0, 1.0))) / np.radians(40.0), 0.0, 1.0)
+        spare = 1.0 - np.minimum(N.radius / N.radius[topo.head], 1.0) ** p.pipe_exponent
         curvature = 4.0 * REACTION_STRAIN * np.maximum(N.radius - before, 0.0) / N.radius ** 2
-        angle = np.minimum(p.reaction_wood * curvature * np.linalg.norm(s, axis=1), 0.25) * content * curving
+        angle = np.minimum(p.reaction_wood * curvature * np.linalg.norm(s, axis=1), 0.25) * content * spare * curving
         return angle[:, None] * np.cross(along, UP)
 
     def _turn(self, omega: np.ndarray) -> None:

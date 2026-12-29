@@ -71,7 +71,7 @@ def _brief(report: dict) -> dict:
 
 
 def cmd_tree(a) -> int:
-    spec = {"name": a.name or a.species, "seed": a.seed, "season": a.season, "scale_figure": True,
+    spec = {"name": a.name or a.species, "seed": a.seed, "season": a.season, "scale_rod": a.rod,
             "trees": [{"species": a.species, **({"age": a.age} if a.age else {})}],
             "cameras": [{"name": f"az{az}", "azimuth": az} for az in ((20, 110, 200, 290) if a.views == 4 else (20,))],
             "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
@@ -154,6 +154,7 @@ def main(argv=None) -> int:
     t.add_argument("--name")
     t.add_argument("--out")
     t.add_argument("--no-blend", action="store_true")
+    t.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the tree, to read its size against")
     t.set_defaults(fn=cmd_tree)
     for name, fn in (("presets", cmd_presets), ("params", cmd_params)):
         p = sub.add_parser(name, help=f"list {name}")

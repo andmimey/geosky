@@ -35,9 +35,9 @@ def P(default, lo=None, hi=None, doc: str = "", group: str = "mesh", choices=Non
 
 @dataclass
 class MeshParams(ParamSet):
-    resolution: int = P(20, 6, 64, "Sides of the trunk at its thickest point. Raise for close-ups of the trunk.")
-    min_resolution: int = P(4, 3, 12, "Sides of the thinnest twigs.")
-    reduction: float = P(0.55, 0.0, 1.0, "How quickly the number of sides drops as branches get thinner. 0 keeps every branch as round as the trunk; 1 drops in step with thickness.")
+    trunk_sides: int = P(20, 6, 96, "Sides of the trunk where it is thickest. 12 is enough for a tree in the distance; 48 and more for a close-up of the bole.")
+    twig_sides: int = P(4, 3, 12, "Sides of the thinnest twigs. 3 for forests seen from far off, 6 where twigs are seen against the sky up close.")
+    side_falloff: float = P(0.55, 0.0, 1.0, "How the number of sides follows thickness, from trunk_sides down to twig_sides. 1 gives a branch half as thick half the sides; 0 gives every branch as many sides as the trunk.")
     collar: float = P(0.45, 0.0, 1.5, "Swelling of a branch where it leaves its parent. 0 is a plain cylinder; 0.5 gives a visible branch collar.")
     flare: float = P(1.5, 1.0, 4.0, "How much wider the trunk is at the ground than at breast height, from root buttressing.")
     flare_height: float = P(0.5, 0.05, 4.0, "Height in meters over which the root flare fades into the trunk. As a guide use about twice the trunk radius.")
@@ -134,8 +134,8 @@ def build_mesh(sk, params: MeshParams | None = None, seed: int = 0, ground: floa
 
     # ---- sides per ring
     r_max = float(radius.max())
-    sides = np.rint(mp.resolution * (rad / r_max) ** mp.reduction).astype(np.int64)
-    sides = np.clip(sides, mp.min_resolution, mp.resolution)
+    sides = np.rint(mp.trunk_sides * (rad / r_max) ** mp.side_falloff).astype(np.int64)
+    sides = np.clip(sides, mp.twig_sides, mp.trunk_sides)
     sides[trunk_start] = sides[np.nonzero(trunk_start)[0] + 1] if trunk_start.any() and R > 1 else sides[trunk_start]
 
     # ---- frames by parallel transport along each axis
@@ -276,13 +276,20 @@ class TwigPoints:
 
 
 def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int = 0,
-                side_angle: float = 50.0, level: float = 0.5, roll_jitter: float = 0.35) -> TwigPoints:
+                side_angle: float = 50.0, level: float = 0.5, roll_jitter: float = 0.35,
+                phyllotaxis: str = "spiral") -> TwigPoints:
     """Decide where twigs sit on a skeleton.
 
     End twigs go on every living shoot tip. Side twigs go on a share ``side_density`` of the
     young nodes behind the tips, pointing out to the side. With ``sleeves`` (conifers), every
     young shoot segment instead gets a sleeve that follows the segment, to carry needles.
     ``level`` (0 to 1) turns the upper side of each twig toward the sky.
+
+    ``phyllotaxis`` is the tree's own (see TreeParams) and sets how side twigs stand around a shoot, as
+    its buds do. ``spiral`` and ``whorled``: one at a node, each 137.5 degrees on from the last.
+    ``distichous``: one at a node, left and right in turn, in a level plane. ``opposite``: two at a node,
+    facing away from each other, each pair square to the last. ``side_density`` stays the share of nodes
+    that carry side twigs, so an opposite species gets twice as many of them for the same number.
     """
     # Every random choice is keyed to the node it belongs to, so a twig keeps its place, size and turn
     # when the same tree is built at another moment and its arrays are in another order.
@@ -295,6 +302,20 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
     young = ((sk.year - sk.birth) <= sk.leaf_years) & (sk.tip != 2) & (sk.parent >= 0)
     tips = np.nonzero(sk.tip == 1)[0]
     pos, fwd, kind, length, src = [sk.pos[tips]], [sk.heading[tips]], [np.zeros(len(tips), np.int8)], [np.zeros(len(tips))], [tips]
+    slot = [np.zeros(len(tips), np.int64)]     # tells the twigs of one node apart: 0 end, 1 side, 2 sleeve, 3 the other of a pair
+
+    def around(nodes, phi):
+        """Unit vectors square to each node's shoot, turned by ``phi`` from the level of the ground."""
+        h = sk.heading[nodes]
+        steep = np.abs(h[:, 2:3]) >= 0.9
+        axis = np.where(steep, np.array([1.0, 0.0, 0.0]), UP)
+        if phyllotaxis in ("distichous", "opposite"):
+            # a steep shoot has no level of its own: it keeps the one its branch set out with
+            foot = sk.heading[sk.head[nodes]]
+            kept = np.cross(h, np.cross(UP, foot))
+            axis = np.where(steep & (np.abs(foot[:, 2:3]) < 0.9) & (np.linalg.norm(kept, axis=1, keepdims=True) > 0.1), kept, axis)
+        ref = _unit(np.cross(axis, h))
+        return np.cos(phi)[:, None] * ref + np.sin(phi)[:, None] * np.cross(h, ref)
 
     behind = np.nonzero(young & (sk.tip != 1))[0]
     if sleeves:
@@ -308,20 +329,23 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
         kind.append(np.full(int(ok.sum()), 2, np.int8))
         length.append(ln[ok])
         src.append(seg_nodes[ok])
+        slot.append(np.full(int(ok.sum()), 2))
     elif side_density > 0 and len(behind):
+        paired = phyllotaxis == "opposite"
         chosen = behind[unit_hash(ids[behind], salt) < side_density]
         h = sk.heading[chosen]
-        ref = np.cross(np.where(np.abs(h[:, 2:3]) < 0.9, UP, np.array([1.0, 0.0, 0.0])), h)
-        ref = _unit(ref)
-        phi = sk.index[chosen] * np.radians(137.5) + sk.head[chosen] * 2.399
-        side = np.cos(phi)[:, None] * ref + np.sin(phi)[:, None] * np.cross(h, ref)
-        ang = np.radians(side_angle) + 0.15 * normal(ids[chosen], 1)
-        d = _unit(np.cos(ang)[:, None] * h + np.sin(ang)[:, None] * side)
-        pos.append(sk.pos[chosen])
-        fwd.append(d)
-        kind.append(np.ones(len(chosen), np.int8))
-        length.append(np.zeros(len(chosen)))
-        src.append(chosen)
+        # depth counts nodes from the root and never changes, so a twig stays on its side of the shoot
+        phi = (sk.depth[chosen] * np.pi if phyllotaxis == "distichous" else sk.depth[chosen] * np.pi / 2 if paired
+               else sk.index[chosen] * np.radians(137.5) + sk.head[chosen] * 2.399)
+        for twin in range(2 if paired else 1):
+            side = around(chosen, phi + twin * np.pi)
+            ang = np.radians(side_angle) + 0.15 * normal(ids[chosen], 1 + 6 * twin)
+            pos.append(sk.pos[chosen])
+            fwd.append(_unit(np.cos(ang)[:, None] * h + np.sin(ang)[:, None] * side))
+            kind.append(np.ones(len(chosen), np.int8))
+            length.append(np.zeros(len(chosen)))
+            src.append(chosen)
+            slot.append(np.full(len(chosen), 1 + 2 * twin))
 
     position = np.concatenate(pos)
     forward = _unit(np.concatenate(fwd))
@@ -332,7 +356,7 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
     # upper side: toward the sky where possible, otherwise random; then a random roll
     sky = UP - (forward @ UP)[:, None] * forward
     sky_len = np.linalg.norm(sky, axis=1, keepdims=True)
-    key = ids[src] * 4 + kind
+    key = ids[src] * 4 + np.concatenate(slot)
     rand_perp = _unit(np.cross(forward, np.stack([normal(key, 2), normal(key, 3), normal(key, 4)], axis=1)))
     up = np.where(sky_len > 0.15, sky / np.maximum(sky_len, 1e-9), rand_perp)
     up = _unit(level * up + (1 - level) * rand_perp)

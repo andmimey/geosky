@@ -40,8 +40,8 @@ from . import grass_geometry as geo
 
 PLACEMENT = {
     "on": "Name of an existing mesh object to grow on, flat or hilly. Plants are dropped onto it from above.",
-    "area": "Used when 'on' is not given: {center: [x, y] or [x, y, z], size: meters or [width, depth]}. A ground mesh with soil is made. Default 10 m around the origin.",
-    "exclude": "List of circles {x, y, radius, falloff, strength}. No grass within radius meters, back to full at radius + falloff. strength (default 1) below 1 only thins it. For a tree use two: the trunk (radius 0.4, falloff 0.3) and the shade of the crown (radius 1, falloff 4, strength 0.7).",
+    "area": "Used when 'on' is not given: {center: [x, y] or [x, y, z], size: meters or [width, depth], hollow: {rise, distance, dip}}. A ground mesh with soil is made. Default 10 m around the origin. With hollow the viewpoint (or the center) lies in a shallow bowl whose rim, rise meters higher (default 5), is distance meters away (default 50); dip (default 0.4) is how far the ground first falls. A camera near the ground then sees the surface of the field and not only its edge; use it to show a gust crossing.",
+    "exclude": "List of circles {x, y, radius, falloff, strength, only}. No grass within radius meters, back to full at radius + falloff. strength (default 1) below 1 only thins it. For a tree use two: the trunk (radius 0.4, falloff 0.3) and the shade of the crown (radius 1, falloff 4, strength 0.7). only: 'flowers' keeps the grass and leaves out flowering plants.",
     "paths": "List of {points: [[x, y], ...], width, wear, falloff}. Grass is worn short along the line; wear 1 (default) is bare earth, 0.5 is a faint track. Corners are rounded.",
     "view": "True for the active camera, or the name of a camera object. Sows only what it sees and coarsens with distance. Use it for large fields.",
     "focus": "[x, y] or [x, y, z] of a viewpoint. Coarsens with distance from there, in all directions.",
@@ -334,10 +334,17 @@ def _rounded(points: list) -> list:
     return points
 
 
-def zone_table(place: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Circles and path segments as capsules: start (n, 2), end (n, 2), shape (n, 3), is_path (n,)."""
+def zone_table(place: dict, flowers: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Circles and path segments as capsules: start (n, 2), end (n, 2), shape (n, 3), is_path (n,).
+
+    Circles that hold only for flowers are left out unless ``flowers`` is true.
+    """
     start, end, shape, is_path = [], [], [], []
     for c in place.get("exclude") or []:
+        if c.get("only") not in (None, "flowers"):
+            raise ValueError(f"exclude: only={c['only']!r} is not known. Use 'flowers' or leave it out.")
+        if c.get("only") and not flowers:
+            continue
         xy = (float(c["x"]), float(c["y"]))
         start.append(xy)
         end.append(xy)
@@ -379,6 +386,21 @@ def relief(xy: np.ndarray, amplitude: float, seed: int) -> np.ndarray:
         a, phase = rng.uniform(0, 2 * np.pi, 2)
         z += w ** 0.8 * np.sin((xy @ [np.cos(a), np.sin(a)]) * 2 * np.pi / w + phase)
     return amplitude * z / np.sqrt(0.5 * np.sum(waves ** 1.6)) * 0.5
+
+
+def hollow(xy: np.ndarray, center, rise: float = 5.0, distance: float = 50.0, dip: float = 0.4, seed: int = 0) -> np.ndarray:
+    """Height of a shallow bowl around ``center``: a slight dip, then a slope up to a soft, uneven rim.
+
+    Past the rim the ground falls away again, so the rim is the horizon for a low camera.
+    """
+    rng = np.random.default_rng([seed, 7013])
+    off = xy - np.asarray(center[:2], float)
+    d, a = np.linalg.norm(off, axis=1), np.arctan2(off[:, 1], off[:, 0])
+    uneven = sum(rng.uniform(0.4, 1.0) / k * np.cos(k * a + rng.uniform(0, 2 * np.pi)) for k in range(1, 6))
+    u = d / (distance * (1.0 + 0.10 * uneven))
+    climb = np.where(u < 1.0, geo.smoothstep(0.08, 1.0, u) ** 1.15, 1.0 - 0.35 * np.clip(u - 1.0, 0.0, None) ** 1.5 / (1.0 + 0.2 * u))
+    down = geo.smoothstep(0.02, 0.16, u) * (1.0 - geo.smoothstep(0.16, 0.6, u))
+    return rise * (1.0 + 0.16 * uneven) * climb - dip * down
 
 
 # --------------------------------------------------------------------------------------- carrier
@@ -486,6 +508,8 @@ def _make_ground(name: str, area: dict, params: GrassParams, zones, seed: int, f
     nx, ny = len(x), len(y)
     xy = np.stack(np.meshgrid(x, y, indexing="xy"), axis=-1).reshape(-1, 2)
     z = base + relief(xy, params.ground_relief, seed)
+    if area.get("hollow"):
+        z += hollow(xy, center if focus is None else focus, **area["hollow"], seed=seed)
     mesh = bpy.data.meshes.new(name)
     mesh.vertices.add(len(xy))
     mesh.vertices.foreach_set("co", np.column_stack([xy, z]).astype(np.float32).ravel())
@@ -546,7 +570,7 @@ def _viewpoint(place: dict):
     return tuple(map(float, place["focus"])) if place.get("focus") is not None else None
 
 
-def _ground_height(ground, x: float, y: float, fallback: float) -> float:
+def ground_height(ground, x: float, y: float, fallback: float = 0.0) -> float:
     """Height of the ground under a point, or ``fallback`` beside the ground."""
     import bpy
     from mathutils import Vector
@@ -593,7 +617,7 @@ def _survey(place: dict, params: GrassParams, ground, bounds, z_low: float, z_hi
         corner = max(math.dist(focus[:2], c) for c in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
         limit = float(limit or corner)
         sown = "all around the focus"
-    above = max(focus[2] - _ground_height(ground, focus[0], focus[1], (z_low + z_high) / 2), 0.0)
+    above = max(focus[2] - ground_height(ground, focus[0], focus[1], (z_low + z_high) / 2), 0.0)
     viewpoint = Viewpoint(focus, above, zoom, limit, params.detail_distance * zoom)
     breaks = viewpoint.breaks
     fade = lambda b: 0.22 * b
@@ -769,6 +793,7 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss)
     paint = grass_materials.paint_material(f"{name}_plants")
     helper = _zone_object(f"{name}_zones", _clear_lens(zones, place, params, viewpoint))
+    no_flowers = _zone_object(f"{name}_flower_zones", _clear_lens(zone_table(place, flowers=True), place, params, viewpoint))
     wind = Wind(p, layers, seed, viewpoint) if p.wind_lean > 0 or p.gust_strength > 0 else None
     swings = wind.table_object(f"{name}_swings") if wind else None
     group = grass_nodes.scatter_group(f"{name}_scatter", wind.swings if wind else None)
@@ -789,7 +814,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
                 library.objects.link(ob)
                 triangles[ob.name], leaf_counts[ob.name], owner[ob.name] = model.triangle_count(), model.blades, layer["name"]
         layer["sockets"] = _sockets(p, place, layer, i, seed, viewpoint)
-        layer["sockets"].update({"Ground": ground, "Zones": helper, "Variants": library})
+        flowering = layer["name"].startswith(("flower ", "far ")) and layer["name"] != "far grass"
+        layer["sockets"].update({"Ground": ground, "Zones": no_flowers if flowering else helper, "Variants": library})
     if wind:
         moves = wind.drift_object(f"{name}_drifts", np.concatenate(drifts))
         for layer in layers:

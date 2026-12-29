@@ -19,7 +19,7 @@ and 64 samples. `final` is 256 samples.
 ## Commands
 
     geosky doctor                              is Blender found and new enough
-    geosky tree english_oak --age 45           one tree from four sides, with a figure for scale
+    geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
     geosky build scene.json [--quality draft]  a whole scene
     geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks
     geosky params [part]                       every parameter: default, range, meaning
@@ -98,7 +98,7 @@ tuning: it draws the wood in seconds.
 | Bare inside, leaves only on the outside | lower `shade_cast` |
 | Branches too low on the trunk | `clear_trunk`; `ground_clearance` trims what hangs low |
 | Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
-| Too many triangles | raise `node_spacing`; under `"mesh"` lower `resolution` or set `min_radius` |
+| Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |
 | Twigs in pairs or in flat sprays | `phyllotaxis` (opposite, distichous), `lateral_planar` |
 | Regular tiers (pine, fir) | `phyllotaxis: whorled`, `acrotony: 1`, `twig_vigor` |
 

@@ -57,7 +57,7 @@ SHOTS = {
             "exclude": [{"x": -9, "y": 5, "radius": 0.4, "falloff": 0.4}, {"x": -9, "y": 5, "radius": 1.0, "falloff": 5.0, "strength": 0.75}],
             "paths": [{"points": [[-25, -9], [-6, -5], [4, 3], [25, 6]], "width": 1.6}],
         },
-        "seed": 1, "sun": (35, 250), "camera": ((0, -32, 30), (0, -1.5, 0), 35), "exposure": 0.4, "figure": (3.0, 0.0, 0.0),
+        "seed": 1, "sun": (35, 250), "camera": ((0, -32, 30), (0, -1.5, 0), 35), "exposure": 0.4, "rod": (3.0, 0.0, 0.0),
     },
 }
 
@@ -100,8 +100,8 @@ def main() -> None:
             lens_data.dof.use_dof, lens_data.dof.focus_distance, lens_data.dof.aperture_fstop = True, shot["focus"], 8.0
         if shot.get("hills"):
             add_hills()
-        if "figure" in shot:
-            scene.add_scale_figure(shot["figure"], facing=180)
+        if "rod" in shot:
+            scene.add_scale_rod(shot["rod"])
             scene.add_ground().location.z = -0.15  # plain surroundings, so the field does not float in black
         report = grass.build(shot["spec"], seed=shot["seed"])["report"]
         clock = time.perf_counter()

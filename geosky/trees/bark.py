@@ -72,7 +72,7 @@ class BarkParams(ParamSet):
     patch_step: float = P(0.0015, 0.0, 0.01, "Thickness of one flaking layer, in meters. Sets the shadow line at the edge of a patch.", "skin")
 
     # ------------------------------------------------------------------ crust
-    crust: str = P("furrowed", doc="Build of the old bark: none (the skin lasts for life), furrowed (ridges and furrows), plated (flat plates or scales between cracks), fibrous (long strips).", choices=("none", "furrowed", "plated", "fibrous"))
+    crust: str = P("furrowed", doc="Build of the old bark: none (the skin lasts for life), furrowed (ridges that are islands with furrows all around), netted (thick layered ridges that part and join in one net, as on old oaks), plated (flat plates or scales between cracks), fibrous (long strips).", choices=("none", "furrowed", "netted", "plated", "fibrous"))
     crust_start: float = P(0.04, 0.003, 1.0, "Branch radius in meters at which the skin begins to crack into old bark.")
     crust_full: float = P(0.16, 0.005, 2.0, "Branch radius in meters at which old bark covers everything and has its full depth.")
     crust_foot: float = P(0.0, 0.0, 15.0, "If above 0, old bark forms only on the trunk below about this height in meters (birch 1 to 2, poplar 2 to 4). 0 lets the radius alone decide.")
@@ -86,9 +86,8 @@ class BarkParams(ParamSet):
     furrow_width: float = P(0.45, 0.02, 1.0, "Share of the ridge width taken up by the furrow. 0.1 is a thin crack between flat plates, 0.6 an open valley between rounded ridges.")
     wander: float = P(0.6, 0.0, 2.0, "How much the ridges weave from side to side. 0 is straight, 1 is gnarled.")
     irregular: float = P(0.5, 0.0, 1.0, "How uneven the furrows are: at 0 every furrow has the same depth, at 1 many fade out and neighboring ridges fuse.")
-    interlace: float = P(0.0, 0.0, 1.0, "How the ridges connect. 0: every ridge is an island with furrows all around it. 1: ridges part and join again in one net, and the furrows are upright lenses between them, as on old oaks. Use it with furrowed bark.")
-    cross_cracks: float = P(0.35, 0.0, 1.0, "Smaller ragged cracks that cut the ridges into blocks.")
-    craze: float = P(0.0, 0.0, 1.0, "Hairline cracks that divide the ridge tops into small, nearly square pieces. 0.5 reads as dry old bark in a close-up; from a distance it only darkens the ridges a little.")
+    open_furrows: float = P(0.5, 0.0, 1.0, "Netted crust: how much of the bark is parted by large furrows that open into upright lenses. 0 leaves only the narrow cracks between ridges, 1 is the deeply split trunk of a very old tree.")
+    cross_cracks: float = P(0.35, 0.0, 1.0, "Smaller cracks that cut the ridges into blocks.")
     flakes: float = P(0.3, 0.0, 1.0, "Thin layers lying on the plates like torn paper, seen as steps on their surface. High for pine and larch.")
     flake_height: float = P(0.0012, 0.0, 0.01, "Thickness of one flake layer, in meters.")
     lift: float = P(0.0, 0.0, 1.0, "Lifts the lower edge of every plate so that plates overlap like shingles (spruce, old maple).")
@@ -149,13 +148,17 @@ def make_material(spec: dict | str | None = None, seed: int = 0):
     return mat
 
 
-def displace_trunk(wood, height: float = 3.0, edge_pixels: float = 1.5):
+def displace_trunk(wood, height: float = 3.0, edge_pixels: float = 1.5, edge_length: float | None = None):
     """Give the lower trunk of a tree real relief, for close-ups. Returns the new trunk object.
 
     The faces of the trunk below ``height`` meters move from ``wood`` into an object of their own,
     with the same bark set to ``displacement="true"`` and a modifier that divides it at render
     time until its edges are about ``edge_pixels`` long in the picture. The rest of the tree keeps
     its light mesh and bump. Memory and time grow with the area of trunk in view.
+
+    For a moving camera give ``edge_length`` in meters instead: the trunk is then divided the same
+    way in every frame, so its finest detail does not shimmer. It is divided out of view too, so
+    keep ``height`` low: 0.001 on a trunk 1 m thick makes about 3 million faces per meter of height.
     """
     import bpy
     import numpy as np
@@ -208,28 +211,36 @@ def displace_trunk(wood, height: float = 3.0, edge_pixels: float = 1.5):
     wood.data = rest.data
     bpy.data.objects.remove(rest)
     bpy.data.meshes.remove(mesh)
-    _dice(trunk, edge_pixels)
+    _dice(trunk, edge_pixels, edge_length)
     return trunk
 
 
-def _dice(trunk, edge_pixels: float) -> None:
-    """Divide ``trunk`` at render time until its edges are about ``edge_pixels`` long in the picture."""
+def _dice(trunk, edge_pixels: float, edge_length: float | None) -> None:
+    """Divide ``trunk`` at render time until its edges are about ``edge_pixels`` long in the picture,
+    or ``edge_length`` meters long on the trunk."""
     dice = trunk.modifiers.new("geosky_bark_dice", "SUBSURF")
     dice.levels = 0
     dice.use_adaptive_subdivision = True
-    dice.adaptive_space = "PIXEL"
+    dice.adaptive_space = "PIXEL" if edge_length is None else "OBJECT"
     dice.adaptive_pixel_size = edge_pixels
+    if edge_length is not None:
+        dice.adaptive_object_edge_length = edge_length
 
 
 def trunk_piece(spec: dict | str | None = None, diameter: float = 1.0, height: float = 3.0, seed: int = 0,
-                uneven: float = 1.0, relief: bool = True, edge_pixels: float = 1.5, name: str = "trunk", collection=None):
+                uneven: float = 1.0, relief: bool = True, edge_pixels: float = 1.5, edge_length: float | None = None,
+                low: float | None = None, facing: float = 180.0, arc: float = 360.0, name: str = "trunk", collection=None):
     """A piece of trunk with bark on it, standing at the origin, for close-ups and for comparing barks.
 
     ``spec`` and ``seed`` go to :func:`make_material`. The piece is ``diameter`` meters thick at
     breast height and runs from just below the ground to ``height`` meters, open at the top.
     ``uneven`` sets how far it departs from a cylinder: broad flutes, a slight sway and a swelling
-    toward the ground; 0 is a cylinder. With ``relief`` the bark has true depth, as after
-    :func:`displace_trunk`; without it, bump.
+    toward the ground; 0 is a cylinder. With ``relief`` the bark has true depth, divided by
+    ``edge_pixels`` or ``edge_length`` as in :func:`displace_trunk`; without it, bump.
+
+    For a close-up from one side, build only what the camera and the shadows need: ``low`` leaves
+    out the trunk below that height, and ``arc`` keeps that many degrees of its girth around the
+    compass bearing ``facing``. The bark that stays is the same as on the whole piece.
     """
     import numpy as np
 
@@ -256,19 +267,26 @@ def trunk_piece(spec: dict | str | None = None, diameter: float = 1.0, height: f
     i, k = np.meshgrid(np.arange(rows), np.arange(sides), indexing="ij")
     i, k = i.ravel(), k.ravel()
     corner = [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)]
-    loops = np.stack([r * sides + c % sides for r, c in corner], 1).ravel()
+    loops = np.stack([r * sides + c % sides for r, c in corner], 1)
     turns = max(1, round(np.pi * diameter))
-    uv = np.stack([np.stack([c / sides * turns, along[r, 0]], -1) for r, c in corner], 1).reshape(-1, 2)
+    uv = np.stack([np.stack([c / sides * turns, along[r, 0]], -1) for r, c in corner], 1)
     count = len(verts)
-    rest = np.stack([x, y, np.broadcast_to(along + 97.0 * rng.random(), x.shape)], -1).reshape(-1, 3)
-    data = MeshData(verts=verts, loops=loops, loop_start=np.arange(rows * sides) * 4,
-                    loop_total=np.full(rows * sides, 4), uv=uv,
-                    attributes={"gs_rest": rest, "gs_radius": np.repeat(mean[:, 0], sides), "gs_age": np.full(count, 150.0),
-                                "gs_branch": np.full(count, 0.5), "gs_order": np.zeros(count), "gs_light": np.full(count, 0.7)})
+    # The sheets of the pattern meet where rest points to +y or -y. Turn those lines away from ``facing``.
+    around_ = theta - np.radians(90.0 - facing)
+    rest = np.stack([radius * np.cos(around_), radius * np.sin(around_), np.broadcast_to(along + 97.0 * rng.random(), x.shape)], -1).reshape(-1, 3)
+    attributes = {"gs_rest": rest, "gs_radius": np.repeat(mean[:, 0], sides), "gs_age": np.full(count, 150.0),
+                  "gs_branch": np.full(count, 0.5), "gs_order": np.zeros(count), "gs_light": np.full(count, 0.7)}
+    # theta runs counterclockwise from east, a bearing clockwise from north
+    aside = (np.degrees((k + 0.5) * 2 * np.pi / sides) - (90.0 - facing) + 180.0) % 360.0 - 180.0
+    keep = (abs(aside) <= 0.5 * arc) & (z[i + 1, 0] > (-np.inf if low is None else low))
+    used, loops = np.unique(loops[keep], return_inverse=True)
+    faces = int(keep.sum())
+    data = MeshData(verts=verts[used], loops=loops.ravel(), loop_start=np.arange(faces) * 4, loop_total=np.full(faces, 4),
+                    uv=uv[keep].reshape(-1, 2), attributes={name: values[used] for name, values in attributes.items()})
     trunk = mesh_object(name, data, collection=collection)
     if relief:
         spec["displacement"] = "true"
     trunk.data.materials.append(make_material(spec, seed=seed))
     if relief:
-        _dice(trunk, edge_pixels)
+        _dice(trunk, edge_pixels, edge_length)
     return trunk

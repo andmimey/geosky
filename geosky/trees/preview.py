@@ -28,11 +28,12 @@ def write_png(path: str, gray: np.ndarray) -> str:
 
 
 def draw(skeletons, path: str | None = None, view: str = "front", size: int = 700, extent: float | None = None,
-         ground: bool = True, figure: bool = True, leaves: bool = True) -> np.ndarray:
+         ground: bool = True, rod: bool = True, leaves: bool = True) -> np.ndarray:
     """Draw one or more skeletons. ``view`` is ``front`` (looking north), ``side`` or ``top``.
 
     Wood is drawn as dark lines whose width follows the branch radius; live tips are marked
-    with a soft gray dot that stands for foliage. A 1.75 m figure gives the scale.
+    with a soft gray dot that stands for foliage. A 2 m rod with a mark at every half meter gives
+    the scale.
     """
     if not isinstance(skeletons, (list, tuple)):
         skeletons = [skeletons]
@@ -93,12 +94,12 @@ def draw(skeletons, path: str | None = None, view: str = "front", size: int = 70
             gy = int(size - 1 - (0.0 - y0) * scale)
             if 0 <= gy < size:
                 img[gy, :] = np.minimum(img[gy, :], 0.5)
-        if figure:
-            fx = int((lo[ax[0]] - x0) * scale * 0.5) + 4
-            top = int(size - 1 - (1.75 - y0) * scale)
-            bot = int(size - 1 - (0.0 - y0) * scale)
-            w = max(1, int(0.22 * scale))
-            img[max(top, 0):max(bot, 0), fx:fx + w] = 0.25
+        if rod:
+            fx = int((lo[ax[0]] - x0) * scale * 0.5) + 6
+            for k in range(4):
+                top = int(size - 1 - (0.5 * (k + 1) - y0) * scale)
+                bot = int(size - 1 - (0.5 * k - y0) * scale)
+                img[max(top, 0):max(bot, 0), fx:fx + max(2, int(0.06 * scale))] = 0.2 if k % 2 == 0 else 0.6
     if path:
         write_png(path, img)
     return img

@@ -83,7 +83,7 @@ def plant(species: str, opt: argparse.Namespace) -> tuple[list, dict]:
     for obj in [o for o in bpy.data.objects if o.get("bark_demo")]:
         bpy.data.objects.remove(obj)
     spec = {"species": species, "seed": opt.seed, "foliage_on": False, "params": opt.params,
-            "mesh": {"resolution": 48}}
+            "mesh": {"trunk_sides": 48}}
     if opt.age:
         spec["age"] = opt.age
     built = tree.build(spec)

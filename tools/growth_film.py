@@ -53,7 +53,6 @@ def main() -> None:
     lo, hi = last.pos.min(axis=0), last.pos.max(axis=0)
     cam = scene.frame((tuple(lo - 0.5), tuple(hi + 0.8)), azimuth=float(opt.get("azimuth", 20.0)), lens=float(opt.get("lens", 50.0)),
                       margin=float(opt.get("margin", 1.2)))
-    scene.add_scale_figure(location=(float(hi[0]) + 1.5, float(lo[1]) - 1.0, 0.0), facing=float(opt.get("azimuth", 20.0)))
     cache: dict = {}
     for n, age in enumerate(ages, start=1):
         built = tree.build_skeleton(shots[age], res, "tree", seed=seed, season=season, twig_cache=cache)

@@ -38,7 +38,7 @@ from . import evolution
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
-LIFE_VERSION = 1
+LIFE_VERSION = 2
 KINDS = ("heap", "field", "layer", "cirrus")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1

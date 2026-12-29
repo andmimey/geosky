@@ -323,31 +323,36 @@ def look_at(location, target, lens: float = 35.0, name: str = "camera", make_act
     return cam_obj
 
 
-def add_scale_figure(location=(0.0, 0.0, 0.0), height: float = 1.75, facing: float = 0.0, name: str = "scale_figure"):
-    """A plain standing figure, ``height`` meters tall, to read size against.
-
-    It is a flat gray cutout: a head, a torso and legs. ``facing`` is the compass bearing the
-    cutout faces (set it to the camera azimuth).
-    """
-    s = height / 1.75
-    pts2d = [
-        (-0.11, 0.0), (-0.02, 0.0), (0.0, 0.80), (0.02, 0.0), (0.11, 0.0), (0.17, 0.86),
-        (0.19, 1.42), (0.30, 0.90), (0.36, 0.92), (0.26, 1.47), (0.09, 1.52), (0.06, 1.56),
-    ]
-    head = [(0.105 * math.cos(a), 1.645 + 0.105 * math.sin(a)) for a in [math.radians(-60 + i * 300 / 10) for i in range(11)]]
-    left = [(-x, y) for x, y in reversed(pts2d[5:])]
-    outline = pts2d + head + left
-    az = math.radians(facing)
-    side = Vector((math.cos(az), -math.sin(az), 0.0))
-    verts = [Vector(location) + side * (x * s) + Vector((0, 0, y * s)) for x, y in outline]
+def add_scale_rod(location=(0.0, 0.0, 0.0), height: float = 2.0, name: str = "scale_rod"):
+    """A surveyor's ranging rod, ``height`` meters tall, to read size against: a thin pole banded
+    red and white every half meter. It tells the scale of a scene without putting anyone in it."""
+    band, radius, sides = 0.5, 0.016, 10
+    count = max(1, int(round(height / band)))
+    verts, faces, colors = [], [], []
+    for k in range(count):
+        z0, z1 = k * band, min((k + 1) * band, height)
+        first = len(verts)
+        for z in (z0, z1):
+            for i in range(sides):
+                a = 2 * math.pi * i / sides
+                verts.append((location[0] + radius * math.cos(a), location[1] + radius * math.sin(a), location[2] + z))
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.append((first + i, first + j, first + sides + j, first + sides + i))
+            colors.append(k % 2)
+    faces.append(tuple(range(len(verts) - sides, len(verts))))
+    colors.append((count - 1) % 2)
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata([tuple(v) for v in verts], [], [tuple(range(len(verts)))])
+    mesh.from_pydata(verts, [], faces)
+    for index, rgb in enumerate(((0.62, 0.05, 0.04), (0.85, 0.85, 0.82))):
+        mat = bpy.data.materials.new(f"{name}_{index}")
+        use_nodes(mat)
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.6
+        mesh.materials.append(mat)
+    for poly, color in zip(mesh.polygons, colors):
+        poly.material_index = color
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
-    mat = bpy.data.materials.new(name)
-    use_nodes(mat)
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (0.30, 0.30, 0.30, 1.0)
-    bsdf.inputs["Roughness"].default_value = 1.0
-    mesh.materials.append(mat)
     return obj

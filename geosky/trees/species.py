@@ -151,7 +151,7 @@ SPECIES: dict[str, dict] = {
         "bark": "elm", "foliage": "elm",
     },
     "linden": {
-        "description": "Common linden (lime). A tall, dense, regular dome; lower branches arch down and the trunk sprouts at the base.",
+        "description": "Common linden (lime). A tall, dense, regular dome whose lower branches arch down.",
         "age": 40,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.55, "max_height": 30, "reach": 5.5, "side_vigor": 0.65,
                    "side_vigor_mature": 0.95, "maturity_age": 30, "branch_angle": 50, "shed_threshold": 0.1,
@@ -295,6 +295,13 @@ def title(name: str) -> str:
     return name if name in SPECIES else os.path.splitext(os.path.basename(str(name)))[0]
 
 
+def _fits(value, kind: str) -> bool:
+    """Whether ``value`` can stand for a parameter declared as ``kind``. Only numbers are checked here."""
+    if not kind.startswith(("int", "float")) or (value is None and "None" in kind):
+        return True
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def load(path: str) -> dict:
     """Read a species file and check it, so that a mistake is reported with the name of the file."""
     from .bark_presets import PRESETS as barks
@@ -333,9 +340,9 @@ def load(path: str) -> dict:
     merged = {**start, **own}
     for key, params in (("params", TreeParams), ("mesh", MeshParams)):
         merged[key] = {**start.get(key, {}), **own.get(key, {})}
-        words = [f.name for f in fields(params) if f.type.startswith(("int", "float")) and isinstance(merged[key].get(f.name), str)]
-        if words:
-            raise fault(f"{key}: {', '.join(words)} must be a number")
+        wrong = [f.name for f in fields(params) if f.name in merged[key] and not _fits(merged[key][f.name], f.type)]
+        if wrong:
+            raise fault(f"{key}: {', '.join(wrong)} must be a number")
         try:
             params.from_dict(merged[key])
         except (TypeError, ValueError) as exc:
