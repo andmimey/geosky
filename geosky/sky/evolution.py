@@ -27,7 +27,8 @@ How that is built here
    and carried along their surface follows Neyret, "Qualitative simulation of convective cloud
    formation and evolution", Eurographics Workshop on Animation and Simulation 1997.
 3. The finest billows are noise, but each bulge carries its own piece of it, turned and scaled with
-   the bulge. Detail therefore moves with the skin it belongs to and never slides over it. The
+   the bulge. Detail therefore moves with the skin it belongs to and never slides over it. In the
+   crease between two bulges the pieces are mixed, so there is no seam where one takes over. The
    noise itself also changes slowly: feature points of the Worley noise circle inside their
    cells, and the gradients of the Perlin noise rotate (Perlin and Neyret, "Flow noise",
    SIGGRAPH technical sketches 2001). Smaller octaves change faster.
@@ -52,6 +53,7 @@ from .density import Grid, _rotation, ellipsoid_distance, trim
 
 WORKERS = 8
 TILE, CELLS = 72, 8                     # voxels and noise cells along one side of a noise tile
+MIXED = 5                               # bulges whose billows may mix in one place
 
 
 def smoothstep(x, lo: float, hi: float):
@@ -186,6 +188,18 @@ def draw(*key) -> np.ndarray:
     return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
 
 
+def _turns(key: np.ndarray) -> np.ndarray:
+    """One random rotation (n, 3, 3) for each key, from evenly spread unit quaternions."""
+    a, b, c = (draw(key, 41 + i) for i in range(3))
+    a, b, c = np.sqrt(a), 2 * math.pi * b, 2 * math.pi * c
+    rest = np.sqrt(1.0 - a * a)
+    x, y, z, w = rest * np.sin(b), rest * np.cos(b), a * np.sin(c), a * np.cos(c)
+    rows = [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+    return np.stack(rows, axis=-1).reshape(-1, 3, 3)
+
+
 # ----------------------------------------------------------------------------------- spheres
 
 
@@ -266,6 +280,11 @@ def thermals(c: Climate, minutes: float) -> Bulges:
             rad = 0.35 + 0.65 * rad                         # shoulders sit toward the rim
         size = wide * spacing * (0.78 + 0.37 * draw(c.seed, family, k, 6)) * spread
         size = np.minimum(size, 0.55 * top + 0.05 * h * power)
+        # Late in the life of the cloud some are too feeble to reach the condensation level.
+        strong = size > 0.02 * h
+        k, lives, age, r2, rad, ang, spread, top, size = (v[strong] for v in (k, lives, age, r2, rad, ang, spread, top, size))
+        if not len(k):
+            continue
         foot = np.stack([np.cos(ang), np.sin(ang)], 1) * rad[:, None] * (half * spread[:, None] - 0.8 * size[:, None])
         # Turrets start upwind of the middle, because the shear carries their heads downwind.
         if family == 1:
@@ -280,6 +299,11 @@ def thermals(c: Climate, minutes: float) -> Bulges:
         dry = smoothstep(age, 0.52, 0.92)
         start_z = -0.75 * size
         head_z = start_z + (top - size - start_z) * rise
+        if family == 2:
+            # At the rim a young one would show as a thin cap on the base, so it widens as it comes
+            # up. Real ones start as a few loose shreds.
+            girth = girth * smoothstep(head_z / size, -0.75, 0.25)
+            dry = np.maximum(dry, 1.0 - smoothstep(head_z / size, -0.25, 0.45))
         # Distance the wind shear has carried the head past its foot: the time integral of its height.
         climbed = np.where(x < 1, peak * (x ** 2 - x ** 3 / 3), peak * 2 / 3 + (age - peak))
         slide = c.shear / 1000.0 * np.maximum(top - size, 0.0) * climbed * lives * 60.0
@@ -336,7 +360,7 @@ def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: flo
 
     big = parents.radius[owner]
     radius = big * share * swell
-    depth = 0.80 + 0.18 * draw(seed, key, slot, lap, 25)
+    depth = 0.72 + 0.20 * draw(seed, key, slot, lap, 25)
     center = parents.center[owner] + normal * (big * depth)[:, None]
     # New skin on a bulge wells up where it points, a little toward the sky.
     rising = normal + 0.45 * up
@@ -347,11 +371,12 @@ def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: flo
             axes[keep])
 
 
-def splat(bulges: Bulges, grid: Grid, reach: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Distance to the nearest sphere, to the second nearest, and the number of the nearest one."""
-    first = np.full(grid.shape, reach, np.float32)
-    second = np.full(grid.shape, reach, np.float32)
-    owner = np.zeros(grid.shape, np.int32)
+def splat(bulges: Bulges, grid: Grid, reach: float) -> tuple[list, list]:
+    """The numbers of the ``MIXED`` nearest spheres, and the distances to the first, the second and
+    the one that comes after the last of these. Where fewer spheres are within ``reach``, the
+    places left over hold the number -1."""
+    near = [np.full(grid.shape, reach, np.float32) for _ in range(MIXED + 1)]
+    owners = [np.full(grid.shape, -1, np.int32) for _ in range(MIXED)]
     ax, ay, az = grid.axes()
     ox, oy, oz = (float(v) for v in grid.origin)
     nx, ny, nz = grid.shape
@@ -371,16 +396,25 @@ def splat(bulges: Bulges, grid: Grid, reach: float) -> tuple[np.ndarray, np.ndar
             d = np.sqrt((dx[:, None] + dy[None, :])[:, :, None] + dz[None, None, :], dtype=np.float32)
             d -= np.float32(r)
             cut = (slice(i0, i1), slice(j0, j1), slice(k0, k1))
-            a, b = first[cut], second[cut]
-            closer = d < a
-            np.copyto(b, np.where(closer, a, np.minimum(b, d)))
-            np.copyto(a, d, where=closer)
-            np.copyto(owner[cut], i, where=closer)
+            # Insert the sphere into the sorted list of each voxel, from the far end.
+            dist, who = [f[cut] for f in near], [f[cut] for f in owners]
+            np.minimum(dist[-1], np.maximum(dist[-2], d), out=dist[-1])
+            for rank in range(MIXED - 1, -1, -1):
+                ahead = d < dist[rank]
+                if not ahead.any():
+                    break
+                if rank == 0:
+                    np.copyto(dist[0], d, where=ahead)
+                    np.copyto(who[0], i, where=ahead)
+                    break
+                passes = d < dist[rank - 1]
+                np.copyto(dist[rank], np.maximum(dist[rank - 1], d), where=ahead)
+                np.copyto(who[rank], np.where(passes, who[rank - 1], i), where=ahead)
 
     edges = np.linspace(0, nx, WORKERS + 1).astype(int)
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(lambda e: slab(*e), zip(edges[:-1], edges[1:])))
-    return first, second, owner
+    return [near[0], near[1], near[-1]], owners
 
 
 # ------------------------------------------------------------------------------------- cloud
@@ -407,7 +441,10 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
 
     columns = thermals(climate, minutes)
     heads, head_axes = ride(columns, seed + 1, max(1, round(15 * lumps)), (0.34, 0.62), 118.0, 1.0)
+    # Bulges that have slid down to the base evaporate; cut in half by it they would stick out as horns.
+    heads.radius *= smoothstep(heads.center[:, 2], -0.02 * scale, 0.10 * scale)
     knobs, knob_axes = ride(heads, seed + 2, max(1, round(13 * lumps)), (0.24, 0.52), 105.0, 1.6)
+    knobs.radius *= smoothstep(knobs.center[:, 2], -0.02 * scale, 0.10 * scale)
     everything = Bulges(*(np.concatenate(parts) for parts in zip(*(
         [getattr(b, f) for f in ("center", "radius", "up", "turned", "key", "dry")] for b in (columns, heads, knobs)))))
     axes = np.concatenate([np.tile(np.eye(3), (len(columns), 1, 1)), head_axes, knob_axes])
@@ -419,8 +456,11 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
     reach = 1.3 * amp + scale * (0.05 + 0.08 * edge_softness) + 3 * voxel
     show = (gap > -1.5 * everything.radius - amp) & (everything.center[:, 2] + everything.radius > -0.1 * scale)
     show[:len(columns)] = True
+    show &= everything.radius > 1e-3 * scale
     everything = Bulges(*(getattr(everything, f)[show] for f in ("center", "radius", "up", "turned", "key", "dry")))
-    axes = axes[show].astype(np.float32)
+    # Noise has a grain along its own axes, so every bulge holds its piece at another angle. Without
+    # this the towers come out with flat, upright walls.
+    axes = (_turns(everything.key) @ axes[show]).astype(np.float32)
 
     # The box, snapped to a lattice that never moves.
     big = everything.radius > 2 * voxel
@@ -428,7 +468,7 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
     lo = (everything.center - everything.radius[:, None])[big].min(0) - pad
     hi = (everything.center + everything.radius[:, None])[big].max(0) + pad
     grow = float(footprint(climate, minutes))
-    foot = np.array([0.36 * w * grow, 0.36 * d * grow, 0.09 * scale * (1.0 - smoothstep(minutes / lifetime, 0.8, 1.0))])
+    foot = np.array([0.31 * w * grow, 0.31 * d * grow, 0.09 * scale * (1.0 - smoothstep(minutes / lifetime, 0.8, 1.0))])
     lo[:2], hi[:2] = np.minimum(lo[:2], -foot[:2] - pad), np.maximum(hi[:2], foot[:2] + pad)
     lo[2] = -0.10 * scale - 3 * voxel
     snap = 8 * voxel
@@ -437,16 +477,16 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
     half = Grid(grid.origin, 2 * voxel, tuple((n - 1) // 2 + 1 for n in grid.shape))
     wide = Grid(grid.origin, 8 * voxel, tuple((n - 1) // 8 + 1 for n in grid.shape))
 
-    first, second, owner = splat(everything, half, reach)
+    near, owners = splat(everything, half, reach)
     dry_grid = _dryness(columns, wide, 0.10 * scale)
 
     late = float(smoothstep(np.float64(minutes / lifetime), 0.62, 1.0))
-    shade = _Skin(everything, axes, first, second, owner, dry_grid, half, wide, foot, seed, minutes, scale, billow, voxel,
+    skin = _Skin(everything, axes, near, owners, dry_grid, grid, half, wide, foot, seed, minutes, scale, billow, voxel,
                   h, reach, lifetime, tuple(wind), puffiness, edge_softness, wispiness, base_flatness, base_water,
                   unevenness, late)
 
     # Work through the box in bricks and skip those with no cloud near them.
-    low = first
+    low = near[0]
     out = np.zeros(grid.shape, np.float32)
     bricks = []
     span = 32
@@ -461,11 +501,7 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
 
     def fill(corner) -> None:
         cut = tuple(slice(c, min(c + span, n)) for c, n in zip(corner, grid.shape))
-        x, y, z = (grid.origin[a] + voxel * np.arange(cut[a].start, cut[a].stop, dtype=np.float32) for a in range(3))
-        shape = (len(x), len(y), len(z))
-        pts = np.stack([np.broadcast_to(x[:, None, None], shape), np.broadcast_to(y[None, :, None], shape),
-                        np.broadcast_to(z[None, None, :], shape)], axis=-1).reshape(-1, 3).astype(np.float32)
-        out[cut] = shade(pts).reshape(shape)
+        out[cut] = skin.brick(cut)
 
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(fill, bricks))
@@ -486,9 +522,13 @@ def _dryness(columns: Bulges, grid: Grid, blur: float) -> np.ndarray:
 
 
 class _Skin:
-    """Turns points into density. Holds everything the points need, so that threads can share it."""
+    """Works out the density brick by brick. Holds everything a brick needs, so that threads can share it.
 
-    def __init__(self, bulges, axes, first, second, owner, dry, half, wide, foot, seed, minutes, scale, billow, voxel, height,
+    Whatever is smooth over a few voxels is worked out on every second voxel and enlarged, which
+    takes an eighth of the time.
+    """
+
+    def __init__(self, bulges, axes, near, owners, dry, grid, half, wide, foot, seed, minutes, scale, billow, voxel, height,
                  reach, lifetime, wind, puffiness, edge_softness, wispiness, base_flatness, base_water, unevenness, late):
         self.__dict__.update({k: v for k, v in locals().items() if k != "self"})
         self.center = bulges.center.astype(np.float32)
@@ -506,95 +546,152 @@ class _Skin:
             self.shape_noise, self.patches, self.water, self.roll, self.outline, *self.lumps = pool.map(lambda job: job(), jobs)
             self.fibers = fibers.result()
 
-    def __call__(self, pts: np.ndarray) -> np.ndarray:
-        scale, voxel = self.scale, self.voxel
-        at = (pts - self.half.origin) / np.float32(self.half.voxel)
-        first = _clamped(self.first, at)
+    def brick(self, cut) -> np.ndarray:
+        """Density in one box of the grid, given as three slices that start at even indices."""
+        scale, billow, reach = self.scale, self.billow, self.reach
+        coarse = tuple(slice(c.start // 2, c.stop // 2 + 1) for c in cut)
+        size = tuple(c.stop - c.start for c in cut)
+        first, second, last = (f[coarse] for f in self.near)
+        shape = first.shape
+        x, y, z = (axis[c] for axis, c in zip(self.half.axes(), coarse))
+        pts = _lattice(x, y, z)
+        flat = _lattice(x, y, z[:1] * 0)
+
         # A lens at the condensation level ties the feet of the thermals into one flat base.
         # Its outline is uneven, so that it never shows as a plate between them.
-        lens = ellipsoid_distance(pts, (0.0, 0.0, 0.03 * scale), np.maximum(self.foot, 1.0))
-        lens += np.float32(0.09 * scale) * self.outline(pts * np.float32((1, 1, 0)))
-        out = np.zeros(len(pts), np.float32)
         base = min(self.height, 0.6 * scale)
         k_base = (0.05 + 0.45 * (1.0 - self.base_flatness)) * base
-        near = np.flatnonzero((np.minimum(first, lens) < 0.98 * self.reach) & (pts[:, 2] > -0.25 * base - k_base))
-        if not len(near):
-            return out
-        pts, first, lens, at = pts[near], first[near], lens[near], at[near]
-        rel_h = np.clip(pts[:, 2] / self.height, 0.0, 1.0)
-        up = np.array([0.0, 0.0, 0.5 * self.minutes * 60.0], np.float32)     # the inside streams upward
+        k_lens = np.float32(0.10 * scale)
+        foot = np.maximum(self.foot, 1.0)
+        lens = ellipsoid_distance(pts, (0.0, 0.0, 0.03 * scale), foot).reshape(shape)
+        around = np.hypot(x[:, None, None] / foot[0], y[None, :, None] / foot[1])       # 1 at the edge of the lens
+        rim = smoothstep(around, 0.5, 1.0)
+        lens += np.float32(0.07 * scale) * rim * np.tanh(self.outline(flat)).reshape(*shape[:2], 1)
+        either = np.minimum(first, lens)
+        if either.min() > 0.98 * reach:
+            return np.zeros(size, np.float32)
+        floor = base * (0.04 + 0.05 * (1.2 - self.base_flatness) * self.roll(flat).reshape(*shape[:2], 1)) - z
+        if floor.min() > k_base + 0.1 * scale:
+            return np.zeros(size, np.float32)
+        rel_h = np.clip(z / self.height, 0.0, 1.0)
+        rising = pts - np.array([0.0, 0.0, 0.5 * self.minutes * 60.0], np.float32)      # the inside streams upward
         water = self.base_water + (1.0 - self.base_water) * smoothstep(rel_h, 0.0, 0.6)
-        water *= np.exp(self.unevenness * self.water(pts - up))
-        floor = base * (0.04 + 0.05 * (1.2 - self.base_flatness) * self.roll(pts * np.float32((1, 1, 0)))) - pts[:, 2]
-        k = np.float32(0.10 * scale)
-        body = _smooth_min(first, lens, k)
-        deep = np.maximum(body, floor) < -(self.reach + k_base)
-        value = np.where(deep, water, 0.0).astype(np.float32)
-        skin = np.flatnonzero(~deep & (floor < k_base + 0.1 * scale))
-        if len(skin):
-            value[skin] = self._detail(pts[skin], first[skin], lens[skin], floor[skin], rel_h[skin], at[skin], k_base, k) * water[skin]
-        out[near] = value
-        return out
-
-    def _detail(self, pts, first, lens, floor, rel_h, at, k_base, k_lens) -> np.ndarray:
-        scale, voxel, billow = self.scale, self.voxel, self.billow
-        second = _clamped(self.second, at)
-        cell = np.rint(at).astype(np.int64)
-        nx, ny, nz = self.owner.shape
-        who = self.owner[np.minimum(cell[:, 0], nx - 1), np.minimum(cell[:, 1], ny - 1), np.minimum(cell[:, 2], nz - 1)]
-        size = self.radius[who]
-        # Position in the frame of the bulge that owns this piece of skin, in units of its radius.
-        rel = pts - self.center[who]
-        frame = self.axes[who]
-        local = np.stack([(frame[:, a, 0] * rel[:, 0] + frame[:, a, 1] * rel[:, 1] + frame[:, a, 2] * rel[:, 2]) / size
-                          for a in range(3)], axis=1)
-        shift = self.shift[who]
+        water = water * np.exp(self.unevenness * self.water(rising).reshape(shape))
+        body = np.maximum(_smooth_min(first, lens, k_lens), floor)
+        if body.max() < -(reach + k_base):
+            return _enlarge(water, size)
 
         # Drying skin: old thermals, patches, the low flanks and the downwind side.
-        old = _clamped(self.dry, (pts - self.wide.origin) / np.float32(self.wide.voxel))
-        along = (pts[:, 0] * self.wind[0] + pts[:, 1] * self.wind[1]) / scale
-        dry = self.patches(pts - np.float32((0, 0, 0.25 * 60 * self.minutes))) + 0.8 * (0.45 - rel_h) + 0.35 * np.clip(along, -1, 1)
-        dry += 0.9 * (1.0 - smoothstep(rel_h, 0.05, 0.22)) * (smoothstep(lens / scale, -0.10, 0.04) - 0.5) + 2.6 * (old - 0.30) + 2.0 * self.late
-        dry = smoothstep(dry, 1.3 - 2.0 * self.wispiness, 2.7 - 2.0 * self.wispiness)
+        old = _clamped(self.dry, (pts - self.wide.origin) / np.float32(self.wide.voxel)).reshape(shape)
+        along = (x[:, None, None] * self.wind[0] + y[None, :, None] * self.wind[1]) / scale
+        dry = self.patches(pts - np.float32((0, 0, 0.25 * 60 * self.minutes))).reshape(shape)
+        dry = dry + 0.8 * (0.45 - rel_h) + 0.35 * np.clip(along, -1, 1) + 2.6 * (old - 0.30) + 2.0 * self.late
+        dry += 1.2 * (1.0 - smoothstep(rel_h, 0.05, 0.22)) * (smoothstep(lens / scale, -0.10, 0.04) - 0.35)
+        dry = smoothstep(dry, 1.0 - 2.0 * self.wispiness, 2.9 - 2.0 * self.wispiness)
+        # The middle of the base is where new cloud condenses. Torn, it would show dark holes.
+        dry *= 1.0 - (1.0 - smoothstep(z / scale, 0.10, 0.30)) * (1.0 - smoothstep(around, 0.8, 1.2))
 
-        # Billows live in the frame of their bulge and fade out in the creases between bulges, where the
-        # owner changes.
-        apart = second - first
-        calm = (0.45 + 0.55 * smoothstep(rel_h, 0.0, 0.14)) * (1.0 - 0.6 * dry)
-        dist = _smooth_min(first, second, np.float32(0.10 * billow))
-        unit = np.float32(TILE / CELLS)
-        q = local * (unit / 1.1) + shift
-        dist += 0.19 * size * smoothstep(apart / size, 0.02, 0.40) * _read(self.shape_noise, q[:, 0], q[:, 1], q[:, 2])
+        calm = (0.4 + 0.6 * smoothstep(rel_h, 0.0, 0.12)) * (1.0 - 0.6 * dry)
         veil_reach = scale * (0.03 + 0.07 * self.edge_softness)
-        wide = 1.5 * voxel + scale * (0.012 * self.edge_softness + dry * (0.04 + 0.16 * self.edge_softness))
-        rel_cell = 0.85 * self.billow_ratio
-        for tile in self.lumps:
-            real = rel_cell * size
-            fade = smoothstep(real / voxel, 2.0, 3.6) * (1.0 - smoothstep(real / billow, 1.0, 1.7))
-            fade *= smoothstep(apart / real, 0.03, 0.50)
-            # Voxels that this octave and the ones after it cannot bring near the skin are left out.
-            left = 0.84 * self.puffiness * np.minimum(real, 1.4 * billow)
-            live = np.flatnonzero((fade > 1e-3) & (dist < 0.8 * left + veil_reach) & (dist > -(0.9 * left + 1.7 * wide)))
-            if len(live):
-                q = local[live] * (unit / np.float32(rel_cell)) + shift[live]
-                noise = _read(tile, q[:, 0], q[:, 1], q[:, 2])
-                dist[live] += (0.42 * self.puffiness * real * fade * calm)[live] * (1.7 * noise - 0.75)
-            rel_cell *= 0.5
+        wide = 1.3 * self.voxel + scale * (0.010 * self.edge_softness + dry * (0.04 + 0.16 * self.edge_softness))
+        dist = _smooth_min(first, second, np.float32(0.10 * billow))
+        owners = [o[coarse] for o in self.owners]
+        spots = np.unravel_index(np.arange(first.size), shape)
+        dist = dist + self._billows(owners, spots, pts, dist.ravel(), last.ravel(), calm.ravel(), wide.ravel(),
+                                    veil_reach, fine=False).reshape(shape)
 
+        # From here on every voxel counts.
+        either, dist, last, lens, floor, dry, calm, wide, water = (
+            _enlarge(np.broadcast_to(f, shape), size) for f in (either, dist, last, lens, floor, dry, calm, wide, water))
+        # The feet of the thermals and the lens are cut off by the flat base, with a rounded rim.
+        x, y, z = (axis[c] for axis, c in zip(self.grid.axes(), cut))
+        most = 0.84 * self.puffiness * min(11.0 * self.voxel, 1.7 * billow)     # what the fine billows can add up to
+        spots = np.nonzero((dist < 0.8 * most + veil_reach) & (dist > -(0.9 * most + 1.7 * wide)))
+        pts = np.stack([x[spots[0]], y[spots[1]], z[spots[2]]], axis=1)
+        dist[spots] += self._billows(owners, tuple((i + 1) // 2 for i in spots), pts, dist[spots], last[spots],
+                                     calm[spots], wide[spots], veil_reach, fine=True)
         dist = _smooth_min(dist, lens, k_lens)
         t = np.clip(0.5 + 0.5 * (floor - dist) / k_base, 0.0, 1.0)
         dist = dist + (floor - dist) * t + k_base * t * (1.0 - t)
 
         # A hard edge on the growing parts, a wide torn one on the drying parts, and shreds around those.
-        fibers = np.zeros(len(dist), np.float32)
-        torn = np.flatnonzero((dry > 0.005) & (dist < veil_reach) & (dist > -2.5 * wide))
-        if len(torn):
+        fibers = np.zeros(size, np.float32)
+        torn = np.nonzero((dry > 0.005) & (dist < veil_reach) & (dist > -2.5 * wide))
+        if len(torn[0]):
+            pts = np.stack([x[torn[0]], y[torn[1]], z[torn[2]]], axis=1)
             # Shreds sink slowly with the cool air around the cloud.
-            fibers[torn] = self.fibers(pts[torn] + np.float32((0, 0, 0.15 * 60 * self.minutes)))
-        solid = smoothstep(-(dist + dry * scale * (0.025 + 0.06 * fibers)) / wide, 0.0, 1.0)
+            fibers[torn] = self.fibers(pts + np.float32((0, 0, 0.15 * 60 * self.minutes)))
+        # Shreds end before the distance up to which they are worked out; cut off there, a far one
+        # would show as a hard speck that comes out of nowhere.
+        shred = 0.025 + 0.06 * fibers
+        shred = np.where(shred < 0.0, shred * (1.0 - smoothstep(dist / veil_reach, 0.45, 0.95)), shred)
+        solid = smoothstep(-(dist + dry * scale * shred) / wide, 0.0, 1.0)
         veil = np.clip(1.0 - np.abs(dist) / veil_reach, 0.0, 1.0) * dry * np.clip(fibers - 0.1, 0.0, 1.5) * 0.12
         value = np.maximum(solid * (1.0 - 0.55 * dry), veil)
-        return value * (1.0 - smoothstep(np.minimum(first, lens), 0.70 * self.reach, 0.96 * self.reach))
+        # Noise can now and then push the skin past the distance that was worked out; fade it out there.
+        return value * water * (1.0 - smoothstep(either, 0.70 * reach, 0.96 * reach))
+
+    def _billows(self, owners, spots, pts, dist, last, calm, wide, veil_reach, fine: bool) -> np.ndarray:
+        """How far the skin is pushed in (above 0) or out at ``pts``, by the noise that the bulges there
+        carry with them. ``spots`` indexes ``owners``. The billows are split by size into two passes,
+        ``fine`` ones that need every voxel and those that do not.
+
+        The noise lives in the frame of its bulge. Where several bulges are about as near, their
+        noise is mixed, so there is no step where one takes over from another. Where even the
+        first one left out, at the distance ``last``, is as near, the billows fade out.
+        """
+        total = np.zeros(len(pts), np.float32)
+        near = np.flatnonzero(dist < 1.4 * self.puffiness * self.billow + veil_reach)
+        if not len(near):
+            return total
+        spots, pts, dist, calm, soft = tuple(i[near] for i in spots), pts[near], dist[near], calm[near], 1.7 * wide[near]
+        who = [owner[spots] for owner in owners]
+        offset = [pts - self.center[w] for w in who]
+        gaps = np.stack([np.where(w < 0, np.float32(1e9), np.sqrt((o * o).sum(1)) - self.radius[w]) for o, w in zip(offset, who)])
+        nearest = gaps.min(axis=0)
+        reach = np.float32(0.25 * self.billow)
+        room = np.clip(last[near] - nearest, 0.0, reach)
+        weights = np.clip(1.0 - (gaps - nearest) / (room + 1e-3), 0.0, 1.0)
+        weights /= weights.sum(axis=0)
+        # A mix of unrelated noises is flatter than each of them; most of that is made up for here.
+        weights *= smoothstep(room / reach, 0.0, 0.5) * (weights * weights).sum(axis=0) ** -0.35
+        unit = np.float32(TILE / CELLS)
+        mixed = np.zeros(len(near), np.float32)
+        for w, o, weight in zip(who, offset, weights):
+            some = np.flatnonzero(weight > 1e-3)
+            if not len(some):
+                continue
+            w, o, now, height = w[some], o[some], dist[some], 0.42 * self.puffiness * calm[some]
+            size, frame, shift = self.radius[w], self.axes[w], self.shift[w]
+            # Position in the frame of the bulge, in units of its radius.
+            local = np.stack([(frame[:, a, 0] * o[:, 0] + frame[:, a, 1] * o[:, 1] + frame[:, a, 2] * o[:, 2]) / size
+                              for a in range(3)], axis=1)
+            push = np.zeros(len(some), np.float32)
+            if not fine:
+                q = local * (unit / 1.1) + shift
+                bend = np.clip(_read(self.shape_noise, q[:, 0], q[:, 1], q[:, 2]), -2.0, 2.0)
+                push += 0.17 * np.minimum(size, 1.4 * self.billow) * bend
+            rel_cell = 0.85 * self.billow_ratio
+            for tile in self.lumps:
+                real = rel_cell * size
+                small = 1.0 - smoothstep(real / self.voxel, 7.0, 11.0)
+                fade = small * smoothstep(real / self.voxel, 2.0, 3.6) if fine else 1.0 - small
+                fade *= 1.0 - smoothstep(real / self.billow, 1.0, 1.7)
+                # Voxels that this octave and the ones after it cannot bring near the skin are left out.
+                left = 0.84 * self.puffiness * np.minimum(real, 1.4 * self.billow)
+                at = now + push
+                live = np.flatnonzero((fade > 1e-3) & (at < 0.8 * left + veil_reach) & (at > -(0.9 * left + soft[some])))
+                if len(live):
+                    q = local[live] * (unit / np.float32(rel_cell)) + shift[live]
+                    noise = _read(tile, q[:, 0], q[:, 1], q[:, 2])
+                    # Round heads with creases between them, but no pits: the noise levels off where
+                    # it is far from every feature point.
+                    noise = _smooth_min(noise, np.float32(0.62), np.float32(0.3))
+                    push[live] += (height * real * fade)[live] * (1.9 * noise - 0.70)
+                rel_cell *= 0.5
+            mixed[some] += weight[some] * push
+        total[near] = mixed
+        return total
 
     @property
     def billow_ratio(self) -> float:
@@ -606,6 +703,24 @@ def _smooth_min(a: np.ndarray, b: np.ndarray, k) -> np.ndarray:
     """The smaller of two distances, with the crease between them rounded over ``k`` meters."""
     h = np.maximum(k - np.abs(a - b), 0.0) / k
     return np.minimum(a, b) - 0.25 * k * h * h
+
+
+def _lattice(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """The points (N, 3) of a box, given its coordinates along each axis."""
+    shape = (len(x), len(y), len(z))
+    return np.stack([np.broadcast_to(x[:, None, None], shape), np.broadcast_to(y[None, :, None], shape),
+                     np.broadcast_to(z[None, None, :], shape)], axis=-1).reshape(-1, 3).astype(np.float32)
+
+
+def _enlarge(field: np.ndarray, size) -> np.ndarray:
+    """Linear enlargement by two along each axis, cut to ``size``. The first points coincide."""
+    for axis, n in enumerate(size):
+        field = np.moveaxis(field, axis, 0)
+        out = np.empty((2 * len(field) - 1, *field.shape[1:]), np.float32)
+        out[::2] = field
+        out[1::2] = 0.5 * (field[:-1] + field[1:])
+        field = np.moveaxis(out[:n], 0, axis)
+    return field
 
 
 def _clamped(field: np.ndarray, at: np.ndarray) -> np.ndarray:

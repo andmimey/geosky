@@ -1,0 +1,74 @@
+"""Checks on clouds that live: the same cloud at every moment, a flat base, and no jumps in time."""
+
+import numpy as np
+import pytest
+
+from geosky.sky import clouds, evolution
+
+SIZE = (1100.0, 950.0, 900.0)
+
+
+def cloud(time, seed=8, resolution=72, **changes):
+    return evolution.living_cloud(SIZE, resolution, seed, time=time, lifetime=60.0, turret_life=16.0, **changes)
+
+
+def on_lattice(density, grid, span=160):
+    """The density placed in a larger box, so that two moments can be compared voxel by voxel."""
+    first = np.rint(grid.origin / grid.voxel).astype(int) + span // 2
+    out = np.zeros((span,) * 3, np.float32)
+    out[tuple(slice(a, a + n) for a, n in zip(first, density.shape))] = density
+    return out
+
+
+def base_height(density, grid):
+    """Height at which the middle of the cloud's underside reaches half density, in meters."""
+    middle = on_lattice(density, grid)[70:90, 70:90].mean(axis=(0, 1))
+    return (np.argmax(middle > 0.2) - 80) * grid.voxel
+
+
+def test_same_moment_gives_the_same_cloud():
+    assert np.array_equal(cloud(25.0, resolution=48)[0], cloud(25.0, resolution=48)[0])
+
+
+@pytest.mark.parametrize("time", [14.0, 38.0])
+def test_nothing_pops(time):
+    """A tenth of the time brings about a tenth of the change, whatever happens in between."""
+    now, soon, later = (on_lattice(*cloud(t)) for t in (time, time + 0.05, time + 0.5))
+    assert np.abs(soon - now).mean() < 0.25 * np.abs(later - now).mean()
+
+
+def test_places_without_a_bulge_stay_empty():
+    """Where fewer bulges are in reach than are mixed, none of them may be counted twice."""
+    one = evolution.Bulges(center=np.zeros((1, 3)), radius=np.array([20.0]), up=np.array([[0.0, 0.0, 1.0]]), turned=np.zeros(1),
+                           key=np.arange(1), dry=np.zeros(1))
+    grid = evolution.Grid(np.array([-40.0, -40.0, -40.0]), 5.0, (17, 17, 17))
+    _, owners = evolution.splat(one, grid, 10.0)
+    assert (owners[0] == 0).any()
+    assert all((rest == -1).all() for rest in owners[1:])
+
+
+def test_base_stays_at_one_height():
+    heights = [base_height(*cloud(t)) for t in (20.0, 29.0, 38.0)]
+    assert max(heights) - min(heights) <= 2 * SIZE[0] / 72
+
+
+def test_cloud_builds_and_falls_apart():
+    water = [float(d.sum()) for d, _ in (cloud(t) for t in (6.0, 30.0, 58.0))]
+    assert water[1] > 2 * water[0] and water[1] > 2 * water[2]
+
+
+def test_drawn_numbers_depend_on_every_part_of_the_key():
+    a = evolution.draw(3, np.arange(1000), 7)
+    assert 0.0 <= a.min() and a.max() < 1.0 and abs(a.mean() - 0.5) < 0.05
+    assert not np.allclose(a, evolution.draw(4, np.arange(1000), 7))
+
+
+def test_a_still_cloud_does_not_depend_on_the_life_settings():
+    p = clouds.params_from_spec({"preset": "mediocris"})
+    assert p.time is None
+    assert "time" not in clouds._heap_settings(p, p.size, p.resolution, 0)
+
+
+def test_bake_asks_for_a_time():
+    with pytest.raises(ValueError):
+        clouds.bake({"preset": "mediocris", "cache_dir": "unused"})

@@ -8,6 +8,14 @@ The shape comes from :mod:`geosky.sky.density` (plain numpy). It is written once
 file in ``cache_dir`` and loaded as a Volume object, so asking for the same shape again is quick.
 Light, haze and density are material settings and never cause a rebuild.
 
+A cloud with a ``time`` (minutes) is alive. Build the same spec and seed at a slightly later time and
+the same cloud comes back slightly later in its life, so a timelapse is a loop over ``time``::
+
+    {"preset": "mediocris", "time": 24.0, "lifetime": 45, "turret_life": 14, "wind_azimuth": 80}
+
+Its shape comes from :mod:`geosky.sky.evolution`. :func:`bake` writes the shape of a later frame
+while the current one renders. A cloud without a time is still and looks as it always did.
+
 How the light is set up
 -----------------------
 Cloud droplets absorb almost nothing, so the material scatters all light (albedo 1). Two phase
@@ -38,7 +46,7 @@ from . import evolution
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
-LIFE_VERSION = 2
+LIFE_VERSION = 14
 KINDS = ("heap", "field", "layer", "cirrus")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
@@ -68,7 +76,7 @@ class CloudParams(ParamSet):
     wispiness: float = P(0.35, 0.0, 1.0, "Share of the skin that is torn into wisps. 0 for a young, hard-edged cloud, 0.3 to 0.5 for ordinary fair weather, 0.8 for a cloud that is falling apart. For cirrus, how much of the sheet is fine fibers rather than an even veil.", "edges")
 
     # -------------------------------------------------------------------- water
-    optical_depth: float = P(120.0, 0.2, 600.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3.", "water")
+    optical_depth: float = P(120.0, 0.2, 3000.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. For a cloud that fills a large picture use 500 to 900, which keeps the fine billows crisp. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3.", "water")
     base_water: float = P(0.45, 0.05, 1.0, "Density at the base relative to the crown. Lower lets light through the underside and softens it.", "water")
     unevenness: float = P(0.35, 0.0, 1.0, "How much the density varies from place to place inside the cloud. 0 looks like cotton of one grade; 0.3 to 0.5 mixes firm and thin parts.", "water")
 
@@ -94,9 +102,10 @@ class CloudParams(ParamSet):
     # -------------------------------------------------------------------- light
     visibility: float = P(120000.0, 0.0, 1000000.0, "Distance in meters at which haze has hidden a cloud. Far clouds take on the color of the sky near the horizon. 120000 is a clean, dry day, 40000 a hazy one. 0 switches haze off, which renders faster and is right for close shots.", "light")
     light_bounces: int = P(24, 2, 256, "Times light may scatter inside the cloud. 12 is a quick look with darker hollows, 24 the normal setting, 64 the softest and brightest, at about twice the render time.", "light")
+    silver_lining: float = P(0.5, 0.0, 0.8, "Share of the light that droplets send straight on instead of scattering it around. It makes the bright rim of a cloud that stands in front of the sun. With the sun beside or behind the camera the picture hardly depends on it, and 0 renders about twice as fast; the density is adjusted so that the cloud stays as opaque and as bright.", "light")
 
     # ----------------------------------------------------------------- detail
-    resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a layer, across the detailed middle.", "detail")
+    resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a layer, across the detailed middle.", "detail")
     cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file, or the system temp folder if the file is unsaved.", group="detail")
 
 
@@ -198,30 +207,39 @@ def _one_cloud(maker, settings: dict):
     return vdb
 
 
-def _cached_volume(name: str, folder: str, make, settings: dict):
-    """Volume datablock for the grid returned by ``make()``, generated only if its file is missing.
+def _cached_file(name: str, folder: str, make, settings: dict) -> tuple[str, bool]:
+    """Path of the file for the grid returned by ``make()``, and whether it was there already.
 
-    ``settings`` must hold everything the shape depends on. Returns the datablock and some facts.
+    ``settings`` must hold everything the shape depends on.
     """
-    import bpy
     import openvdb
 
     key = json.dumps([SHAPE_VERSION, name, settings], sort_keys=True)
     path = os.path.join(folder, f"{name}_{hashlib.sha1(key.encode()).hexdigest()[:12]}.vdb")
+    if os.path.exists(path):
+        return path, True
+    vdb = make()
+    vdb.name = "density"
+    vdb.gridClass = openvdb.GridClass.FOG_VOLUME
+    vdb.saveFloatAsHalf = True
+    lo, hi = (vdb.transform.indexToWorld(i) for i in vdb.evalActiveVoxelBoundingBox())
+    vdb["geosky_bounds"] = json.dumps([list(lo), list(hi)])
+    vdb["geosky_voxels"] = int(vdb.activeVoxelCount())
+    # Write to a side file first, so that a second process never reads half a grid.
+    partial = f"{path}.{os.getpid()}.vdb"
+    openvdb.write(partial, grids=[vdb])
+    os.replace(partial, path)
+    return path, False
+
+
+def _cached_volume(name: str, folder: str, make, settings: dict):
+    """Volume datablock for the grid returned by ``make()``, generated only if its file is missing,
+    and some facts about it."""
+    import bpy
+    import openvdb
+
     start = time.time()
-    reused = os.path.exists(path)
-    if not reused:
-        vdb = make()
-        vdb.name = "density"
-        vdb.gridClass = openvdb.GridClass.FOG_VOLUME
-        vdb.saveFloatAsHalf = True
-        lo, hi = (vdb.transform.indexToWorld(i) for i in vdb.evalActiveVoxelBoundingBox())
-        vdb["geosky_bounds"] = json.dumps([list(lo), list(hi)])
-        vdb["geosky_voxels"] = int(vdb.activeVoxelCount())
-        # Write to a side file first, so that a second process never reads half a grid.
-        partial = f"{path}.{os.getpid()}.vdb"
-        openvdb.write(partial, grids=[vdb])
-        os.replace(partial, path)
+    path, reused = _cached_file(name, folder, make, settings)
     meta = openvdb.readGridMetadata(path, "density")
     volume = bpy.data.volumes.new(name)
     volume.filepath = path
@@ -240,7 +258,7 @@ def _cached_volume(name: str, folder: str, make, settings: dict):
 # ----------------------------------------------------------------------------------- material
 
 
-def cloud_material(name: str, extinction: float, visibility: float = 0.0):
+def cloud_material(name: str, extinction: float, visibility: float = 0.0, forward: float = FORWARD_SHARE):
     """The cloud material. ``extinction`` is the scattering coefficient per meter at density 1.
 
     With ``visibility`` above 0, haze between the camera and the cloud is added inside the
@@ -248,8 +266,16 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0):
     of the sky just above the horizon. Only camera rays see this, so it does not change how light
     moves through the cloud. The extra nodes make a render 1.3 to 1.9 times slower, so switch haze
     off (0) for close shots.
+
+    ``forward`` is the share of the forward lobe. Changing it changes the extinction by the
+    similarity relations, so that light spreads through the cloud as far as before.
     """
     import bpy
+
+    def deflected(share: float) -> float:
+        return 1.0 - share * FORWARD_G - (1.0 - share) * EVEN_G
+
+    extinction = extinction * (deflected(FORWARD_SHARE) / deflected(forward))
 
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -272,11 +298,13 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0):
     water = new("ShaderNodeAttribute")
     water.attribute_name = "density"
     sigma = math_node("MULTIPLY", water.outputs["Fac"], extinction)
-    shares = [math_node("MULTIPLY", sigma, share) for share in (FORWARD_SHARE, 1.0 - FORWARD_SHARE)]
+    shares = [math_node("MULTIPLY", sigma, share) if share > 0 else None for share in (forward, 1.0 - forward)]
 
     result = new("ShaderNodeAddShader")
     lobes = []
     for i, g in enumerate((FORWARD_G, EVEN_G)):
+        if shares[i] is None:
+            continue
         lobe = new("ShaderNodeVolumeScatter")
         lobe.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
         lobe.inputs["Anisotropy"].default_value = g
@@ -435,7 +463,7 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     p = params_from_spec(spec)
     collection = collection or bpy.context.scene.collection
     folder = cache_folder(p)
-    material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility)
+    material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility, p.silver_lining)
     objects, volumes, count = {"heap": _build_heap, "field": _build_field, "layer": _build_layer,
                                "cirrus": _build_cirrus}[p.kind](p, seed, collection, folder, material)
     prepare_render(p.light_bounces)
@@ -479,19 +507,39 @@ def _build_heap(p, seed, collection, folder, material):
     return [(_place("cumulus", volume, collection, p.position, p.rotation), facts)], [facts], 1
 
 
+def _living_shape(p, seed: int) -> tuple:
+    """Name, generator and settings of a cloud with a time, as ``_cached_file`` takes them."""
+    settings = _heap_settings(p, p.size, p.resolution, seed)
+    settings.pop("anvil")
+    wind = math.radians(p.wind_azimuth - p.rotation)
+    settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
+                    turnover=p.turnover, wind=[math.sin(wind), math.cos(wind)])
+    return "living_cumulus", lambda: _one_cloud(evolution.living_cloud, settings), {**settings, "version": LIFE_VERSION}
+
+
+def bake(spec: dict, seed: int = 0) -> str:
+    """Write the density file of a cloud with a ``time`` ahead of :func:`build`. Returns its path.
+
+    This does not touch the Blender scene, so it can run in a second thread while a frame renders:
+    bake the next frame of a timelapse during the current one and its build takes no time. The spec
+    needs a ``cache_dir``.
+    """
+    p = params_from_spec(spec)
+    if p.kind != "heap" or p.time is None or not p.cache_dir:
+        raise ValueError("bake needs a spec of kind heap with a time and a cache_dir")
+    name, make, settings = _living_shape(p, seed)
+    os.makedirs(p.cache_dir, exist_ok=True)
+    return _cached_file(name, p.cache_dir, make, settings)[0]
+
+
 def _build_living(p, seed, collection, folder, material):
     """One cumulus at a moment of its life. Only the shape is generated; drift moves the object."""
-    settings = _heap_settings(p, p.size, p.resolution, seed)
-    if settings.pop("anvil") > 0:
+    if p.anvil > 0:
         p.notes.append("anvil is ignored for a cloud with a time")
-    wind = math.radians(p.wind_azimuth)
-    turned = wind - math.radians(p.rotation)
-    settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
-                    turnover=p.turnover, wind=[math.sin(turned), math.cos(turned)])
-    volume, facts = _cached_volume("living_cumulus", folder, lambda: _one_cloud(evolution.living_cloud, settings),
-                                   {**settings, "version": LIFE_VERSION})
+    name, make, settings = _living_shape(p, seed)
+    volume, facts = _cached_volume(name, folder, make, settings)
     volume.materials.append(material)
-    gone = p.drift * p.time * 60.0
+    wind, gone = math.radians(p.wind_azimuth), p.drift * p.time * 60.0
     position = (p.position[0] + gone * math.sin(wind), p.position[1] + gone * math.cos(wind), p.position[2])
     return [(_place("cumulus", volume, collection, position, p.rotation), facts)], [facts], 1
 
@@ -553,7 +601,7 @@ def _build_field(p, seed, collection, folder, material):
         # Coarse voxels cannot show an edge sharper than themselves, so the far part can be thinner,
         # which renders faster and looks the same.
         volume.materials.append(material if near else cloud_material("cloud_far", 0.4 * p.optical_depth / p.size[2],
-                                                                     p.visibility))
+                                                                     p.visibility, p.silver_lining))
         objects.append((_place(volume.name, volume, collection, p.position, p.rotation), facts))
         volumes.append(facts)
     return objects, volumes, len(spots)
