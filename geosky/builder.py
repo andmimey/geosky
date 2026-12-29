@@ -115,7 +115,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 if tspec.get("trunk_relief"):
                     # real relief on the lower trunk, for a camera that stands close to it
                     from .trees import bark
-                    built["objects"].append(bark.displace_trunk(built["objects"][0], height=float(tspec["trunk_relief"])))
+                    edge = tspec.get("trunk_relief_edge")
+                    built["objects"].append(bark.displace_trunk(built["objects"][0], height=float(tspec["trunk_relief"]),
+                                                                edge_length=float(edge) if edge else None))
                 built["report"]["species"] = specs._species_title(tspec.get("species", "generic"))
                 built["report"]["position"] = [round(float(v), 2) for v in t.origin]
                 built["report"]["notes"] = res["notes"]
