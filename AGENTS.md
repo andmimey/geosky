@@ -130,6 +130,7 @@ beyond, so put `position` where the camera goes through it.
 | Nothing passes by the camera inside it | `streak_width` 100 to 200, so that several threads fit in the picture |
 | Land too dark under it, or no land to be seen | lower `optical_depth` and `coverage` |
 | It ends below like a floor | raise `trails`, lower `base_water` |
+| A thin sheet that runs to the horizon ends there in a line | set `fade` to 1.5 to 2 times the distance of its far side: it thins away into the sky behind it |
 | The camera comes out in the wrong place | another `seed`, or move `position` by a few hundred meters: the pattern goes with it |
 
 How to film a camera inside it without grain, bands or steps is in the docstring of `geosky/sky/clouds.py`.

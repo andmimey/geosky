@@ -50,7 +50,7 @@ valley, with threads near the camera about 100 m apart::
 - ``silver_lining`` 0, as in the preset. At 0.5 the narrow forward lobe makes 1.6 to 2.2 times the grain and adds
   nothing unless the camera looks toward the sun.
 - Leave Cycles to its default way through a volume. The older one, which marches in even steps
-  (``cycles.volume_biased``), is no less grainy here and leaves faint squares in the far part of a sheet.
+  (``cycles.volume_biased``), is no less grainy here and takes several times longer.
 - 48 to 64 samples with the denoiser for a draft, 128 for a final. Two renders of one frame with different seeds
   then differ by 1 step of 255 or less in most pixels and by 3 or 4 in the worst hundredth.
 - ``light_bounces`` 12. At this optical depth 48 look the same; 6 are a little darker.
@@ -65,6 +65,9 @@ valley, with threads near the camera about 100 m apart::
 On an integrated graphics chip, with 64 samples, a frame of this sheet took 47 seconds at 960 by 960 pixels with
 cloud all around and 32 on the way out of it, and 167 seconds at 1920 by 1920. Twice the samples take about twice
 as long. The preset at its full 30 km took 94 to 160 seconds at 960 by 960, on a busier machine.
+
+A thin sheet that a camera on the ground sees nearly edge on, low over the land, wants the opposite: 100 km wide or more,
+a ``streak_width`` of kilometers, and ``fade`` in place of ``visibility``.
 """
 
 from __future__ import annotations
@@ -156,6 +159,7 @@ class CloudParams(ParamSet):
 
     # -------------------------------------------------------------------- light
     visibility: float = P(120000.0, 0.0, 1000000.0, "Distance in meters at which haze has hidden a cloud. Far clouds take on the color of the sky near the horizon. 120000 is a clean, dry day, 40000 a hazy one. 0 switches haze off, which renders faster and is right for close shots.", "light")
+    fade: float = P(0.0, 0.0, 1000000.0, "Sheet: distance in meters from the camera at which the cloud has thinned away to a fiftieth. It takes the place of visibility. A thin sheet that runs on to the horizon melts into whatever sky is behind it, where haze would end in a line of a slightly different color. A thick sheet turns transparent in the distance, so leave it at 0 there.", "light")
     light_bounces: int = P(24, 2, 256, "Times light may scatter inside the cloud. 12 is a quick look with darker hollows, 24 the normal setting, 64 the softest and brightest, at about twice the render time.", "light")
     silver_lining: float = P(0.5, 0.0, 0.8, "Share of the light that droplets send straight on instead of scattering it around. It makes the bright rim of a cloud that stands in front of the sun. With the sun beside or behind the camera the picture hardly depends on it, and 0 renders about twice as fast; the density is adjusted so that the cloud stays as opaque and as bright.", "light")
 
@@ -354,7 +358,7 @@ def _cached_volume(name: str, folder: str, make, settings: dict):
 # ----------------------------------------------------------------------------------- material
 
 
-def cloud_material(name: str, extinction: float, visibility: float = 0.0, forward: float = FORWARD_SHARE):
+def cloud_material(name: str, extinction: float, visibility: float = 0.0, forward: float = FORWARD_SHARE, fade: float = 0.0):
     """The cloud material. ``extinction`` is the scattering coefficient per meter at density 1.
 
     With ``visibility`` above 0, haze between the camera and the cloud is added inside the
@@ -362,6 +366,9 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
     of the sky just above the horizon. Only camera rays see this, so it does not change how light
     moves through the cloud. The extra nodes make a render 1.3 to 1.9 times slower, so switch haze
     off (0) for close shots.
+
+    ``fade`` above 0 does something simpler in place of that haze: the camera sees the cloud thinner with distance, down to
+    a fiftieth at that many meters, and the sky behind it shows through. Light still meets the whole cloud.
 
     ``forward`` is the share of the forward lobe. Changing it changes the extinction by the
     similarity relations, so that light spreads through the cloud as far as before.
@@ -394,21 +401,7 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
     water = new("ShaderNodeAttribute")
     water.attribute_name = "density"
     sigma = math_node("MULTIPLY", water.outputs["Fac"], extinction)
-    shares = [math_node("MULTIPLY", sigma, share) if share > 0 else None for share in (forward, 1.0 - forward)]
-
-    result = new("ShaderNodeAddShader")
-    lobes = []
-    for i, g in enumerate((FORWARD_G, EVEN_G)):
-        if shares[i] is None:
-            continue
-        lobe = new("ShaderNodeVolumeScatter")
-        lobe.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-        lobe.inputs["Anisotropy"].default_value = g
-        link(shares[i], lobe.inputs["Density"])
-        link(lobe.outputs[0], result.inputs[i])
-        lobes.append(lobe)
-
-    if visibility > 0:
+    if visibility > 0 or fade > 0:
         # Only what the camera sees directly is hazed. A camera ray is known by its direction, which
         # is the line from the camera to the point being shaded. The Light Path node would say the
         # same, but its presence makes Cycles render this volume several times slower.
@@ -423,9 +416,26 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
         link(geometry.outputs["Incoming"], along.inputs[1])
         direct = math_node("LESS_THAN", along.outputs["Value"], -0.999999)
         # 3.912 is the optical depth at which contrast has dropped to 2 percent (Koschmieder).
-        clear = math_node("EXPONENT", math_node("MULTIPLY", view.outputs["View Distance"], -3.912 / visibility))
+        clear = math_node("EXPONENT", math_node("MULTIPLY", view.outputs["View Distance"], -3.912 / (fade or visibility)))
         hidden = math_node("MULTIPLY", math_node("SUBTRACT", 1.0, clear), direct)
         shown = math_node("SUBTRACT", 1.0, hidden)
+        if fade > 0:
+            sigma = math_node("MULTIPLY", sigma, shown)
+    shares = [math_node("MULTIPLY", sigma, share) if share > 0 else None for share in (forward, 1.0 - forward)]
+
+    result = new("ShaderNodeAddShader")
+    lobes = []
+    for i, g in enumerate((FORWARD_G, EVEN_G)):
+        if shares[i] is None:
+            continue
+        lobe = new("ShaderNodeVolumeScatter")
+        lobe.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        lobe.inputs["Anisotropy"].default_value = g
+        link(shares[i], lobe.inputs["Density"])
+        link(lobe.outputs[0], result.inputs[i])
+        lobes.append(lobe)
+
+    if visibility > 0 and not fade:
         for lobe in lobes:
             link(shown, lobe.inputs["Color"])
         haze = new("ShaderNodeEmission")
@@ -559,7 +569,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     p = params_from_spec(spec)
     collection = collection or bpy.context.scene.collection
     folder = cache_folder(p)
-    material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility, p.silver_lining)
+    material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility, p.silver_lining,
+                              p.fade if p.kind == "sheet" else 0.0)
     objects, volumes, count = {"heap": _build_heap, "field": _build_field, "layer": _build_layer,
                                "cirrus": _build_cirrus, "sheet": _build_sheet, "shell": _build_shell}[p.kind](p, seed, collection, folder, material)
     prepare_render(p.light_bounces)
@@ -794,14 +805,16 @@ def _sheet_parts(p, seed: int) -> list[tuple]:
                   wispiness=p.wispiness, undulation=p.undulation, wave_length=p.wave_length, trails=p.trails,
                   edge_softness=p.edge_softness, unevenness=p.unevenness, drift=p.drift, shear=p.shear, renewal=p.renewal)
 
-    def part(name: str, voxel: float, ring) -> tuple:
+    def part(name: str, voxel: float, ring, **more) -> tuple:
         # Everything in a sheet is longer than it is wide and wider than it is thick, and so are its voxels.
-        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring)
+        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring, **more)
         return name, lambda: _one_cloud(sheet.sheet_cloud, settings), {**settings, "version": SHEET_VERSION}
 
     if reach <= core:
         return [part("sheet", fine, [0.0, math.inf])]
-    return [part("sheet_near", fine, [0.0, core]), part("sheet_far", 3.0 * fine, [core, math.inf])]
+    # Cycles enters and leaves a volume through the sides of its blocks of voxels. Where the two grids overlap, their voxels must
+    # not lie on common planes: a ray that meets the sides of both at the same spot misses one, and a flat gray patch shows.
+    return [part("sheet_near", fine, [0.0, core]), part("sheet_far", 3.0 * fine, [core, math.inf], offset=0.45)]
 
 
 def _build_sheet(p, seed, collection, folder, material):

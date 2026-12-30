@@ -100,7 +100,7 @@ def _outline(size, wind: float, u: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.hypot(x / (0.5 * size[0]), y / (0.5 * size[1])).astype(np.float32)
 
 
-def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.5 * math.pi, ring=(0.0, math.inf),
+def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.5 * math.pi, ring=(0.0, math.inf), offset: float = 0.0,
                 veils: int = 7, coverage: float = 0.9, streak_length: float = 2600.0, streak_width: float = 420.0,
                 curl: float = 0.5, wispiness: float = 0.4, undulation: float = 0.08, wave_length: float = 1200.0,
                 trails: float = 0.5, edge_softness: float = 0.5, base_water: float = 0.45, unevenness: float = 0.35, drift: float = 10.0,
@@ -111,6 +111,7 @@ def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.
     the bearing of the wind in it, in radians. ``spacing`` is the distance between voxels along each axis.
     ``ring`` (inner, outer) keeps only what lies between two radii. The part that begins at a radius and the part
     that ends there fade into each other and add up to the whole, so a fine middle fits into a coarse surrounding.
+    ``offset`` moves the voxels by that share of one along every axis, and leaves the cloud where it is.
 
     The mean over height of a closed part of the sheet is 1. The other settings are documented in
     ``geosky.sky.clouds.CloudParams``.
@@ -124,9 +125,9 @@ def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.
     reach = [min(ring[1], 0.5 * math.hypot(size[0] * a, size[1] * b)) for a, b in
              ((math.sin(wind), math.cos(wind)), (math.cos(wind), math.sin(wind)))]
     counts = [int(math.ceil(r / d)) for r, d in zip(reach, spacing)]
-    levels = np.arange(math.floor(bottom / spacing[2]), math.ceil(top / spacing[2]) + 1) * spacing[2]
-    u = np.arange(-counts[0], counts[0] + 1)[:, None] * float(spacing[0])
-    v = np.arange(-counts[1], counts[1] + 1)[None, :] * float(spacing[1])
+    levels = (np.arange(math.floor(bottom / spacing[2]), math.ceil(top / spacing[2]) + 1) + offset) * spacing[2]
+    u = (np.arange(-counts[0], counts[0] + 1)[:, None] + offset) * float(spacing[0])
+    v = (np.arange(-counts[1], counts[1] + 1)[None, :] + offset) * float(spacing[1])
 
     r = np.hypot(u, v).astype(np.float32)
     area = 1.0 - smoothstep(_outline(size, wind, u, v), 0.62, 1.0)
@@ -139,7 +140,7 @@ def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.
     # its threads hang at a slant. The patterns need that much room around the grid.
     far = max(REACH * longest * w.half + 2.5 * undulation * thickness for w in layers)
     room = [int(math.ceil(slope * far / spacing[0])) + 2, int(math.ceil(max(abs(w.slant) for w in layers) * far / spacing[1])) + 2]
-    wide, broadside = (np.arange(-n - m, n + m + 1) * float(d) for n, m, d in zip(counts, room, spacing))
+    wide, broadside = ((np.arange(-n - m, n + m + 1) + offset) * float(d) for n, m, d in zip(counts, room, spacing))
     wide, broadside = wide[:, None], broadside[None, :]
 
     # What all veils share travels with the wind in the middle of the sheet.
