@@ -67,7 +67,8 @@ cloud all around and 32 on the way out of it, and 167 seconds at 1920 by 1920. T
 as long. The preset at its full 30 km took 94 to 160 seconds at 960 by 960, on a busier machine.
 
 A thin sheet that a camera on the ground sees nearly edge on, low over the land, wants the opposite: 100 km wide or more,
-a ``streak_width`` of kilometers, and ``fade`` in place of ``visibility``.
+a ``streak_width`` of kilometers, and ``fade`` in place of ``visibility``. If it is more than 300 times as wide as it is thick,
+:func:`build` lets Cycles march through it in even steps after all, because the default way draws flat patches there.
 """
 
 from __future__ import annotations
@@ -524,12 +525,29 @@ def _horizon_glow(nt, color_socket) -> None:
     link(gain.outputs[0], color_socket)
 
 
-def prepare_render(light_bounces: int = 24) -> None:
+FLAT = 300.0            # a sheet more than this many times as wide as it is thick needs the other way through a volume
+FLAT_STEPS = 3.0        # length of a step on that way, as a multiple of what Cycles would take
+
+
+def is_flat(p: CloudParams) -> bool:
+    """Whether Cycles' usual way through a volume would draw flat patches with straight edges into this cloud.
+
+    It looks into the box around the cloud in a fixed number of places first, to learn how dense each part of it is. In a very
+    wide and thin sheet it misses some. Seen with 160 m over 160 km; 400 m over 160 km and 600 m over 120 km were clean."""
+    return p.kind == "sheet" and max(p.size[:2]) > FLAT * p.size[2]
+
+
+def prepare_render(light_bounces: int = 24, flat: bool = False) -> None:
     """Let light bounce often enough inside clouds. Call it again after ``render.configure``,
-    which sets its own limits. Limits that are already higher are left alone."""
+    which sets its own limits. Limits that are already higher are left alone.
+
+    ``flat`` is for a very wide and thin sheet, see :func:`is_flat`. Cycles then marches through all volumes of the scene in
+    even steps. A sky of two sheets took 2 to 2.5 times as long that way."""
     import bpy
 
     cycles = bpy.context.scene.cycles
+    if flat:
+        cycles.volume_biased, cycles.volume_step_rate = True, FLAT_STEPS
     cycles.volume_bounces = max(cycles.volume_bounces, light_bounces)
     cycles.max_bounces = max(cycles.max_bounces, light_bounces)
 
@@ -573,7 +591,7 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
                               p.fade if p.kind == "sheet" else 0.0)
     objects, volumes, count = {"heap": _build_heap, "field": _build_field, "layer": _build_layer,
                                "cirrus": _build_cirrus, "sheet": _build_sheet, "shell": _build_shell}[p.kind](p, seed, collection, folder, material)
-    prepare_render(p.light_bounces)
+    prepare_render(p.light_bounces, is_flat(p))
 
     corners = [obj_corner for obj, facts in objects for obj_corner in _corners(obj, facts["bounds"])]
     box = [[round(float(v), 3) for v in end(corners, axis=0)] for end in (np.min, np.max)] if corners else None
@@ -588,7 +606,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
         "cache_files": [f["file"] for f in volumes],
         "cache_reused": all(f["reused"] for f in volumes),
         "seconds": {"density": round(sum(f["seconds"] for f in volumes), 2), "total": round(time.time() - start, 2)},
-        "render_needs": {"volume_bounces": p.light_bounces, "max_bounces": p.light_bounces},
+        "render_needs": {"volume_bounces": p.light_bounces, "max_bounces": p.light_bounces,
+                         **({"volume_biased": True, "volume_step_rate": FLAT_STEPS} if is_flat(p) else {})},
         "notes": p.notes + ["Call clouds.prepare_render() after render.configure(), or pass it the bounces above; "
                             "with fewer than 12 volume bounces clouds turn dark and hard."],
         "params": p.to_dict(),

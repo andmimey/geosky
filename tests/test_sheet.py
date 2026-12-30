@@ -79,6 +79,13 @@ def test_the_two_grids_of_a_sheet_share_no_plane():
         assert 0.1 < apart % 1.0 < 0.9
 
 
+def test_only_a_very_flat_sheet_is_marched_through():
+    flat = lambda **size: clouds.is_flat(clouds.params_from_spec({"preset": "cirrostratus", **size}))
+    assert flat(size=[160000.0, 160000.0, 160.0]) and flat(size=[2000.0, 160000.0, 160.0])
+    assert not flat() and not flat(size=[90000.0, 90000.0, 600.0])
+    assert not clouds.is_flat(clouds.params_from_spec({"preset": "fair_weather"}))
+
+
 def test_a_coarse_grid_shows_the_same_sheet():
     fine, coarse = made(spacing=[40.0, 20.0, 20.0])[0][::2, ::2], made()[0]
     assert np.corrcoef(fine.ravel(), coarse.ravel())[0, 1] > 0.98
