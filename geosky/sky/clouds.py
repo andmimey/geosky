@@ -50,7 +50,7 @@ valley, with threads near the camera about 100 m apart::
 - ``silver_lining`` 0, as in the preset. At 0.5 the narrow forward lobe makes 1.6 to 2.2 times the grain and adds
   nothing unless the camera looks toward the sun.
 - Leave Cycles to its default way through a volume. The older one, which marches in even steps
-  (``cycles.volume_biased``), is no less grainy here and leaves faint squares in the far part of a sheet.
+  (``cycles.volume_biased``), is no less grainy here and takes several times longer.
 - 48 to 64 samples with the denoiser for a draft, 128 for a final. Two renders of one frame with different seeds
   then differ by 1 step of 255 or less in most pixels and by 3 or 4 in the worst hundredth.
 - ``light_bounces`` 12. At this optical depth 48 look the same; 6 are a little darker.
@@ -788,14 +788,16 @@ def _sheet_parts(p, seed: int) -> list[tuple]:
                   wispiness=p.wispiness, undulation=p.undulation, wave_length=p.wave_length, trails=p.trails,
                   edge_softness=p.edge_softness, unevenness=p.unevenness, drift=p.drift, shear=p.shear, renewal=p.renewal)
 
-    def part(name: str, voxel: float, ring) -> tuple:
+    def part(name: str, voxel: float, ring, **more) -> tuple:
         # Everything in a sheet is longer than it is wide and wider than it is thick, and so are its voxels.
-        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring)
+        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring, **more)
         return name, lambda: _one_cloud(sheet.sheet_cloud, settings), {**settings, "version": SHEET_VERSION}
 
     if reach <= core:
         return [part("sheet", fine, [0.0, math.inf])]
-    return [part("sheet_near", fine, [0.0, core]), part("sheet_far", 3.0 * fine, [core, math.inf])]
+    # Cycles enters and leaves a volume through the sides of its blocks of voxels. Where the two grids overlap, their voxels must
+    # not lie on common planes: a ray that meets the sides of both at the same spot misses one, and a flat gray patch shows.
+    return [part("sheet_near", fine, [0.0, core]), part("sheet_far", 3.0 * fine, [core, math.inf], offset=0.45)]
 
 
 def _build_sheet(p, seed, collection, folder, material):

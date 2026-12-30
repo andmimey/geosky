@@ -62,6 +62,23 @@ def test_the_middle_and_its_surrounding_add_up():
     assert np.abs(far - whole).max() < 2.5 * sheet.FAINT
 
 
+def test_voxels_moved_by_a_share_show_the_same_sheet():
+    """Voxels moved by a half lie between the old ones and hold about the mean of their neighbors."""
+    (a, box_a), (b, box_b) = made(), made(offset=0.5)
+    assert np.allclose(box_b.origin - box_a.origin, 0.5 * np.array(SPACING))
+    between = np.mean([a[i:a.shape[0] - 1 + i, j:a.shape[1] - 1 + j, k:a.shape[2] - 1 + k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], axis=0)
+    assert np.abs(b[:-1, :-1, :-1] - between).mean() < 0.12 * a.mean()
+
+
+def test_the_two_grids_of_a_sheet_share_no_plane():
+    """Two volumes with a side in the same place show gray patches in Cycles."""
+    p = clouds.params_from_spec({"preset": "altostratus", "size": [12000.0, 12000.0, 700.0], "detail_radius": 3000.0, "resolution": 120})
+    near, far = (sheet.sheet_cloud(**{k: v for k, v in settings.items() if k != "version"})[1] for _, _, settings in clouds._sheet_parts(p, 3))
+    for axis in range(3):
+        apart = (far.origin[axis] - near.origin[axis]) / near.voxel[axis]
+        assert 0.1 < apart % 1.0 < 0.9
+
+
 def test_a_coarse_grid_shows_the_same_sheet():
     fine, coarse = made(spacing=[40.0, 20.0, 20.0])[0][::2, ::2], made()[0]
     assert np.corrcoef(fine.ravel(), coarse.ravel())[0, 1] > 0.98
