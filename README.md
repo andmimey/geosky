@@ -167,14 +167,15 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 
 ## People (experimental)
 
-A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes and hair. No clothes
-yet, and hands without nails, so for now it is good for heads.
+A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes, hair,
+nails and toes. No clothes yet, so for now it is good for heads, hands and feet.
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
 geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
 geosky person woman --expression laugh
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
+geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
 ```
 
 ```python
@@ -205,7 +206,9 @@ measurements of faces. The eyes have a cornea, a hollow iris, a strip of tears a
 strand, in two cuts. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
 person serves for a close-up of an eye and for a figure far off. The face has 24 controls with plain
 names, such as `smile`, `blink_left` and `brow_lower`, and whole expressions made of them; lids slide over the eye, and
-lashes, brows and hair go along (`geosky/people/expression.py`). `geosky params skin`, `eyes` and `hair` list what can be
+lashes, brows and hair go along (`geosky/people/expression.py`). Hands have nails, tendons, veins and the folds of the palm;
+the body has no toes, so they are cut into its feet when a picture is made. `people.hand_pose.standing` lets the arms hang
+with the palms to the thighs. `geosky params skin`, `eyes`, `hair` and `hands` list what can be
 changed, and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
 
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
@@ -267,7 +270,7 @@ than silently drawn.
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
-| `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes and hair (experimental) |
+| `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
 | `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |

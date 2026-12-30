@@ -193,6 +193,135 @@ def test_a_person_has_the_traits_asked_for(body):
         traits.design(body, {"ear_size": 1})
 
 
+@pytest.fixture(scope="module", params=[0, 11])
+def standing(body, request):
+    """The average person and a random one, with the arms down: who they are, the arrays for the skin, and the hands and feet."""
+    from geosky.people import hand_pose, hands
+    from geosky.people.surface import Figure
+    identity = body.sample_identity(request.param) if request.param else None
+    figure = Figure.from_model(body, identity, None, hand_pose.standing(body, identity))
+    # what ``person.arrays`` gives; person.py itself needs Blender
+    data = {"verts": figure.vertices, "rest": figure.rest, "quads": body.quads, "segment": body.control[body.w_idx[:, 0]],
+            "rest_joints": body.shape(identity)[1], "joint_names": body.joint_names}
+    return identity, figure, data, hands.shapes(data)
+
+
+@needs_body
+def test_arms_that_hang_turn_the_palms_to_the_thighs(body, standing):
+    from geosky.people import hand_pose
+    joints = body(standing[0], None, hand_pose.standing(body, standing[0]))[1]
+    for side, inward in (("left", -1), ("right", 1)):
+        along, palm, thumb = hand_pose.frame(joints, body.J, side)
+        assert along[2] < -0.8 and palm[0] * inward > 0.9 and thumb[1] < -0.8                    # down, to the thigh, forward
+
+
+@needs_body
+def test_arms_that_hang_do_not_touch_the_hips(body, standing):
+    from geosky.people import hand_pose
+    assert hand_pose._room(body, standing[1].vertices) > 0.006
+    through = hand_pose._hang(body, standing[0], 1.0, 60.0, 12.0, (0.0, 0.0))
+    assert hand_pose._room(body, body(standing[0], None, through)[0]) < 0
+
+
+@needs_body
+def test_a_turned_hand_does_not_pinch_the_wrist(body):
+    from geosky.people import hand_pose
+    segment, elbow, hand = body.control[body.w_idx[:, 0]], body.J["left_elbow"], body.J["left_hand"]
+    def slices(turn):
+        """The area of slices from the middle of the forearm to the hand."""
+        v, joints = body(None, None, hand_pose.relaxed(body, None, 1.0, (turn, turn)))
+        axis = joints[hand] - joints[elbow]
+        length = np.linalg.norm(axis)
+        t, out = (v - joints[elbow]) @ axis / length ** 2, []
+        for at in np.arange(0.4, 1.1, 0.1):
+            p = v[np.isin(segment, [elbow, hand]) & (abs(t - at) < 0.05)]
+            p = p - p.mean(0)
+            p = p - np.outer(p @ axis, axis) / length ** 2
+            out.append(np.sqrt(np.prod(np.linalg.eigvalsh(p.T @ p / len(p))[1:])))
+        return np.array(out)
+    assert (slices(70.0) > 0.92 * slices(0.0)).all()
+
+
+@needs_body
+def test_a_hand_closes_toward_its_palm(body):
+    from geosky.people import hand_pose
+    def reach(amount):
+        """How far the tip of the middle finger is from the wrist, and how far out of the palm."""
+        joints = body(None, None, hand_pose.relaxed(body, None, amount))[1]
+        palm = hand_pose.frame(joints, body.J, "right")[1]
+        tip = joints[body.J["right_hand_middle_4"]]
+        return np.linalg.norm(tip - joints[body.J["right_hand"]]), (tip - joints[body.J["right_hand_middle_1"]]) @ palm
+    flat, relaxed, half, more = (reach(a) for a in (0.0, 1.0, 1.6, 2.2))
+    assert flat[0] > relaxed[0] > half[0] > more[0]
+    assert flat[1] < relaxed[1] < half[1]
+
+
+@needs_body
+def test_there_are_twenty_nails_and_each_lies_on_its_own_digit(body, standing):
+    from geosky.people.surface import vertex_normals
+    _, figure, data, made = standing
+    joints = [joint for joint, _ in made["nail_joints"]]
+    assert len(joints) == 20 and len(set(joints)) == 12                                          # ten fingers; the toes share a bone
+    normals, start = vertex_normals(figure.vertices, figure.quads), 0
+    for joint, count in made["nail_joints"]:
+        plate = made["nail_points"][start:start + count // 2]                                    # its upper side
+        start += count
+        mine = np.flatnonzero(data["segment"] == body.J[joint])
+        near = mine[np.linalg.norm(figure.vertices[mine][None] - plate[:, None], axis=2).argmin(1)]
+        above = ((plate - figure.vertices[near]) * normals[near]).sum(1)
+        assert 0.004 < np.ptp(plate @ np.linalg.svd(plate - plate.mean(0), full_matrices=False)[2][1]) < 0.018, joint
+        assert abs(above).max() < 0.006, joint
+    assert start == len(made["nail_points"]) and made["nail_quads"].max() < start
+
+
+@needs_body
+def test_nails_are_turned_outward_and_long_when_asked(body, standing):
+    from geosky.people import hands
+    _, _, data, made = standing
+    p, q = made["nail_points"], made["nail_quads"]
+    volume = np.einsum("ij,ij->i", p[q[:, 0]], np.cross(p[q[:, 1]], p[q[:, 2]]) + np.cross(p[q[:, 2]], p[q[:, 3]])).sum() / 6
+    assert volume > 0
+    longer = hands.shapes(data, hands.HandParams(nail_length=0.005))["nail_points"]
+    fingers = np.concatenate([np.full(n, "hand" in joint) for joint, n in made["nail_joints"]])
+    moved = np.linalg.norm(longer - p, axis=1)
+    assert 0.003 < moved[fingers].max() < 0.012 and moved[~fingers].max() == 0
+
+
+@needs_body
+def test_a_finger_counts_its_joints(body, standing):
+    _, figure, data, made = standing
+    t = made["place"][:, 0]
+    for finger in ("index", "middle", "ring", "pinky"):
+        for k in (1, 2, 3):
+            on = data["segment"] == body.J[f"left_hand_{finger}_{k}"]
+            assert abs(np.median(t[on]) - k - 0.5) < 0.35, (finger, k)
+    hands_and_feet = np.isfinite(made["blood"])
+    assert (made["part"][~hands_and_feet] == 0).all() and all(np.isfinite(made[k]).all() for k in ("place", "nail", "part"))
+    assert not hands_and_feet[body.group("hockey_mask") > 0].any()
+
+
+@needs_body
+def test_folding_the_ears_moves_only_the_ears(body, standing):
+    from geosky.people import ears
+    from geosky.people.surface import Figure
+    figure = standing[1]
+    moved = np.linalg.norm(ears.fold(figure).vertices - figure.vertices, axis=1)
+    assert 0.002 < moved.max() < 0.008
+    far = moved > 0.0005
+    assert (body.group("ears") > 0)[far].mean() > 0.9
+    turned = np.zeros((64, 3))
+    turned[body.J["head"]] = [0.0, 0.3, 0.5]
+    other = Figure.from_model(body, standing[0], None, turned)
+    assert np.allclose(np.linalg.norm(ears.fold(other).vertices - other.vertices, axis=1), moved, atol=1e-5)    # they turn with the head
+
+
+def test_settings_of_hands_explain_themselves():
+    from geosky.people.hands import HandParams
+    assert all(len(p["doc"]) > 15 for p in HandParams().describe())
+    with pytest.raises(ValueError):
+        HandParams.from_dict({"rings": 3})
+
+
 @needs_body
 def test_the_unrolled_skin_is_shipped_for_our_body(body, tmp_path):
     from geosky.people import skin_flat

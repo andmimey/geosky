@@ -93,7 +93,7 @@ def albedo(melanin, blood=1.0, deoxy=0.0, vein=0.0):
 @dataclass
 class SkinParams(ParamSet):
     melanin: float = P(0.2, 0.0, 1.0, "How dark the skin is, even to the eye from 0 (very pale) to 1 (very dark). 0.2 pale, 0.4 olive, 0.55 brown, 0.8 dark brown.", "color")
-    blood: float = P(1.0, 0.0, 2.0, "Blood in the skin in general. Lower is less pink; the lips keep theirs.", "color")
+    blood: float = P(0.75, 0.0, 2.0, "Blood in the skin in general. Lower is less pink: 0.55 is sallow, 1 is flushed. The lips keep theirs.", "color")
     zones: float = P(0.75, 0.0, 2.0, "Strength of the color that differs by region: red cheeks, nose and ears, shade under the eyes. 0 is a mask; above 1 looks made up.", "color")
     freckles: float = P(0.5, 0.0, 1.0, "How many freckles. They hardly show on dark skin.", "color")
     moles: float = P(1.0, 0.0, 3.0, "How many moles. Another ``seed`` puts them elsewhere.", "color")
@@ -342,22 +342,7 @@ def skin_fields(data):
     f["freckle"] = np.clip(face * (0.35 + 0.9 * by_nose + 0.6 * apple) * (1 - lids) * (1 - lips), 0, 1) + 0.25 * (1 - S(head, 2)) * (1 - palm)
     f["wr_brow"] = np.clip(forehead + 0.35 * neck, 0, 1)
     f["wr_eye"] = np.clip(S(near_eye & (eye_r < 0.021) & (eye_r > 0.0035), 2) * (1 - lid_rim), 0, 1)
-    # the same lines run across the finger joints: there the running coordinate is the way along the finger instead
     eye_r = np.minimum(eye_r, 1.0)
-    for side in ("left", "right"):
-        for finger in ("thumb", "index", "middle", "ring", "pinky"):
-            chain = [i for i in range(1, 5) if "%s_hand_%s_%d" % (side, finger, i) in J]
-            way = 0.0
-            for i in chain:
-                at = J["%s_hand_%s_%d" % (side, finger, i)]
-                on = seg == at
-                if i < chain[-1]:
-                    d = joints[J["%s_hand_%s_%d" % (side, finger, i + 1)]] - joints[at]; length = np.linalg.norm(d); d = d / length
-                t = (v[on] - joints[at]) @ d
-                eye_r[on] = 0.2 + 0.4 * (way + t)
-                near = np.exp(-(t / 0.0042) ** 2) * (i > 1) + (np.exp(-((t - length) / 0.0042) ** 2) if i < chain[-1] else 0)
-                f["wr_eye"][on] = 4.5 * np.clip(near, 0, 1)
-                way += length
     f["eye_r"] = eye_r
 
     # ---- flow: the direction furrows run along. Rules are blended as tensors (a line has no sign), then smoothed.

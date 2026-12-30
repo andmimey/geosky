@@ -208,7 +208,7 @@ def cmd_person(a) -> int:
     given = lambda text: json.loads(text) if text else {}
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
-            "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)},
+            "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
             "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples}
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
@@ -288,7 +288,8 @@ def main(argv=None) -> int:
     po.add_argument("--eyes", help="JSON; `geosky params eyes` lists them")
     po.add_argument("--expression", default="relaxed", help='rest, relaxed, slight_smile, laugh, sad, angry, surprised, disgust, concentrating, asleep; '
                     'or controls from 0 to 1: \'{"smile": 0.6, "blink_left": 1}\' (geosky/people/expression.py lists them)')
-    po.add_argument("--views", default="front", help="any of front,side,back,eye")
+    po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
+    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot")
     po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")
     po.add_argument("--samples", type=int, default=192)
     po.add_argument("--out", help="output folder (default out/person)")

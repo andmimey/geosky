@@ -1,4 +1,4 @@
-"""A whole person in Blender: body, skin, eyes, lips and hair, ready for a camera at any distance. Experimental.
+"""A whole person in Blender: body, skin, eyes, lips, hair, hands and feet, ready for a camera at any distance. Experimental.
 
     from geosky.people import Model, person, traits
     model = Model()
@@ -17,14 +17,15 @@ import itertools
 import bpy
 import numpy as np
 
-from . import eyes as eye_shapes
+from . import ears, face, hand_pose, hands, skin
 from . import expression as faces
-from . import face, skin
+from . import eyes as eye_shapes
 from . import hair as hair_shapes
 from .eyes import EyeParams
 from .hair import HairParams
+from .hands import HandParams
 from .skin import SkinParams
-from .surface import Figure
+from .surface import Figure, unit
 
 F = np.float32
 SLOTS = ("skin", "eye_interior", "eye_exterior", "teeth_gums", "tongue")
@@ -75,12 +76,13 @@ def _mesh(model, data, name):
 
 
 class Person:
-    """What ``build`` returns. ``body`` is the mesh object; the eyes' small parts and the hair are its children."""
+    """What ``build`` returns. ``body`` is the mesh object; the eyes' small parts, the nails and the hair are its children."""
 
-    def __init__(self, model, body, figure, parts, strands, hair, materials, sheets):
+    def __init__(self, model, body, figure, parts, strands, hair, materials, sheets, frames):
         self.model, self.body, self.figure, self.parts, self.strands, self.hair = model, body, figure, parts, strands, hair
         self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
         self.at_rest = parts, strands
+        self.frames = frames                                                # of hands and feet, for a camera: middle, along, palm or sole, thumb or big toe
 
     def show(self, values="relaxed", strength: float = 1.0):
         """Put a face on: a dict of controls, or the name of one of ``expression.EXPRESSIONS``. Eyelids, lashes, brows and tears go
@@ -146,7 +148,8 @@ class Person:
         fine.levels, fine.use_adaptive_subdivision, fine.adaptive_space, fine.adaptive_pixel_size = 1, True, "PIXEL", edge
         cycles = bpy.context.scene.cycles
         cycles.dicing_camera, cycles.offscreen_dicing_scale, cycles.max_subdivisions = camera, OUTSIDE, 9
-        skin.set_view(camera, resolution, self.materials["skin"])
+        for name in ("skin", "hands"):
+            skin.set_view(camera, resolution, self.materials[name])
         return {"distance": round(distance, 3), "quads": round(min(count, MOST_QUADS)), "edge_pixels": round(edge, 2),
                 "hairs": {s.name: len(s) for s in drawn}}
 
@@ -159,15 +162,16 @@ def _own(ob, name):
 
 
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | None = None, eyes: EyeParams | None = None,
-          hair: HairParams | None = None, name: str | None = None, expression="relaxed") -> Person:
+          hair: HairParams | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
-    ``Model``; ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
+    ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
     body's own, which looks a little blank."""
     skin_params, hair, name = skin_params or SkinParams(), hair or HairParams(), name or f"person_{next(_number)}"
     eyes = eyes or EyeParams(skin=skin_params.melanin)
     figure = Figure.from_model(model, identity, rotations=rotations)
     figure.vertices[:, 2] -= figure.vertices[:, 2].min()
+    figure = ears.fold(figure)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
     figure = faces.settle_teeth(figure)
     parts = eye_shapes.parts(figure, eyes)
@@ -181,24 +185,29 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     for slot in SLOTS:
         body.data.materials.append(materials[slot])
     skin.add_skin_attributes(body, data)
+    made = hands.shapes(data, hand_params)
+    materials["hands"], materials["nails"] = bpy.data.materials.new("skin_hands"), bpy.data.materials.new("nail")
+    hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
+    _own(hands.add(body, made, materials["hands"], materials["nails"]), name)
     sheets = face.add_parts(body, parts, eyes)
     for ob in sheets:
         _own(ob, name)
     skin.tint_mouth(skin_params.melanin, materials["teeth_gums"], materials["tongue"])           # add_parts filled them again
     _own(body, name)
-    someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets)
+    someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets, made["frames"])
     if expression is not None:
         someone.show(expression)
     return someone
 
 
-VIEWS = ("front", "side", "back", "eye")
+VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot")
 
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
-             eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed") -> dict:
-    """Pictures of one person's head in soft daylight, for ``geosky person``. ``look`` and ``traits`` say who, as in
-    ``traits.design``; ``skin_params``, ``eyes`` and ``hair`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls."""
+             eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
+             hands: dict | None = None) -> dict:
+    """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm or a foot. ``look`` and ``traits`` say who, as in
+    ``traits.design``; ``skin_params``, ``eyes``, ``hair`` and ``hands`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls."""
     import os
     import time
 
@@ -213,13 +222,12 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     model = Model()
     wanted = {**people_traits.LOOKS[look], **(traits or {})}
     identity = people_traits.design(model, wanted, seed=seed, variety=variety)
-    turns = np.zeros((model.nj, 3))                                                      # arms down from the A-pose
-    turns[model.J["right_arm"], 1], turns[model.J["left_arm"], 1] = -np.radians(38), np.radians(38)
-    turns = np.einsum("jnm,jn->jm", model.orient, turns)
+    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0))      # the thighs hide a palm that hangs
     skin_params = SkinParams.from_dict({"seed": seed, **(skin_params or {})})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **(eyes or {})})
     hair = HairParams.from_dict({"style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
-    notes = skin_params.notes + eyes.notes + hair.notes
+    hand_params = HandParams.from_dict(hands or {})
+    notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes
 
     scene.reset()
     scene.set_sky(sun_elevation=38, sun_azimuth=222, strength=1.0, sun_strength=0.55)
@@ -228,13 +236,19 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min()
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression)
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),
                "side": (middle + [1.7, 0.0, 0.05], middle, 135, (1200, 1500), 1.0),
                "back": (middle + [0.0, 1.7, 0.05], middle, 135, (1200, 1500), 1.0),
                "eye": (pupil + [0.035, -0.13, 0.005], pupil + [0.004, 0.0, 0.004], 90, (1500, 1000), 1.0)}
+    at, along, palm, thumb = someone.frames["right_hand"]
+    cameras["hand"] = (at + 0.40 * unit(-palm + 0.35 * along + 0.60 * thumb), at, 62, (1200, 1200), 0.75)
+    at, along, palm, _ = someone.frames["left_hand"]
+    cameras["palm"] = (at + 0.40 * unit(palm + 0.10 * along), at, 62, (1200, 1200), 0.55)
+    at, along, _, inner = someone.frames["left_foot"]
+    cameras["foot"] = (at + 0.36 * unit(0.55 * along - 0.15 * inner + [0, 0, 0.75]), at - 0.02 * along, 75, (1200, 1200), 0.55)
     os.makedirs(out, exist_ok=True)
     report = {"look": look, "seed": seed, "notes": notes, "traits": {k: round(v[1], 2) for k, v in people_traits.measure(model, identity).items()},
               "built_seconds": round(time.time() - started, 1), "images": {}}
@@ -245,7 +259,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
         camera.data.clip_start = 0.005
         camera.data.dof.use_dof = True
         camera.data.dof.focus_distance = float(np.linalg.norm(at - target)) - (0.09 if view in ("side", "back") else 0.0)
-        camera.data.dof.aperture_fstop = 16.0 if view == "eye" else 5.6
+        camera.data.dof.aperture_fstop = {"eye": 16.0, "hand": 22.0, "palm": 22.0, "foot": 22.0}.get(view, 5.6)
         render.configure(resolution=size, samples=samples, exposure=exposure, look="AgX - Medium High Contrast")
         began = time.time()
         fine = someone.view(camera, size)
