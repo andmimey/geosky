@@ -19,8 +19,9 @@ and every noise turns slowly into another one (a quarter turn between two indepe
 small change of ``coverage`` moves every edge a little, so clouds gather out of a clear sky when it grows from 0.
 
 The patterns depend only on place, seed and time. A second, finer grid can therefore take a round window out of the first,
-for a camera that goes into the clouds there. The two are cut along one line and do not overlap, because Cycles does not add
-up two volumes in the same place.
+for a camera that goes into the clouds there. The two are cut along one line and do not overlap. Letting them fade into each
+other, as the two grids of a sheet do, left a dark ring here: in Cycles the finer grid lost most of its cloud wherever the
+other one was present too. The cut leaves a faint line, about as wide as a cell of the coarser grid.
 
 Plain numpy, except for :func:`gathered`, which writes an OpenVDB grid. Lengths are in units of the ball's radius.
 """

@@ -100,7 +100,7 @@ def _outline(size, wind: float, u: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.hypot(x / (0.5 * size[0]), y / (0.5 * size[1])).astype(np.float32)
 
 
-def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.5 * math.pi, ring=(0.0, math.inf), cells=None,
+def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.5 * math.pi, ring=(0.0, math.inf),
                 veils: int = 7, coverage: float = 0.9, streak_length: float = 2600.0, streak_width: float = 420.0,
                 curl: float = 0.5, wispiness: float = 0.4, undulation: float = 0.08, wave_length: float = 1200.0,
                 trails: float = 0.5, edge_softness: float = 0.5, base_water: float = 0.45, unevenness: float = 0.35, drift: float = 10.0,
@@ -109,10 +109,8 @@ def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.
 
     ``size`` is width, depth and thickness of the area in meters, an ellipse whose rim fades out, and ``wind``
     the bearing of the wind in it, in radians. ``spacing`` is the distance between voxels along each axis.
-    ``ring`` (inner, outer) keeps only what lies between two radii, so that a fine middle fits into a coarse surrounding.
-    The part that begins at a radius and the part that ends there are cut along the same line, which follows ``cells``, the
-    spacing of the coarser of the two grids (its own when left out). They do not lie over each other: Cycles does not add
-    up two volumes in the same place, and a strip in which they fade into each other comes out too thin.
+    ``ring`` (inner, outer) keeps only what lies between two radii. The part that begins at a radius and the part
+    that ends there fade into each other and add up to the whole, so a fine middle fits into a coarse surrounding.
 
     The mean over height of a closed part of the sheet is 1. The other settings are documented in
     ``geosky.sky.clouds.CloudParams``.
@@ -132,11 +130,10 @@ def sheet_cloud(size, spacing, seed: int, *, time: float = 0.0, wind: float = 0.
 
     r = np.hypot(u, v).astype(np.float32)
     area = 1.0 - smoothstep(_outline(size, wind, u, v), 0.62, 1.0)
-    if math.isfinite(ring[1]) or ring[0] > 0.0:
-        cu, cv = cells or spacing[:2]
-        # one cell short of the radius, so that the middle ends inside its grid
-        cut = np.hypot(np.rint(u / cu) * cu, np.rint(v / cv) * cv) + cu
-        area = area * ((cut >= ring[0]) & (cut < ring[1]))
+    if math.isfinite(ring[1]):
+        area = area * (1.0 - smoothstep(r, 0.84 * ring[1], 0.98 * ring[1]))
+    if ring[0] > 0.0:
+        area = area * smoothstep(r, 0.84 * ring[0], 0.98 * ring[0])
 
     # Above and below its middle a veil reads its pattern from a little farther along and to one side, so that
     # its threads hang at a slant. The patterns need that much room around the grid.

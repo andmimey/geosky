@@ -89,7 +89,7 @@ SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
 LIFE_VERSION = 16
 # And for sheet.py, which makes the soft layered sheets, and shell.py, which puts clouds around a ball.
-SHEET_VERSION, SHELL_VERSION = 2, 2
+SHEET_VERSION, SHELL_VERSION = 1, 2
 KINDS = ("heap", "field", "layer", "cirrus", "sheet", "shell")
 # Share of the scattering in the forward lobe, and the anisotropy of the two lobes.
 FORWARD_SHARE, FORWARD_G, EVEN_G = 0.5, 0.85, 0.1
@@ -134,7 +134,7 @@ class CloudParams(ParamSet):
     streak_length: float = P(5000.0, 0.01, 30000.0, "Length in meters over which a cirrus streak fades out, or of the threads of a sheet or shell, about 6 to 10 times streak_width there. The preset of a shell has it for a ball 1 m across, and around a rock it grows with the ball.", "field")
     curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls. In a sheet it also turns the threads of the upper veils across those of the lower ones; 0.5 is a gentle weave. In a shell it is how far the wind has wound the clouds up: 0 is plain bands, 0.3 soft hooks and long waves, 1 marble.", "field")
     gap: float = P(0.06, 0.0, 1.0, "Shell: height of the cloud bases above the ball, as a share of its diameter. At 0.016 crags stand out of the clouds like peaks and the air under them shows only at the rim; 0.05 floats clear of everything on it.", "field")
-    near: list | None = P(None, doc="Shell: a round piece in finer detail, for a camera that goes into the clouds there: latitude, compass bearing, radius in meters, and how many times finer. For example [40, 230, 0.15, 4]. It stays in its place while the clouds drift through.", group="field")
+    near: list | None = P(None, doc="Shell: a round piece in finer detail, for a camera that goes into the clouds there: latitude, compass bearing, radius in meters, and how many times finer. For example [40, 230, 0.15, 4]. It stays in its place while the clouds drift through. Its edge can show as a faint thin line in smooth cloud seen from close by, so keep that out of the picture.", group="field")
 
     # --------------------------------------------------------------------- life
     time: float | None = P(None, 0.0, 600.0, "Age of the cloud in minutes, for kinds heap, sheet and shell. A shell has no beginning or end either; it only changes. A sheet has no beginning or end: time only moves it along, see drift, shear and renewal, and empty is the same as 0. For a heap, empty makes a still cloud from the other settings. With a number the cloud lives: turrets rise out of its top, roll over, sag and fray while new ones follow. Build the same spec and seed at 10.0, 10.5, 11.0 and so on for the frames of a timelapse; steps of 0.2 to 0.6 minutes look smooth. 0 is the first puff, lifetime / 2 a fully grown cloud, and near lifetime only shreds are left. A living cloud has its own shape, not that of the still cloud with the same seed.", "life")
@@ -779,7 +779,7 @@ def _build_cirrus(p, seed, collection, folder, material):
 
 def _sheet_parts(p, seed: int) -> list[tuple]:
     """Name, generator and settings of the grids of a sheet, as ``_cached_file`` takes them: a fine middle and
-    a coarse surrounding that begins where it ends."""
+    a coarse surrounding that fade into each other."""
     reach = 0.5 * max(p.size[:2])
     core = min(p.detail_radius, reach)
     fine = 2.0 * core / p.resolution
@@ -790,7 +790,7 @@ def _sheet_parts(p, seed: int) -> list[tuple]:
 
     def part(name: str, voxel: float, ring) -> tuple:
         # Everything in a sheet is longer than it is wide and wider than it is thick, and so are its voxels.
-        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring, cells=[7.5 * fine, 3.0 * fine])
+        settings = dict(common, spacing=[2.5 * voxel, voxel, min(voxel, p.size[2] / 40.0)], ring=ring)
         return name, lambda: _one_cloud(sheet.sheet_cloud, settings), {**settings, "version": SHEET_VERSION}
 
     if reach <= core:
