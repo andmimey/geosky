@@ -67,6 +67,10 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     g = Graph(mat)
     pos = g.geometry("Position")
     east, north_, height = g.split(pos)
+    if p.world_radius is not None:
+        # on a ball, height is the distance from its middle
+        middle = (p.stage_x, p.stage_y, -p.world_radius)
+        height = g.sub(g.vector("DISTANCE", pos, middle, output=1), p.world_radius)
     if rest:
         pos = g.combine(east, north_, g.attribute(REST))
     slope = g.mul(g.attribute(SLOPE), 90.0)
