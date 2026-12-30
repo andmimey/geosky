@@ -7,7 +7,7 @@ through itself. ``lod.py`` has the same body at five sizes, down to 400 vertices
 by what they look like: a narrow jaw, wide shoulders.
 
 ``person.py`` puts a whole head on it in Blender: skin (``skin.py``), eyes and lips (``eyes.py``) and hair (``hair.py``), all
-computed. These are imported by name, because some of them need Blender.
+computed; ``expression.py`` moves the face. These are imported by name, because some of them need Blender.
 """
 
 from .model import Model, fetch, model_path  # noqa: F401

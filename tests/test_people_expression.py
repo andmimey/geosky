@@ -1,0 +1,277 @@
+"""Controls of the face, whole expressions, and what goes along with the skin. No Blender needed."""
+
+import os
+import time
+
+import numpy as np
+import pytest
+
+from geosky.people import expression, eyes, hair, model, surface, traits
+
+needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
+MM = 0.001
+
+
+# ---------------------------------------------------------------- values, without the body
+def value(values, name):
+    return expression.settle_values(values)[expression.names().index(name)]
+
+
+def test_one_name_can_stand_for_both_sides():
+    assert value({"smile": 0.5}, "smile_left") == value({"smile": 0.5}, "smile_right") == 0.5
+    assert value({"blink_left": 1}, "blink_right") == 0
+
+
+def test_values_stay_in_their_range():
+    assert value({"jaw_open": 7}, "jaw_open") == 1 and value({"jaw_open": -1}, "jaw_open") == 0
+    assert value({"jaw_side": -0.5}, "jaw_side") == -0.5
+
+
+def test_controls_that_pull_against_each_other_give_way():
+    w = expression.settle_values({name: 1 for name in expression.names()})
+    for most, *group in expression.TOGETHER:
+        assert sum(w[expression.names().index(name)] for name in group) <= most + 1e-9
+    assert value({"smile": 1, "frown": 1}, "frown") == 0.5
+
+
+def test_unknown_names_are_told():
+    with pytest.raises(ValueError, match="no control 'grin'"):
+        expression.settle_values({"grin": 1})
+    with pytest.raises(ValueError, match="no expression 'happy'"):
+        expression.settle_values("happy")
+
+
+def test_whole_expressions_use_controls_that_exist():
+    for name in expression.EXPRESSIONS:
+        assert np.isfinite(expression.settle_values(name)).all()
+    assert expression.settle_values("rest").max() == 0 and 0 < expression.settle_values("relaxed").max() < 0.2
+
+
+# ---------------------------------------------------------------- on the body
+@pytest.fixture(scope="module")
+def body():
+    if not os.path.exists(model.model_path()):
+        pytest.skip("no body model")
+    m = model.Model()
+    people = {}
+    for look, seed in (("woman", 3), ("man", 5)):
+        figure = surface.Figure.from_model(m, traits.design(m, look, seed=seed))
+        nose = figure.vertices[figure["nose_region"]].mean(0)
+        people[look] = expression.Face(m, eyes.settle(figure, nose + [0.4, -1.6, 0.0])[0])
+    return m, people
+
+
+@pytest.fixture(scope="module")
+def held(body):
+    face = body[1]["woman"]
+    parts = eyes.parts(face.figure)
+    strands = hair.grow(face.figure, parts.lids, hair.HairParams(style="crop"))
+    return face, parts, strands, face.hold(parts, strands)
+
+
+@needs_body
+def test_every_control_moves_its_places_as_told(body):
+    m, _ = body
+    names, numbers = expression.directions(m)
+    at = expression.places(m)
+    rest = m.shape()[0].astype(float)
+    for name, control in expression.CONTROLS.items():
+        moved = m.shape(expression=numbers[names.index(name)])[0] - rest
+        for place, axis, meters in expression._marks(control, at):
+            assert abs(moved[at[place]].mean(0)[axis] - meters) < 0.05 * MM, (name, place, axis)
+
+
+@needs_body
+def test_controls_are_ordinary_faces(body):
+    _, numbers = expression.directions(body[0])
+    assert np.abs(numbers).max() < 4                                     # in standard deviations of real faces
+
+
+@needs_body
+def test_left_is_the_mirror_of_right(body):
+    m, _ = body
+    names, numbers = expression.directions(m)
+    rest = m.shape()[0].astype(float)
+    for left, right in expression.MIRRORED.items():
+        a, b = (np.linalg.norm(m.shape(expression=numbers[names.index(name)])[0] - rest, axis=1) for name in (left, right))
+        assert abs(a.max() / b.max() - 1) < 0.15
+        side = np.sign(rest[:, 0])
+        assert (rest[a > 0.5 * a.max(), 0] > 0).mean() > 0.9 and (rest[b > 0.5 * b.max(), 0] < 0).mean() > 0.9 and side.any()
+
+
+@needs_body
+def test_the_rest_of_the_face_keeps_still(body):
+    m, people = body
+    face = people["woman"]
+    skin = face.figure["hockey_mask"]
+    for name, still in (("blink_left", "chin_region"), ("brow_lower", "lower_lip_region"), ("smile_left", "forehead_region"), ("jaw_open", "forehead_region")):
+        moved = np.linalg.norm(face({name: 1}) - face.figure.vertices, axis=1)
+        assert moved[skin & face.figure[still]].max() < 0.6 * MM, name
+
+
+@needs_body
+def test_rest_is_the_figure_itself(body):
+    for face in body[1].values():
+        assert np.array_equal(face({}), face.figure.vertices) and np.array_equal(face("laugh", strength=0), face.figure.vertices)
+
+
+@needs_body
+def test_a_face_takes_a_few_milliseconds(body):
+    face = body[1]["woman"]
+    w = expression.settle_values("laugh")
+    face(w)
+    times = []
+    for _ in range(20):
+        began = time.perf_counter()
+        face(w)
+        times.append(time.perf_counter() - began)
+    assert min(times) < 0.010                                            # about one on a quiet machine
+
+
+def opening(face, vertices, side):
+    """The widest gap between the lids on the smooth surface, in millimeters."""
+    upright = vertices @ face.turn.T
+    lids = face.lids[side]
+    top = np.zeros(len(face.rows))
+    top[lids.near] = np.where(lids.top, 1.0, -1.0)
+    figure = surface.Figure(face.figure.vertices @ face.turn.T, face.figure.rest, face.figure.quads, face.figure.groups)
+    patch = expression._Patch(figure, lids.globe)
+    patch.ends = lids.grid[0], lids.grid[-1]
+    return patch.gap(upright, face.rows, top)
+
+
+@needs_body
+@pytest.mark.parametrize("values", [{"blink": 1}, {"blink": 1, "smile": 1, "cheek_raise": 1}, {"blink": 1, "brow_inner_up": 1, "brow_outer_up": 1},
+                                    {"blink": 1, "wide_eyes": 1}, "asleep"])
+def test_a_blink_shuts_the_eye_in_any_mood(body, values):
+    for face in body[1].values():
+        v = face(values)
+        for side in ("left", "right"):
+            assert opening(face, v, side) < 0.1
+
+
+@needs_body
+def test_a_blink_closes_evenly(body):
+    face = body[1]["woman"]
+    gaps = [opening(face, face({"blink": b}), "left") for b in (0, 0.25, 0.5, 0.75, 1)]
+    assert all(a > b for a, b in zip(gaps, gaps[1:])) and gaps[2] < 0.65 * gaps[0]
+
+
+@needs_body
+def test_lids_never_go_through_the_eyeball(body):
+    for face in body[1].values():
+        for lids in face.lids.values():
+            def height(values):
+                p = lids.globe.local((face(values) @ face.turn.T)[face.rows][lids.near])
+                return np.linalg.norm(p, axis=1) - lids.shell(p)
+            rest = height("rest")
+            on_it = np.flatnonzero((rest > -0.3 * MM) & (rest < 1.5 * MM))
+            for values in ({"blink": 0.5}, "asleep", "surprised", "laugh", "disgust"):
+                assert (height(values)[on_it] - np.minimum(rest[on_it], 1.5 * MM)).min() > -0.15 * MM, values
+
+
+@needs_body
+def test_closed_lips_stay_closed_and_never_cross(body):
+    rng = np.random.default_rng(0)
+    for face in body[1].values():
+        def gap(values):
+            v = (face(values) @ face.turn.T)[face.rows]
+            return np.subtract(*(np.interp(np.linspace(-0.6, 0.6, 9) * np.ptp(v[row, 0]) / 2 + v[row, 0].mean(), v[row, 0], v[row, 2]) for row in face.seam))
+        rest = gap({})
+        for name in ("smile", "dimple", "frown", "stretch", "nose_wrinkle", "cheek_raise", "chin_raise"):
+            assert np.abs(gap({name: 1}) - rest).max() < 1.0 * MM, name
+        for _ in range(40):
+            assert (gap({name: rng.random() ** 2 for name in expression.names()}) - rest).min() > -1.6 * MM
+        assert gap({"jaw_open": 1}).max() > 15 * MM
+
+
+@needs_body
+def test_lips_stay_in_front_of_the_teeth(body):
+    for face in body[1].values():
+        for values in ("laugh", "surprised", {"jaw_open": 1}, {"smile": 1, "upper_lip_up": 0.4}, {"pucker": 1}, {"lip_press": 1}):
+            v = face._moved(expression.settle_values(values))
+            for curve, jaw, row, free in face.arches:
+                aside, back = (v[jaw, :2] - face.rest[jaw, :2]).mean(0) if len(jaw) else (0, 0)
+                assert (np.polyval(curve, v[row, 0] - aside) + back - v[row, 1]).min() > -0.01 * MM
+
+
+# ---------------------------------------------------------------- along with the skin
+@needs_body
+def test_what_sits_on_the_skin_stays_put_at_rest(held):
+    face, parts, strands, hold = held
+    p, s = hold(face.figure.vertices)
+    for a, b in zip(parts.sheets, p.sheets):
+        assert np.abs(a.vertices - b.vertices).max() < 0.02 * MM, a.name
+    for a, b in zip(strands, s):
+        assert np.abs(a.points - b.points).max() < 0.02 * MM, a.name
+
+
+@needs_body
+def test_lashes_and_tears_go_with_the_lids(held):
+    face, parts, strands, hold = held
+    v = face("asleep")
+    p, s = hold(v)
+    skin = face.figure["eye_sockets"]
+    for lid, new in zip(parts.lids, p.lids):
+        moved = np.linalg.norm(new.root - lid.root, axis=1)
+        assert moved.max() > (4 if lid.upper else 0.2) * MM
+        near = surface.Nearest(v[skin])(new.root)[0][:, 0]
+        assert near.max() < surface.Nearest(face.figure.vertices[skin])(lid.root)[0][:, 0].max() + 0.6 * MM
+    lashes, new = (next(x for x in group if x.name == "lashes") for group in (strands, s))
+    long = lambda x: np.linalg.norm(np.diff(x.points, axis=1), axis=2).sum(1)
+    assert np.allclose(long(new) / long(lashes), 1, atol=0.02)
+    for sheet, moved in zip(parts.sheets, p.sheets):
+        if sheet.name.startswith("lid_fold"):
+            assert moved.values["fold_t"].min() > 0.99                   # no line is left on a closed lid, not even between two points
+        assert np.isfinite(moved.vertices).all() and moved.vertices.shape == sheet.vertices.shape
+
+
+@needs_body
+def test_tears_stay_on_the_eyeball(held):
+    face, parts, _, hold = held
+    p, _ = hold(face({"blink": 0.6, "squint": 0.5}))
+    globes = eyes.globes(face.figure)
+    for sheet, new in zip(parts.sheets, p.sheets):
+        if sheet.name.startswith("tears"):
+            globe = globes[sheet.name.split("_")[1]]
+            a, b = (np.linalg.norm(x.vertices - globe.center, axis=1).min() for x in (sheet, new))
+            assert b > a - 0.15 * MM
+
+
+# ---------------------------------------------------------------- wrinkles
+@needs_body
+@pytest.mark.parametrize("values, area", [({"brow_inner_up": 1, "brow_outer_up": 1}, "forehead"), ({"brow_lower": 1}, "glabella"), ({"smile": 1}, "nasolabial"),
+                                          ({"nose_wrinkle": 1}, "nose"), ({"pucker": 1}, "lips"), ({"squint": 1, "cheek_raise": 1}, "crows_feet")])
+def test_skin_is_pushed_together_where_wrinkles_form(body, values, area):
+    for face in body[1].values():
+        short = face.creases(face(values))
+        assert 0.05 < short[area].max() < 0.7
+        assert all(abs(x).max() < 1e-3 for x in face.creases(face.figure.vertices).values())
+
+
+@needs_body
+def test_turning_the_head_makes_no_wrinkles(body):
+    face = body[1]["woman"]
+    c, s = np.cos(0.7), np.sin(0.7)
+    turned = face("laugh") @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+    for name, short in face.creases(turned).items():
+        assert np.allclose(short, face.creases(face("laugh"))[name], atol=1e-5)
+
+
+# ---------------------------------------------------------------- teeth
+@needs_body
+def test_front_teeth_touch_but_do_not_overlap(body):
+    m, people = body
+    figure = people["woman"].figure
+    turn = figure.turned()
+    def gaps(f):
+        p = f.vertices @ turn.T
+        quads = f.quads[f.faces("teeth") & ~f["lower_teeth_and_gums"][f.quads].any(1)]
+        used, own = np.unique(quads, return_inverse=True)
+        points, _, _ = surface.subdivide(p[used], own.reshape(-1, 4), 2)
+        x = np.sort(points[(np.abs(points[:, 0]) < 0.015) & (points[:, 2] < points[:, 2].min() + 0.005), 0])
+        return np.diff(x).max()
+    settled = expression.settle_teeth(figure)
+    assert gaps(settled) < 0.10 * MM < gaps(figure)
+    other = ~figure["teeth"]
+    assert np.allclose(settled.vertices[other], figure.vertices[other], atol=1e-9)

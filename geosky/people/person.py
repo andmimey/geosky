@@ -3,6 +3,7 @@
     from geosky.people import Model, person, traits
     model = Model()
     someone = person.build(model, traits.design(model, "woman", seed=3), hair=person.HairParams(style="bob"))
+    someone.show({"smile": 0.6, "blink": 0.2})       # another face, or a whole one: "laugh"; see expression.py
     someone.view(camera, resolution)                 # before every picture: how fine the skin and the hair have to be
     render.still("portrait.png", camera)
 
@@ -17,6 +18,7 @@ import bpy
 import numpy as np
 
 from . import eyes as eye_shapes
+from . import expression as faces
 from . import face, skin
 from . import hair as hair_shapes
 from .eyes import EyeParams
@@ -30,6 +32,8 @@ _number = itertools.count(1)
 
 #: Quads the skin may be divided into for one picture. Twice as many no longer fit on a graphics card of 8 GB.
 MOST_QUADS = 12e6
+#: Attributes of the body for wrinkles: how far the skin of three areas is pushed together, and with "_at" the coordinate across the lines.
+CREASES = {"crease_a": ("forehead", "glabella", "crows_feet"), "crease_b": ("nose", "nasolabial", "lips")}
 #: Skin outside the picture is divided this much more coarsely.
 OUTSIDE = 24.0
 
@@ -73,8 +77,33 @@ def _mesh(model, data, name):
 class Person:
     """What ``build`` returns. ``body`` is the mesh object; the eyes' small parts and the hair are its children."""
 
-    def __init__(self, body, figure, parts, strands, hair, materials):
-        self.body, self.figure, self.parts, self.strands, self.hair, self.materials = body, figure, parts, strands, hair, materials
+    def __init__(self, model, body, figure, parts, strands, hair, materials, sheets):
+        self.model, self.body, self.figure, self.parts, self.strands, self.hair = model, body, figure, parts, strands, hair
+        self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
+        self.at_rest = parts, strands
+
+    def show(self, values="relaxed", strength: float = 1.0):
+        """Put a face on: a dict of controls, or the name of one of ``expression.EXPRESSIONS``. Eyelids, lashes, brows and tears go
+        along. Call ``view`` afterwards. The first time takes some seconds, after that about one."""
+        if self.face is None:
+            self.face = faces.Face(self.model, self.figure)
+            self.held = self.face.hold(*self.at_rest)
+            for name, group in CREASES.items():
+                places = self.face.crease_places()
+                face._put(self.body.data, name + "_at", np.stack([places[area][1] for area in group], 1))
+        self.vertices = self.face(values, strength)
+        self.parts, self.strands = self.held(self.vertices)
+        self.body.data.vertices.foreach_set("co", self.vertices.astype(F).ravel())
+        self.body.data.update()
+        for ob, sheet in zip(self.sheets, self.parts.sheets):
+            ob.data.vertices.foreach_set("co", sheet.vertices.astype(F).ravel())
+            for name in ("fold_t", "lip_meet"):                             # the values that change with the face
+                if name in sheet.values:
+                    face._put(ob.data, name, sheet.values[name])
+            ob.data.update()
+        short = self.face.creases(self.vertices)
+        for name, group in CREASES.items():
+            face._put(self.body.data, name, np.stack([short[area] for area in group], 1))
 
     def quads_for(self, camera, resolution, edge: float = 1.0) -> float:
         """About how many quads the skin is divided into when an edge is ``edge`` pixels long."""
@@ -96,7 +125,7 @@ class Person:
         thinned with distance, and down on the skin when the camera is within half a meter."""
         bpy.context.view_layer.update()
         eye = np.array(camera.matrix_world.translation)
-        gap = np.linalg.norm(self.figure.vertices @ np.array(self.body.matrix_world)[:3, :3].T
+        gap = np.linalg.norm(self.vertices @ np.array(self.body.matrix_world)[:3, :3].T
                              + np.array(self.body.matrix_world)[:3, 3] - eye, axis=1)
         distance = float(gap.min())
         old = self.body.modifiers.get("fine")
@@ -104,7 +133,8 @@ class Person:
             self.body.modifiers.remove(old)                                                      # hair stands on the plain mesh
         drawn = hair_shapes.thin(self.strands, distance)
         if distance < 0.5:
-            drawn += hair_shapes.thin([hair_shapes.down(self.figure, self.figure.vertices[gap.argmin()], 0.05, self.parts.lids, self.hair)], distance)
+            down = hair_shapes.down(self.figure, self.figure.vertices[gap.argmin()], 0.05, self.at_rest[0].lids, self.hair)
+            drawn += hair_shapes.thin(self.held.also([down], self.vertices) if self.held else [down], distance)
         for ob in face.add_hair(self.body, drawn):
             _own(ob, self.body.name)
         for m in [m for m in bpy.data.materials if m.name.startswith("hair_") and not m.users]:   # of the hair before
@@ -129,15 +159,17 @@ def _own(ob, name):
 
 
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | None = None, eyes: EyeParams | None = None,
-          hair: HairParams | None = None, name: str | None = None) -> Person:
+          hair: HairParams | None = None, name: str | None = None, expression="relaxed") -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model``; ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
-    hair, up to half a minute for a bob."""
+    hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
+    body's own, which looks a little blank."""
     skin_params, hair, name = skin_params or SkinParams(), hair or HairParams(), name or f"person_{next(_number)}"
     eyes = eyes or EyeParams(skin=skin_params.melanin)
     figure = Figure.from_model(model, identity, rotations=rotations)
     figure.vertices[:, 2] -= figure.vertices[:, 2].min()
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
+    figure = faces.settle_teeth(figure)
     parts = eye_shapes.parts(figure, eyes)
     data = arrays(model, figure, identity)
     body = bpy.data.objects.new(name, _mesh(model, data, name))
@@ -149,20 +181,24 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     for slot in SLOTS:
         body.data.materials.append(materials[slot])
     skin.add_skin_attributes(body, data)
-    for ob in face.add_parts(body, parts, eyes):
+    sheets = face.add_parts(body, parts, eyes)
+    for ob in sheets:
         _own(ob, name)
     skin.tint_mouth(skin_params.melanin, materials["teeth_gums"], materials["tongue"])           # add_parts filled them again
     _own(body, name)
-    return Person(body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials)
+    someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets)
+    if expression is not None:
+        someone.show(expression)
+    return someone
 
 
 VIEWS = ("front", "side", "back", "eye")
 
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
-             eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192) -> dict:
+             eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed") -> dict:
     """Pictures of one person's head in soft daylight, for ``geosky person``. ``look`` and ``traits`` say who, as in
-    ``traits.design``; ``skin_params``, ``eyes`` and ``hair`` change the parameters of those parts."""
+    ``traits.design``; ``skin_params``, ``eyes`` and ``hair`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls."""
     import os
     import time
 
@@ -192,7 +228,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min()
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look)
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),
