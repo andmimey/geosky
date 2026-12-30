@@ -170,7 +170,7 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 A start on people, to stand beside the trees. So far it is a body and no more: no skin, hair or clothes yet.
 
 ```
-geosky people fetch                  # once: downloads the body (190 MB) and converts it
+geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
 ```
 
 ```python
@@ -188,6 +188,11 @@ The code is geosky's own. `geosky/people/model.py` gives the same vertices as GN
 and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
 correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
 and what is pressed flat comes out beside it. Knees and elbows so far.
+
+`geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
+for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two
+hundred different people in 75 ms. Its docstring says what each level gives up and from what distance that
+cannot be seen.
 
 ## Sources
 

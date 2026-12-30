@@ -90,3 +90,39 @@ def test_a_folded_limb_does_not_pass_through_itself(body, hinge, axis):
     assert plain["deepest_mm"] > 15                  # GNM's skinning alone does
     assert ours["deepest_mm"] < 4
     assert ours["volume_share"] > 0.94
+
+
+needs_levels = pytest.mark.skipif(not os.path.exists(os.path.splitext(model.model_path())[0] + "_levels.npz"),
+                                  reason="geosky people fetch has not been run")
+
+
+@needs_body
+@needs_levels
+def test_every_level_is_the_same_person_in_the_same_pose(body):
+    from geosky.people import lod
+    rng = np.random.default_rng(156)
+    identity = rng.normal(0, .65, body.identity_dim).astype(np.float32)
+    pose = rng.normal(0, .18, (body.nj, 3))
+    for side in ("left", "right"):
+        pose[body.J[side + "_knee"], 1] = 2.0
+        pose[body.J[side + "_elbow"], 1] = 2.0 if side == "right" else -2.0
+    shift = np.array([1.2, -0.1, 2.3])
+    full, joints = body(identity, None, pose, shift)
+    previous = np.arange(len(full))
+    for level, (size, limit) in enumerate(((37105, 1e-5), (12000, 0.015), (4000, 0.03), (1200, 0.09), (400, 0.09))):
+        m = lod.LodModel(level=level)
+        index = m.vertex_indices
+        assert len(np.unique(index)) == size and np.isin(index, previous).all()      # each level is cut from the one above
+        assert np.array_equal(np.unique(m.triangles), np.arange(size))
+        assert np.allclose(m.w_val.sum(1), 1, atol=1e-6)
+        previous = index
+        v, world = m(identity, None, pose, shift)
+        assert np.allclose(world, joints, atol=1e-5)                                 # the same skeleton at every level
+        error = np.linalg.norm(v - full[index], axis=1)
+        for side in ("left", "right"):
+            hand = body.group(side + "_hand")[index]
+            foot = (body.group(side) & (body.template[:, 2] < 0.11))[index]
+            assert hand.any() and foot.any()
+            assert error[hand].max() < limit and error[foot].max() < limit
+        crowd = m.batch([identity, -identity], [pose, -pose], [shift, -shift])
+        assert np.allclose(crowd[1], m(-identity, None, -pose, -shift)[0], atol=1e-5)

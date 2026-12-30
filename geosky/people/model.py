@@ -59,7 +59,8 @@ def fetch(path: str | None = None, source: str | None = None) -> dict:
     info = convert(raw, path)
     if source is None:
         os.remove(raw)
-    return {"file": path, **info}
+    from . import lod
+    return {"file": path, **info, "levels": lod.build_levels(path)}
 
 
 def convert(raw: str, out: str) -> dict:
