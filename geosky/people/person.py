@@ -1,0 +1,219 @@
+"""A whole person in Blender: body, skin, eyes, lips and hair, ready for a camera at any distance. Experimental.
+
+    from geosky.people import Model, person, traits
+    model = Model()
+    someone = person.build(model, traits.design(model, "woman", seed=3), hair=person.HairParams(style="bob"))
+    someone.view(camera, resolution)                 # before every picture: how fine the skin and the hair have to be
+    render.still("portrait.png", camera)
+
+There are no clothes yet. ``geosky person woman`` draws a portrait from the command line.
+"""
+
+from __future__ import annotations
+
+import itertools
+
+import bpy
+import numpy as np
+
+from . import eyes as eye_shapes
+from . import face, skin
+from . import hair as hair_shapes
+from .eyes import EyeParams
+from .hair import HairParams
+from .skin import SkinParams
+from .surface import Figure
+
+F = np.float32
+SLOTS = ("skin", "eye_interior", "eye_exterior", "teeth_gums", "tongue")
+_number = itertools.count(1)
+
+#: Quads the skin may be divided into for one picture. Twice as many no longer fit on a graphics card of 8 GB.
+MOST_QUADS = 12e6
+#: Skin outside the picture is divided this much more coarsely.
+OUTSIDE = 24.0
+
+
+def slots(model) -> np.ndarray:
+    """The material slot of every quad, as an index into SLOTS."""
+    inside = lambda *names: np.any([model.group(n) > 0 for n in names], axis=0)[model.quads].all(1)
+    out = np.zeros(len(model.quads), np.int32)
+    for k, names in ((3, ("teeth", "gums")), (4, ("tongue",)), (1, ("eye_interiors",)), (2, ("eye_exteriors",))):
+        out[inside(*names)] = k
+    return out
+
+
+def arrays(model, figure: Figure, identity=None) -> dict:
+    """The body as the skin wants it: vertices, quads, the nearest joint of every vertex, and its groups."""
+    joints = model.shape(identity)[1]
+    return {"verts": figure.vertices.astype(F), "rest": figure.rest.astype(F), "quads": model.quads, "uvs": model.data["uvs"],
+            "tiles": np.where(slots(model) == 0, skin.skin_flat.SKIN_TILE, 0), "segment": model.control[model.w_idx[:, 0]],
+            "joints": joints, "rest_joints": joints, "joint_names": model.joint_names,
+            **{"g_" + n: np.asarray(model.group(n), F) for n in model._groups}}
+
+
+def _mesh(model, data, name):
+    v, q = data["verts"], np.asarray(data["quads"], np.int32)
+    me = bpy.data.meshes.new(name)
+    me.vertices.add(len(v))
+    me.loops.add(q.size)
+    me.polygons.add(len(q))
+    me.vertices.foreach_set("co", v.ravel())
+    me.polygons.foreach_set("loop_start", np.arange(0, q.size, 4, dtype=np.int32))
+    me.loops.foreach_set("vertex_index", q.ravel())
+    me.polygons.foreach_set("material_index", slots(model))
+    me.polygons.foreach_set("use_smooth", np.ones(len(q), bool))
+    me.update(calc_edges=True)
+    face._put(me, "rest", data["rest"])                             # for textures that must not swim when the body moves
+    for group in ("irises", "pupils", "scleras", "gums", "mouth_sock"):
+        face._put(me, group, data["g_" + group])
+    return me
+
+
+class Person:
+    """What ``build`` returns. ``body`` is the mesh object; the eyes' small parts and the hair are its children."""
+
+    def __init__(self, body, figure, parts, strands, hair, materials):
+        self.body, self.figure, self.parts, self.strands, self.hair, self.materials = body, figure, parts, strands, hair, materials
+
+    def quads_for(self, camera, resolution, edge: float = 1.0) -> float:
+        """About how many quads the skin is divided into when an edge is ``edge`` pixels long."""
+        me, res = self.body.data, resolution
+        n = len(me.polygons)
+        c, a = np.empty(n * 3, F), np.empty(n, F)
+        me.polygons.foreach_get("center", c)
+        me.polygons.foreach_get("area", a)
+        M = np.array(camera.matrix_world.inverted() @ self.body.matrix_world)
+        q = c.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        depth = np.maximum(-q[:, 2], 0.0)
+        wide = camera.data.sensor_width / 2 / camera.data.lens * min(1.0, res[0] / res[1])       # half the picture's width at 1 m
+        seen = (np.abs(q[:, 0]) < depth * wide * 1.1) & (np.abs(q[:, 1]) < depth * wide * res[1] / res[0] * 1.1) & (depth > 0)
+        pixel = np.maximum(np.where(seen, depth, np.linalg.norm(q, axis=1)), 0.01) * 2 * wide / res[0]
+        return float((a / (pixel * edge * np.where(seen, 1.0, OUTSIDE)) ** 2 + 1).sum())
+
+    def view(self, camera, resolution, edge: float = 1.0) -> dict:
+        """Make the person as fine as this camera needs: skin divided until its edges are ``edge`` pixels long, hair
+        thinned with distance, and down on the skin when the camera is within half a meter."""
+        bpy.context.view_layer.update()
+        eye = np.array(camera.matrix_world.translation)
+        gap = np.linalg.norm(self.figure.vertices @ np.array(self.body.matrix_world)[:3, :3].T
+                             + np.array(self.body.matrix_world)[:3, 3] - eye, axis=1)
+        distance = float(gap.min())
+        old = self.body.modifiers.get("fine")
+        if old:
+            self.body.modifiers.remove(old)                                                      # hair stands on the plain mesh
+        drawn = hair_shapes.thin(self.strands, distance)
+        if distance < 0.5:
+            drawn += hair_shapes.thin([hair_shapes.down(self.figure, self.figure.vertices[gap.argmin()], 0.05, self.parts.lids, self.hair)], distance)
+        for ob in face.add_hair(self.body, drawn):
+            _own(ob, self.body.name)
+        for m in [m for m in bpy.data.materials if m.name.startswith("hair_") and not m.users]:   # of the hair before
+            bpy.data.materials.remove(m)
+        count = self.quads_for(camera, resolution, edge)
+        if count > MOST_QUADS:
+            edge *= float(np.sqrt(count / MOST_QUADS)) * 1.05
+        fine = self.body.modifiers.new("fine", "SUBSURF")
+        fine.levels, fine.use_adaptive_subdivision, fine.adaptive_space, fine.adaptive_pixel_size = 1, True, "PIXEL", edge
+        cycles = bpy.context.scene.cycles
+        cycles.dicing_camera, cycles.offscreen_dicing_scale, cycles.max_subdivisions = camera, OUTSIDE, 9
+        skin.set_view(camera, resolution, self.materials["skin"])
+        return {"distance": round(distance, 3), "quads": round(min(count, MOST_QUADS)), "edge_pixels": round(edge, 2),
+                "hairs": {s.name: len(s) for s in drawn}}
+
+
+def _own(ob, name):
+    """Materials are found by their names while a person is made. Give them this person's name, or the next one changes them."""
+    for m in ob.data.materials:
+        if m and not m.name.endswith("." + name):
+            m.name = f"{m.name}.{name}"
+
+
+def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | None = None, eyes: EyeParams | None = None,
+          hair: HairParams | None = None, name: str | None = None) -> Person:
+    """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
+    ``Model``; ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
+    hair, up to half a minute for a bob."""
+    skin_params, hair, name = skin_params or SkinParams(), hair or HairParams(), name or f"person_{next(_number)}"
+    eyes = eyes or EyeParams(skin=skin_params.melanin)
+    figure = Figure.from_model(model, identity, rotations=rotations)
+    figure.vertices[:, 2] -= figure.vertices[:, 2].min()
+    figure, _ = eye_shapes.settle(figure, look_at, eyes)
+    parts = eye_shapes.parts(figure, eyes)
+    data = arrays(model, figure, identity)
+    body = bpy.data.objects.new(name, _mesh(model, data, name))
+    bpy.context.scene.collection.objects.link(body)
+
+    materials = face.eye_materials(eyes, parts.iris_radius)
+    materials["skin"] = skin.make_skin(skin_params, mat=bpy.data.materials.new("skin"))
+    skin.tint_mouth(skin_params.melanin, materials["teeth_gums"], materials["tongue"])
+    for slot in SLOTS:
+        body.data.materials.append(materials[slot])
+    skin.add_skin_attributes(body, data)
+    for ob in face.add_parts(body, parts, eyes):
+        _own(ob, name)
+    skin.tint_mouth(skin_params.melanin, materials["teeth_gums"], materials["tongue"])           # add_parts filled them again
+    _own(body, name)
+    return Person(body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials)
+
+
+VIEWS = ("front", "side", "back", "eye")
+
+
+def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
+             eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192) -> dict:
+    """Pictures of one person's head in soft daylight, for ``geosky person``. ``look`` and ``traits`` say who, as in
+    ``traits.design``; ``skin_params``, ``eyes`` and ``hair`` change the parameters of those parts."""
+    import os
+    import time
+
+    from .. import render, scene
+    from . import traits as people_traits
+    from .model import Model
+
+    started = time.time()
+    unknown = sorted(set(views) - set(VIEWS))
+    if unknown:
+        raise ValueError(f"no view {', '.join(unknown)}; there are {', '.join(VIEWS)}")
+    model = Model()
+    wanted = {**people_traits.LOOKS[look], **(traits or {})}
+    identity = people_traits.design(model, wanted, seed=seed, variety=variety)
+    turns = np.zeros((model.nj, 3))                                                      # arms down from the A-pose
+    turns[model.J["right_arm"], 1], turns[model.J["left_arm"], 1] = -np.radians(38), np.radians(38)
+    turns = np.einsum("jnm,jn->jm", model.orient, turns)
+    skin_params = SkinParams.from_dict({"seed": seed, **(skin_params or {})})
+    eyes = EyeParams.from_dict({"skin": skin_params.melanin, **(eyes or {})})
+    hair = HairParams.from_dict({"style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
+    notes = skin_params.notes + eyes.notes + hair.notes
+
+    scene.reset()
+    scene.set_sky(sun_elevation=38, sun_azimuth=222, strength=1.0, sun_strength=0.55)
+    scene.add_ground(color=(0.20, 0.22, 0.13))
+    figure = Figure.from_model(model, identity, rotations=turns)
+    floor = figure.vertices[:, 2].min()
+    nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
+    middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look)
+    left = someone.figure
+    pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
+    cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),
+               "side": (middle + [1.7, 0.0, 0.05], middle, 135, (1200, 1500), 1.0),
+               "back": (middle + [0.0, 1.7, 0.05], middle, 135, (1200, 1500), 1.0),
+               "eye": (pupil + [0.035, -0.13, 0.005], pupil + [0.004, 0.0, 0.004], 90, (1500, 1000), 1.0)}
+    os.makedirs(out, exist_ok=True)
+    report = {"look": look, "seed": seed, "notes": notes, "traits": {k: round(v[1], 2) for k, v in people_traits.measure(model, identity).items()},
+              "built_seconds": round(time.time() - started, 1), "images": {}}
+    for view in views:
+        at, target, lens, size, exposure = cameras[view]
+        size = (int(size[0] * scale), int(size[1] * scale))
+        camera = scene.look_at(tuple(map(float, at)), tuple(map(float, target)), lens=lens, name=view)
+        camera.data.clip_start = 0.005
+        camera.data.dof.use_dof = True
+        camera.data.dof.focus_distance = float(np.linalg.norm(at - target)) - (0.09 if view in ("side", "back") else 0.0)
+        camera.data.dof.aperture_fstop = 16.0 if view == "eye" else 5.6
+        render.configure(resolution=size, samples=samples, exposure=exposure, look="AgX - Medium High Contrast")
+        began = time.time()
+        fine = someone.view(camera, size)
+        path = os.path.join(out, f"{look}_{seed}_{view}.png")
+        render.still(path, camera)
+        report["images"][view] = {"path": path, "seconds": round(time.time() - began, 1), **fine}
+    return report

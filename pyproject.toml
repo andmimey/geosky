@@ -16,3 +16,6 @@ geosky = "geosky.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["geosky*"]
+
+[tool.setuptools.package-data]
+"geosky.people" = ["*.npz"]

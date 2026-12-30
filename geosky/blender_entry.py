@@ -32,6 +32,9 @@ def main() -> int:
                 result = builder.build_sequence(spec, frames=args.get("frames"), **common)
             else:
                 result = builder.build_scene(spec, **common)
+        elif command == "person":
+            from geosky.people import person
+            result = person.portrait(**{k: v for k, v in args.items() if k != "result"})
         elif command == "catalog":
             from geosky import catalog
             result = catalog.collect()

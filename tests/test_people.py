@@ -191,3 +191,29 @@ def test_a_person_has_the_traits_asked_for(body):
     assert np.array_equal(traits.design(body, "man", seed=5), traits.design(body, "man", seed=5))
     with pytest.raises(ValueError, match="no trait ear_size"):
         traits.design(body, {"ear_size": 1})
+
+
+@needs_body
+def test_the_unrolled_skin_is_shipped_for_our_body(body, tmp_path):
+    from geosky.people import skin_flat
+    inside = lambda *names: np.any([body.group(n) > 0 for n in names], axis=0)[body.quads].all(1)
+    other = inside("teeth", "gums") | inside("tongue") | inside("eye_interiors") | inside("eye_exteriors")
+    data = {"quads": body.quads, "uvs": body.data["uvs"], "tiles": np.where(other, 0, skin_flat.SKIN_TILE)}
+    corner, uv = skin_flat.load(data, str(tmp_path))                   # would be computed, and fail for want of a shape, if it were not there
+    assert not list(tmp_path.iterdir()) and corner.shape == (int((~other).sum()), 4)
+    p, q = body.template[body.quads[~other]].astype(float), uv[corner].astype(float)
+    area = lambda x: 0.5 * np.linalg.norm(np.cross(np.pad(x[:, 2] - x[:, 0], ((0, 0), (0, 3 - x.shape[2]))), np.pad(x[:, 3] - x[:, 1], ((0, 0), (0, 3 - x.shape[2])))), axis=1)
+    face = (body.group("hockey_mask") > 0)[body.quads[~other]].all(1)
+    size = np.sqrt(area(q)[face].sum() / area(p)[face].sum())          # true scale: a pore on paper is a pore on the face
+    assert 0.9 < size < 1.1
+
+
+def test_the_patch_of_relief_repeats_without_a_seam():
+    from geosky.people import skin_tile
+    a, b = skin_tile.tile(size=512, seed=1)
+    assert a.shape == b.shape == (512, 512, 4) and np.isfinite(a).all() and np.isfinite(b).all()
+    for x in (a.sum(-1), b[..., 0]):
+        for axis in (0, 1):
+            step = np.abs(np.diff(x, axis=axis)).mean()
+            seam = np.abs(np.take(x, 0, axis) - np.take(x, -1, axis)).mean()
+            assert seam < 1.6 * step

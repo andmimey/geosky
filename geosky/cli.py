@@ -3,6 +3,7 @@
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky tree english_oak --age 45        one tree by itself, from four sides
+    geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
     geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks)
     geosky params [part]                    list parameters with ranges and meanings
     geosky reference                        write docs/reference.md
@@ -203,6 +204,17 @@ def cmd_people(a) -> int:
     return 0
 
 
+def cmd_person(a) -> int:
+    given = lambda text: json.loads(text) if text else {}
+    args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
+            "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
+            "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)},
+            "views": a.views.split(","), "scale": a.scale, "samples": a.samples}
+    result = run_blender("person", args, quiet=not a.verbose)
+    print(json.dumps(result, indent=1))
+    return 1 if "error" in result else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -264,6 +276,22 @@ def main(argv=None) -> int:
     pe.add_argument("action", choices=["fetch", "where"])
     pe.add_argument("--source", help="a gnm_body.npz you have already, instead of downloading it")
     pe.set_defaults(fn=cmd_people)
+    po = sub.add_parser("person", help="the head of a computed person (experimental)")
+    po.add_argument("look", choices=["woman", "man"], help="where to start from; --traits changes it")
+    po.add_argument("--seed", type=int, default=3, help="another person with the same traits")
+    po.add_argument("--traits", help='changes, in standard deviations: \'{"jaw_width": 1}\' (geosky/people/traits.py lists them)')
+    po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")
+    po.add_argument("--skin", type=float, help="0 very pale to 1 very dark")
+    po.add_argument("--hair", choices=["crop", "bob"])
+    po.add_argument("--skin-params", help="JSON; `geosky params skin` lists them")
+    po.add_argument("--hair-params", help="JSON; `geosky params hair` lists them")
+    po.add_argument("--eyes", help="JSON; `geosky params eyes` lists them")
+    po.add_argument("--views", default="front", help="any of front,side,back,eye")
+    po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")
+    po.add_argument("--samples", type=int, default=192)
+    po.add_argument("--out", help="output folder (default out/person)")
+    po.add_argument("--verbose", action="store_true")
+    po.set_defaults(fn=cmd_person)
     a = ap.parse_args(argv)
     return a.fn(a)
 

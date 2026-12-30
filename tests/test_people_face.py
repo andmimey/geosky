@@ -1,0 +1,235 @@
+"""Eyes, lips and hair on the body model: shapes only, no Blender needed."""
+
+import os
+
+import numpy as np
+import pytest
+
+from geosky.people import eyes, hair, model, surface
+
+needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
+CAMERA = (0.4, -1.8, 1.6)
+
+
+# ---------------------------------------------------------------- without the body
+def cube():
+    v = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+    q = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    return v, q
+
+
+def sheet(n=9):
+    x, y = np.meshgrid(np.linspace(-1, 1, n), np.linspace(-1, 1, n), indexing="ij")
+    i = np.arange(n * n).reshape(n, n)
+    return np.column_stack([x.ravel(), y.ravel(), np.zeros(n * n)]), np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+
+
+def test_a_divided_cube_is_round_and_closed():
+    v, q = cube()
+    w, p, parent = surface.subdivide(v, q, 3)
+    assert len(p) == 6 * 64 and len(w) == 386 and np.array_equal(np.bincount(parent), [64] * 6)
+    r = np.linalg.norm(w, axis=1)
+    assert r.max() / r.min() < 1.25
+    assert abs(w.mean(0)).max() < 1e-12
+
+
+def test_a_flat_sheet_stays_flat_and_keeps_its_border():
+    v, q = sheet()
+    w, _, _ = surface.subdivide(v, q, 2)
+    assert abs(w[:, 2]).max() == 0
+    inner = abs(v[:, :2]).max(1) < 1
+    assert np.allclose(w[: len(v)][inner], v[inner])
+    assert w[:, 0].max() <= 1 + 1e-12 and w[:, 0].max() > 0.99
+
+
+def test_a_level_line_on_a_bowl_is_a_closed_circle():
+    v, q = sheet(41)
+    r = np.linalg.norm(v[:, :2], axis=1)
+    lines = surface.level_lines(v, np.tile([0.0, 0, 1], (len(v), 1)), np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]), r, 0.5)
+    assert len(lines) == 1 and lines[0][2]
+    assert np.allclose(np.linalg.norm(lines[0][0], axis=1), 0.5, atol=0.002)
+    assert surface.level_lines(v, v, q[:, :3], r, 9.0) == []
+
+
+def test_the_nearest_points_are_the_nearest():
+    rng = np.random.default_rng(0)
+    points, asked = rng.normal(size=(500, 3)) * [1, 1, 0.05], rng.normal(size=(200, 3)) * 2
+    far, i = surface.Nearest(points)(asked, 3)
+    all_far = np.sort(np.linalg.norm(asked[:, None] - points[None], axis=2), axis=1)[:, :3]
+    assert np.allclose(far, all_far)
+    assert np.allclose(np.linalg.norm(asked[:, None] - points[i], axis=2), far)
+    close, _ = surface.Nearest(points)(asked, 1, within=0.1)
+    inside = all_far[:, 0] < 0.1
+    assert np.allclose(close[inside, 0], all_far[inside, 0]) and np.isinf(close[~inside, 0]).all()
+
+
+def test_a_sphere_is_found_from_a_piece_of_it():
+    rng = np.random.default_rng(1)
+    p = surface.unit(rng.normal(size=(200, 3)) + [0, 0, 2]) * 0.0145 + [0.03, -0.1, 1.6]
+    center, radius = surface.fit_sphere(p)
+    assert np.allclose(center, [0.03, -0.1, 1.6], atol=1e-8) and abs(radius - 0.0145) < 1e-8
+
+
+def fake_hair(name, n=4000):
+    return hair.Strands(name, np.zeros((n, 4, 3)) + np.arange(n)[:, None, None], np.full(n, 4e-5), np.full(n, 0.5), np.ones(4))
+
+
+def test_a_camera_that_moves_off_loses_hairs_but_never_swaps_them():
+    before = None
+    for d in np.geomspace(0.15, 30, 60):
+        s = hair.thin([fake_hair("scalp")], d)[0]
+        assert np.array_equal(s.points[:, 0, 0], np.arange(len(s)))                              # always the first ones
+        assert abs(s.radius.sum() / (4000 * 4e-5) - 1) < 0.01                                    # and always as much hair to see
+        assert before is None or 0.88 * before < len(s) <= before                                # no jump between near distances
+        before = len(s)
+
+
+def test_down_and_baby_hairs_are_gone_far_away():
+    names = [s.name for s in hair.thin([fake_hair("scalp"), fake_hair("baby"), fake_hair("down")], 12.0)]
+    assert names == ["scalp"]
+
+
+def test_settings_explain_themselves_and_reject_unknown_names():
+    for kind in (eyes.EyeParams, hair.HairParams):
+        assert all(len(p["doc"]) > 15 for p in kind().describe())
+        with pytest.raises(ValueError):
+            kind.from_dict({"mullet": 1})
+    with pytest.raises(ValueError):
+        hair.HairParams.from_dict({"style": "mullet"})
+
+
+# ---------------------------------------------------------------- with the body
+@pytest.fixture(scope="module")
+def body():
+    return model.Model()
+
+
+@pytest.fixture(scope="module", params=[0, 11])
+def person(body, request):
+    """The average person, and a random one."""
+    identity = body.sample_identity(request.param) if request.param else None
+    return surface.Figure.from_model(body, identity)
+
+
+@pytest.fixture(scope="module")
+def settled(person):
+    return eyes.settle(person, look_at=CAMERA)
+
+
+@pytest.fixture(scope="module")
+def parts(settled):
+    return eyes.parts(settled[0])
+
+
+@needs_body
+def test_the_lids_cover_the_iris_as_asked_on_anyone(person, settled):
+    for asked in (None, eyes.EyeParams(upper_cover=2.6, lower_cover=0.0)):
+        now = settled[0] if asked is None else eyes.settle(person, CAMERA, asked)[0]
+        want = asked or eyes.EyeParams()
+        for upper, lower in eyes.lid_cover(now).values():
+            assert abs(upper - want.upper_cover) < 0.3 and abs(lower - want.lower_cover) < 0.3
+
+
+@needs_body
+def test_settling_moves_only_the_eyes_and_what_is_near_them(person, settled):
+    moved = np.linalg.norm(settled[0].vertices - person.vertices, axis=1)
+    centers = [g.center for g in eyes.globes(person).values()]
+    near = np.min([np.linalg.norm(person.vertices - c, axis=1) for c in centers], axis=0) < 0.036
+    assert moved[~near].max() == 0 and 0.0005 < moved.max() < 0.006
+
+
+@needs_body
+def test_both_eyes_look_at_the_point(settled):
+    for globe in eyes.globes(settled[0]).values():
+        assert globe.forward @ surface.unit(np.array(CAMERA) - globe.center) > 0.999
+
+
+@needs_body
+def test_the_eyes_do_not_roll_out_of_their_lids(person):
+    now, turned = eyes.aim(person, look_at=(3, 0.5, 1.6))
+    assert max(turned.values()) <= 22.01
+
+
+@needs_body
+def test_the_parts_are_thin_whole_and_on_the_eyes(settled, parts):
+    centers = np.array([g.center for g in eyes.globes(settled[0]).values()])
+    names = {s.name for s in parts.sheets}
+    assert {"tears_left", "tears_right", "lid_edge_left", "caruncle_right", "plica_left", "lip_film"} <= names
+    for s in parts.sheets:
+        assert np.isfinite(s.vertices).all() and s.quads.min() == 0 and s.quads.max() == len(s.vertices) - 1
+        assert all(len(v) == len(s.vertices) for v in s.values.values())
+        if s.name != "lip_film":
+            assert np.linalg.norm(s.vertices[:, None] - centers, axis=2).min(1).max() < 0.030
+
+
+@needs_body
+def test_the_lid_edge_is_a_narrow_band(parts):
+    for s in parts.sheets:
+        if s.material == "lid_edge":                                    # a wide one paints the lid red
+            rows = s.vertices.reshape(8, -1, 3)
+            red = s.values["film_t"].reshape(8, -1) < 0.9
+            width = (np.linalg.norm(np.diff(rows, axis=0), axis=2) * red[:-1]).sum(0)
+            assert width.max() < 0.0045
+
+
+@needs_body
+def test_lashes_grow_out_of_the_lids(settled, parts):
+    strands = {s.name: s for s in hair.grow(settled[0], parts.lids, hair.HairParams(density=0.2))}
+    lashes = strands["lashes"]
+    line = np.concatenate([lid.root for lid in parts.lids])
+    assert surface.Nearest(line)(lashes.points[:, 0])[0].max() < 0.002
+    forward = np.mean([g.forward for g in eyes.globes(settled[0]).values()], axis=0)
+    assert ((lashes.points[:, -1] - lashes.points[:, 0]) @ forward > 0).mean() > 0.98
+    length = np.linalg.norm(np.diff(lashes.points, axis=1), axis=2).sum(1)
+    assert 0.0105 > length.max() > 0.007
+
+
+@needs_body
+@pytest.mark.parametrize("style", ["crop", "bob"])
+def test_a_cut_fits_the_head(person, style):
+    params = hair.HairParams(style=style, density=0.3)
+    scalp = hair.grow(person, (), params)[0]
+    root, crown = scalp.points[:, 0], person.vertices[person["skin"], 2].max()
+    ears = person.vertices[person["ears"]]
+    skin = np.flatnonzero(person["skin"])
+    normal = surface.vertex_normals(person.vertices, person.quads[person.faces("skin")])[skin]
+    assert np.isfinite(scalp.points).all()
+    # hair down to the nape, none on the face, none left out at the crown
+    behind = root[:, 1] > ears[:, 1].max() + 0.02
+    assert ears[:, 2].min() - 0.045 < root[behind, 2].min() < ears[:, 2].min() + 0.005
+    face = person.vertices[person["hockey_mask"] & ~person["forehead_region"]]
+    assert surface.Nearest(face)(root)[0].min() > 0.0005
+    top = person.vertices[skin][person.vertices[skin, 2] > crown - 0.03]
+    assert surface.Nearest(root)(top)[0].max() < 0.006
+    # none missing right above the ears, where the rim of the ear stands off the head
+    ear = person["ears"][person.quads]
+    joint = np.unique(person.quads[ear.any(1) & ~ear.all(1)])
+    joint = joint[~person["ears"][joint]]
+    above = person.vertices[joint][person.vertices[joint, 2] > np.percentile(person.vertices[joint, 2], 90)]
+    assert surface.Nearest(root)(above)[0].max() < 0.007
+    # the hair stays out of the head
+    where = scalp.points[:3000, 4:].reshape(-1, 3)
+    far, i = surface.Nearest(person.vertices[skin])(where, 1, within=0.02)
+    i, near = i[:, 0], np.isfinite(far[:, 0])
+    deep = ((where - person.vertices[skin][i]) * normal[i]).sum(1) < -0.002
+    assert (deep & near).mean() < 0.02
+
+
+@needs_body
+def test_the_same_seed_gives_the_same_hair(person):
+    params = hair.HairParams(density=0.2, seed=3)
+    a, b = hair.grow(person, (), params)[0], hair.grow(person, (), params)[0]
+    assert np.array_equal(a.points, b.points)
+    assert len(a) != len(hair.grow(person, (), hair.HairParams(density=0.2, seed=4))[0])
+
+
+@needs_body
+def test_the_hair_turns_with_the_head(body):
+    """The cut is made on the unposed head: a nod carries it along."""
+    straight = surface.Figure.from_model(body)
+    c, s = np.cos(0.5), np.sin(0.5)
+    turn = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+    turned = surface.Figure(straight.vertices @ turn, straight.rest, straight.quads, straight.groups)
+    params = hair.HairParams(density=0.2)
+    a, b = hair.grow(straight, (), params)[0], hair.grow(turned, (), params)[0]
+    assert np.allclose(a.points @ turn, b.points, atol=1e-6)

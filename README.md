@@ -167,10 +167,13 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 
 ## People (experimental)
 
-A start on people, to stand beside the trees. So far it is a body and no more: no skin, hair or clothes yet.
+A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes and hair. No clothes
+yet, and hands without nails, so for now it is good for heads.
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
+geosky person woman                  # a portrait; about a minute, on a graphics card
+geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
 ```
 
 ```python
@@ -184,6 +187,7 @@ vertices, joints = person(rotations)
 The shape of the body, its 352 numbers for who someone is and 383 for what the face does, are Google's
 [GNM](https://github.com/google/GNM) v4 body model (Apache-2.0), which was learned from 3D scans of people. This is
 the one part of geosky that is not worked out from rules, and the file is downloaded from them, not kept here.
+Only `skin_flat_*.npz`, the body's skin unrolled flat, is derived from it and shipped (Apache-2.0 as well).
 The code is geosky's own. `geosky/people/model.py` gives the same vertices as GNM's to a thousandth of a millimeter
 and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
 correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
@@ -193,6 +197,13 @@ of it. Knees and elbows so far.
 `geosky/people/traits.py` finds a person by what they look like, in place of 352 unnamed numbers:
 `traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 22 traits, measured
 on the body and counted in standard deviations from the average, and `"woman"` and `"man"` are two sets to start from.
+
+Everything on the body is worked out, with no photographs. The skin is pores with furrows between them, laid over the body
+at true scale, and its color is pigment and blood; `melanin` runs evenly from very pale to very dark, set by published
+measurements of faces. The eyes have a cornea, a hollow iris, a strip of tears and a fitted lid; hair is grown strand by
+strand, in two cuts. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
+person serves for a close-up of an eye and for a figure far off. `geosky params skin`, `eyes` and `hair` list what can be
+changed, and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
 
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
 for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two
@@ -253,7 +264,7 @@ than silently drawn.
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
-| `geosky/people/` | A body that is evaluated, posed and deformed with NumPy (experimental) |
+| `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes and hair (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
 | `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |
