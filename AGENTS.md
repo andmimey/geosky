@@ -164,6 +164,7 @@ tuning: it draws the wood in seconds.
 | Old tree gone bare at the sides, with leaves in a cap on top | `renewal` 0.5 to 0.8, from the age it stops spreading on with `stages` |
 | Branches too low on the trunk | `clear_trunk`; `ground_clearance` trims what hangs low |
 | Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
+| Thin twigs look like bent wire when the camera is a few meters away | under `"mesh"` `bends` 4 to 6 and `twig_sides` 6; in `foliage` `detail` high |
 | Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |
 | Twigs in pairs or in flat sprays | `phyllotaxis` (opposite, distichous), `lateral_planar` |
 | Regular tiers (pine, fir) | `phyllotaxis: whorled`, `acrotony: 1`, `twig_vigor` |
