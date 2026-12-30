@@ -159,6 +159,8 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
         year = Year(before, sk, calendar_for(res["params"]))
         return Seasons.of([year], res, name, seed=seed, bark_seed=bark_seed, foliage=foliage, twig_cache=twig_cache).show(season, collection)
     t0 = clock()
+    if res["mesh"].shed > 0.0:
+        sk = sk.part(~tmesh.bare_twigs(sk, res["mesh"].shed, res["mesh"].shed_wood))
     objects, report = [], {}
     wood = _wood(sk, res, name, seed, _bark(res, seed if bark_seed is None else bark_seed), collection, report)
     objects.append(wood)
@@ -181,7 +183,8 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
         pts = tmesh.twig_points(sk, side_density=twigs.get("side_density", 0.5),
                                 sleeves=twigs.get("sleeve") is not None, seed=seed,
                                 level=twigs.get("level", 0.5), side_angle=twigs.get("side_angle", 50.0),
-                                phyllotaxis=res["params"].phyllotaxis)
+                                phyllotaxis=res["params"].phyllotaxis,
+                                short_shoots=twigs.get("short_shoots", 0.0), short_shoot_wood=twigs.get("short_shoot_wood", 0.012))
         pts.scale = pts.scale * twigs.get("scale", 1.0)
         count = 0
         for kind, key_name in ((0, "end"), (1, "side"), (2, "sleeve")):
@@ -276,7 +279,8 @@ class Seasons:
             self.twigs = (twig_cache or {}).get(key) or YearTwigs(res["foliage"], seed=seed)
             if twig_cache is not None:
                 twig_cache[key] = self.twigs
-        placement = {**(self.twigs.placement if self.twigs else {}), "phyllotaxis": res["params"].phyllotaxis}
+        placement = {**(self.twigs.placement if self.twigs else {}), "phyllotaxis": res["params"].phyllotaxis,
+                     "shed": res["mesh"].shed, "shed_wood": res["mesh"].shed_wood}
         for year in years:
             self.crowns.append(Crown(year, placement, evergreen=bool(self.twigs and self.twigs.p.evergreen),
                                      previous=self.crowns[-1] if self.crowns else earlier, seed=seed))

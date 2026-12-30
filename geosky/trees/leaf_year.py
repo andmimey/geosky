@@ -21,9 +21,9 @@ from types import SimpleNamespace
 import numpy as np
 
 from .leaf_parts import FLOWER, FOLIAGE, FRUIT, SIDE_BUD
-from .mesh import UP, TwigPoints
+from .mesh import UP, TwigPoints, bare_twigs, carries_short_shoot
 from .phenology import _ramp, branch_fall_time, leaf_fall_time, leaf_out_time, settle
-from .topology import unit_hash
+from .topology import Topology, unit_hash
 
 END, SIDE, SLEEVE = 0, 1, 2
 NEVER = 9.0
@@ -86,18 +86,21 @@ def _fall_time(cal, share) -> np.ndarray:
     return GUSTY * leaf_fall_time(cal, share) + (1.0 - GUSTY) * steady
 
 
-def follow(year, previous=None) -> SimpleNamespace:
+def follow(year, previous=None, placement: dict | None = None) -> SimpleNamespace:
     """What a :class:`Crown` has to know of the years before its own, for twigs to keep their identity: ``year`` and all
-    that ``previous`` followed. It is small, so the years themselves need not be kept."""
-    crown = Crown(year, {}, previous=previous)
-    return SimpleNamespace(foot=crown.foot, levels=crown.levels, in_after=crown.in_after, end_keys=crown.end_keys)
+    that ``previous`` followed. It is small, so the years themselves need not be kept. ``placement`` is needed only for its
+    ``shed`` and ``shed_wood``, on a tree that drops bare twigs."""
+    crown = Crown(year, placement or {}, previous=previous)
+    return SimpleNamespace(foot=crown.foot, levels=crown.levels, in_after=crown.in_after, end_keys=crown.end_keys, shed=crown.shed)
 
 
 class Crown:
     """All twigs of a tree during one :class:`~geosky.trees.phenology.Year`.
 
     ``placement`` is what ``foliage.make_twigs`` or ``foliage.YearTwigs`` says about placing its
-    twigs (side_density, side_angle, level, scale, sleeve). Pass the Crown of the year before as
+    twigs (side_density, short_shoots, short_shoot_wood, side_angle, level, scale, sleeve), with ``shed`` and ``shed_wood`` of
+    the tree's mesh. Bare twigs are picked as they stand when the year begins and stay away in the years after it, so none of
+    them comes back or goes in the middle of a season. Pass the Crown of the year before as
     ``previous`` when a sequence crosses the new year, or what :func:`follow` keeps of it, so that twigs keep their identity.
     ``at(time)`` gives the tree, its twigs and the state of their leaves at one moment.
     """
@@ -126,11 +129,20 @@ class Crown:
             known = previous.in_after[:n] >= 0
             self.foot[:n] = np.where(known, previous.foot[:n], self.foot[:n])
             self.levels[:n] = np.where(known, previous.levels[:n], self.levels[:n])
+        #: by the lasting number of a node: true where a twig is too bare to be drawn; None if all are drawn
+        self.shed = getattr(previous, "shed", None)
+        if placement.get("shed", 0.0) > 0.0:
+            gone = np.zeros(self.top, bool)
+            if self.shed is not None:
+                gone[:min(len(self.shed), self.top)] = self.shed[:self.top]
+            gone[b.uid[bare_twigs(b, placement["shed"], placement["shed_wood"])]] = True
+            self.shed = gone
         rows = [self._end_rows(previous)]
         if placement.get("sleeve") is not None:
             rows.append(self._wood_rows(SLEEVE, 1.0))
         else:
-            rows.append(self._wood_rows(SIDE, float(placement.get("side_density", 0.5))))
+            rows.append(self._wood_rows(SIDE, float(placement.get("side_density", 0.5)), float(placement.get("short_shoots", 0.0)),
+                                        float(placement.get("short_shoot_wood", 0.012))))
         join = {k: np.concatenate([r[k] for r in rows]) for k in rows[0]}
         #: kind of each twig, the number it is known by, the node it sits on (-1: at the tip of its shoot),
         #: when it appears and disappears, and whether it opens leaves this year
@@ -198,15 +210,17 @@ class Crown:
                 "light": np.concatenate([np.stack([light[tips], a.light[tips]], 1), np.repeat(b.light[ending, None], 2, 1)]),
                 "place": np.concatenate([a.pos[tips], b.pos[ending]])}
 
-    def _wood_rows(self, kind: int, density: float) -> dict:
-        """Side twigs on the young wood behind the tips, or needle sleeves around every piece of it."""
+    def _wood_rows(self, kind: int, density: float, short_shoots: float = 0.0, thin: float = 0.012) -> dict:
+        """Side twigs on the young wood behind the tips and, as ``short_shoots``, on older ``thin`` wood, or needle sleeves
+        around every piece of the young wood. A side twig can live on as a short shoot: both go by the same number."""
         y, b, a = self.year, self.year.before, self.year.after
 
         def carrying(sk):
             young = ((sk.year - sk.birth) <= sk.leaf_years) & (sk.parent >= 0) & (sk.tip != 2)
             if kind == SIDE:
                 young &= sk.tip != 1
-            return sk.uid[young & (_hash(sk.uid, 11 + self.seed) < density)]
+            chance = _hash(sk.uid, 11 + self.seed)
+            return sk.uid[young & (chance < density) | carries_short_shoot(sk, chance, short_shoots, thin)]
 
         now, then = carrying(a), carrying(b)
         kept = np.isin(now, then)
@@ -296,6 +310,8 @@ class Crown:
         y, b, a = self.year, self.year.before, self.year.after
         time = float(np.clip(time, 0.0, 1.0))
         sk = y.at(time)
+        if self.shed is not None:
+            sk = sk.part(~Topology(sk.parent, sk.main).descendants_of(self.shed[sk.uid]))
         w = float(settle(self.cal, time))
         ia, was = self.in_after[sk.uid], np.maximum(y.was, 0)
         old = ~y.new

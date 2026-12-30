@@ -107,6 +107,50 @@ def test_bends_round_the_corners_of_twigs():
     assert spread.max() < 1e-6
 
 
+def test_bare_twigs_are_not_drawn():
+    """What ``shed`` takes is thin wood with few leaves for its length, whole twigs of it, and what is left passes the same test."""
+    sk, _ = grow("english_oak", age=45)
+    assert MeshParams().shed == 0.0
+    gone = tmesh.bare_twigs(sk, 1.5, 0.012)
+    assert 0 < gone.sum() < 0.8 * len(sk)
+    inner = sk.parent >= 0
+    assert gone[inner][gone[sk.parent[inner]]].all(), "all that grows from a shed twig goes with it"
+    assert not gone[sk.order == 0].any() and sk.radius[gone].max() < 0.012, "trunk and thick branches stay"
+    left = sk.part(~gone)
+    assert np.allclose(left.pos, sk.pos[~gone]) and (left.parent < np.arange(len(left))).all()
+    assert not tmesh.bare_twigs(left, 1.5, 0.012).any()
+
+    def tips_per_meter(s):
+        thin = (s.radius < 0.012) & (s.parent >= 0)
+        return (s.tip == 1).sum() / np.linalg.norm(s.pos[thin] - s.pos[s.parent[thin]], axis=1).sum()
+
+    assert tips_per_meter(left) > 1.15 * tips_per_meter(sk)
+    tmesh.build_mesh(left, MeshParams())
+    assert not tmesh.bare_twigs(grow("english_oak", age=3)[0], 6.0, 0.012)[0], "a sapling keeps its stem"
+
+
+def test_short_shoots_stand_on_older_thin_wood():
+    sk, _ = grow("english_oak", age=45)
+    plain = tmesh.twig_points(sk, side_density=0.5)
+    more = tmesh.twig_points(sk, side_density=0.5, short_shoots=0.8, short_shoot_wood=0.01)
+    older = (sk.year - sk.birth) > sk.leaf_years
+    assert not older[plain.node[plain.kind == 1]].any()
+    added = more.node[more.kind == 1]
+    added = added[older[added]]
+    assert len(added) and sk.radius[added].max() < 0.01
+    assert len(more) == len(plain) + len(added), "the other twigs stay"
+    can = older & (sk.tip == 0) & (sk.parent >= 0)
+    share = [np.isin(np.nonzero(can & (sk.radius >= a) & (sk.radius < b))[0], added).mean() for a, b in ((0.0, 0.004), (0.007, 0.01))]
+    assert share[0] > 0.55 and share[1] < 0.6 * share[0], "fewer as the wood thickens"
+
+
+def test_short_shoots_do_not_change_the_twigs_themselves():
+    from geosky.trees.foliage import FoliageParams, _model_key
+
+    keys = {_model_key(FoliageParams.from_dict(d), 1, "year") for d in ({}, {"short_shoots": 0.5}, {"short_shoot_wood": 0.02})}
+    assert len(keys) == 1 and _model_key(FoliageParams.from_dict({"leaves": 9}), 1, "year") not in keys
+
+
 def test_twig_points_are_unit_frames():
     sk, _ = grow(age=12)
     pts = tmesh.twig_points(sk)

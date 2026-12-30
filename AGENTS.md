@@ -165,6 +165,7 @@ tuning: it draws the wood in seconds.
 | Branches too low on the trunk | `clear_trunk`; `ground_clearance` trims what hangs low |
 | Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
 | Thin twigs look like bent wire when the camera is a few meters away | under `"mesh"` `bends` 4 to 6 and `twig_sides` 6; in `foliage` `detail` high |
+| Bare thin whips with a few leaves at the end, seen from under an old crown | under `"mesh"` `shed` 1 to 1.5 leaves out the barest twigs; in `foliage` `short_shoots` 0.3 to 0.6 puts leaves along the wood behind the tips. Both act when the tree is drawn, so its trunk and limbs stay as they are |
 | Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |
 | Twigs in pairs or in flat sprays | `phyllotaxis` (opposite, distichous), `lateral_planar` |
 | Regular tiers (pine, fir) | `phyllotaxis: whorled`, `acrotony: 1`, `twig_vigor` |

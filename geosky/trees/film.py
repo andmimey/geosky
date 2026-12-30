@@ -178,7 +178,7 @@ class Growth:
                     continue
                 passed = Year(before, latest[i], self.calendars[i])
                 if k <= first:
-                    self.earlier[i] = follow(passed, self.earlier[i])
+                    self.earlier[i] = follow(passed, self.earlier[i], {name: getattr(self.resolved[i]["mesh"], name) for name in ("shed", "shed_wood")})
                 else:
                     self.lives[i].append(passed)
 

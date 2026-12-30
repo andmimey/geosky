@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..paramset import P as _P, ParamSet
-from .topology import unit_hash
+from .topology import Topology, unit_hash
 
 UP = np.array([0.0, 0.0, 1.0])
 
@@ -39,6 +39,8 @@ class MeshParams(ParamSet):
     twig_sides: int = P(4, 3, 12, "Sides of the thinnest twigs. 3 for forests seen from far off, 6 where twigs are seen against the sky up close.")
     side_falloff: float = P(0.55, 0.0, 1.0, "How the number of sides follows thickness, from trunk_sides down to twig_sides. 1 gives a branch half as thick half the sides; 0 gives every branch as many sides as the trunk.")
     bends: int = P(1, 1, 8, "Pieces that the wood between two nodes is drawn in, along a smooth curve through both. 1 draws one straight piece, and a thin twig turns a sharp corner at every node, like bent wire. That does not show in a whole tree. 4 to 6 suit a branch seen from a few meters away. The mesh grows by the same factor.")
+    shed: float = P(0.0, 0.0, 6.0, "Growing tips that a thin branch must have for each meter of its bare wood; one with fewer is not drawn, and its leaves go with it. An old oak drops such twigs of its own accord. 0 draws all of them. Look up from under an old crown and long bare whips with a few leaves at the end stand against the sky. In an oak of 140 years 1 takes a fifth of the thin wood and 1.5 half of it. Nothing grows differently, so trunk and limbs stay as they are.")
+    shed_wood: float = P(0.012, 0.001, 0.1, "Radius in meters up to which a branch counts as thin for shed.")
     collar: float = P(0.45, 0.0, 1.5, "Swelling of a branch where it leaves its parent. 0 is a plain cylinder; 0.5 gives a visible branch collar.")
     flare: float = P(1.5, 1.0, 4.0, "How much wider the trunk is at the ground than at breast height, from root buttressing.")
     flare_height: float = P(0.5, 0.05, 4.0, "Height in meters over which the root flare fades into the trunk. As a guide use about twice the trunk radius.")
@@ -100,6 +102,30 @@ def _curved(center: np.ndarray, rad: np.ndarray, axis: np.ndarray, pieces: int) 
     turn = np.concatenate([np.full(n, pieces), np.repeat(np.arange(1, pieces), len(b))])
     order = np.lexsort((turn, came))
     return (np.concatenate([center, between.reshape(-1, 3)])[order], np.concatenate([rad, thick.ravel()])[order], came[order])
+
+
+def bare_twigs(sk, least: float, wood: float) -> np.ndarray:
+    """True for the nodes of thin branches that are too bare to be drawn (``shed`` and ``shed_wood`` of :class:`MeshParams`).
+
+    Oaks, poplars and willows drop weak twigs that no longer pay for their wood, and wind and snow take them from other trees.
+    The simulation sheds what gets too little light for its wood; what is left can still be a run of a meter or more with one
+    tuft of leaves at the end. The twigs are judged from their tips inward: a branch loses its own bare side twigs first and
+    then goes as well if what is left of it has fewer than ``least`` growing tips for each meter of wood without leaves.
+    The trunk always stays.
+    """
+    topo = Topology(sk.parent, sk.main)
+    above = np.maximum(sk.parent, 0)
+    leafy = ((sk.year - sk.birth) <= sk.leaf_years) & (sk.tip != 2) | (sk.tip == 1)
+    bare = np.where(leafy | (sk.parent < 0), 0.0, np.linalg.norm(sk.pos - sk.pos[above], axis=1))
+    may_go = (sk.radius < wood) & (topo.order > 0) & (sk.parent >= 0)
+    tips, meters, goes = (sk.tip == 1).astype(np.float64), bare, np.zeros(len(sk), bool)
+    outward = np.argsort(topo.depth, kind="stable")
+    for level in np.split(outward, np.cumsum(np.bincount(topo.depth))[:-1])[::-1]:
+        goes[level] = may_go[level] & (tips[level] < least * meters[level])
+        kept = level[~goes[level] & (sk.parent[level] >= 0)]
+        np.add.at(tips, above[kept], tips[kept])
+        np.add.at(meters, above[kept], meters[kept])
+    return topo.descendants_of(goes)
 
 
 def build_mesh(sk, params: MeshParams | None = None, seed: int = 0, ground: float | None = None) -> MeshData:
@@ -311,9 +337,22 @@ class TwigPoints:
         return np.stack([self.up, y, self.forward], axis=-1)
 
 
+def carries_short_shoot(sk, chance: np.ndarray, share: float, wood: float) -> np.ndarray:
+    """True for the nodes of older wood that carry a short leafy shoot. ``chance`` is a lasting random number for each node.
+
+    Some buds of a shoot do not grow out into a branch. They grow by millimeters a year, or a few centimeters, with a tuft of
+    leaves on them, and live on like that for years, which is why the older twigs of oak, beech, birch and fruit trees are not
+    bare. They die as the wood thickens: ``share`` is what the thinnest wood carries, and on wood of the radius ``wood`` (meters) none are left.
+    """
+    if share <= 0.0:
+        return np.zeros(len(sk), bool)
+    old = ((sk.year - sk.birth) > sk.leaf_years) & (sk.tip == 0) & (sk.parent >= 0)
+    return old & (chance < share * np.clip(1.0 - (sk.radius / wood) ** 2, 0.0, 1.0))
+
+
 def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int = 0,
                 side_angle: float = 50.0, level: float = 0.5, roll_jitter: float = 0.35,
-                phyllotaxis: str = "spiral") -> TwigPoints:
+                phyllotaxis: str = "spiral", short_shoots: float = 0.0, short_shoot_wood: float = 0.012) -> TwigPoints:
     """Decide where twigs sit on a skeleton.
 
     End twigs go on every living shoot tip. Side twigs go on a share ``side_density`` of the
@@ -326,6 +365,8 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
     ``distichous``: one at a node, left and right in turn, in a level plane. ``opposite``: two at a node,
     facing away from each other, each pair square to the last. ``side_density`` stays the share of nodes
     that carry side twigs, so an opposite species gets twice as many of them for the same number.
+
+    ``short_shoots`` and ``short_shoot_wood`` put side twigs on older wood as well, see :func:`carries_short_shoot`.
     """
     # Every random choice is keyed to the node it belongs to, so a twig keeps its place, size and turn
     # when the same tree is built at another moment and its arrays are in another order.
@@ -366,9 +407,11 @@ def twig_points(sk, side_density: float = 0.5, sleeves: bool = False, seed: int 
         length.append(ln[ok])
         src.append(seg_nodes[ok])
         slot.append(np.full(int(ok.sum()), 2))
-    elif side_density > 0 and len(behind):
+    elif side_density > 0 and len(behind) or short_shoots > 0:
         paired = phyllotaxis == "opposite"
-        chosen = behind[unit_hash(ids[behind], salt) < side_density]
+        chance = unit_hash(ids, salt)
+        chosen = np.nonzero(young & (sk.tip != 1) & (chance < side_density)
+                            | carries_short_shoot(sk, chance, short_shoots, short_shoot_wood))[0]
         h = sk.heading[chosen]
         # depth counts nodes from the root and never changes, so a twig stays on its side of the shoot
         phi = (sk.depth[chosen] * np.pi if phyllotaxis == "distichous" else sk.depth[chosen] * np.pi / 2 if paired

@@ -1021,6 +1021,16 @@ class Skeleton:
     def __len__(self) -> int:
         return len(self.pos)
 
+    def part(self, stays: np.ndarray) -> "Skeleton":
+        """The same tree with only the nodes for which ``stays`` is true. If a node goes, all that grows from it has to go as
+        well (``Topology.descendants_of``)."""
+        n = len(self)
+        place = np.append(np.where(stays, np.cumsum(stays) - 1, -1), -1)          # the last one is for "none", which is -1
+        own = {k: v[stays] if isinstance(v, np.ndarray) and len(v) == n and k != "origin" else v for k, v in vars(self).items()}
+        own["parent"], own["main"] = place[own["parent"]], place[own["main"]]
+        topo = Topology(own["parent"], own["main"])
+        return Skeleton(**{**own, **{k: getattr(topo, k) for k in ("order", "head", "index", "is_main", "depth", "child_count")}})
+
     def metrics(self) -> dict:
         """Size figures a forester would quote."""
         rel = self.pos - self.origin

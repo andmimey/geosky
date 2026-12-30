@@ -97,6 +97,8 @@ class FoliageParams(ParamSet):
     twig_radius: float = P(0.003, 0.0005, 0.01, "Radius of an end twig at its base in meters. Match it to the tree's tip_radius.", "arrangement")
     twig_tip_radius: float = P(0.0011, 0.0003, 0.006, "Radius of a shoot at its tip in meters.", "arrangement")
     side_density: float = P(0.75, 0.0, 1.0, "Share of the young nodes behind the shoot tips that carry a side twig. Raise it to fill the inside of the crown.", "arrangement")
+    short_shoots: float = P(0.0, 0.0, 1.0, "Share of the nodes on older thin wood that carry a short leafy shoot, which is a side twig (side_leaves, side_length). Without them all leaves are at the ends, and the wood behind them is bare. 0.3 to 0.6 suits an old oak or beech seen from under its crown. They get fewer as the wood thickens. Not for conifers.", "arrangement")
+    short_shoot_wood: float = P(0.012, 0.001, 0.05, "Radius in meters from which wood carries no short shoots any more.", "arrangement")
     side_angle: float = P(50.0, 5.0, 100.0, "Angle in degrees between a side twig or side shoot and the shoot it grows from.", "arrangement")
     level: float = P(0.55, 0.0, 1.0, "How strongly twigs turn their upper side to the sky. 0.9 for flat sprays (beech, fir), 0.3 for random.", "arrangement")
 
@@ -503,12 +505,19 @@ def _to_mesh(name: str, data: dict, materials: dict[int, object]):
     return mesh
 
 
+def _model_key(p, seed: int, stage: str) -> str:
+    """A short name for the twig models that these parameters make; the models' random numbers come from it too. What only says
+    where twigs stand is left out, so short shoots change nothing about the twigs themselves."""
+    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood")}
+    return hashlib.sha1(json.dumps([shape, seed, stage], sort_keys=True).encode()).hexdigest()[:8]
+
+
 def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     """Build the twig models for one kind of foliage.
 
     ``spec`` is a preset name, or ``{"preset": name, ...FoliageParams overrides}``. Returns the
     collections of variants (``end``, ``side`` or ``sleeve``), how the tree should place them
-    (``side_density``, ``side_angle``, ``level``, ``scale``, ``sleeve_unit``) and a ``report``.
+    (``side_density``, ``short_shoots``, ``short_shoot_wood``, ``side_angle``, ``level``, ``scale``, ``sleeve_unit``) and a ``report``.
     A second call with the same arguments returns the collections already in the file.
     """
     import bpy
@@ -519,12 +528,12 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     t0 = time.time()
     name, p = _resolve(spec)
     stage = season_stage(p, season)
-    key = hashlib.sha1(json.dumps([p.to_dict(), seed, season], sort_keys=True).encode()).hexdigest()[:8]
+    key = _model_key(p, seed, season)
     label = f"geosky_{name}_{season}_{key}"
     conifer = p.leaf_type in NEEDLE_TYPES
     kinds = ("end", "sleeve") if conifer else ("end", "side")
     result = {"end": None, "side": None, "sleeve": None, "side_density": p.side_density, "side_angle": p.side_angle,
-              "level": p.level, "scale": p.scale}
+              "level": p.level, "scale": p.scale, "short_shoots": p.short_shoots, "short_shoot_wood": p.short_shoot_wood}
     if conifer:
         result["sleeve_unit"] = p.sleeve_unit
 
@@ -581,11 +590,12 @@ class YearTwigs:
 
         self.name, self.p = _resolve(spec)
         p = self.p
-        key = hashlib.sha1(json.dumps([p.to_dict(), seed, "year"], sort_keys=True).encode()).hexdigest()[:8]
+        key = _model_key(p, seed, "year")
         self.label = f"geosky_{self.name}_year_{key}"
         conifer = p.leaf_type in NEEDLE_TYPES
         self.kinds = {END: "end", SLEEVE: "sleeve"} if conifer else {END: "end", SIDE: "side"}
         self.placement = {"side_density": p.side_density, "side_angle": p.side_angle, "level": p.level, "scale": p.scale,
+                          "short_shoots": p.short_shoots, "short_shoot_wood": p.short_shoot_wood,
                           "sleeve": True if conifer else None, "sleeve_unit": p.sleeve_unit if conifer else None}
         self.materials = {LEAF: shading.leaf_material(self.label + "_leaf", p, hex_rgb(p.leaf_color), None),
                           STEM: shading.stem_material(self.label + "_stem", p),

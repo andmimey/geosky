@@ -13,7 +13,7 @@ from geosky.trees.phenology import Year, calendar_for
 from geosky.trees.sim import Stand, Tree
 
 
-def seasons(species, age=14, seed=3):
+def seasons(species, age=14, seed=3, **more):
     """What ``tree.Seasons`` holds after two years, without the twig models, which need Blender."""
     res = tree.resolve({"species": species, "age": age})
     grown = Tree(res["params"], seed=seed)
@@ -25,7 +25,7 @@ def seasons(species, age=14, seed=3):
         shots.append(grown.skeleton())
     cal = calendar_for(res["params"])
     years = [Year(a, b, cal) for a, b in zip(shots, shots[1:])]
-    placement = {"side_density": 0.6, "side_angle": 50.0, "level": 0.5, "scale": 1.0, "phyllotaxis": res["params"].phyllotaxis}
+    placement = {"side_density": 0.6, "side_angle": 50.0, "level": 0.5, "scale": 1.0, "phyllotaxis": res["params"].phyllotaxis, **more}
     first = Crown(years[0], placement)
     return types.SimpleNamespace(years=years, crowns=[first, Crown(years[1], placement, previous=first)], name="t", shots=shots)
 
@@ -51,6 +51,25 @@ def test_twigs_keep_their_place_through_the_year(oak):
             assert len(i) > 0.9 * len(before[0]), "it is the same crown, also across the new year"
             assert np.linalg.norm(points.position[j] - before[1][i], axis=1).max() < 0.12
         before = key, points.position
+
+
+def test_shed_twigs_stay_away_and_short_shoots_stay():
+    """Bare twigs are gone from the first day on and for good, and a short shoot is the same twig in both years."""
+    s = seasons("english_oak", age=32, shed=1.5, shed_wood=0.012, short_shoots=0.6, short_shoot_wood=0.012)
+    first, second = s.crowns
+    assert first.shed.any() and second.shed[:len(first.shed)][first.shed].all()
+    for time in (0.0, 0.5, 1.0, 1.5, 2.0):
+        k = min(int(time), 1)
+        sk, points, _, _ = s.crowns[k].at(time - k)
+        assert not s.crowns[k].shed[sk.uid].any() and (sk.parent < np.arange(len(sk))).all()
+        assert np.allclose(sk.pos[points.node[points.kind == 1]], points.position[points.kind == 1])
+        assert ((sk.year - sk.birth)[points.node[points.kind == 1]] > 3).any()
+    before = None
+    for time in np.arange(0.4, 0.9, 0.05):
+        key, points, _, _ = shown(s, time)
+        if before is not None:
+            assert len(np.intersect1d(before, key)) > 0.97 * len(before), "none of them goes in the middle of the season"
+        before = key
 
 
 def test_leaves_only_fall_once_and_all_come_down(oak):
