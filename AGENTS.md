@@ -270,7 +270,7 @@ A boulder that weathers until it is a ball, greens over and gathers its own clou
       "sequence": {"frames": 24, "vary": {
         "rocks.0.age": [0.3, 1, 1, 1], "rocks.0.wear": [0, 0.4, 0.8, 1], "rocks.0.lift": [0, 0.2, 0.5, 0.5],
         "rocks.0.greenery": [0, 0.2, 0.6, 0.9],
-        "clouds.0.time": [0, 20], "clouds.0.coverage": [0, 0, 0.1, 0.25], "clouds.0.gap": [0.05, 0.05, 0.03, 0.016]}}
+        "clouds.0.time": [0, 20], "clouds.0.coverage": [0, 0, 0.15, 0.35], "clouds.0.gap": [0.1, 0.1, 0.08, 0.04]}}
     }
 
 The ball is about as wide as the boulder was high, since stone is only lost. `greenery` is the share of the stone that
@@ -278,12 +278,16 @@ is covered, `greenery_height` how tall the moss gets in the hollows (0.03 m on a
 the ball), and it wants a `detail` of 200 or more. The clouds are fitted to the ball: their sizes in the preset are for a ball 1 m
 across, and any length you give yourself is taken as it is. Film `coverage` from 0 and they gather. While the rock still
 has corners, a larger `gap` keeps the clouds clear of them. To let the world turn, change `turn` of the rock and `rotation` of the
-clouds alike. A camera can go into the clouds: `near` puts a finer grid where it does, and the camera then wants a
+clouds alike. With `gather` the clouds keep to the side that faces the camera, so that the edge of the ball stays clear, and
+a sun in front and to one side (30 to 70 degrees from the camera's bearing) makes them white and lays their shadows beside
+them; with the sun behind the ball they are gray. A camera can go into the clouds: `near` puts a finer grid where it does, and the camera then wants a
 `clip_start` far below 0.05 (from Python). The report gives the middle and radius of the ball under `parts.rocks`.
 
 | You see | Change |
 | --- | --- |
-| A glass ball, or a ring all around the world | lower `coverage` and `optical_depth`, a smaller third number of `size`; the eye looks along the clouds at the rim, so everything counts many times there |
+| A glass ball, a ring all around the world, or a white edge that melts into a white page | `gather` toward the camera, such as [15, 180, 55, 0]; the eye looks along the clouds at the rim, so everything counts many times there |
+| Clouds like paint, with nothing to be seen through them | lower `optical_depth` to 0.4, raise `unevenness` and `wispiness` |
+| Dark knobs of stone in the white | raise `gap` |
 | Marble, or ink in water | lower `curl` to 0.2 |
 | Clouds with an outline | raise `edge_softness` to 1, lower `optical_depth` |
 | A pebble with fog on it instead of a world | lower `streak_width` and `streak_length` together, and raise `resolution` |

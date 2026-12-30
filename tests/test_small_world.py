@@ -222,7 +222,9 @@ def test_the_preset_makes_weather_and_a_window_the_same_weather():
     amount = whole.amount(way)
     assert 0.1 < (amount > 0.2).mean() < 0.6
     way = way[way @ spot > np.cos(0.2)]
-    assert np.abs(whole(way * np.float32(whole.base + 0.5 * whole.thickness)) - part(way * np.float32(whole.base + 0.5 * whole.thickness))).mean() < 0.02
+    here, there = (w(way * np.float32(whole.base + 0.5 * whole.thickness)) for w in (whole, part))
+    # the same weather, read from two grids of directions that do not lie on each other
+    assert np.abs(here - there).mean() < 0.06 * here.mean() and np.corrcoef(here, there)[0, 1] > 0.995
     coarse, fine = clouds._shell_parts(p, 4)
     assert fine[2]["voxel"] == pytest.approx(coarse[2]["voxel"] / 3.0) and fine[2]["coarse"] == coarse[2]["voxel"]
 
@@ -237,6 +239,25 @@ def test_the_two_pieces_of_a_shell_fit_together():
     assert mine.any() and (mine == shell.in_window(coarse, spot, 0.4, cells)).all()
     away = np.arccos(np.clip(points @ spot / 1.1, -1.0, 1.0))
     assert mine[away < 0.4 - 2.0 * cells].all() and not mine[away > 0.4 + 2.0 * cells].any()
+
+
+def test_clouds_gather_where_they_are_told_to():
+    """All of them there, a share of them elsewhere, and the place stands still while the veils go round."""
+    way, spot, reach = directions(8000), shell.direction(15.0, 180.0), np.radians(50.0)
+    away = np.arccos(np.clip(way @ spot, -1.0, 1.0))
+    everywhere, left, none = (weather(turn=1.2, **more).amount(way) for more in ({}, {"gather": (spot, reach, 0.2)}, {"gather": (spot, reach, 0.0)}))
+    near, far = away < 0.55 * reach, away > 1.45 * reach
+    assert np.allclose(left[near], everywhere[near], atol=0.02) and np.allclose(none[near], everywhere[near], atol=0.02)
+    assert 0.0 < left[far].mean() < 0.2 * everywhere[far].mean() and none[far].max() < 1e-3
+    assert (left <= everywhere + 0.02).all()
+
+
+def test_the_gathering_place_is_a_compass_bearing_however_the_clouds_are_turned():
+    spec = {"preset": "small_world", "time": 20.0, "gather": [15.0, 200.0, 50.0, 0.1]}
+    for turned in (0.0, 35.0):
+        look = clouds._shell_look(clouds.params_from_spec(clouds.fit_around({**spec, "rotation": turned}, [0.0, 0.0, 0.0], 1.0)), 1)
+        # the object is turned clockwise by this much when it is placed
+        assert np.allclose(shell.turned(np.array(look["gather"][0]), -np.radians(turned)), shell.direction(15.0, 200.0), atol=1e-5)
 
 
 def test_a_shell_grows_with_its_ball():

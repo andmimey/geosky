@@ -119,7 +119,7 @@ class CloudParams(ParamSet):
     wispiness: float = P(0.35, 0.0, 1.0, "Share of the skin that is torn into wisps. 0 for a young, hard-edged cloud, 0.3 to 0.5 for ordinary fair weather, 0.8 for a cloud that is falling apart. For cirrus and a sheet, how much of it is fine fibers rather than an even veil. In a sheet 0.4 is an even milk, 0.7 to 0.9 silk with fine threads, 1 combed hair. The same for a shell.", "edges")
 
     # -------------------------------------------------------------------- water
-    optical_depth: float = P(120.0, 0.2, 3000.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. For a cloud that fills a large picture use 500 to 900, which keeps the fine billows crisp. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3. A sheet 1 to 2 for a veil the land shows through everywhere, 3 for one that closes in places, 6 for a white floor that is dark from below. A shell 1 to 2: at the rim of the ball the eye looks along it, and it is many times as opaque there.", "water")
+    optical_depth: float = P(120.0, 0.2, 3000.0, "How opaque the cloud is from base to top. Cumulus 80 to 160: raise it for harder shading between billows and darker bases, lower it to 30 to 50 for a small, thin, milky cloud. For a cloud that fills a large picture use 500 to 900, which keeps the fine billows crisp. Stratocumulus 8 to 20; above that the underside turns nearly black. Cirrus 0.5 to 3. A sheet 1 to 2 for a veil the land shows through everywhere, 3 for one that closes in places, 6 for a white floor that is dark from below. A shell 0.3 to 0.6: only the hearts of its bands turn white and the ground shows through the rest. 1 to 2 is a closed white. At the rim of the ball the eye looks along it, and it is many times as opaque there.", "water")
     base_water: float = P(0.45, 0.05, 1.0, "Density at the base relative to the crown. Lower lets light through the underside and softens it. For a sheet, the water of its lowest veils: 0.2 to 0.5 lets it thin out downward.", "water")
     unevenness: float = P(0.35, 0.0, 1.0, "How much the density varies from place to place inside the cloud. 0 looks like cotton of one grade; 0.3 to 0.5 mixes firm and thin parts.", "water")
 
@@ -133,7 +133,8 @@ class CloudParams(ParamSet):
     lump_size: float = P(700.0, 100.0, 5000.0, "Width in meters of the rounded cells of a stratocumulus deck.", "field")
     streak_length: float = P(5000.0, 0.01, 30000.0, "Length in meters over which a cirrus streak fades out, or of the threads of a sheet or shell, about 6 to 10 times streak_width there. The preset of a shell has it for a ball 1 m across, and around a rock it grows with the ball.", "field")
     curl: float = P(0.5, 0.0, 2.0, "How much cirrus streaks bend. 0 is combed straight, 1 gives hooks and curls. In a sheet it also turns the threads of the upper veils across those of the lower ones; 0.5 is a gentle weave. In a shell it is how far the wind has wound the clouds up: 0 is plain bands, 0.3 soft hooks and long waves, 1 marble.", "field")
-    gap: float = P(0.06, 0.0, 1.0, "Shell: height of the cloud bases above the ball, as a share of its diameter. At 0.016 crags stand out of the clouds like peaks and the air under them shows only at the rim; 0.05 floats clear of everything on it.", "field")
+    gap: float = P(0.06, 0.0, 1.0, "Shell: height of the cloud bases above the ball, as a share of its diameter. At 0.016 crags stand out of the clouds like dark knobs; 0.04 floats just clear of a mossy boulder worn round, and its shadow falls beside it.", "field")
+    gather: list | None = P(None, doc="Shell: the place where its clouds gather: latitude, compass bearing, reach in degrees, and the share that is left beyond it, 0 to 1. Away from that place fewer clouds form, and those are thinner. A planet seen from a camera in the south keeps a clear outline with [15, 180, 50, 0.15]: its clouds lie on the side that faces the camera and cross the rim as thin, broken veils. The place stands still while the clouds drift through it. Empty spreads them over the whole ball.", group="field")
     near: list | None = P(None, doc="Shell: a round piece in finer detail, for a camera that goes into the clouds there: latitude, compass bearing, radius in meters, and how many times finer. For example [40, 230, 0.15, 4]. It stays in its place while the clouds drift through. Its edge can show as a faint thin line in smooth cloud seen from close by, so keep that out of the picture.", group="field")
 
     # --------------------------------------------------------------------- life
@@ -207,9 +208,9 @@ PRESETS: dict[str, dict] = {
     },
     "small_world": {
         "description": "The silky clouds of a planet around a ball one meter across, such as a mossy boulder worn round: thin veils, bands and slow swirls that float over it.",
-        "kind": "shell", "position": [0.0, 0.0, 0.5], "size": [1.0, 1.0, 0.018], "coverage": 0.25, "gap": 0.016, "veils": 3,
-        "streak_length": 0.4, "streak_width": 0.07, "curl": 0.3, "wispiness": 0.7, "undulation": 0.22, "wave_length": 0.25, "trails": 0.6,
-        "edge_softness": 1.0, "base_water": 0.5, "unevenness": 0.35, "optical_depth": 1.4, "visibility": 0.0, "silver_lining": 0.3, "drift": 0.0001,
+        "kind": "shell", "position": [0.0, 0.0, 0.5], "size": [1.0, 1.0, 0.018], "coverage": 0.35, "gap": 0.04, "veils": 3,
+        "streak_length": 0.4, "streak_width": 0.07, "curl": 0.3, "wispiness": 0.9, "undulation": 0.22, "wave_length": 0.25, "trails": 0.6,
+        "edge_softness": 1.0, "base_water": 0.5, "unevenness": 0.7, "optical_depth": 0.42, "visibility": 0.0, "silver_lining": 0.0, "drift": 0.0001,
         "shear": 0.5, "renewal": 90.0, "resolution": 800,
     },
     "altostratus": {
@@ -645,10 +646,15 @@ def _shell_look(p, seed: int) -> dict:
     ball, base = 0.5 * p.size[0], 1.0 + 2.0 * p.gap
     minutes = 0.0 if p.time is None else round(p.time, 4)
     around = 60.0 * minutes / (ball * base)
+    gather = None
+    if p.gather:
+        latitude, bearing, reach, left = (float(v) for v in p.gather)
+        gather = (tuple(round(float(v), 6) for v in shell.direction(latitude, bearing - p.rotation)), math.radians(reach), min(max(left, 0.0), 1.0))
     return dict(seed=seed, minutes=minutes, coverage=p.coverage, base=base, thickness=p.size[2] / ball, veils=p.veils,
                 streak_length=p.streak_length / ball, streak_width=p.streak_width / ball, curl=p.curl, wispiness=p.wispiness,
                 undulation=p.undulation, wave_length=p.wave_length / ball, trails=p.trails, edge_softness=p.edge_softness,
-                base_water=p.base_water, unevenness=p.unevenness, renewal=p.renewal, turn=p.drift * around, shear=p.shear * p.size[2] / 1000.0 * around)
+                base_water=p.base_water, unevenness=p.unevenness, renewal=p.renewal, turn=p.drift * around, shear=p.shear * p.size[2] / 1000.0 * around,
+                gather=gather)
 
 
 def _shell_parts(p, seed: int) -> list[tuple]:

@@ -132,10 +132,11 @@ class Weather:
     def __init__(self, *, seed: int, minutes: float, coverage: float, base: float, thickness: float, veils: int, streak_length: float,
                  streak_width: float, curl: float, wispiness: float, undulation: float, wave_length: float, trails: float,
                  edge_softness: float, base_water: float, unevenness: float, renewal: float, turn: float, shear: float, finest: float,
-                 window: tuple | None = None):
+                 gather: tuple | None = None, window: tuple | None = None):
         """``base`` is the distance of the lowest cloud from the middle of the ball. ``turn`` is how far the wind has carried the
         middle of the layer east, in radians, and ``shear`` how much farther its top than its base. ``finest`` is the
-        spacing of the grid: finer patterns are left out. With ``window``, a direction and an angle in radians, only that part
+        spacing of the grid: finer patterns are left out. ``gather`` is a direction, an angle in radians and the share of the
+        clouds that is left where they are farther than that angle from it. With ``window``, a direction and an angle in radians, only that part
         of the ball is worked out."""
         self.__dict__.update({k: v for k, v in locals().items() if k != "self"})
         self.phase = minutes / renewal
@@ -146,13 +147,18 @@ class Weather:
         z = np.array([math.sin(lean) * math.cos(about), math.sin(lean) * math.sin(about), math.cos(lean)])
         x = _unit(np.cross([0.0, 1.0, 0.0], z))
         self.belts = np.stack([x, np.cross(z, x), z], axis=1).astype(np.float32)
-        self.level = NormalDist().inv_cdf(1.0 - min(max(coverage, 1e-7), 0.999))
+        self.level = self._level(coverage)
         self.veils = self._stack(rng)
         # Nothing lies nearer to the middle of the ball than ``low`` or farther than ``high``.
         folds = 2.5 * undulation * thickness
         self.low = base + min(w.height - REACH * w.half * (1.0 + 2.2 * trails) for w in self.veils) - folds
         self.high = base + max(w.height + REACH * w.half for w in self.veils) + folds
         self.maps = [self._map(w) for w in self.veils] if coverage > 0.0 else []
+
+    @staticmethod
+    def _level(coverage: float) -> float:
+        """The noise that closes the layer has to be above this for ``coverage`` of the sky to be under cloud."""
+        return NormalDist().inv_cdf(1.0 - min(max(coverage, 1e-7), 0.999))
 
     def _stack(self, rng) -> list[Veil]:
         n = self.veils
@@ -208,8 +214,15 @@ class Weather:
         threads = threads * np.float32(contrast / math.sqrt(whole))
         own = 0.90 * _noise(drawn(1.6 * long, 0.42 * long), self.keys[4], 0.5 * self.phase) \
             + 0.44 * _noise(drawn(1.1 * long, 0.22 * long), w.key + 20, 0.6 * self.phase)
-        soft = 0.35 + 0.6 * self.edge_softness
-        closed = smoothstep(own, self.level - soft, self.level + soft)
+        soft, level, kept = 0.35 + 0.6 * self.edge_softness, self.level, np.float32(1.0)
+        if self.gather is not None:
+            # Away from the gathering place fewer banks close, and those that do are thinner. The place stands still
+            # while the veil goes round, so clouds form on one side of it and dissolve on the other.
+            spot, reach, left = self.gather
+            away = np.arccos(np.clip(turned(way, w.turn) @ np.asarray(spot, np.float32), -1.0, 1.0))
+            gone = smoothstep(away, 0.6 * reach, 1.4 * reach)
+            level, kept = level + gone * np.float32(self._level(left * self.coverage) - level), 1.0 - np.float32(1.0 - left) * gone
+        closed = kept * smoothstep(own - level, -soft, soft)
         water = closed * np.exp(threads - np.float32(0.5 * contrast ** 2 * shown / whole) + np.float32(self.unevenness) * np.clip(own, -2.0, 2.0))
 
         wave = self.wave_length
