@@ -174,3 +174,20 @@ def test_fine_levels_have_no_dents(body, level):
     a, b, c = full[corners].transpose(1, 0, 2)
     facing = lod._facing(np.cross(b - a, c - a), lod._outward(full[None], everything)[0][corners])
     assert (facing < 0.5).sum() < 10
+
+
+@needs_body
+def test_a_person_has_the_traits_asked_for(body):
+    from geosky.people import traits
+    for look in traits.LOOKS:
+        for seed in (0, 3):
+            got = traits.measure(body, traits.design(body, look, seed=seed))
+            for name, value in traits.LOOKS[look].items():
+                assert abs(got[name][1] - value) < 0.02, name
+    average = {k: 1000 * x for k, (x, _) in traits.measure(body, None).items()}                 # millimeters
+    for name, low, high in (("eye_height", 6, 12), ("eye_width", 20, 33), ("eye_distance", 56, 70), ("nose_width", 30, 46),
+                            ("mouth_width", 42, 60), ("neck_width", 95, 135), ("shoulder_width", 340, 440), ("height", 1550, 1850)):
+        assert low < average[name] < high, name
+    assert np.array_equal(traits.design(body, "man", seed=5), traits.design(body, "man", seed=5))
+    with pytest.raises(ValueError, match="no trait ear_size"):
+        traits.design(body, {"ear_size": 1})

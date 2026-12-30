@@ -190,6 +190,10 @@ correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf.
 and what is pressed flat comes out beside it: nine in ten of the vertices that were inside the other limb are out
 of it. Knees and elbows so far.
 
+`geosky/people/traits.py` finds a person by what they look like, in place of 352 unnamed numbers:
+`traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 22 traits, measured
+on the body and counted in standard deviations from the average, and `"woman"` and `"man"` are two sets to start from.
+
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
 for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two
 hundred different people in 75 ms. Its docstring says what each level gives up and from what distance that
