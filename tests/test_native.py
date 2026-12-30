@@ -211,8 +211,8 @@ def test_moss_is_the_same(monkeypatch):
 def test_cloud_shell_is_the_same(monkeypatch):
     way = np.random.default_rng(6).normal(size=(3000, 3)).astype(np.float32)
     way /= np.linalg.norm(way, axis=1, keepdims=True)
-    look = dict(seed=3, minutes=12.0, coverage=0.4, base=1.1, thickness=0.1, stretch=1.7, curl=1.0, puffiness=0.7, billow_size=0.2,
-                edge_softness=0.6, wispiness=0.6, unevenness=0.3, base_water=0.5, broken=0.7, grain=0.1, turn=0.2, finest=0.012)
+    look = dict(seed=3, minutes=12.0, coverage=0.4, base=1.1, thickness=0.1, veils=3, streak_length=0.8, streak_width=0.15, curl=0.4, wispiness=0.7,
+                undulation=0.2, wave_length=0.5, trails=0.6, edge_softness=0.6, base_water=0.5, unevenness=0.3, renewal=60.0, turn=0.2, shear=0.1, finest=0.05)
     both(monkeypatch, lambda: [shell.Weather(**look)(way * np.float32(1.1 + 0.1 * h)) for h in (0.1, 0.5, 0.9)])
 
 

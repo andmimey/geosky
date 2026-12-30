@@ -31,12 +31,16 @@ def configure(
     volume_bounces: int = 6,
     max_bounces: int = 8,
     threads: int = 0,
+    clean_alpha: bool = False,
 ) -> None:
     """Set the render engine and quality. ``device`` is ``"CPU"``, ``"GPU"`` or ``None`` for the
     ``GEOSKY_DEVICE`` environment variable (CPU when unset). ``"GPU"`` falls back to the processor when
     there is no card Cycles can use; ``"GPU_ONLY"`` stops with an error instead, for a machine whose
     processor is not yours to load. ``threads`` limits the processor
-    threads used; 0 reads ``GEOSKY_THREADS``, and without that uses them all."""
+    threads used; 0 reads ``GEOSKY_THREADS``, and without that uses them all.
+
+    ``clean_alpha`` is for a ``transparent`` picture with clouds or fine plants at its edge. Cycles takes the grain out of
+    the colors only and leaves it in the transparency, where it shows on the page behind. This takes it out there too."""
     scene = bpy.context.scene
     r = scene.render
     r.engine = engine
@@ -76,6 +80,32 @@ def configure(
         if device == "GPU_ONLY" and not on_card:
             raise RuntimeError("the device is GPU_ONLY and Cycles found no graphics card it can use")
         c.device = "GPU" if on_card else "CPU"
+    _denoise_alpha(scene, transparent and clean_alpha)
+
+
+CLEAN_ALPHA = "geosky_clean_alpha"
+
+
+def _denoise_alpha(scene, on: bool) -> None:
+    """Put a small step after the render that denoises the transparency, or take ours away again."""
+    present = scene.compositing_node_group
+    if not on:
+        if present is not None and present.name.startswith(CLEAN_ALPHA):
+            scene.compositing_node_group = None
+        return
+    group = bpy.data.node_groups.get(CLEAN_ALPHA)
+    if group is None:
+        group = bpy.data.node_groups.new(CLEAN_ALPHA, "CompositorNodeTree")
+        group.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        made, clean, put, out = (group.nodes.new(n) for n in ("CompositorNodeRLayers", "CompositorNodeDenoise", "CompositorNodeSetAlpha", "NodeGroupOutput"))
+        clean.inputs["HDR"].default_value = False                       # transparency runs from 0 to 1
+        put.inputs["Type"].default_value = "Replace Alpha"              # the colors are multiplied by it already
+        group.links.new(made.outputs["Alpha"], clean.inputs["Image"])
+        group.links.new(made.outputs["Image"], put.inputs["Image"])
+        group.links.new(clean.outputs[0], put.inputs["Alpha"])
+        group.links.new(put.outputs[0], out.inputs[0])
+    scene.compositing_node_group = group
+    scene.render.use_compositing = True
 
 
 def _enable_gpu() -> bool:

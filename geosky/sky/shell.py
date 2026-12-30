@@ -1,36 +1,50 @@
-"""A thin, broken cloud layer around a ball, as a planet has it: fields of small clouds, banks, streaks and swirls.
+"""Silky clouds around a ball: thin veils drawn into long threads, bands and slow swirls that float over a small world.
 
-Every place in the shell is a direction from the middle of the ball and a height above the cloud base. A slow noise over the
-directions says where there is cloud and how much. Before it is read, the directions are pushed about by two other
-noises, a broad and a finer one, which winds plain patches into the bands and hooks that weather makes; and it is stretched
-from east to west, because the wind goes round that way. A bank is not one sheet: its thinner parts are broken up into many
-small clouds with gaps between them, in rows and flocks, and only its heart is closed. Where there is more cloud it is also
-thicker, with round heads on top. Fine noise frays the edges.
+It is the sheet of :mod:`geosky.sky.sheet` laid around a ball. Nothing in it has a hard edge, and the land shows through
+wherever it thins out:
 
-All of it changes with time and nothing pops: the noises are the moving ones of :mod:`geosky.sky.evolution`, and a
-small change of ``coverage`` moves every edge a little. So clouds gather when the coverage grows from 0.
+1. Veils. The layer is a few thin veils, one above the other, each with a soft skin on both sides, a height that rises and
+   falls in slow folds, and trails under it that lag behind the wind. Seen flat on, one veil only dims the land. At the rim
+   of the ball the eye looks along it, and it becomes a thin bright line that stands clear of the ground.
+2. Wind. Where the air goes is a flow over the ball that has no sources: belts that slide past each other and a few slow
+   eddies. The place that a bit of cloud came from is found by going back along that flow, and the pattern is read there.
+   So patches are wound into bands and hooks that lie along the wind, as weather is, and never pinched or torn.
+3. Threads. The water in a veil is a sum of noises that are long along the wind and narrow across it, each finer than the
+   one before. The exponential of that sum gives bright threads in a smooth veil.
+4. Openings. One broad noise that all veils share, with a little of their own, says where the layer closes. The veils end
+   at different places, so a cloud thins out in steps of light and has no outline.
 
-The pattern depends only on place, seed and time. A second, much finer grid can therefore fill a round window in
-the first, for a camera that goes into the clouds there. The two are blended over a strip along its rim.
+All of it changes with time and nothing pops. The veils go around the ball toward the east, the upper ones a little faster,
+and every noise turns slowly into another one (a quarter turn between two independent noises, which keeps its strength). A
+small change of ``coverage`` moves every edge a little, so clouds gather out of a clear sky when it grows from 0.
 
-Plain numpy, except for :func:`gathered`, which writes an OpenVDB grid.
+The patterns depend only on place, seed and time. A second, finer grid can therefore take a round window out of the first,
+for a camera that goes into the clouds there. The two are cut along one line and do not overlap, because Cycles does not add
+up two volumes in the same place.
+
+Plain numpy, except for :func:`gathered`, which writes an OpenVDB grid. Lengths are in units of the ball's radius.
 """
 
 from __future__ import annotations
 
 import math
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from statistics import NormalDist
 
 import numpy as np
 
+from ..ground.terrain_noise import noise3
 from .density import smoothstep
-from .evolution import Fbm, moving_worley, _read, CELLS, TILE
 
 WORKERS = 6
 BLOCK = 48
-# Sizes of the patterns, as shares of the ball's radius, and the minutes in which each becomes another one.
-BANKS, BROAD, FINE, FRAY = (0.95, 70.0), (0.80, 90.0), (0.26, 45.0), (0.20, 16.0)
+NOISE_STD = 0.286                      # of noise3, to turn it into units of its standard deviation
+REACH = 2.7                            # a veil ends this many half-thicknesses from its middle, where its skin is at 0.07 percent
+OCTAVES = 5                            # noises in the threads of a veil, each finer than the one before
+CEILING = 3.0                          # density bends over softly toward this, so that no thread turns solid
+FAINT = 1.5e-3                         # thinner than this is clear air
+STEPS = 7                              # on the way back along the wind
 
 
 def direction(latitude: float, bearing: float) -> np.ndarray:
@@ -45,104 +59,251 @@ def turned(way: np.ndarray, angle: float) -> np.ndarray:
     return np.stack([way[..., 0] * c - way[..., 1] * s, way[..., 0] * s + way[..., 1] * c, way[..., 2]], axis=-1)
 
 
-class Weather:
-    """The density of the layer at any place in the shell, in units of the ball's radius from its middle."""
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / np.sqrt((v * v).sum(axis=-1, keepdims=True))
 
-    def __init__(self, *, seed: int, minutes: float, coverage: float, base: float, thickness: float, stretch: float, curl: float,
-                 puffiness: float, billow_size: float, edge_softness: float, wispiness: float, unevenness: float, base_water: float,
-                 broken: float, grain: float, turn: float, finest: float, skin: float | None = None):
-        """``base`` and ``thickness`` in radii. ``turn`` is how far the wind has carried the layer east, in radians.
-        ``broken`` is how far the banks are broken up, and ``grain`` the width of the small clouds in radii.
-        ``finest`` is the spacing of the grid: noise finer than that is left out. ``skin`` is the spacing that the width of the
-        soft edge goes by, if it is another one: a fine piece in a coarse layer keeps the edges of the rest."""
-        self.__dict__.update({k: v for k, v in locals().items() if k not in ("self", "finest", "skin")})
-        octaves = lambda cell, most: int(min(most, max(1, math.floor(math.log2(cell / (2.2 * finest))) + 1)))
-        noise = lambda k, size, most, gain=0.5, grain=(1.0, 1.0, 1.0): Fbm(seed * 8 + k, size[0], octaves(size[0], most), minutes, size[1], gain, grain)
-        jobs = [lambda k=k: noise(k, BROAD, 3) for k in (1, 2, 3)] + [lambda k=k: noise(k, FINE, 3) for k in (4, 5, 6)]
-        jobs += [lambda: noise(7, BANKS, 7, 0.56, (1.0, 1.0, 1.0 / stretch)), lambda: noise(8, FRAY, 8, 0.62, (1.0, 1.0, 1.0 / math.sqrt(stretch)))]
-        jobs += [lambda m=m: moving_worley(seed * 8 + 50 + m, round(minutes / (18.0 * 2 ** (-2 * m / 3)), 5)) for m in range(5)]
-        jobs += [lambda m=m: moving_worley(seed * 8 + 60 + m, round(minutes / (30.0 * 2 ** (-2 * m / 3)), 5)) for m in range(3)]
+
+def _noise(p: np.ndarray, seed: int, phase: float = 0.0) -> np.ndarray:
+    """Smooth noise with a standard deviation near 1 that is another one when ``phase`` has grown by 1."""
+    two = noise3(p.astype(np.float32) + np.float32(11.7), seed, 2)
+    a = 0.5 * math.pi * phase
+    return (np.float32(math.cos(a) / NOISE_STD) * two[..., 0] + np.float32(math.sin(a) / NOISE_STD) * two[..., 1])
+
+
+@dataclass
+class Veil:
+    """One veil of the layer, before its patterns are worked out."""
+
+    key: int                           # seed of its own noises
+    height: float                      # middle, above the base
+    half: float                        # half-thickness
+    share: float                       # share of the layer's water
+    turn: float                        # how far the wind has carried it east, in radians
+    slant: float                       # how far its trails lean sideways for every unit of height
+
+
+class _Patch:
+    """A square piece of the ball with an even grid of directions on it. Six of them, a cube blown up, make a whole ball."""
+
+    def __init__(self, axis: np.ndarray, side: np.ndarray, reach: float, spacing: float):
+        """``reach`` is the tangent of the angle from the middle to a side, ``spacing`` the distance between two directions."""
+        self.axis, self.side, self.up = axis, side, np.cross(axis, side)
+        self.angle = math.atan(reach)
+        self.n = int(math.ceil(2.0 * self.angle / spacing)) + 1
+        self.step = 2.0 * self.angle / (self.n - 1)
+
+    def directions(self) -> np.ndarray:
+        """Unit vectors, shape (n, n, 3). One row and column lie beyond every side, for reading between them."""
+        t = np.tan((np.arange(-1, self.n + 1) * self.step - self.angle))
+        a, b = np.meshgrid(t, t, indexing="ij")
+        return _unit(self.axis + a[..., None] * self.side + b[..., None] * self.up).astype(np.float32)
+
+    def places(self, way: np.ndarray) -> tuple:
+        """Where directions lie in the grid: index of the corner before each, and the way on to the next, for ``read``."""
+        ahead = way @ self.axis.astype(np.float32)
+        out = []
+        for axis in (self.side, self.up):
+            t = (np.arctan2(way @ axis.astype(np.float32), ahead) + np.float32(self.angle)) / np.float32(self.step) + 1.0
+            t = np.clip(t, 0.0, self.n + 0.999)
+            k = t.astype(np.int64)
+            out.append((k, (t - k).astype(np.float32)))
+        return (out[0][0] * (self.n + 2) + out[1][0]), out[0][1], out[1][1]
+
+    def read(self, values: np.ndarray, place: tuple) -> np.ndarray:
+        """Values of a map, with one or more numbers for each direction, at such places."""
+        k, a, b = place
+        flat, row = values.reshape(-1, *values.shape[2:]), self.n + 2
+        if flat.ndim > 1:
+            a, b = a[:, None], b[:, None]
+        low = flat[k] + (flat[k + 1] - flat[k]) * b
+        high = flat[k + row] + (flat[k + row + 1] - flat[k + row]) * b
+        return low + (high - low) * a
+
+
+def _whole_ball(spacing: float) -> list[_Patch]:
+    x, y, z = np.eye(3)
+    return [_Patch(a, b, 1.0, spacing) for a, b in ((x, y), (-x, z), (y, z), (-y, x), (z, x), (-z, y))]
+
+
+class Weather:
+    """The density of the layer at any place around the ball."""
+
+    def __init__(self, *, seed: int, minutes: float, coverage: float, base: float, thickness: float, veils: int, streak_length: float,
+                 streak_width: float, curl: float, wispiness: float, undulation: float, wave_length: float, trails: float,
+                 edge_softness: float, base_water: float, unevenness: float, renewal: float, turn: float, shear: float, finest: float,
+                 window: tuple | None = None):
+        """``base`` is the distance of the lowest cloud from the middle of the ball. ``turn`` is how far the wind has carried the
+        middle of the layer east, in radians, and ``shear`` how much farther its top than its base. ``finest`` is the
+        spacing of the grid: finer patterns are left out. With ``window``, a direction and an angle in radians, only that part
+        of the ball is worked out."""
+        self.__dict__.update({k: v for k, v in locals().items() if k != "self"})
+        self.phase = minutes / renewal
+        rng = np.random.default_rng([seed, 37])
+        self.keys = rng.integers(1 << 30, size=12)
+        # The belts do not lie along the turning axis but at an angle to it, as the wind of a real planet does in most places.
+        lean, about = rng.uniform(0.30, 0.50), rng.uniform(0.0, 2.0 * math.pi)
+        z = np.array([math.sin(lean) * math.cos(about), math.sin(lean) * math.sin(about), math.cos(lean)])
+        x = _unit(np.cross([0.0, 1.0, 0.0], z))
+        self.belts = np.stack([x, np.cross(z, x), z], axis=1).astype(np.float32)
+        self.level = NormalDist().inv_cdf(1.0 - min(max(coverage, 1e-7), 0.999))
+        self.veils = self._stack(rng)
+        # Nothing lies nearer to the middle of the ball than ``low`` or farther than ``high``.
+        folds = 2.5 * undulation * thickness
+        self.low = base + min(w.height - REACH * w.half * (1.0 + 2.2 * trails) for w in self.veils) - folds
+        self.high = base + max(w.height + REACH * w.half for w in self.veils) + folds
+        self.maps = [self._map(w) for w in self.veils] if coverage > 0.0 else []
+
+    def _stack(self, rng) -> list[Veil]:
+        n = self.veils
+        share = rng.uniform(0.7, 1.3, n) * (self.base_water + (1.0 - self.base_water) * np.minimum(1.6 * (np.arange(n) + 0.5) / n, 1.0))
+        share /= share.sum()
+        out = []
+        for k in range(n):
+            level = (k + 0.5 + rng.uniform(-0.25, 0.25)) / n
+            out.append(Veil(int(rng.integers(1 << 30)), self.thickness * (0.14 + 0.72 * level), self.thickness * (0.03 + 0.10 * self.edge_softness) * rng.uniform(0.8, 1.25),
+                            float(share[k]), self.turn + self.shear * (level - 0.5), float(rng.choice((-1.0, 1.0)) * rng.uniform(0.5, 1.2))))
+        return out
+
+    # ------------------------------------------------------------------------------- the wind
+
+    def _flow(self, way: np.ndarray) -> np.ndarray:
+        """Velocity of the air at each direction: the gradient of a smooth field, turned a quarter, so nothing piles up."""
+        def field(p):
+            high = p @ self.belts
+            belts = np.zeros_like(high)
+            belts[..., 2] = high[..., 2] / 0.42
+            return 0.13 * _noise(belts, self.keys[0]) + 0.13 * _noise(high / np.float32(0.85), self.keys[1], 0.5 * self.phase) \
+                + 0.022 * _noise(high / np.float32(0.36), self.keys[2], self.phase)
+
+        step, here = np.float32(0.02), field(way)
+        slope = np.stack([(field(way + step * axis) - here) / step for axis in np.eye(3, dtype=np.float32)], axis=-1)
+        return np.cross(way, slope)
+
+    def origin(self, way: np.ndarray) -> np.ndarray:
+        """The direction that the air over each direction came from."""
+        dt = np.float32(self.curl / STEPS)
+        for _ in range(STEPS if self.curl > 0.0 else 0):
+            half = _unit(way - 0.5 * dt * self._flow(way))
+            way = _unit(way - dt * self._flow(half))
+        return way
+
+    # ------------------------------------------------------------------------------ the veils
+
+    def _patterns(self, w: Veil, way: np.ndarray) -> tuple:
+        """Water, height of the middle and reach downward of one veil over directions that travel with it."""
+        came = self.origin(way) @ self.belts
+        long, wide = self.streak_length, self.streak_width
+        drawn = lambda a, b: came * np.array([1.0 / a, 1.0 / a, 1.0 / b], np.float32)
+        contrast = 0.2 + 1.0 * self.wispiness
+        weights = [(0.48 + 0.28 * self.wispiness) ** k for k in range(OCTAVES)]
+        whole = 0.64 + sum(q * q for q in weights)
+        # Threads that go through all veils, so that they do not average out to an even white.
+        threads, shown = 0.8 * _noise(drawn(1.2 * long, 1.5 * wide), self.keys[3], self.phase), 0.64
+        for k, q in enumerate(weights):
+            if k and wide / 2.1 ** k < 2.0 * self.finest:
+                break
+            threads = threads + np.float32(q) * _noise(drawn(long / 1.5 ** k, wide / 2.1 ** k), w.key + 10 + k, self.phase * 1.3 ** k)
+            shown += q * q
+        threads = threads * np.float32(contrast / math.sqrt(whole))
+        own = 0.90 * _noise(drawn(1.6 * long, 0.42 * long), self.keys[4], 0.5 * self.phase) \
+            + 0.44 * _noise(drawn(1.1 * long, 0.22 * long), w.key + 20, 0.6 * self.phase)
+        soft = 0.35 + 0.6 * self.edge_softness
+        closed = smoothstep(own, self.level - soft, self.level + soft)
+        water = closed * np.exp(threads - np.float32(0.5 * contrast ** 2 * shown / whole) + np.float32(self.unevenness) * np.clip(own, -2.0, 2.0))
+
+        wave = self.wave_length
+        lift = 0.65 * _noise(way / np.float32(wave), self.keys[5], 0.7 * self.phase) + 0.45 * _noise(way / np.float32(1.5 * wave), w.key + 30, 0.7 * self.phase) \
+            + 0.55 * _noise(drawn(0.9 * long, 1.6 * wide), w.key + 31, self.phase) + 0.20 * _noise(drawn(0.5 * long, 0.6 * wide), w.key + 32, 1.3 * self.phase)
+        middle = self.base + w.height + self.undulation * self.thickness * 2.5 * np.tanh(lift / 2.5)
+        hanging = smoothstep(_noise(drawn(0.6 * long, 1.2 * wide), w.key + 40, self.phase), -1.2, 1.8)
+        down = w.half * (1.0 + 2.2 * self.trails * hanging)
+        # Each veil keeps its water however far its trails spread it.
+        gain = w.share * self.thickness / (0.5 * math.sqrt(math.pi) * (w.half + down))
+        return water.astype(np.float32), np.stack([middle, down, gain], axis=-1).astype(np.float32)
+
+    def _map(self, w: Veil) -> list[tuple]:
+        """The patterns of a veil on the patches of the ball that are asked for."""
+        if self.window is None:
+            patches = _whole_ball(self.finest)
+        else:
+            axis = turned(np.asarray(self.window[0], np.float64), -w.turn)
+            side = _unit(np.cross(axis, np.eye(3)[int(np.argmin(np.abs(axis)))]))
+            patches = [_Patch(axis, side, math.tan(min(1.15 * self.window[1] + 4.0 * self.thickness, 1.2)), self.finest)]
+
+        def one(patch):
+            way = patch.directions()
+            parts = [self._patterns(w, rows) for rows in np.array_split(way, max(1, len(way) // 64))]
+            return patch, *(np.concatenate([p[k] for p in parts]) for k in range(2))
+
         with ThreadPoolExecutor(WORKERS) as pool:
-            made = list(pool.map(lambda job: job(), jobs))
-        self.broad, self.fine, self.banks, self.fray, self.heads, self.flocks = made[:3], made[3:6], made[6], made[7], made[8:13], made[13:]
-        self.finest, self.skin = finest, skin or finest
-        # The noise has a standard deviation near 1, so a share of the sky is a level of it.
-        self.level = NormalDist().inv_cdf(1.0 - min(max(coverage, 1e-4), 0.999)) if coverage < 1.0 else -3.0
+            return list(pool.map(one, patches))
+
+    def _read(self, made: list, way: np.ndarray, which: int) -> np.ndarray:
+        """Values of a veil's map at directions that travel with it."""
+        if len(made) == 1:
+            patch = made[0][0]
+            return patch.read(made[0][1 + which], patch.places(way))
+        out = np.empty((len(way), *made[0][1 + which].shape[2:]), np.float32)
+        face = np.argmax(np.stack([way @ m[0].axis.astype(np.float32) for m in made]), axis=0)
+        for k, m in enumerate(made):
+            some = np.flatnonzero(face == k)
+            if len(some):
+                out[some] = m[0].read(m[1 + which], m[0].places(way[some]))
+        return out
 
     def amount(self, way: np.ndarray) -> np.ndarray:
-        """How much cloud stands over each direction: below 0 none, 1 a full bank."""
-        place = at = turned(way, -self.turn).astype(np.float32)
-        at = at + np.float32(0.26 * self.curl) * np.stack([f(at) for f in self.broad], axis=1)
-        at = at + np.float32(0.055 * self.curl) * np.stack([f(at) for f in self.fine], axis=1)
-        bank = (self.banks(at) - self.level) / 0.85
-        if self.broken <= 0.0:
-            return bank
-        # Small clouds of three sizes: rounded cells, each highest in its middle, that take away from the bank between them.
-        # They are not wound up with the bank, which would draw them out into threads.
-        flock, size, part = np.zeros(len(at), np.float32), self.grain, 0.0
-        for tile, weight in zip(self.flocks, (1.0, 0.62, 0.38)):
-            if size < 3.0 * self.finest:
-                break
-            q = place * np.float32(TILE / CELLS / size) + np.float32(31.0 * weight)
-            flock += np.float32(weight) * np.minimum(_read(tile, q[:, 0], q[:, 1], q[:, 2]), np.float32(0.7))
-            part += weight
-            size *= 0.5
-        if not part:
-            return bank
-        gaps = flock / np.float32(part) - np.float32(0.20)      # -0.2 in the middle of a cloud, up to 0.5 between two
-        # A wide rim of the bank is broken up, and its heart is closed.
-        return bank + self.broken * (0.15 - 2.6 * gaps * (1.0 - 0.8 * smoothstep(bank, 0.8, 2.0)))
+        """Water over each direction, all veils together: 1 on average where the layer is closed."""
+        out = np.zeros(len(way), np.float32)
+        for w, made in zip(self.veils, self.maps):
+            out += w.share * self._read(made, turned(way, -w.turn).astype(np.float32), 0)
+        return out
 
     def __call__(self, points: np.ndarray) -> np.ndarray:
+        """Density at points around the middle of the ball. The mean over height of a closed part of the layer is about 1."""
+        points = points.astype(np.float32)
         away = np.sqrt((points * points).sum(axis=1))
-        way = (points / away[:, None]).astype(np.float32)
-        height = (away - self.base) / self.thickness
-        much = self.amount(way)
+        way = points / away[:, None]
         out = np.zeros(len(points), np.float32)
-        near = np.flatnonzero((much > -0.55) & (height > -0.35) & (height < 1.5))
-        if not len(near):
-            return out
-        much, height, points = much[near], height[near], points[near].astype(np.float32)
-        full = np.clip(much, 0.0, 1.0)
-        top = 0.16 + 0.84 * full ** 0.75
-        foot = 0.16 * (1.0 - full)
-        # Distance to the skin, in thicknesses; beside a bank it grows with the lack of cloud.
-        skin = np.maximum(height - top, foot - height) + 1.3 * np.clip(-much, 0.0, 1.0)
-        size = self.billow_size * 3.0                   # of the largest heads, in thicknesses
-        swell = self.puffiness * smoothstep(full, 0.10, 0.75) * smoothstep(height, 0.0, 0.35)
-        for tile in self.heads:
-            cell = size * self.thickness
-            if cell < 2.5 * self.finest:
-                break
-            q = points * np.float32(TILE / CELLS / cell) + np.float32(17.0 * size)
-            lump = np.minimum(_read(tile, q[:, 0], q[:, 1], q[:, 2]), np.float32(0.62))
-            skin += np.float32(0.36 * size) * swell * (1.9 * lump - 0.70)
-            size *= 0.5
-        torn = self.wispiness * (1.0 - 0.75 * full)
-        skin += (0.10 + 0.42 * torn) * np.clip(self.fray(points), -2.5, 2.5)
-        wide = 1.5 * self.skin / self.thickness + self.edge_softness * (0.30 + 0.70 * (1.0 - full))
-        solid = smoothstep(-skin / wide, 0.0, 1.0)
-        # A bank thins out toward its rim to a veil that the land shows through.
-        veil = 0.06 + 0.94 * full ** (0.5 + 1.5 * self.edge_softness)
-        water = (self.base_water + (1.0 - self.base_water) * smoothstep(height, 0.0, 0.6)) * veil
-        out[near] = solid * water * np.exp(self.unevenness * np.clip(0.5 * self.fray(0.5 * points), -1.5, 1.5))
-        out[out < 2e-3] = 0.0
+        slope = np.float32(0.8 + 1.8 * self.trails)
+        for w, made in zip(self.veils, self.maps):
+            here = turned(way, -w.turn).astype(np.float32)
+            shape = self._read(made, here, 1)
+            off = away - shape[:, 0]
+            some = np.flatnonzero((off < REACH * w.half) & (off > -REACH * shape[:, 1]))
+            if not len(some):
+                continue
+            here, off, (_, down, gain) = here[some], off[some], shape[some].T
+            skin = np.exp(-(off / np.where(off > 0.0, np.float32(w.half), down)) ** 2)
+            # The trail under a veil is what fell from the part of it that has already moved on.
+            east = np.stack([-here[:, 1], here[:, 0], np.zeros(len(here), np.float32)], axis=1)
+            north = np.cross(here, east)
+            from_ = here + (off * slope)[:, None] * -east + (off * np.float32(w.slant))[:, None] * north
+            out[some] += gain * skin * self._read(made, _unit(from_), 0)
+        out /= np.sqrt(1.0 + (out / np.float32(CEILING)) ** 2)
+        out[out < FAINT] = 0.0
         return out
 
 
-def gathered(weather: Weather, *, radius: float, voxel: float, window: tuple | None = None, only_window: bool = False):
+def in_window(points: np.ndarray, spot: np.ndarray, angle: float, cells: float) -> np.ndarray:
+    """Whether points around the middle of the ball belong to the round window at ``spot``. A whole cell of the coarser grid, whose
+    spacing is ``cells``, belongs to it or not, so two grids that ask agree about every place."""
+    cell = np.rint(points / cells) * cells
+    return cell @ spot > math.cos(angle) * np.linalg.norm(cell, axis=1)
+
+
+def gathered(weather: Weather, *, radius: float, voxel: float, window: tuple | None = None, only_window: bool = False, coarse: float | None = None):
     """The layer around a ball of ``radius`` meters as an OpenVDB grid with the middle of the ball at its origin.
 
     ``window`` is a direction and the radius in meters of the round piece that another grid takes over. This grid leaves
-    it out, or with ``only_window`` holds nothing else.
+    it out, or with ``only_window`` holds nothing else. The cut follows the cells of the coarser grid, whose spacing is
+    ``coarse``, so the two pieces fit together without a gap and without lying over each other.
     """
     import openvdb
 
     total = openvdb.FloatGrid()
     total.copyFromArray(np.zeros((1, 1, 1), np.float32))
     total.transform = openvdb.createLinearTransform(voxelSize=float(voxel))
-    inner = weather.base * radius - 0.35 * weather.thickness * radius
-    outer = (weather.base + 1.5 * weather.thickness) * radius
+    inner, outer = weather.low * radius, weather.high * radius
     span = BLOCK * voxel
     n = math.ceil(outer / span)
     index = np.stack(np.meshgrid(*[np.arange(-n, n)] * 3, indexing="ij"), axis=-1).reshape(-1, 3)
@@ -150,9 +311,10 @@ def gathered(weather: Weather, *, radius: float, voxel: float, window: tuple | N
     away = np.linalg.norm(middle, axis=1)
     half = 0.5 * math.sqrt(3.0) * span
     keep = (away > inner - half) & (away < outer + half)
-    if window is not None and only_window:
-        spot = np.asarray(window[0]) * weather.base * radius
-        keep &= np.linalg.norm(middle - spot, axis=1) < 1.3 * window[1] + half + (outer - inner)
+    if window is not None:
+        spot, angle = np.asarray(window[0], np.float64), window[1] / (weather.base * radius)
+        if only_window:
+            keep &= np.linalg.norm(middle - spot * weather.base * radius, axis=1) < 1.3 * window[1] + half + (outer - inner)
     axis = np.arange(BLOCK) * voxel
     box = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1).reshape(-1, 3)
 
@@ -161,23 +323,16 @@ def gathered(weather: Weather, *, radius: float, voxel: float, window: tuple | N
         gone = np.linalg.norm(points, axis=1)
         inside = np.flatnonzero((gone > inner) & (gone < outer))
         points = points[inside]
-        share = None
         if window is not None:
-            # The rim: over it one grid hands on to the other.
-            across = radius * weather.base * np.arccos(np.clip(points @ np.asarray(window[0]) / gone[inside], -1.0, 1.0))
-            share = 1.0 - smoothstep(across / window[1], 0.72, 1.0)
-            share = share if only_window else 1.0 - share
-            some = share > 0.0
-            inside, points, share = inside[some], points[some], share[some]
+            mine = in_window(points, spot, angle, coarse or voxel) == only_window
+            inside, points = inside[mine], points[mine]
         if not len(inside):
             return None
         values = weather(points / radius)
-        if share is not None:
-            values = values * share
         if not values.any():
             return None
         block = np.zeros(BLOCK ** 3, np.float32)
-        block[inside] = np.clip(values, 0.0, 2.0)
+        block[inside] = values
         return corner, block.reshape(BLOCK, BLOCK, BLOCK)
 
     with ThreadPoolExecutor(WORKERS) as pool:

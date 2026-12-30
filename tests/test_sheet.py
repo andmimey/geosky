@@ -62,6 +62,17 @@ def test_the_middle_and_its_surrounding_add_up():
     assert np.abs(far - whole).max() < 2.5 * sheet.FAINT
 
 
+def test_a_fine_middle_and_a_coarse_surrounding_do_not_lie_over_each_other():
+    spacing = np.array([80.0, 40.0, 25.0])
+    near, near_box = made(spacing=list(spacing), ring=(0.0, 1600.0), cells=list(3.0 * spacing[:2]))
+    far, far_box = made(spacing=[*(3.0 * spacing[:2]), 25.0], ring=(1600.0, np.inf))
+    here, there = (d.max(axis=2) > 0.0 for d in (near, far))
+    at = [np.rint(box.origin[k] / box.voxel[k]).astype(int) + np.arange(box.shape[k]) for box in (near_box, far_box) for k in (0, 1)]
+    # the coarse cell that each fine column stands in
+    row, column = (np.rint(at[k] / 3.0).astype(int) - at[k + 2][0] for k in (0, 1))
+    assert here[1:-1, 1:-1].any() and not (here & there[np.ix_(row, column)]).any()
+
+
 def test_a_coarse_grid_shows_the_same_sheet():
     fine, coarse = made(spacing=[40.0, 20.0, 20.0])[0][::2, ::2], made()[0]
     assert np.corrcoef(fine.ravel(), coarse.ravel())[0, 1] > 0.98

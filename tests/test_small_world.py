@@ -141,8 +141,8 @@ def test_clouds_are_fitted_to_a_ball():
         clouds.fit_around({"preset": "stratocumulus"}, [0.0, 0.0, 0.0], 1.0)
 
 
-WEATHER = dict(seed=4, coverage=0.4, base=1.1, thickness=0.14, stretch=1.7, curl=1.0, puffiness=0.6, billow_size=0.2, edge_softness=0.5,
-               wispiness=0.5, unevenness=0.3, base_water=0.5, broken=0.0, grain=0.1, turn=0.0, finest=0.02)
+WEATHER = dict(seed=4, minutes=20.0, coverage=0.4, base=1.05, thickness=0.06, veils=3, streak_length=0.8, streak_width=0.15, curl=0.3, wispiness=0.7,
+               undulation=0.2, wave_length=0.5, trails=0.6, edge_softness=0.9, base_water=0.5, unevenness=0.3, renewal=60.0, turn=0.0, shear=0.0, finest=0.03)
 
 
 def directions(count=4000):
@@ -150,44 +150,95 @@ def directions(count=4000):
     return (way / np.linalg.norm(way, axis=1, keepdims=True)).astype(np.float32)
 
 
-def test_a_shell_covers_about_the_share_asked_for_and_gathers_smoothly():
+def weather(**changes):
+    return shell.Weather(**{**WEATHER, **changes})
+
+
+def test_a_shell_covers_more_as_asked_and_gathers_smoothly():
     way = directions()
-    amounts = [shell.Weather(**{**WEATHER, "minutes": 10.0, "coverage": c}).amount(way) for c in (0.05, 0.4, 0.42, 0.7)]
-    shares = [float((a > 0.0).mean()) for a in amounts]
-    assert shares[0] < 0.15 and 0.25 < shares[1] < 0.55 and shares[0] < shares[1] < shares[3]
-    assert (amounts[2] >= amounts[1]).all() and (amounts[2] - amounts[1]).max() < 0.1
+    amounts = [weather(coverage=c).amount(way) for c in (0.0, 1e-3, 0.05, 0.40, 0.42, 0.8)]
+    shares = [float((a > 0.2).mean()) for a in amounts]
+    assert shares[0] == 0.0 and shares[1] < 0.01 and 0.01 < shares[2] < 0.2 and 0.3 < shares[3] < 0.6 and shares[5] > 0.75
+    assert (amounts[4] >= amounts[3] - 1e-5).all() and (amounts[4] - amounts[3]).max() < 0.15 * amounts[4].max()
 
 
-def test_a_shell_stays_in_its_layer_and_does_not_pop():
-    way = directions(3000)
-    before = None
-    for minutes in (20.0, 20.3):
-        made = shell.Weather(**{**WEATHER, "minutes": minutes})
-        column = np.stack([made(way * (WEATHER["base"] + WEATHER["thickness"] * h)) for h in (-0.4, 0.3, 0.7, 1.6)])
-        assert np.isfinite(column).all() and column[1].max() > 0.3 and not column[0].any() and not column[3].any()
-        if before is not None:
-            assert np.abs(column - before).mean() < 0.02
-        before = column
+def test_a_shell_stays_in_its_layer():
+    way, made = directions(3000), weather()
+    assert not made(way * np.float32(made.low - 0.002)).any() and not made(way * np.float32(made.high + 0.002)).any()
+    inside = made(way * np.float32(0.5 * (made.low + made.high)))
+    assert np.isfinite(inside).all() and 0.3 < inside.max() < shell.CEILING and 0.95 < made.low < WEATHER["base"] < made.high < 1.2
+
+
+@pytest.mark.parametrize("minutes", [0.0, 37.0, 410.0])
+def test_a_shell_does_not_pop(minutes):
+    """A tenth of the time brings about a tenth of the change."""
+    way = directions()
+    now, soon, later = (weather(minutes=m).amount(way) for m in (minutes, minutes + 0.05, minutes + 0.5))
+    assert 0.0 < np.abs(soon - now).mean() < 0.2 * np.abs(later - now).mean()
 
 
 def test_a_shell_drifts_east():
-    way = shell.direction(20.0, 180.0)[None].astype(np.float32)
-    still, moved = (shell.Weather(**{**WEATHER, "minutes": 5.0, "turn": t}) for t in (0.0, 0.3))
-    assert np.allclose(still.amount(way), moved.amount(shell.turned(way, 0.3).astype(np.float32)), atol=1e-2)
+    way = directions(500)
+    still, moved = (weather(turn=t).amount(w) for t, w in ((0.0, way), (0.3, shell.turned(way, 0.3))))
+    assert np.allclose(still, moved, atol=1e-3)
     assert shell.turned(shell.direction(0.0, 180.0), 0.1)[0] > 0.0
 
 
-def test_the_preset_makes_weather_and_a_window_a_second_grid():
-    p = clouds.params_from_spec(clouds.fit_around({"preset": "small_world", "time": 20.0, "near": [30.0, 200.0, 0.1, 3.0]}, [0.0, 0.0, 0.0], 1.0))
-    made = shell.Weather(**clouds._shell_look(p, 4), finest=0.02)
-    layer = made(directions(3000) * np.float32(made.base + 0.4 * made.thickness))
-    assert 0.03 < (layer > 0.1).mean() < 0.6
+def test_a_shell_is_soft_and_has_no_seams():
+    """The ball is worked out in six square pieces. Across their edges and corners it changes as little as anywhere."""
+    rng, made, step = np.random.default_rng(8), weather(finest=0.01), 0.004
+    edge = rng.uniform(-1.0, 1.0, (3000, 3))
+    edge[:, 0], edge[:, 1] = 1.0, np.sign(edge[:, 1])
+    edge = np.stack([edge[np.arange(3000), k] for k in rng.permuted(np.tile(np.arange(3), (3000, 1)), axis=1).T], axis=1)
+    jumps = []
+    for way in (edge / np.linalg.norm(edge, axis=1, keepdims=True), directions(3000)):
+        near = way + step * rng.normal(size=way.shape) / np.sqrt(3.0)
+        near /= np.linalg.norm(near, axis=1, keepdims=True)
+        a, b = made.amount(way.astype(np.float32)), made.amount(near.astype(np.float32))
+        jumps.append(np.abs(a - b))
+    assert np.quantile(jumps[1], 0.99) < 0.1 * made.amount(directions()).max()
+    assert np.quantile(jumps[0], 0.99) < 1.5 * np.quantile(jumps[1], 0.99) and jumps[0].mean() < 1.5 * jumps[1].mean()
+
+
+def test_the_wind_blows_along_the_ball_and_piles_nothing_up():
+    way, made, step = directions(800).astype(np.float64), weather(coverage=0.0), 0.02
+    wind = made._flow(way.astype(np.float32))
+    assert np.abs((wind * way).sum(axis=1)).max() < 1e-3 * np.abs(wind).max()
+    side = np.cross(way, np.roll(way, 1, axis=1))
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    slopes = []
+    for a in (side, np.cross(way, side)):
+        ahead, behind = (((w := way + s * step * a) / np.linalg.norm(w, axis=1, keepdims=True)).astype(np.float32) for s in (1.0, -1.0))
+        slopes.append((made._flow(ahead) - made._flow(behind)) / (2.0 * step))
+    spreading = (slopes[0] * side).sum(axis=1) + (slopes[1] * np.cross(way, side)).sum(axis=1)
+    assert np.sqrt((spreading ** 2).mean()) < 0.15 * np.sqrt((slopes[0] ** 2).sum(axis=1).mean())
+
+
+def test_the_preset_makes_weather_and_a_window_the_same_weather():
+    p = clouds.params_from_spec(clouds.fit_around({"preset": "small_world", "time": 20.0, "near": [30.0, 200.0, 0.2, 3.0]}, [0.0, 0.0, 0.0], 1.0))
+    look, spot = clouds._shell_look(p, 4), shell.direction(30.0, 200.0)
+    whole, part = (shell.Weather(**look, finest=0.02, window=w) for w in (None, (spot, 0.2)))
+    way = directions(200_000)
+    amount = whole.amount(way)
+    assert 0.1 < (amount > 0.2).mean() < 0.6
+    way = way[way @ spot > np.cos(0.2)]
+    assert np.abs(whole(way * np.float32(whole.base + 0.5 * whole.thickness)) - part(way * np.float32(whole.base + 0.5 * whole.thickness))).mean() < 0.02
     coarse, fine = clouds._shell_parts(p, 4)
-    assert fine[2]["voxel"] == pytest.approx(coarse[2]["voxel"] / 3.0)
+    assert fine[2]["voxel"] == pytest.approx(coarse[2]["voxel"] / 3.0) and fine[2]["coarse"] == coarse[2]["voxel"]
 
 
-def test_broken_banks_have_gaps_and_closed_hearts():
-    way = directions(20000)
-    whole, broken = (shell.Weather(**{**WEATHER, "minutes": 10.0, "broken": b, "finest": 0.005}).amount(way) for b in (0.0, 0.9))
-    rim, heart = (whole > 0.1) & (whole < 0.7), whole > 1.9
-    assert 0.2 < (broken[rim] > 0.0).mean() < 0.85 and (broken[heart] > 0.5).all()
+def test_the_two_pieces_of_a_shell_fit_together():
+    """Every fine cell lies in a coarse one, and exactly one of the two grids fills that."""
+    spot, cells = shell.direction(20.0, 190.0), 0.03
+    points = np.random.default_rng(2).normal(size=(20000, 3))
+    points *= 1.1 / np.linalg.norm(points, axis=1, keepdims=True)
+    fine, coarse = np.rint(points / (cells / 3.0)) * cells / 3.0, np.rint(np.rint(points / (cells / 3.0)) / 3.0) * cells
+    mine = shell.in_window(fine, spot, 0.4, cells)
+    assert mine.any() and (mine == shell.in_window(coarse, spot, 0.4, cells)).all()
+    away = np.arccos(np.clip(points @ spot / 1.1, -1.0, 1.0))
+    assert mine[away < 0.4 - 2.0 * cells].all() and not mine[away > 0.4 + 2.0 * cells].any()
+
+
+def test_a_shell_grows_with_its_ball():
+    small, large = (clouds._shell_look(clouds.params_from_spec(clouds.fit_around({"preset": "small_world", "time": 9.0}, [0.0, 0.0, 0.0], r)), 1) for r in (0.5, 40.0))
+    assert all(small[k] == pytest.approx(large[k]) for k in small if k != "shear")

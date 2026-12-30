@@ -102,7 +102,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `clouds`: a list. A single cloud without a `position` is put in the main camera's view;
   `distance` and `side` (-1 left edge, 1 right edge) move it. `altostratus` is a soft silky sheet that a
   camera may fly through and `cirrostratus` a thin milky veil high above it; see "A sheet of cloud".
-  `{"preset": "small_world", "around": "rocks.0"}` puts the broken cloud layer of a planet around a rock.
+  `{"preset": "small_world", "around": "rocks.0"}` puts the silky clouds of a planet around a rock.
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
   or `{"type": "mesh", "file": "barn.obj"}` for a model of your own, read from beside the spec
   (see `geosky/shapes.py`). `avoid` makes shoots turn away before they touch; `cling` makes them
@@ -269,15 +269,24 @@ A boulder that weathers until it is a ball, greens over and gathers its own clou
       "sequence": {"frames": 24, "vary": {
         "rocks.0.age": [0.3, 1, 1, 1], "rocks.0.wear": [0, 0.4, 0.8, 1], "rocks.0.lift": [0, 0.2, 0.5, 0.5],
         "rocks.0.greenery": [0, 0.2, 0.6, 0.9],
-        "clouds.0.time": [0, 20], "clouds.0.coverage": [0, 0, 0.1, 0.36]}}
+        "clouds.0.time": [0, 20], "clouds.0.coverage": [0, 0, 0.1, 0.25], "clouds.0.gap": [0.05, 0.05, 0.03, 0.016]}}
     }
 
 The ball is about as wide as the boulder was high, since stone is only lost. `greenery` is the share of the stone that
 is covered, `greenery_height` how tall the moss gets in the hollows (0.03 m on a boulder of 1.5 m; keep it near 1/30 of
 the ball), and it wants a `detail` of 200 or more. The clouds are fitted to the ball: their sizes in the preset are for a ball 1 m
-across, and any length you give yourself is taken as it is. Film `coverage` from 0 and they gather. A camera can go into
-them: `near` puts a finer grid where it does, and the camera then wants a `clip_start` far below 0.05 (from Python). The
-report gives the middle and radius of the ball under `parts.rocks`.
+across, and any length you give yourself is taken as it is. Film `coverage` from 0 and they gather. While the rock still
+has corners, a larger `gap` keeps the clouds clear of them. To let the world turn, change `turn` of the rock and `rotation` of the
+clouds alike. A camera can go into the clouds: `near` puts a finer grid where it does, and the camera then wants a
+`clip_start` far below 0.05 (from Python). The report gives the middle and radius of the ball under `parts.rocks`.
+
+| You see | Change |
+| --- | --- |
+| A glass ball, or a ring all around the world | lower `coverage` and `optical_depth`, a smaller third number of `size`; the eye looks along the clouds at the rim, so everything counts many times there |
+| Marble, or ink in water | lower `curl` to 0.2 |
+| Clouds with an outline | raise `edge_softness` to 1, lower `optical_depth` |
+| A pebble with fog on it instead of a world | lower `streak_width` and `streak_length` together, and raise `resolution` |
+| Grain where thin cloud stands in front of a clear page | `render.configure(transparent=True, clean_alpha=True)` from Python |
 
 ## Reading the report
 
