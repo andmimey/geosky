@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 F = np.float32
 
 #: joints that fold far: (bone above, hinge, bone below) and the joints whose flesh belongs to each side
@@ -56,6 +58,9 @@ def neighbors(quads, nv):
 
 def smooth(v, table, steps, only=None):
     """Each vertex to the mean of its neighbors, ``steps`` times; with ``only`` (indices) the rest stays put."""
+    if native.core and np.asarray(v).dtype == F and np.ndim(v) == 2:
+        return native.core.smooth(np.ascontiguousarray(v), np.ascontiguousarray(table, np.int64), steps,
+                                  None if only is None else np.ascontiguousarray(only, np.int64))
     v = np.array(v, copy=True)
     for _ in range(steps):
         if only is None:
@@ -66,10 +71,13 @@ def smooth(v, table, steps, only=None):
 
 
 def normals(v, quads):
-    n = np.zeros(v.shape, np.float64)
     fn = np.cross(v[quads[:, 2]] - v[quads[:, 0]], v[quads[:, 3]] - v[quads[:, 1]])
-    for k in range(4):
-        np.add.at(n, quads[:, k], fn)
+    if native.core:
+        n = native.core.corner_sum(np.ascontiguousarray(quads, np.int64), np.ascontiguousarray(fn, np.float64), len(v))
+    else:
+        n = np.zeros(v.shape, np.float64)
+        for k in range(4):
+            np.add.at(n, quads[:, k], fn)
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
 
 

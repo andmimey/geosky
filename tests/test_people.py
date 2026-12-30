@@ -7,6 +7,7 @@ import os
 import numpy as np
 import pytest
 
+from geosky import native
 from geosky.people import deform, model
 
 
@@ -137,3 +138,25 @@ def test_every_level_is_the_same_person_in_the_same_pose(body):
             assert error[hand].max() < limit and error[foot].max() < limit
         crowd = m.batch([identity, -identity], [pose, -pose], [shift, -shift])
         assert np.allclose(crowd[1], m(-identity, None, -pose, -shift)[0], atol=1e-5)
+
+
+@needs_body
+@pytest.mark.skipif(native.core is None, reason="the compiled core has not been built")
+def test_compiled_core_gives_the_same_body():
+    """Skinning, smoothing and the joint fix, compiled and in NumPy, to the last bit."""
+    m = model.Model()
+    core = native.core
+    try:
+        for seed in range(2):
+            ident = m.sample_identity(seed=seed, spread=0.8)
+            pose = np.random.default_rng(seed).normal(0, 0.2, (m.nj, 3))
+            pose[m.J["right_knee"], 0], pose[m.J["left_elbow"], 0] = 2.4, 2.0
+            fix = deform.Deformer(m, ident)
+            native.core = core
+            fast, fixed_fast = m(ident, None, pose)[0], fix(pose)[0]
+            native.core = None
+            slow, fixed_slow = m(ident, None, pose)[0], fix(pose)[0]
+            assert np.array_equal(fast, slow)
+            assert np.array_equal(fixed_fast, fixed_slow)
+    finally:
+        native.core = core

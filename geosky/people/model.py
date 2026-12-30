@@ -28,6 +28,8 @@ import urllib.request
 
 import numpy as np
 
+from .. import native
+
 F = np.float32
 SOURCE = "https://huggingface.co/google/gnm-v4/resolve/main/v4_0/gnm_body.npz"
 SHA256 = "262c7a3ff1a3b28926b3b251324a58c465eace7a8d1950c9da28f41db3556353"
@@ -149,6 +151,7 @@ class Model:
             raise ValueError(f"{path}: a vertex follows no joint")
         self.flat_j, self.flat_w = self.w_idx[used], self.w_val[used]
         self.flat_start = np.concatenate([[0], np.cumsum(used.sum(axis=1))[:-1]])
+        self.flat_j64, self.flat_start64 = self.flat_j.astype(np.int64), self.flat_start.astype(np.int64)   # for the compiled core
         self.quads = z["quads"]
         self.joint_names = [str(s) for s in z["joint_names"]]
         self.rig_names = [str(s) for s in z["rig_names"]]
@@ -247,6 +250,8 @@ class Model:
     def skin(self, v, Rd, t):
         """Linear blend skinning over the joints that move each vertex."""
         M = np.concatenate([Rd, t[:, :, None]], axis=2).astype(F).reshape(-1, 12)
+        if native.core:
+            return native.core.skin(np.ascontiguousarray(v, F), M, self.flat_w, self.flat_j64, self.flat_start64)
         A = np.add.reduceat(self.flat_w[:, None] * M[self.flat_j], self.flat_start, axis=0)
         out = A[:, 3::4].copy()
         for i in range(3):

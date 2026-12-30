@@ -25,6 +25,7 @@ mod grass;
 mod keep;
 mod light;
 mod noise;
+mod people;
 mod rock;
 mod tree;
 
@@ -33,7 +34,7 @@ static MEMORY: keep::Keep = keep::Keep::new();
 
 /// Counts up whenever a function changes its arguments or its meaning, so that geosky/native.py can tell a
 /// library built from older source and leave it alone.
-const INTERFACE: u32 = 2;
+const INTERFACE: u32 = 3;
 
 /// A NumPy array as a plain slice in row order: borrowed where its memory allows, copied otherwise.
 pub(crate) fn flat<'a, T: Element + Copy, D: Dimension>(a: &'a PyReadonlyArray<'_, T, D>) -> Cow<'a, [T]> {
@@ -87,6 +88,8 @@ mod _core {
     use super::light::{light_sample, light_sweep};
     #[pymodule_export]
     use super::noise::{layered2, noise2, noise3, scars3};
+    #[pymodule_export]
+    use super::people::{corner_sum, skin, smooth};
     #[pymodule_export]
     use super::rock::{add_face, blocks, smooth_max};
     #[pymodule_export]
