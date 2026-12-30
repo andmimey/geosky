@@ -165,6 +165,30 @@ step:
 `geosky film english_oak norway_spruce` grows trees side by side through their years, with every
 season in each year. `--steps` gives one picture a year in full leaf, for comparing ages.
 
+## People (experimental)
+
+A start on people, to stand beside the trees. So far it is a body and no more: no skin, hair or clothes yet.
+
+```
+geosky people fetch                  # once: downloads the body (190 MB) and converts it
+```
+
+```python
+from geosky import people
+m = people.Model()
+person = people.Deformer(m, m.sample_identity(seed=3))
+rotations = np.zeros((64, 3)); rotations[m.J["right_knee"], 1] = np.radians(140)
+vertices, joints = person(rotations)
+```
+
+The shape of the body, its 352 numbers for who someone is and 383 for what the face does, are Google's
+[GNM](https://github.com/google/GNM) v4 body model (Apache-2.0), which was learned from 3D scans of people. This is
+the one part of geosky that is not worked out from rules, and the file is downloaded from them, not kept here.
+The code is geosky's own. `geosky/people/model.py` gives the same vertices as GNM's to a thousandth of a millimeter
+and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
+correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
+and what is pressed flat comes out beside it. Knees and elbows so far.
+
 ## Sources
 
 geosky is written from the published work on how trees grow and how to compute it. The main ones:
@@ -219,6 +243,7 @@ than silently drawn.
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
+| `geosky/people/` | A body that is evaluated, posed and deformed with NumPy (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
 | `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |

@@ -1,0 +1,92 @@
+"""The body: geosky's evaluator and the deformers for joints that fold.
+
+Tests that need the body file are skipped until ``geosky people fetch`` has been run."""
+
+import os
+
+import numpy as np
+import pytest
+
+from geosky.people import deform, model
+
+
+def test_rodrigues_turns_a_quarter():
+    R = model.rodrigues(np.array([[0, 0, np.pi / 2]]))[0]
+    assert np.allclose(R @ [1, 0, 0], [0, 1, 0], atol=1e-12)
+
+
+def test_twist_is_the_turn_about_the_axis():
+    axis = np.array([[0.0, 0.0, 1.0]])
+    assert np.isclose(model.twist_angle(np.array([[0.0, 0.0, 0.7]]), axis)[0], 0.7)
+    assert np.isclose(model.twist_angle(np.array([[0.9, 0.0, 0.0]]), axis)[0], 0.0)
+
+
+def _tube(rings=24, sides=16, radius=0.05, length=0.6):
+    z = np.linspace(0, length, rings)
+    a = np.arange(sides) * 2 * np.pi / sides
+    v = np.stack([radius * np.cos(a)[None].repeat(rings, 0), radius * np.sin(a)[None].repeat(rings, 0),
+                  z[:, None].repeat(sides, 1)], axis=2).reshape(-1, 3)
+    i, j = np.meshgrid(np.arange(rings - 1), np.arange(sides), indexing="ij")
+    q = np.stack([i * sides + j, i * sides + (j + 1) % sides, (i + 1) * sides + (j + 1) % sides, (i + 1) * sides + j], axis=2)
+    return v, q.reshape(-1, 4)
+
+
+def test_volume_of_a_tube():
+    v, q = _tube()
+    polygon = 0.5 * 16 * 0.05 ** 2 * np.sin(2 * np.pi / 16)
+    assert np.isclose(deform.volume(v, q, np.arange(len(q))), polygon * 0.6, rtol=1e-6)
+
+
+def test_smoothing_keeps_what_it_is_told_to():
+    v, q = _tube()
+    table = deform.neighbors(q, len(v))
+    only = np.arange(40, 80)
+    s = deform.smooth(v + 0.01 * np.sin(np.arange(len(v)))[:, None], table, 5, only)
+    keep = np.setdiff1d(np.arange(len(v)), only)
+    assert np.array_equal(s[keep], (v + 0.01 * np.sin(np.arange(len(v)))[:, None])[keep])
+
+
+needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="geosky people fetch has not been run")
+
+
+@pytest.fixture(scope="module")
+def body():
+    return model.Model()
+
+
+@needs_body
+def test_rest_pose_stands_on_the_ground_and_faces_south(body):
+    v, joints = body()
+    assert abs(v[:, 2].min()) < 0.002 and 1.6 < v[:, 2].max() < 1.8
+    assert v[body.group("nose_region")][:, 1].mean() < v[body.group("ears")][:, 1].mean()
+    assert joints.shape == (64, 3)
+
+
+@needs_body
+def test_same_person_is_kept_between_poses(body):
+    identity = body.sample_identity(seed=4)
+    rot = np.zeros((body.nj, 3))
+    rot[body.J["right_knee"], 1] = 1.0
+    a = body(identity, None, rot)[0]
+    body(identity)                                   # another pose in between
+    assert np.array_equal(a, body(identity, None, rot)[0])
+    assert not np.allclose(a, body(None, None, rot)[0])
+
+
+@needs_body
+def test_a_straight_body_is_left_alone(body):
+    d = deform.Deformer(body)
+    assert np.abs(d()[0] - body()[0]).max() < 2e-5
+
+
+@needs_body
+@pytest.mark.parametrize("hinge, axis", [("right_knee", 1), ("left_knee", 1), ("right_elbow", 1), ("left_elbow", 0)])
+def test_a_folded_limb_does_not_pass_through_itself(body, hinge, axis):
+    d = deform.Deformer(body)
+    rot = np.zeros((body.nj, 3))
+    rot[body.J[hinge], axis] = np.radians(140)
+    plain = d.measure(*body(None, None, rot), hinge)
+    ours = d.measure(*d(rot), hinge)
+    assert plain["deepest_mm"] > 15                  # GNM's skinning alone does
+    assert ours["deepest_mm"] < 4
+    assert ours["volume_share"] > 0.94

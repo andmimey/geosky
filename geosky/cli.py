@@ -193,6 +193,16 @@ def cmd_native(a) -> int:
     return 0 if result["in_use"] or "GEOSKY_NATIVE" in os.environ else 1
 
 
+def cmd_people(a) -> int:
+    from . import people
+    if a.action == "fetch":
+        print(json.dumps(people.fetch(source=a.source), indent=1))
+        return 0
+    path = people.model_path()
+    print(json.dumps({"file": path, "there": os.path.exists(path)}, indent=1))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -250,6 +260,10 @@ def main(argv=None) -> int:
     n = sub.add_parser("native", help="build the compiled core (needs Rust)")
     n.add_argument("--portable", action="store_true", help="for any processor of this kind, not only this one; somewhat slower")
     n.set_defaults(fn=cmd_native)
+    pe = sub.add_parser("people", help="the body for people (experimental): fetch downloads and converts it")
+    pe.add_argument("action", choices=["fetch", "where"])
+    pe.add_argument("--source", help="a gnm_body.npz you have already, instead of downloading it")
+    pe.set_defaults(fn=cmd_people)
     a = ap.parse_args(argv)
     return a.fn(a)
 
