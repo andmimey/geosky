@@ -76,7 +76,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   upland) to 1 (a deep valley, a braided river, snow on the peaks). See it with a camera that
   follows the water: `"cameras": [{"along": "river", "height": 140, "lens": 33}]`. Use
   `resolution` 257 while looking for the view and 1025 for the picture: a river is narrower than
-  the cells of a coarse mesh and shows in steps.
+  the cells of a coarse mesh and shows in steps. `world_radius` bends the land into a ball to stand
+  on, with the origin on top: see "A world to stand on".
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
   that should stand on a page.
@@ -278,6 +279,18 @@ the ball), and it wants a `detail` of 200 or more. The clouds are fitted to the 
 across, and any length you give yourself is taken as it is. Film `coverage` from 0 and they gather. A camera can go into
 them: `near` puts a finer grid where it does, and the camera then wants a `clip_start` far below 0.05 (from Python). The
 report gives the middle and radius of the ball under `parts.rocks`.
+
+### A world to stand on
+
+`world_radius` makes a ball of any land: the ground falls away from the origin on every side and closes far below.
+
+    {"trees": [{"species": "english_oak", "age": 140}],
+     "terrain": {"preset": "flat", "world_radius": 250, "relief": 1.5, "feature_size": 90, "horizon_relief": 0},
+     "grass": {"preset": "meadow", "normal_align": 1}}
+
+With 250 the skyline of someone standing on it is 28 m away, and from 500 m off the whole ball is in a 35 mm picture. A
+camera beside the ball at the height of its top sees whatever stands at the origin on the skyline. Trees and rocks
+are placed by `x` and `y` on the upper half, and trees stand upright, so keep them near the top. Clouds are not bent.
 
 ## Reading the report
 

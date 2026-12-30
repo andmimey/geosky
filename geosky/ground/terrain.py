@@ -12,6 +12,9 @@ A river (``river_width`` above 0) follows the largest stream near the stage on h
 mountains. The landform ``valley`` is made around its river, and :class:`History` steps through
 the ages of one such valley. Look at it from above: a camera 100 to 200 m over the stage sees the
 river wind up the valley toward the high peaks set by ``peaks``.
+
+``world_radius`` bends any of this into a small world: the stage is the top of a ball of that radius, and the
+land falls away from it on every side (:mod:`geosky.ground.terrain_ball`).
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..paramset import P, ParamSet
+from . import terrain_ball as ball
 from . import terrain_erosion as erosion
 from . import terrain_river as rivers
 from . import terrain_view as view
@@ -51,6 +55,8 @@ class TerrainParams(ParamSet):
     peaks: float = P(0.0, 0.0, 1.5, "For valley: a group of high peaks that closes the view up the valley, 0 for none. 0.5 stands a little above the other mountains, 1 towers over them. The river comes around its foot.", "landform")
     peaks_distance: float = P(5500.0, 500.0, 12000.0, "Distance in meters from the stage to the high peaks, along view_direction. About three times feature_size looks natural.", "landform")
     horizon_relief: float = P(0.0, 0.0, 2500.0, "Height in meters of extra distant hills a few kilometers out. Use 40 to 150 to close the view on flat ground, 0 for an open horizon.", "landform")
+
+    world_radius: float | None = P(None, 20.0, 5000.0, "Makes a small world: bends the land into a ball of this radius in meters, with the stage on top. Leave empty for level land. Seen from 1.6 m up, the skyline is the square root of 3.2 times the radius away: 28 m on a ball of 250 m, 57 m on one of 1000 m. Keep relief below a tenth of the radius, set horizon_relief to 0, and let plants grow square to the ground (normal_align 1 for grass).", "landform")
 
     # ---------------------------------------------------------------- erosion
     erosion: float = P(0.6, 0.0, 1.0, "How far rivers have cut into the land. 0 leaves smooth noise shapes, 0.5 gives clear valleys, 0.9 a dense net of gullies.", "erosion")
@@ -182,7 +188,8 @@ class Terrain:
 
     ``surface`` holds the mesh as flat arrays: ``points``, ``sizes`` and ``corners`` of the faces,
     ``layers`` with one value per point for the shader, and ``water``, the height of the water
-    at each point (minus infinity where there is none), or None.
+    at each point (minus infinity where there is none), or None. On a ball, ``flat`` holds the points as they were before
+    the land was bent, and the water heights go with those.
     """
 
     params: TerrainParams
@@ -275,6 +282,11 @@ def _finish(grids: list[Grid], p: TerrainParams, seed: int, river: rivers.River 
     report = _facts(p, grids, sampler, water)
     if river is not None:
         report["river"] = river.facts()
+    if p.world_radius is not None:
+        stage = (p.stage_x, p.stage_y)
+        surface, sampler = ball.wrap(surface, stage, p.world_radius), ball.BallSampler(sampler, stage, p.world_radius)
+        report["world_radius_m"] = p.world_radius
+        report["skyline_m"] = round(float(np.sqrt(3.2 * p.world_radius)), 1)
     report["seconds"] = {"mesh": round(time.perf_counter() - start, 2)}
     return Terrain(p, surface, sampler, water, river, report)
 
@@ -698,7 +710,7 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
     target.objects.link(ground)
     objects = [ground]
     if surface["water"] is not None:
-        water = _water_object(surface, terrain.river is not None)
+        water = _water_object(surface, terrain.river is not None, p)
         if water is not None:
             water.data.materials.append(materials.water_material(p, "water", haze, river=terrain.river is not None))
             target.objects.link(water)
@@ -729,6 +741,10 @@ def _advice(p: TerrainParams, terrain: Terrain, haze) -> list[str]:
         notes.append("The stage is uneven. Raise stage_radius or lower micro_relief.")
     if p.river_width > 0.0 and terrain.river is None:
         notes.append("Rivers need the landform hills, mountains or valley, so river_width had no effect.")
+    if p.world_radius is not None and p.relief > 0.1 * p.world_radius:
+        notes.append("The relief is more than a tenth of world_radius, so the ball will look like a lump. Lower relief.")
+    if p.world_radius is not None and p.horizon_relief > 0.0:
+        notes.append("horizon_relief raises hills on the far side of a small world. Set it to 0.")
     if terrain.water_level is not None and terrain.report["water_share"] == 0.0:
         notes.append("No ground inside the detailed area lies under water_level.")
     return notes
@@ -751,12 +767,13 @@ def _mesh(name: str, points: np.ndarray, sizes: np.ndarray, corners: np.ndarray)
     return mesh
 
 
-def _water_object(surface: dict, river: bool):
+def _water_object(surface: dict, river: bool, p: TerrainParams):
     """The water surface over all ground that lies below it, with the depth stored per point."""
     import bpy
     from .terrain_material import ALONG, BESIDE, DEPTH, FOAM
 
-    points, sizes, corners, height = (surface[k] for k in ("points", "sizes", "corners", "water"))
+    sizes, corners, height = (surface[k] for k in ("sizes", "corners", "water"))
+    points = surface.get("flat", surface["points"])           # on a ball, water is level before the land is bent
     starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
     face = np.repeat(np.arange(len(sizes)), sizes)
     low = np.minimum.reduceat((points[:, 2] - height)[corners], starts)
@@ -768,6 +785,8 @@ def _water_object(surface: dict, river: bool):
     flat = points[used].copy()
     depth = np.maximum(height[used] - flat[:, 2], 0.0)
     flat[:, 2] = height[used] + rim_rise(flat[:, 0], flat[:, 1], 0.003)
+    if p.world_radius is not None:
+        flat = ball.bend(flat, (p.stage_x, p.stage_y), p.world_radius)
     mesh = _mesh("water", flat, sizes[keep], compact.ravel())
     _attribute(mesh, DEPTH, depth)
     if river:

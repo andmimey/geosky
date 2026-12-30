@@ -287,7 +287,8 @@ def find_viewpoint(grid: Grid, p) -> tuple[float, float]:
         sky = np.maximum.accumulate(rise, axis=1)
         seen = np.concatenate([np.ones((cx.size, 1), bool), rise[:, 1:] >= sky[:, :-1]], axis=1)
         ridges = (seen[:, 1:] & ~seen[:, :-1]).sum(axis=1)
-        blocked = np.clip(sky[:, dist < 0.55 * p.feature_size].max(axis=1), 0.0, None)
+        # at least the nearest ring: with small features on a coarse grid nothing else lies in front of the next rise
+        blocked = np.clip(sky[:, dist < max(0.55 * p.feature_size, 1.01 * near)].max(axis=1), 0.0, None)
         score = score + (0.35 * np.minimum(ridges, 4) + np.clip(sky[:, -1] / typical, 0.0, 0.8)
                          - 2.2 * blocked / typical) / 1.7
     score = score - 0.25 * np.hypot(cx, cy) / limit
