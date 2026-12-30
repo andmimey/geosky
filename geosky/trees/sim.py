@@ -263,6 +263,7 @@ class Tree:
         # leaves the rest of the tree as it was
         self._sprout_rng = np.random.default_rng([seed, 1])
         self._wind_rng = np.random.default_rng([seed, 2])
+        self._renewal_rng = np.random.default_rng([seed, 3])
         start = UP
         if params.lean > 0.0:
             tilt, bearing = np.radians(params.lean), np.radians(params.lean_azimuth)
@@ -619,6 +620,13 @@ class Tree:
                                  * limits[B.node], b_len)
             opens = (age >= 1) & ~expired & ((Q[B.node] >= p.break_threshold) | released | B.sprout) & (b_len >= min_len)
             opens &= rng.random(len(B)) < chance
+            if p.renewal > 0.0:
+                # A shoot shorter than the smallest step cannot be drawn. A tip saves its growth up from year to year until it
+                # makes a step; a side bud makes the same step at once, but only in as many years as its growth would fill.
+                short = (age >= 1) & ~expired & (Q[B.node] >= p.break_threshold) & ~released & ~B.sprout & (b_len < min_len)
+                short &= self._renewal_rng.random(len(B)) < p.renewal * chance * b_len / min_len
+                b_len = np.where(short, min_len, b_len)
+                opens |= short
             b_idx = np.nonzero(opens)[0]
             if len(b_idx):
                 d = B.dir[b_idx]

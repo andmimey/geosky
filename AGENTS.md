@@ -161,6 +161,7 @@ tuning: it draws the wood in seconds.
 | Crown too dense, no sky showing through | raise `shed_threshold`, lower `budbreak` |
 | Crown too thin | lower `shed_threshold` and `break_threshold`, raise `budbreak` |
 | Bare inside, leaves only on the outside | lower `shade_cast` |
+| Old tree gone bare at the sides, with leaves in a cap on top | `renewal` 0.5 to 0.8, from the age it stops spreading on with `stages` |
 | Branches too low on the trunk | `clear_trunk`; `ground_clearance` trims what hangs low |
 | Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
 | Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |

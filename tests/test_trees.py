@@ -285,6 +285,23 @@ def test_old_wood_sprouts_when_light_reaches_it():
     assert sprouted(15, 0.0)[1].sum() == 0
 
 
+def test_an_old_crown_can_renew_its_twigs():
+    small = {"max_height": 6, "reach": 1.6, "ground_clearance": 0.5, "clear_trunk": 1}          # full grown at about 25 years
+
+    def leafy(renewal, years, from_age=0):
+        stages = [{"from_age": from_age, "params": {"renewal": renewal}}]
+        grown, _, shots = tree.grow({"species": "english_oak", "age": years[-1], "seed": 1, "params": small, "stages": stages}, snapshots=years)
+        return grown, [int(((s.tip == 1) | (s.year == s.birth) & (s.tip != 2)).sum()) for s in shots.values()]
+
+    old, bare = leafy(0.0, [12, 30, 70])
+    _, full = leafy(0.7, [12, 30, 70])
+    assert bare[2] < 0.5 * bare[1], "without it the crown thins out once its shoots are short"
+    assert full[2] > 0.55 * full[1] and full[2] > 2 * bare[2], "with it far more of the crown stays"
+    assert abs(full[0] - bare[0]) < 0.2 * bare[0], "a young tree changes little"
+    late, _ = leafy(0.7, [12, 30, 70], from_age=70)
+    assert np.array_equal(late.nodes.pos, old.nodes.pos), "nothing changes before it sets in"
+
+
 @pytest.mark.parametrize("name", ["english_oak", "norway_spruce"])
 def test_a_year_can_be_shown_part_way(name):
     _, year = phenology.grow_year(tree.resolve({"species": name})["params"], 10, 1)
