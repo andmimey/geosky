@@ -4,18 +4,21 @@ GNM's body is skinned linearly and has no pose correctives. Bend its knee to 150
 and the calf pass 5 cm through each other; the leg reads as one lump. Three steps, each a rule about flesh:
 
 1. **Mush.** The skinned mesh is smoothed, and the detail the unposed body had over its own smoothing is put back
-   in the frame of the surface (delta mush). It acts only where a vertex follows more than one joint.
+   in the frame of the surface (delta mush). It acts around joints, where more than one bone has a say, and a few
+   edges beyond.
 2. **Contact.** Two bones that fold onto each other have a plane halfway between them through the joint. Flesh of
    the upper bone stays on its side and flesh of the lower on the other, so the fold becomes a crease.
 3. **Volume.** What was pressed flat comes out beside the crease: the surface near the contact moves along its
-   normals until the limb holds the volume it had unposed.
+   normals toward the volume the limb had unposed, in at most four rounds.
 
     d = Deformer(model, identity)
     vertices, joints = d(rotations, expression=None, translation=None)
 
-On the average body at 150 degrees: 53 mm of flesh through flesh becomes under 3 mm, the limb keeps 96% of its
-volume (linear skinning alone: 98%; contact without step 3: 78%), and faces squeezed to under a quarter of their
-area go from 13 to 1. ``measure`` gives these numbers for any pose.
+On the average body with a knee at 150 degrees, 390 vertices of thigh or calf lie inside the other; here 35 do.
+That count is taken by rays and does not use the plane of step 2. Past that plane GNM's skinning goes 53 mm, and
+this under 1 mm. The limb holds 96% of its volume (skinning alone 98%, contact without step 3 78%). ``measure``
+gives these numbers for any pose. Not done: the kneecap pinches a little at the deepest bends, a limb bent backward
+is treated like one bent forward, and thigh against belly or arm against chest is not handled at all.
 """
 
 from __future__ import annotations
@@ -82,7 +85,8 @@ def frames(v, table, quads, only):
 def volume(v, quads, faces):
     """The volume inside a piece of surface, its open ends closed flat."""
     q = quads[faces]
-    tri = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+    v = np.asarray(v, np.float64) - np.asarray(v[q[0, 0]], np.float64)      # near its own origin: a body far from the world's
+    tri = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])               # origin must not lose digits
     total = np.einsum("ij,ij->i", v[tri[:, 0]], np.cross(v[tri[:, 1]], v[tri[:, 2]])).sum() / 6.0
     e = np.concatenate([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 3]], q[:, [3, 0]]])
     _, inverse, counts = np.unique(np.sort(e, axis=1), axis=0, return_inverse=True, return_counts=True)
@@ -155,7 +159,9 @@ class Deformer:
                 side = np.where(dist < 1.05 * bone, wu - wl, 0.0).astype(F)
                 piece = (np.abs(wu - wl) > 0) & (dist < 0.75 * bone)
                 faces = np.flatnonzero(piece[m.quads].all(axis=1))
-                self.hinges.append({"name": f"{s}_{kind}", "joints": (ju, jh, jl), "side": side,
+                own = np.zeros(m.nv, F)
+                own[np.unique(m.quads[faces])] = 1.0
+                self.hinges.append({"name": f"{s}_{kind}", "joints": (ju, jh, jl), "side": side, "own": own,
                                     "near": np.flatnonzero(side != 0), "faces": faces,
                                     "volume": volume(bind, m.quads, faces)})
 
@@ -177,7 +183,7 @@ class Deformer:
         a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
         fold = a + b                                              # points into the fold; short while the limb is straight
         bend = np.linalg.norm(fold)                               # 0.52 at 30 degrees, 1 at 60
-        if bend <= 0.5:
+        if bend <= 0.5 or np.linalg.norm(a - b) < 1e-6:           # straight, or folded flat onto itself: no plane
             return v, None
         ease = min((bend - 0.5) / 0.5, 1.0)
         ease = ease * ease * (3.0 - 2.0 * ease)                   # nothing meets before 30 degrees; all of it counts from 60
@@ -207,13 +213,8 @@ class Deformer:
         if pressed is None or not self.keep_volume:
             return v
         m = self.model
-        around = np.flatnonzero(smooth(pressed[:, None], self.table, 3)[:, 0] > 0)
-        ring = around
-        for _ in range(4):                                        # the neighborhood the flesh may come out in
-            ring = np.unique(self.table[ring])
-        soft = np.zeros(len(v), F)
-        soft[ring] = 1.0
-        soft = np.clip(smooth((pressed + 0 * soft)[:, None], self.table, 25, ring)[:, 0] * 6.0, 0.0, 1.0)
+        ring = np.flatnonzero(h["own"] > 0)                       # the flesh comes out on this limb and nowhere else
+        soft = np.clip(smooth(pressed[:, None], self.table, 25, ring)[:, 0] * 6.0, 0.0, 1.0) * h["own"]
         for _ in range(rounds):
             missing = h["volume"] - volume(v, m.quads, h["faces"])
             area = _area(v, m.quads, h["faces"], m.nv) * soft
@@ -236,11 +237,46 @@ class Deformer:
                 v = self._fold(v, posed, h)
         return v.astype(F), posed.astype(F)
 
+    def _inside(self, v, h, across) -> int:
+        """Vertices of one side of a hinge that lie inside the surface of the other side. This does not use the
+        plane that ``_contact`` works with: a ray from each vertex, across the limb, is counted through the other
+        side's triangles, and an odd count is inside."""
+        m = self.model
+        q = m.quads[h["faces"]]
+        side = h["side"]
+        ju, jh, jl = h["joints"]
+        total = 0
+        v = np.asarray(v, np.float64)
+        for sign in (1.0, -1.0):
+            ray_across = across
+            pts = np.flatnonzero((side * sign > 0.5) & (h["own"] > 0))
+            other = q[(side[q] * sign < -0.5).all(axis=1)]
+            if not len(pts) or not len(other):
+                continue
+            tri = np.concatenate([other[:, [0, 1, 2]], other[:, [0, 2, 3]]])
+            a, e1, e2 = v[tri[:, 0]], v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]]
+            ray = ray_across
+            pv = np.cross(ray, e2)
+            det = np.einsum("tk,tk->t", e1, pv)
+            ok = np.abs(det) > 1e-14
+            inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+            for chunk in np.array_split(pts, max(len(pts) // 256, 1)):
+                t = v[chunk][:, None, :] - a[None]
+                u = np.einsum("ptk,tk->pt", t, pv) * inv
+                qv = np.cross(t, e1[None])
+                w = (qv @ ray) * inv
+                dist = np.einsum("ptk,tk->pt", qv, e2) * inv
+                hit = ok[None] & (u >= 0) & (w >= 0) & (u + w <= 1) & (dist > 1e-9)
+                total += int((hit.sum(axis=1) % 2 == 1).sum())
+        return total
+
     # ---- how good is a pose
-    def measure(self, v, joints, hinge: str) -> dict:
-        """For one hinge (``right_knee``, ``left_elbow``, ...): the share of its unposed volume the limb holds, how many
-        vertices are on the wrong side of the plane between the bones and how deep in millimeters, and how many faces
-        are squeezed to under a quarter of their unposed area."""
+    def measure(self, v, joints, hinge: str) -> dict:  # noqa: D401
+        """For one hinge (``right_knee``, ``left_elbow``, ...): ``volume_share`` of its unposed volume that the limb
+        holds; ``inside_other``, the vertices of the upper or lower limb that lie inside the other's surface, counted
+        by rays and so independent of how contact is made; ``through`` and ``deepest_mm``, the vertices past the
+        plane between the bones and how far, which is the quantity contact works on and so flatters it; and
+        ``squeezed_faces``, those under a quarter of their unposed area."""
         h = next(x for x in self.hinges if x["name"] == hinge)
         m = self.model
         ju, jh, jl = h["joints"]
@@ -253,6 +289,11 @@ class Deformer:
             wrong = ((h["side"] > 0.5) & (d < 0)) | ((h["side"] < -0.5) & (d > 0))
             if wrong.any():
                 out["through"], out["deepest_mm"] = int(wrong.sum()), round(float(np.abs(d[wrong]).max()) * 1000, 1)
+        across = np.cross(a, b)                                   # across the limb, so a ray leaves through its side,
+        if np.linalg.norm(across) < 1e-6:                         # not through the open end of the piece
+            across = np.cross(a, [0.0, 1.0, 0.0])
+        across = across / np.linalg.norm(across) + 0.013 * a      # a little off the hinge, to miss edges
+        out["inside_other"] = self._inside(v, h, across / np.linalg.norm(across))
         q = m.quads[h["faces"]]
         area = lambda p: np.linalg.norm(np.cross(p[q[:, 2]] - p[q[:, 0]], p[q[:, 3]] - p[q[:, 1]]), axis=1)
         out["squeezed_faces"] = int((area(v) / area(self.bind) < 0.25).sum())

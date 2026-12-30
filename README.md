@@ -187,7 +187,8 @@ the one part of geosky that is not worked out from rules, and the file is downlo
 The code is geosky's own. `geosky/people/model.py` gives the same vertices as GNM's to a thousandth of a millimeter
 and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
 correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
-and what is pressed flat comes out beside it. Knees and elbows so far.
+and what is pressed flat comes out beside it: nine in ten of the vertices that were inside the other limb are out
+of it. Knees and elbows so far.
 
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
 for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two

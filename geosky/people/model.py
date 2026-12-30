@@ -145,6 +145,8 @@ class Model:
         self.control, self.driver, self.fraction = z["rig_control"], z["rig_driver"], z["rig_fraction"]
         self.w_idx, self.w_val = z["w_idx"], z["w_val"]          # (V, 6): joints and weights of each vertex, strongest first
         used = self.w_val > 0
+        if not used.any(axis=1).all():
+            raise ValueError(f"{path}: a vertex follows no joint")
         self.flat_j, self.flat_w = self.w_idx[used], self.w_val[used]
         self.flat_start = np.concatenate([[0], np.cumsum(used.sum(axis=1))[:-1]])
         self.quads = z["quads"]
@@ -203,6 +205,8 @@ class Model:
                     v[rows] += (c @ basis).reshape(-1, 3)
             self._bind = v
             self._joints = self.template_joints + (identity @ self.joint_basis).reshape(-1, 3)
+            self._bind.setflags(write=False)                     # kept for the next call: not the caller's to change
+            self._joints.setflags(write=False)
             self._key = key
         v = self._bind
         if expression is not None and np.any(expression):

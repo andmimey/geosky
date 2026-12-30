@@ -87,9 +87,20 @@ def test_a_folded_limb_does_not_pass_through_itself(body, hinge, axis):
     rot[body.J[hinge], axis] = np.radians(140)
     plain = d.measure(*body(None, None, rot), hinge)
     ours = d.measure(*d(rot), hinge)
-    assert plain["deepest_mm"] > 15                  # GNM's skinning alone does
-    assert ours["deepest_mm"] < 4
+    assert plain["inside_other"] > 100               # GNM's skinning alone does
+    assert ours["inside_other"] < 0.4 * plain["inside_other"]
+    assert plain["deepest_mm"] > 15 and ours["deepest_mm"] < 4
     assert ours["volume_share"] > 0.94
+
+
+@needs_body
+def test_a_body_far_from_the_origin_folds_the_same(body):
+    d = deform.Deformer(body)
+    rot = np.zeros((body.nj, 3))
+    rot[body.J["right_knee"], 1] = np.radians(150)
+    here = d(rot)[0]
+    there = d(rot, translation=[100.0, 100.0, 100.0])[0] - np.float32(100.0)
+    assert np.abs(here - there).max() < 0.001
 
 
 needs_levels = pytest.mark.skipif(not os.path.exists(os.path.splitext(model.model_path())[0] + "_levels.npz"),
