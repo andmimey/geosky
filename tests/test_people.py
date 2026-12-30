@@ -160,3 +160,17 @@ def test_compiled_core_gives_the_same_body():
             assert np.array_equal(fixed_fast, fixed_slow)
     finally:
         native.core = core
+
+
+@needs_levels
+@pytest.mark.parametrize("level", [1, 2])
+def test_fine_levels_have_no_dents(body, level):
+    """A triangle that stands on edge to the surface it replaces shows as a dent. There were sixty on a standing person."""
+    from geosky.people import lod
+    level = lod.LodModel(level=level)
+    full = body()[0].astype(float)
+    everything = lod._triangles(body.quads)
+    corners = level.vertex_indices[level.triangles]
+    a, b, c = full[corners].transpose(1, 0, 2)
+    facing = lod._facing(np.cross(b - a, c - a), lod._outward(full[None], everything)[0][corners])
+    assert (facing < 0.5).sum() < 10

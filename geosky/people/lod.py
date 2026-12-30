@@ -7,10 +7,10 @@
 
 | Level | Vertices | Joints | Weights a vertex | What is gone | Off the full body, mean / worst | Good from about |
 | 0 | 37,105 | 88 | 6 | nothing | 0 | any distance |
-| 1 | 12,000 | 64 | 4 | teeth, tongue, inner eye; twist helpers | 0.7 / 10 mm | 45 m |
-| 2 | 4,000 | 44 | 4 | expression; outer finger joints | 1.3 / 21 mm | 95 m |
-| 3 | 1,200 | 24 | 2 | finger curl | 3.6 / 75 mm | 340 m |
-| 4 | 400 | 20 | 1 | toes, eyes; soft bending | 8.7 / 73 mm | 340 m |
+| 1 | 12,000 | 64 | 4 | teeth, tongue, inner eye; twist helpers | 0.7 / 9 mm | 45 m |
+| 2 | 4,000 | 44 | 4 | expression; outer finger joints | 1.6 / 23 mm | 105 m |
+| 3 | 1,200 | 24 | 2 | finger curl | 4.4 / 56 mm | 255 m |
+| 4 | 400 | 20 | 1 | toes, eyes; soft bending | 9.7 / 60 mm | 270 m |
 
 "Good from" is where the worst error is half a pixel of a picture 1080 high through a 50 mm lens; the mean error
 gets there ten times closer. A level keeps a subset of the full body's vertices, so nothing new is stored for
@@ -19,7 +19,7 @@ shape: bases, joints and weights are picked by index, and the SAME identity and 
 ``build_levels`` (edge collapse onto an endpoint, the error taken over several bodies in bent poses, so that a
 collapse that is harmless standing is not chosen if it breaks a knee) and kept beside the body file.
 
-Written with Astra (GPT-6.2), who also measured the table: twenty people in random poses with deep knee and
+Written with Astra (GPT-6.2). The table: twenty people in random poses with deep knee and
 elbow bends, distances from surface to surface.
 """
 import os
@@ -216,7 +216,25 @@ def _quadrics(samples, faces, importance):
     return result
 
 
-def _reduce(samples, faces, target, quadrics, importance):
+def _outward(samples, faces):
+    """The direction the full surface faces at every vertex, in every pose."""
+    result = np.zeros_like(samples)
+    for positions, n in zip(samples, result):
+        a, b, c = positions[faces].transpose(1, 0, 2)
+        normal = np.cross(b - a, c - a)
+        for corner in faces.T:
+            np.add.at(n, corner, normal)
+    return result / np.maximum(np.linalg.norm(result, axis=-1, keepdims=True), 1e-20)
+
+
+def _facing(normal, outward):
+    """Cosine between triangles and the full surface at their corners."""
+    want = outward.sum(-2)
+    size = np.linalg.norm(normal, axis=-1) * np.linalg.norm(want, axis=-1)
+    return (normal * want).sum(-1) / np.maximum(size, 1e-20)
+
+
+def _reduce(samples, faces, target, quadrics, importance, outward):
     points = np.pad(samples, ((0, 0), (0, 0), (0, 1)), constant_values=1)
     count = len(np.unique(faces))
     while count > target:
@@ -271,6 +289,13 @@ def _reduce(samples, faces, target, quadrics, importance):
                 new = np.cross(b1 - a1, c1 - a1)
                 if np.any((old * new).sum(-1) <= .015 * (old * old).sum(-1)):
                     continue
+                # Many small turns add up to a dent, so also hold each triangle against the full surface: it may
+                # not end up more than 45 degrees off, unless it was already and gets no worse. In a crowd the outline
+                # counts for more than the shading, and there the smallest distance decides alone.
+                if target >= 4000:
+                    now = _facing(new, outward[:, np.where(ring == u, v, ring)])
+                    if np.any(now < np.minimum(.7, _facing(old, outward[:, ring]))):
+                        continue
             removed.append(u)
             survivors.append(v)
             busy.update(neighbors[u], neighbors[v])
@@ -300,6 +325,7 @@ def build_levels(model_file=None, out_path=None, targets=(37105, 12000, 4000, 12
         groups = dict(zip(z['vertex_group_names'], z['vertex_groups']))
         hidden = np.logical_or.reduce([groups[k] for k in
                                        ('teeth', 'gums', 'tongue', 'mouth_sock', 'eye_interiors')])
+        outward = _outward(samples, faces)
         importance = np.ones(samples.shape[1])
         for name, weight in [('left_hand', 2), ('right_hand', 2), ('nose_region', 3),
                              ('upper_lip', 8), ('lower_lip', 8), ('eye_sockets', 6),
@@ -319,7 +345,7 @@ def build_levels(model_file=None, out_path=None, targets=(37105, 12000, 4000, 12
                         faces, stripped, quadrics = visible, True, None
                 if quadrics is None:
                     quadrics = _quadrics(samples, faces, importance)
-                faces = _reduce(samples, faces, target, quadrics, importance)
+                faces = _reduce(samples, faces, target, quadrics, importance, outward)
             vertices = np.unique(faces) if target < samples.shape[1] else np.arange(count)
             count = len(vertices)
             joints, fold, width = _rig(z, count)
