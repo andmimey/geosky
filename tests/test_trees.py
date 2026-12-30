@@ -7,6 +7,7 @@ import pytest
 
 from geosky import shapes, spec
 from geosky.trees import mesh as tmesh, phenology, preview, species, tree
+from geosky.trees.mesh import MeshParams
 from geosky.trees.params import TreeParams
 from geosky.trees.sim import Environment, Stand, Tree
 from geosky.trees.species import SPECIES
@@ -78,6 +79,32 @@ def test_mesh_is_closed_and_carries_attributes():
     counts = np.array(list(edges.values()))
     assert (counts <= 2).all(), "no edge has more than two faces"
     assert (counts == 2).mean() > 0.8, "only branch bases and the buried trunk end are open"
+
+
+def test_bends_round_the_corners_of_twigs():
+    """More pieces between two nodes draw a branch as a curve through the same nodes, and one piece is the mesh there was."""
+    sk, _ = grow("english_oak", age=14)
+    even = {"trunk_sides": 6, "twig_sides": 6, "side_falloff": 0.0, "flare_lobes": 0}
+    plain, curved = (tmesh.build_mesh(sk, MeshParams.from_dict({**even, **more})) for more in ({}, {"bends": 5}))
+    assert np.isfinite(curved.verts).all() and curved.loops.max() < len(curved.verts)
+
+    def ways(data):
+        """The middle of every ring, and how far the wood turns at each of them, in degrees. The rest position runs along a branch."""
+        rings = data.verts.reshape(-1, 6, 3).mean(axis=1)
+        far, own = data.attributes["gs_rest"][::6, 2], data.attributes["gs_branch"][::6]
+        on = (own[1:] == own[:-1]) & (far[1:] > far[:-1])
+        step = np.diff(rings, axis=0)
+        long = np.linalg.norm(step, axis=1)
+        pair = on[1:] & on[:-1] & (long[1:] > 1e-3) & (long[:-1] > 1e-3)
+        bend = np.degrees(np.arccos(np.clip((step[1:] * step[:-1]).sum(axis=1) / np.maximum(long[1:] * long[:-1], 1e-12), -1.0, 1.0)))
+        return rings, bend[pair]
+
+    (nodes, sharp), (rings, soft) = ways(plain), ways(curved)
+    assert len(rings) > 4 * len(nodes)
+    assert np.percentile(soft, 99) < 0.45 * np.percentile(sharp, 99), "no sharp corner is left"
+    # every node still lies on its branch, so twigs and side branches keep their hold
+    spread = np.array([np.linalg.norm(rings - n, axis=1).min() for n in nodes[::29]])
+    assert spread.max() < 1e-6
 
 
 def test_twig_points_are_unit_frames():

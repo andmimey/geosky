@@ -38,6 +38,7 @@ class MeshParams(ParamSet):
     trunk_sides: int = P(20, 6, 96, "Sides of the trunk where it is thickest. 12 is enough for a tree in the distance; 48 and more for a close-up of the bole.")
     twig_sides: int = P(4, 3, 12, "Sides of the thinnest twigs. 3 for forests seen from far off, 6 where twigs are seen against the sky up close.")
     side_falloff: float = P(0.55, 0.0, 1.0, "How the number of sides follows thickness, from trunk_sides down to twig_sides. 1 gives a branch half as thick half the sides; 0 gives every branch as many sides as the trunk.")
+    bends: int = P(1, 1, 8, "Pieces that the wood between two nodes is drawn in, along a smooth curve through both. 1 draws one straight piece, and a thin twig turns a sharp corner at every node, like bent wire. That does not show in a whole tree. 4 to 6 suit a branch seen from a few meters away. The mesh grows by the same factor.")
     collar: float = P(0.45, 0.0, 1.5, "Swelling of a branch where it leaves its parent. 0 is a plain cylinder; 0.5 gives a visible branch collar.")
     flare: float = P(1.5, 1.0, 4.0, "How much wider the trunk is at the ground than at breast height, from root buttressing.")
     flare_height: float = P(0.5, 0.05, 4.0, "Height in meters over which the root flare fades into the trunk. As a guide use about twice the trunk radius.")
@@ -72,6 +73,33 @@ def _segmented_cumsum(values: np.ndarray, first: np.ndarray) -> np.ndarray:
     start_idx = np.maximum.accumulate(np.where(first, np.arange(len(values)), 0))
     base = total[start_idx] - values[start_idx]
     return total - base
+
+
+def _curved(center: np.ndarray, rad: np.ndarray, axis: np.ndarray, pieces: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Put ``pieces`` - 1 more rings between neighbors, on a curve that runs through all the old ones.
+
+    ``center``, ``rad`` and ``axis`` belong to the rings, branch after branch, each from base to tip. Returns the centers, the
+    radii and, for every ring, the old ring that it leads to.
+    """
+    n = len(axis)
+    to_next = np.r_[axis[1:] == axis[:-1], False]
+    from_last = np.r_[False, to_next[:-1]]
+    step = np.zeros((n, 3))
+    step[1:] = center[1:] - center[:-1]                                          # from the ring before to this one
+    ahead = np.r_[step[1:], np.zeros((1, 3))]
+    # the curve passes a ring halfway between the ways in and out; its speed there is the length of the piece it is on, so a
+    # short piece beside a long one makes no loop
+    way = _unit(np.where(from_last[:, None], _unit(step), 0.0) + np.where(to_next[:, None], _unit(ahead), 0.0))
+    b = np.nonzero(from_last)[0]
+    a, length = b - 1, np.linalg.norm(step[b], axis=1, keepdims=True)
+    t = (np.arange(1, pieces) / pieces)[:, None, None]
+    between = ((2 * t ** 3 - 3 * t ** 2 + 1) * center[a] + (t ** 3 - 2 * t ** 2 + t) * length * way[a]
+               + (3 * t ** 2 - 2 * t ** 3) * center[b] + (t ** 3 - t ** 2) * length * way[b])
+    thick = rad[a] + (rad[b] - rad[a]) * t[..., 0]
+    came = np.concatenate([np.arange(n), np.tile(b, pieces - 1)])
+    turn = np.concatenate([np.full(n, pieces), np.repeat(np.arange(1, pieces), len(b))])
+    order = np.lexsort((turn, came))
+    return (np.concatenate([center, between.reshape(-1, 3)])[order], np.concatenate([rad, thick.ravel()])[order], came[order])
 
 
 def build_mesh(sk, params: MeshParams | None = None, seed: int = 0, ground: float | None = None) -> MeshData:
@@ -110,6 +138,14 @@ def build_mesh(sk, params: MeshParams | None = None, seed: int = 0, ground: floa
     center[trunk_start] = sk.pos[0] - np.array([0.0, 0.0, mp.bury])
 
     rad = radius[r_node].copy()
+    if mp.bends > 1:
+        # more rings; the new ones take after the node they lead to
+        center, rad, came = _curved(center, rad, r_axis, mp.bends)
+        r_axis, r_node, r_is_start, trunk_start = r_axis[came], r_node[came], r_is_start[came], trunk_start[came]
+        R = len(r_axis)
+        first = np.r_[True, r_axis[1:] != r_axis[:-1]]
+        r_pos = _segmented_cumsum(np.ones(R, dtype=np.int64), first) - 1
+        same_next, same_prev = np.r_[~first[1:], False], ~first
     nxt = np.where(same_next, np.arange(R) + 1, np.arange(R))
     prv = np.where(same_prev, np.arange(R) - 1, np.arange(R))
     tangent = _unit(center[nxt] - center[prv])
