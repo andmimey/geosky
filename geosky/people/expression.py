@@ -384,7 +384,67 @@ def settle_teeth(figure: Figure, seed: int = 0) -> Figure:
     wall = np.interp(deep, at, np.maximum.accumulate(outer)) - 0.003
     p[lining, 0] -= np.sign(x) * np.maximum(np.abs(x) - wall, 0) * step(deep, 0.014, 0.028) * level
     p[lining, 1] -= np.maximum(deep - (back - 0.008), 0) * step(np.abs(x), 0.014, 0.024) * level
-    return replace(figure, vertices=p @ turn, marks={**figure.marks, "tooth": mark})
+    return replace(figure, vertices=tuck_in(figure, p) @ turn, marks={**figure.marks, "tooth": mark})
+
+
+def _nearest(a, b) -> tuple:
+    """The nearest of ``b`` for each of ``a``, all against all: quicker than cells for some hundred points."""
+    index, far = np.empty(len(a), int), np.empty(len(a))
+    own = (b * b).sum(1)
+    for i in range(0, len(a), 256):
+        d = own - 2 * a[i:i + 256] @ b.T
+        k = index[i:i + 256] = d.argmin(1)
+        far[i:i + 256] = np.linalg.norm(a[i:i + 256] - b[k], axis=1)
+    return index, far
+
+
+class _Mouth:
+    """The skin around the mouth of an upright head, and how far gums, teeth, tongue and the lining of the mouth lie outside it."""
+
+    def __init__(self, figure: Figure, points):
+        lips, sock, quads = figure["upper_lip"] | figure["lower_lip"], figure["mouth_sock"], figure.quads
+        c = points[lips].mean(0)
+        near = (np.abs(points[:, 0] - c[0]) < 0.045) & (np.abs(points[:, 2] - c[2]) < 0.050) & (points[:, 1] < c[1] + 0.045)
+        ends = quads[sock[quads].any(1) & ~sock[quads].all(1)]
+        rim = np.unique(ends[~sock[ends]])
+        used, own = np.unique(quads[((figure["skin_exterior"] | lips) & near & ~sock)[quads].all(1)], return_inverse=True)
+        skin, fine, _ = subdivide(points[used], own.reshape(-1, 4), 2)
+        n = vertex_normals(skin, fine)
+        n *= np.sign(((skin - points[sock & near].mean(0)) * n).sum(1).mean())
+        away = _nearest(skin, points[rim])[1] > 0.0025                   # beside the opening of the lips there is no inside and outside
+        self.skin, self.normals = skin[away], n[away]
+        self.lining = np.flatnonzero(sock & ~lips)
+        self.parts = np.flatnonzero(figure["teeth"] | figure["gums"] | figure["tongue"])
+        self.near = near
+
+    def out(self, points) -> tuple:
+        """Meters outside the skin, below 0 inside, and the way out. -1 where no skin lies straight before a point."""
+        k, far = _nearest(points, self.skin)
+        off, n = points - self.skin[k], self.normals[k]
+        out = (off * n).sum(1)
+        beside = np.linalg.norm(off - out[:, None] * n, axis=1)
+        return np.where((beside < 0.0012) & (far < 0.006), out, -1.0), n
+
+
+def tuck_in(figure: Figure, points, margin: float = 0.0015) -> np.ndarray:
+    """``points`` with the inside of the mouth ``margin`` behind the skin. A narrow chin or a short lower face leaves the gums no room, and they showed
+    through it. What lies too far out goes back, and what is around it goes along, so that teeth and gums keep their form."""
+    points = points.copy()
+    mouth = _Mouth(figure, points)
+    # the lining is thin and grows out of the lips: it only has to stay inside
+    for rows, least, wide in ((mouth.parts, margin, 0.006), (mouth.lining, min(margin, 0.0006), 0.003)):
+        look = rows[mouth.near[rows]]
+        for _ in range(12):
+            out, way = mouth.out(points[look])
+            lack = np.where(out > -0.9, out + least, 0.0)
+            push = lack > 0.00005
+            if not push.any():
+                break
+            d = ((points[rows][:, None] - points[look[push]][None]) ** 2).sum(2)
+            share = np.exp(-d / (2 * wide ** 2))
+            move = -way[push] * lack[push, None]
+            points[rows] += share @ move / np.maximum(share.sum(1), 1e-9)[:, None] * share.max(1)[:, None]
+    return points
 
 
 # ---------------------------------------------------------------- one person's face
@@ -547,6 +607,7 @@ class Face:
                 lids.overlap = (lids.overlap + max(lack[side], 0.0) * MM / lids.R * ends[side] / ends[side].max()).astype(F)
             if max(lack.values()) <= 0.03:
                 break
+        self._keep_in()
 
     def upright(self, vertices):
         """``vertices`` of the posed body with the head as it is at rest: straight, and in the middle."""
@@ -598,6 +659,20 @@ class Face:
             free = np.polyval(curve, v[:, 0]) - v[:, 1]
             row = np.flatnonzero((lip | (sock & (far < 0.009) & (np.sign(v[:, 2] - middle) == sign))) & (free > 0) & (np.abs(v[:, 0]) < 0.024))
             self.arches.append((curve, jaw[::8], row, np.minimum(free[row], 0.0006)))
+
+    def _keep_in(self):
+        """An open jaw takes gums and teeth further than the skin of a narrow chin, a smile draws the cheeks over them: what would come through then goes
+        less far. Measured on the whole movement; with half of it goes half of the correction."""
+        for control in ({"jaw_open": 1.0}, {"smile": 1.0}):
+            w = settle_values(control)
+            v = self.upright(self.figure.vertices)
+            v[self.rows] = self._moved(w)
+            back = (tuck_in(self.figure, v, 0.0008) - v)[self.rows]
+            if np.abs(back).max() > 0:
+                for k in np.flatnonzero(w):                              # left and right each have their own half of the face
+                    side = {"smile_left": 1, "smile_right": -1}.get(self.names[k])
+                    share = 1.0 if side is None else step(self.rest[:, 0] * side, -0.004, 0.004)[:, None]
+                    self.change[k] += (back * share).astype(F).ravel()
 
     # ---- moving
     def _moved(self, w):

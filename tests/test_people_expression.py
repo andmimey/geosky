@@ -7,7 +7,7 @@ import time
 import numpy as np
 import pytest
 
-from geosky.people import expression, eyes, hair, hand_pose, model, sculpt, surface, traits
+from geosky.people import expression, eyes, hair, hand_pose, model, population, sculpt, surface, traits
 
 needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
 MM = 0.001
@@ -293,6 +293,26 @@ def test_raised_brows_do_not_open_the_outer_corner_of_closed_eyes(body):
             for brows in ({}, {"brow_inner_up": 1, "brow_outer_up": 1}, {"brow_outer_up": 1}):
                 v = face.upright(face({"blink": 1, **brows}))
                 assert patch.gap(v, face.rows, top, corner=True) < 0.0                           # on the skin as it is drawn, up to 1 mm from the corner
+
+
+@needs_body
+def test_gums_stay_behind_the_skin_of_a_narrow_chin(body):
+    m = body[0]
+
+    def outside(figure, vertices):
+        """Millimeters that gums, teeth or tongue stand out of the skin around the mouth."""
+        mouth = expression._Mouth(figure, vertices)
+        return mouth.out(vertices[mouth.parts])[0].max() / MM
+    for seed, before in ((2, 0.99), (12, 2.08), (17, 0.30), (23, 0.35), (28, 1.0)):              # the five of a hundred where they came through
+        bare = surface.Figure.from_model(m, population.draw(m, {}, seed=seed).identity)
+        settled = expression.settle_teeth(bare, seed)
+        assert outside(bare, bare.vertices) > 0.5 * before and outside(settled, settled.vertices) < -1.0
+        skin = settled["skin_exterior"] & ~settled["mouth_sock"]
+        assert np.allclose(settled.vertices[skin], bare.vertices[skin], atol=1e-6)
+        if seed in (12, 28):
+            face = expression.Face(m, settled)
+            for control in ("blank", {"smile": 1}, {"jaw_open": 0.5}, {"jaw_open": 1}):
+                assert outside(settled, face.upright(face(control))) < 0.0, control
 
 
 @needs_body
