@@ -318,8 +318,17 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     mat.displacement_method = "DISPLACEMENT"
     # ---- mouth
     g = _Nodes(made.new("teeth_gums"))
-    c = g.mix(g.attr("gums"), (0.83, 0.78, 0.66, 1.0), (0.55, 0.20, 0.20, 1.0))
-    g.out(g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": c, "Roughness": 0.22, "Subsurface Weight": 0.6, "Subsurface Scale": 0.002}).outputs[0])
+    tooth = g.node("ShaderNodeSeparateXYZ", ins={0: g.attr("tooth", "Vector")})                      # tone, near the neck, far back
+    R = g.attr("rest", "Vector")
+    ivory = g.mix(tooth.outputs[0], (0.74, 0.65, 0.49, 1.0), (0.66, 0.55, 0.38, 1.0))
+    ivory = g.mix(g.math("MULTIPLY", tooth.outputs[1], 0.75), ivory, (0.58, 0.41, 0.24, 1.0))           # the root shows through near the gum
+    ivory = g.mix(g.math("MULTIPLY", g.noise(R, 500.0, 2.0), 0.25), ivory, (0.80, 0.72, 0.58, 1.0))
+    back = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", tooth.outputs[2], 0.62))                         # cheeks and lips take the light away
+    ivory = g.vmath("MULTIPLY", ivory, g.vec(back, back, back))
+    c = g.mix(g.attr("gums"), ivory, (0.55, 0.20, 0.20, 1.0))
+    bump = g.node("ShaderNodeBump", ins={"Strength": 0.25, "Distance": 0.00005, "Height": g.noise(R, 900.0, 2.0)})
+    g.out(g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": c, "Roughness": 0.27, "Specular IOR Level": 0.35, "Subsurface Weight": 0.5,
+                                                  "Subsurface Radius": (1.0, 0.75, 0.5), "Subsurface Scale": 0.0015, "Normal": bump.outputs[0]}).outputs[0])
     g = _Nodes(made.new("tongue"))
     g.out(g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": (0.55, 0.22, 0.22, 1.0), "Roughness": 0.3, "Subsurface Weight": 0.8, "Subsurface Scale": 0.003}).outputs[0])
     return made.all

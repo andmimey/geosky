@@ -33,7 +33,8 @@ _number = itertools.count(1)
 
 #: Quads the skin may be divided into for one picture. Twice as many no longer fit on a graphics card of 8 GB.
 MOST_QUADS = 12e6
-#: Attributes of the body for wrinkles: how far the skin of three areas is pushed together, and with "_at" the coordinate across the lines.
+#: Attributes of the body for wrinkles: how far the skin of three areas is pushed together, with "_at" the coordinate across
+#: the lines, and with "_in" how much of the area a vertex belongs to.
 CREASES = {"crease_a": ("forehead", "glabella", "crows_feet"), "crease_b": ("nose", "nasolabial", "lips")}
 #: Skin outside the picture is divided this much more coarsely.
 OUTSIDE = 24.0
@@ -93,6 +94,7 @@ class Person:
             for name, group in CREASES.items():
                 places = self.face.crease_places()
                 face._put(self.body.data, name + "_at", np.stack([places[area][1] for area in group], 1))
+                face._put(self.body.data, name + "_in", np.stack([places[area][0] for area in group], 1))
         self.vertices = self.face(values, strength)
         self.parts, self.strands = self.held(self.vertices)
         self.body.data.vertices.foreach_set("co", self.vertices.astype(F).ravel())
@@ -173,7 +175,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     figure.vertices[:, 2] -= figure.vertices[:, 2].min()
     figure = ears.fold(figure)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
-    figure = faces.settle_teeth(figure)
+    figure = faces.settle_teeth(figure, skin_params.seed)
     parts = eye_shapes.parts(figure, eyes)
     data = arrays(model, figure, identity)
     body = bpy.data.objects.new(name, _mesh(model, data, name))
@@ -185,6 +187,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     for slot in SLOTS:
         body.data.materials.append(materials[slot])
     skin.add_skin_attributes(body, data)
+    face._put(body.data, "tooth", figure.marks["tooth"])
     made = hands.shapes(data, hand_params)
     materials["hands"], materials["nails"] = bpy.data.materials.new("skin_hands"), bpy.data.materials.new("nail")
     hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
@@ -261,6 +264,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
         camera.data.dof.focus_distance = float(np.linalg.norm(at - target)) - (0.09 if view in ("side", "back") else 0.0)
         camera.data.dof.aperture_fstop = {"eye": 16.0, "hand": 22.0, "palm": 22.0, "foot": 22.0}.get(view, 5.6)
         render.configure(resolution=size, samples=samples, exposure=exposure, look="AgX - Medium High Contrast")
+        bpy.context.scene.cycles.diffuse_bounces = 8                          # an open mouth is lit by what its walls throw back
         began = time.time()
         fine = someone.view(camera, size)
         path = os.path.join(out, f"{look}_{seed}_{view}.png")

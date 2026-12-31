@@ -273,5 +273,37 @@ def test_front_teeth_touch_but_do_not_overlap(body):
         return np.diff(x).max()
     settled = expression.settle_teeth(figure)
     assert gaps(settled) < 0.10 * MM < gaps(figure)
-    other = ~figure["teeth"]
+    other = ~(figure["teeth"] | figure["mouth_sock"])                    # and the cheeks close in behind them
     assert np.allclose(settled.vertices[other], figure.vertices[other], atol=1e-9)
+
+
+@needs_body
+def test_raised_brows_do_not_open_the_outer_corner_of_closed_eyes(body):
+    for face in body[1].values():
+        v = (face({"blink": 1, "brow_inner_up": 1, "brow_outer_up": 1}) @ face.turn.T)[face.rows]
+        for lids in face.lids.values():
+            near = lids.globe.local(v[lids.near])
+            up, low = near[lids.upper], near[lids.lower]
+            up, low = up[np.argsort(up[:, 0])], low[np.argsort(low[:, 0])]
+            end = min(up[-1, 0], low[-1, 0])
+            x = np.linspace(end - 0.004, end - 0.0009, 9)                  # the outer corner, where the brows pull
+            assert (np.interp(x, up[:, 0], up[:, 2]) - np.interp(x, low[:, 0], low[:, 2])).max() < -0.2 * MM
+
+
+@needs_body
+def test_teeth_differ_a_little_from_person_to_person(body):
+    figure = body[1]["woman"].figure
+    a, b, c = (expression.settle_teeth(figure, seed) for seed in (1, 1, 2))
+    assert np.array_equal(a.vertices, b.vertices)
+    assert 0.02 * MM < np.linalg.norm(a.vertices - c.vertices, axis=1).max() < 1.0 * MM
+    tooth = a.marks["tooth"]
+    assert tooth.min() >= 0 and tooth.max() <= 1 and not tooth[~figure["teeth"]].any()
+
+
+@needs_body
+def test_the_lining_of_the_cheeks_closes_in_behind_the_teeth(body):
+    figure = body[1]["woman"].figure
+    moved = np.linalg.norm(expression.settle_teeth(figure).vertices - figure.vertices, axis=1)
+    lining = figure["mouth_sock"]
+    assert 2 * MM < moved[lining].max() < 16 * MM
+    assert moved[figure["upper_lip"] | figure["lower_lip"] | figure["tongue"]].max() < 1e-9
