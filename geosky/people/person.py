@@ -7,7 +7,7 @@
     someone.view(camera, resolution)                 # before every picture: how fine the skin and the hair have to be
     render.still("portrait.png", camera)
 
-There are no clothes yet. ``geosky person woman`` draws a portrait from the command line.
+There are shoes (``shoes.py``) but no clothes yet. ``geosky person woman`` draws a portrait from the command line.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import numpy as np
 
 from . import ears, face, hand_pose, hands, skin
 from . import age as years
+from . import shoes as footwear
 from . import suit as suits
 from . import expression as faces
 from . import eyes as eye_shapes
@@ -28,6 +29,7 @@ from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
 from .sculpt import SculptParams
+from .shoes import ShoeParams
 from .skin import SkinParams
 from .surface import Figure, unit
 
@@ -172,7 +174,7 @@ def _own(ob, name):
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
           suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
-          sculpt: SculptParams | dict | None = None) -> Person:
+          sculpt: SculptParams | dict | None = None, shoes: ShoeParams | dict | str | bool | None = None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
@@ -180,7 +182,9 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     color in linear RGB; False or None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
     be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently.
     ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground.
-    ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}."""
+    ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
+    ``shoes`` is "sneaker", "leather", ``shoes.ShoeParams`` or a dict of some of them; the body then stands higher by their soles. None is barefoot."""
+    shoes = footwear.chosen(shoes)
     with_age = years.settings(age, look, getattr(skin_params, "seed", 0)) if age is not None else {"skin": {}, "hair": {}}
     skin_params, hair = years.fill(SkinParams, skin_params, with_age["skin"]), years.fill(HairParams, hair, with_age["hair"])
     if age is not None:
@@ -192,6 +196,8 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         figure = years.sag(figure, age)
     if shift is None:
         figure.vertices[:, 2] -= figure.vertices[:, 2].min()
+    if shoes:
+        figure.vertices[:, 2] += footwear.height(shoes)
     figure = ears.fold(figure)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
     figure = faces.settle_teeth(figure, skin_params.seed)
@@ -208,11 +214,16 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     skin.add_skin_attributes(body, data)
     face._put(body.data, "tooth", figure.marks["tooth"])
     made = hands.shapes(data, hand_params)
+    if shoes:
+        made = footwear.without_toenails(made, model.joint_names)
     materials["hands"], materials["nails"] = bpy.data.materials.new("skin_hands"), bpy.data.materials.new("nail")
     hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
     _own(hands.add(body, made, materials["hands"], materials["nails"]), name)
     if suit:
         materials["suit"] = suits.wear(body, data, materials, suits.COLOR if suit is True else suit)
+    if shoes:
+        for ob in footwear.wear(body, data, shoes):
+            _own(ob, name)
     sheets = face.add_parts(body, parts, eyes)
     for ob in sheets:
         _own(ob, name)
@@ -233,9 +244,9 @@ VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure")
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
              hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None, who: dict | str | None = None,
-             sculpt: dict | None = None) -> dict:
+             sculpt: dict | None = None, shoes: dict | str | None = None) -> dict:
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
-    ``traits.design``; ``skin_params``, ``eyes``, ``hair``, ``hands`` and ``sculpt`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` as for ``build``, and
+    ``traits.design``; ``skin_params``, ``eyes``, ``hair``, ``hands`` and ``sculpt`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` and ``shoes`` as for ``build``, and
     ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open.
     ``who`` draws the person from a mix of ``population.py`` instead of ``look``; everything else given here still counts."""
     import os
@@ -269,15 +280,18 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     hair = HairParams.from_dict({**with_age["hair"], "style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
     hand_params = HandParams.from_dict(hands or {})
     notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes + sculpted.notes
+    shoes = footwear.chosen(shoes)
+    notes = notes + (shoes.notes if shoes else [])
 
     scene.reset()
     scene.set_sky(sun_elevation=38, sun_azimuth=222, strength=1.0, sun_strength=0.55)
     scene.add_ground(color=(0.20, 0.22, 0.13))
     figure = Figure.from_model(model, identity, rotations=turns)
-    floor = figure.vertices[:, 2].min()
+    floor = figure.vertices[:, 2].min() - (footwear.height(shoes) if shoes else 0.0)
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted)
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted,
+                    shoes=shoes)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),

@@ -22,6 +22,7 @@ PARTS = {
     "hair": ("geosky.people.hair", "HairParams", None),
     "sculpt": ("geosky.people.sculpt", "SculptParams", None),
     "hands": ("geosky.people.hands", "HandParams", None),
+    "shoes": ("geosky.people.shoes", "ShoeParams", None),
 }
 
 

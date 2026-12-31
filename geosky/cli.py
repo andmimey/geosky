@@ -211,6 +211,7 @@ def cmd_person(a) -> int:
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
             "sculpt": given(a.sculpt),
+            "shoes": (json.loads(a.shoes) if a.shoes.startswith("{") else a.shoes) if a.shoes else None,
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
             "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
     if a.who:
@@ -300,6 +301,7 @@ def main(argv=None) -> int:
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
     po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
+    po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')
     po.add_argument("--bare", action="store_true", help="without the plain suit")
     po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")
     po.add_argument("--samples", type=int, default=192)
