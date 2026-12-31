@@ -20,7 +20,7 @@ from dataclasses import replace
 import bpy
 import numpy as np
 
-from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, sculpt, skin, suit, traits
+from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, sculpt, shoes, shoes_far, skin, suit, traits
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
@@ -165,7 +165,7 @@ class Stage:
         self.entries, self.seed, self.site, self.notes, self.seat, self.trunk = entries, seed, site, notes, seat, trunk
         self.people, self.seats, self.near, self.levels, self.lods = [], {}, [], {}, {}
         self.made, self.posed, self.report, self.free, self.shared = {}, {}, [], set(), {}
-        self.model = self.baked = self.heads = self.fingers = None
+        self.model = self.baked = self.heads = self.fingers = self.shod = None
         self.began = time.time()
 
     # ---- who and where
@@ -265,6 +265,11 @@ class Stage:
         points = np.asarray(points, float)
         return points @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.0]]) + [*p.position[:2], float(self.site.height(*p.position[:2]))]
 
+    def soles(self, p) -> float:
+        """How high the shoes put this person, in meters."""
+        worn = shoes.chosen(p.shoes)
+        return shoes.height(worn) if worn else 0.0
+
     def pose(self, p, level, aged=False):
         """Turns, shift and body of a person at a level ("full" or a number)."""
         self._ready()
@@ -278,16 +283,18 @@ class Stage:
         if level == 4 and look is None and seat is None and p.pose != "lean":
             return body, *self._shared_pose(p, body)
         turns, shift = poses.solve(body, p.pose, seed=p.seed, ground=self.site.around(p), look=look, fingers=fingers, moment=p.moment,
-                                   seat=None if seat is None else seat - float(self.site.height(*p.position[:2])), rounds=3 if level == "full" else 2)
+                                   seat=None if seat is None else seat - float(self.site.height(*p.position[:2])), rounds=3 if level == "full" else 2, soles_high=self.soles(p))
         return body, turns, shift
 
     def _shared_pose(self, p, body):
         """One of a few solved poses, set on the ground this person stands on."""
-        key = p.pose, p.look, p.moment, p.seed % POSES_FAR
+        high = self.soles(p)
+        key = p.pose, p.look, p.moment, p.seed % POSES_FAR, round(high, 4)
         if key not in self.shared:
-            self.shared[key] = poses.solve(body, p.pose, seed=p.seed, fingers=self.fingers, moment=p.moment, rounds=2)
+            self.shared[key] = poses.solve(body, p.pose, seed=p.seed, fingers=self.fingers, moment=p.moment, rounds=2, soles_high=high)
         turns, shift = self.shared[key]
-        v, _ = body(turns, shift)
+        v = np.array(body(turns, shift)[0], float)
+        v[body.part("left_foot", "left_toe_base", "right_foot", "right_toe_base"), 2] -= high
         return turns, np.asarray(shift, float) - [0.0, 0.0, float((v[:, 2] - self.site.around(p)(v[:, 0], v[:, 1])).min())]
 
     def point(self, p, part="face"):
@@ -341,7 +348,7 @@ class Stage:
         out, ground = [], self.site.around(p)
         for s in ("left", "right"):
             v = np.asarray(vertices, float)[body.part(f"{s}_foot", f"{s}_toe_base")]
-            gap = float((v[:, 2] - ground(v[:, 0], v[:, 1])).min())
+            gap = float((v[:, 2] - ground(v[:, 0], v[:, 1])).min()) - self.soles(p)
             if gap < 0.012:
                 heel, toe = v[v[:, 1].argmax()], v[v[:, 1].argmin()]                       # flat under the sole, upright right beside it
                 for t in (0.18, 0.5, 0.82):
@@ -370,7 +377,7 @@ class Stage:
             front = np.asarray(v)[head][body.rest[head, 1].argmin()] - np.asarray(joints)[body.J["head"]]
             look = np.asarray(joints)[body.J["head"]] + 40.0 * np.array([front[0], front[1], max(front[2] - 0.045, -0.03) if p.pose != "look_up" else front[2]])
         someone = person.build(self.model, body.identity, turns, look, skin_params, eyes, hair, name=p.name, expression=p.expression,
-                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look, shift=shift, sculpt=sculpted)
+                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look, shift=np.asarray(shift, float) - [0.0, 0.0, self.soles(p)], sculpt=sculpted, shoes=p.shoes)
         self._stand(someone.body, p)
         for ob in (someone.body, *someone.body.children):
             for c in list(ob.users_collection):
@@ -386,7 +393,7 @@ class Stage:
             self.heads = Heads(self.baked)
         body, turns, shift = self.pose(p, level, aged=True)
         v, joints = body(turns, shift)
-        v, small = np.asarray(v, F), body.model
+        v, small = np.array(v, F), body.model
         rows = small.vertex_indices
         young = {"skin": {}, "hair": {}}
         own = ages.settings(p.age, p.look, int(p.skin.get("seed", 0))) if p.age is not None else young
@@ -421,6 +428,19 @@ class Stage:
         else:
             under = self.heads.under[id(locks_shape)][rows][:, None]
             tint = tint + (0.6 * locks - tint) * 0.85 * under
+        cloth = np.repeat(np.asarray(p.suit if p.suit is not False else (0, 0, 0), F)[None], len(v), 0)
+        worn = shoes.chosen(p.shoes)
+        if worn:
+            if self.shod is None:
+                self.shod = shoes_far.Far(self.model.template, self.model.template_joints, self.baked.segment, self.model.J)
+            points, sheets, dye, gone, tucked = self.shod.pair(worn, level, rows, body.rest, v[:len(rows)].astype(float))
+            v[gone] = tucked
+            lost = np.zeros(len(v), bool)
+            lost[gone] = True
+            faces = np.concatenate([faces[~lost[faces].all(axis=1)], sheets + len(v)])
+            v, cloth = np.concatenate([v, points.astype(F)]), np.concatenate([cloth, dye.astype(F)])
+            tint = np.concatenate([tint, dye])
+            inside, hairy = np.concatenate([inside, np.ones(len(points))]), np.concatenate([hairy, np.zeros(len(points))])
         me = bpy.data.meshes.new(p.name)
         me.vertices.add(len(v))
         me.vertices.foreach_set("co", v.ravel())
@@ -431,7 +451,7 @@ class Stage:
         me.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
         me.update(calc_edges=True)
         face._put(me, "tint", tint)
-        face._put(me, "cloth", np.repeat(np.asarray(p.suit if p.suit is not False else (0, 0, 0), F)[None], len(v), 0))
+        face._put(me, "cloth", cloth)
         face._put(me, "inside", inside)
         face._put(me, "hairy", hairy)
         me.materials.append(crowd_material())

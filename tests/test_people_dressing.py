@@ -327,3 +327,44 @@ def test_clothes_are_cut_for_the_body_that_will_be_drawn(monkeypatch, who, age):
         wanted = years.older(model, wanted, age) if age else wanted
     assert cli._dress(given)
     assert np.allclose(asked["identity"], wanted, atol=1e-5)
+
+
+def test_shoes_make_another_garment_cut_to_the_ground_under_them(people):
+    from geosky.people.dressing import wardrobe
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.shod import worn_with
+    from geosky.people.shoes import ShoeParams, height
+    white, blue, boot = ShoeParams(), ShoeParams(color=(0.1, 0.1, 0.3)), ShoeParams(model="leather")
+    assert wardrobe.in_shoes(None) == {} and wardrobe.in_shoes(white) == wardrobe.in_shoes(blue) != wardrobe.in_shoes(boot)
+    assert worn_with(None) == "" and worn_with(white) != worn_with(boot)
+    person = people[0] if isinstance(people, (list, tuple)) else next(iter(people.values()))
+    low = [min(p.uv[:, 1].min() for p in cut(person, ("trousers",), 0.03, ground=g)[1][0].pieces) for g in (0.0, -height(white))]
+    assert abs(low[0] - low[1] - height(white)) < 1e-6
+
+
+def test_the_solver_feels_a_closed_shell_around_each_foot(people):
+    from geosky.people.dressing.shod import Shells
+    from geosky.people.shoes import ShoeParams
+    person = people[0] if isinstance(people, (list, tuple)) else next(iter(people.values()))
+    body = np.stack([person.pose("sew")[0], person.pose("stand")[0]])
+    v, tri = Shells(person, ShoeParams()).frames(body, [0.0, 1.0])
+    edges = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+    assert (np.unique(edges, axis=0, return_counts=True)[1] == 2).all()
+    inside_out = lambda x: np.einsum("ij,ij->i", x[tri[:, 0]], np.cross(x[tri[:, 1]], x[tri[:, 2]])).sum()
+    assert 0 < inside_out(v[0].astype(float)) < 0.7 * inside_out(v[1].astype(float))
+
+
+def test_a_new_file_that_shapes_bodies_makes_new_garments(tmp_path):
+    for name, text in (("model", "from . import lod"), ("deform", "def f():\n    from .relief import hanging, Relief"), ("lod", ""), ("relief", "from .deform import normals"), ("hair", "")):
+        (tmp_path / f"{name}.py").write_text(text)
+    before = wardrobe.shapes_a_body(str(tmp_path))
+    assert len(before) == 4                                             # not the hair
+    (tmp_path / "relief.py").write_text("from .deform import normals\nMORE = 1")
+    assert wardrobe.shapes_a_body(str(tmp_path)) != before
+    (tmp_path / "hair.py").write_text("MORE = 1")
+    after = wardrobe.shapes_a_body(str(tmp_path))
+    (tmp_path / "relief.py").write_text("from .deform import normals\nfrom .elbow import point")
+    (tmp_path / "elbow.py").write_text("")
+    assert len(wardrobe.shapes_a_body(str(tmp_path))) == len(after) + 1
+    real = b"".join(wardrobe.shapes_a_body())
+    assert b"class Deformer" in real and b"class Model" in real

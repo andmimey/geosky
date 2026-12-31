@@ -15,6 +15,7 @@ from .geometry import Points, hull
 from .body import Person, POSES
 from .measure import measure, check, loops, girth
 from .pattern import Form, trousers, tee
+from .shod import Shells, height, worn_with
 from .solver import solve
 from .timeline import timeline
 
@@ -113,7 +114,7 @@ def front_share(person, v, tris, m):
     return float(e[d[:, 1] < y].sum() / e.sum())
 
 
-def cut(person, what=("trousers", "tee"), h=0.012):
+def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
     """Measure the person and draft the garments, placed for sewing on the pose "sew"."""
     m = measure(person)
     v0, _ = person.pose("dress")
@@ -130,7 +131,7 @@ def cut(person, what=("trousers", "tee"), h=0.012):
     if "trousers" in what:
         L, y0 = m["_levels"], person.pose("dress")[1][person.J["left_leg"], 1]
         under = under_belly(v0, legs, m, y0, L["hips"] + 0.03)
-        out.append(trousers(m, girth_at, form, leg_mid, h=h, under=under and (*under, y0),
+        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, under=under and (*under, y0),
                             way=lambda z: crotch_way(person, v0, L["crotch"], z, *((under[1], y0) if under else ()))))
     if "tee" in what or "longtee" in what:                          # both are called "tee" in the results
         arm = v[np.unique(tris[(person.part[tris] == 1).all(axis=1)])]
@@ -456,9 +457,9 @@ def pose_and_push(person, pose, body_v):
 
 
 def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"), h=0.012, fps=30, sew=1.4, hold=0.3, fall=0.9,
-          settle=0.95, move=1.5, dt=0.004, params=None, name=None, keep_every=1, room=0.023, more=0, through=False, limit=420.0, on_seat=True):
+          settle=0.95, move=1.5, dt=0.004, params=None, name=None, keep_every=1, room=0.023, more=0, through=False, limit=420.0, on_seat=True, shoes=None):
     t0 = time.time()
-    m, garments = cut(person, what, h)
+    m, garments = cut(person, what, h, ground=-height(shoes) if shoes else 0.0)
     opened = {p: arm_room(person, p, room) for p in poses if p != "arms_up"}
     for p, (deg, area) in opened.items():
         person.open_arms(p, deg + more)
@@ -477,6 +478,11 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
     fold = folds(person, frames[2::4], near=room + 0.006) if through else np.zeros(len(frames[0]), bool)
     used, inv = np.unique(tri, return_inverse=True)
     data = dict(body=frames[:, used], body_tri=inv.reshape(tri.shape), times=times, body_fold=fold[used])
+    if shoes:                                                         # they grow while the cloth falls, and count as body from then on
+        shell, shell_tri = Shells(person, shoes).frames(frames, np.clip((times - sew - hold) / fall, 0, 1))
+        data["body_tri"] = np.concatenate([data["body_tri"], shell_tri + len(used)])
+        data["body"] = np.concatenate([data["body"], shell], axis=1)
+        data["body_fold"] = np.r_[data["body_fold"], np.zeros(shell.shape[1], bool)]
     if seat is not None:
         data["seat_v"], data["seat_tri"] = block(*seat)
     job = {"garments": [], "body": {"friction": 0.4, "contact-gap": 0.0018, "contact-offset": 0.0015}, "sew": sew, "hold": hold, "fall": fall, "slides": 0.8, "tug": 3.0, "pull": 3.0, **({"free": float(min(stops.values())) - settle + 0.38} if stops else {}), "switch": sew + hold + fall + 0.5 * move, "keep_every": keep_every,
@@ -521,7 +527,7 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
         back = np.array([0, shift[at], 0], np.float32)                 # as Person.pose gives it, with the hips where they were
         bv = frames[at] - back
         put = {"body_v": bv, "body_quads": person.quads, "body_skin": person.skin}
-        put.update(pose_and_push(person, pose, bv))
+        put.update(pose_and_push(person, pose, bv), shoes=worn_with(shoes))
         if pose == "sit" and seat is not None:
             put["seat_v"], put["seat_tri"] = block(*seat)[0] - back, block(*seat)[1]
         report = {}

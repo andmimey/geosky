@@ -184,11 +184,12 @@ class Form:
 
 
 # ---------------------------------------------------------------- trousers
-def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None):
+def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0):
     """Plain trousers: two fronts, two backs with a dart each, a waistband in two halves.
     ``leg_mid(z)`` is the x of the middle of the left leg in the sewing pose: the pieces lie along the legs.
     ``girth(z)`` measures the body at a level; ``drop`` is how far below the natural waist the band's top sits.
-    ``under`` (height, dip, girth, y of the hip joint) is where the band rests under a full belly, lower in front than behind."""
+    ``under`` (height, dip, girth, y of the hip joint) is where the band rests under a full belly, lower in front than behind.
+    ``ground`` is the height of the ground: below zero for someone in shoes, by their soles."""
     L = m["_levels"]
     given = drop
     fork = L["crotch"] - 0.022
@@ -199,7 +200,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205
         drop += 0.045 * float(np.clip((girth(L["waist"] - drop) / full - 0.84) / 0.10, 0, 1))    # a waist nearly as wide as the hips holds lower down
     top_z = L["waist"] - drop                                       # top of the band
     top = top_z - band - fork                                       # rise of the panels
-    hem_v = 0.035 - fork                                            # the hem ends 35 mm above the ground
+    hem_v = ground + 0.035 - fork                                            # the hem ends 35 mm above the ground
     hip = max(girth(z) for z in np.linspace(L["hips"] - 0.04, L["hips"] + 0.06, 6))
     hip_v = min(max(L["hips"] - fork, 0.08), top - 0.05 if under is None else top - 0.05 - 0.17 * under[1])
     waist = girth(top_z - 0.5 * band)
@@ -254,7 +255,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205
     if way is not None and longer == 0.0:
         short = way(top_z - band) + 0.010 - sum(length(p["rise"]) for p in pieces.values())
         if short > 0.0:
-            return trousers(m, girth, form, leg_mid, h, ease, knee, hem, given, band, clear, way, short, under)
+            return trousers(m, girth, form, leg_mid, h, ease, knee, hem, given, band, clear, way, short, under, ground)
     n_side = cells(max(seam_len["front"][0], seam_len["back"][0]), h)
     n_in = cells(max(seam_len["front"][1], seam_len["back"][1]), h)
     n_quarter = cells(waist / 4, h)

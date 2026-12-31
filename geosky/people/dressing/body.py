@@ -74,11 +74,8 @@ class Person:
         self.first = {}                                                  # poses given as rotations, before open_arms
         self.deformer = None
         if deform:
-            try:
-                from geosky.people.deform import Deformer
-                self.deformer = Deformer(m, self.identity)
-            except Exception as exc:                                         # the plain GNM result is still a body
-                print("body: no Deformer:", exc)
+            from geosky.people.deform import Deformer                        # a failure here is one: the drawn body has it too
+            self.deformer = Deformer(m, self.identity)
 
     def hang(self, weight="right", room=0.020):
         """geosky's stance (hand_pose.standing): weight on one leg, arms down, ``room`` meters from the hips for the cloth."""

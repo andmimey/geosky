@@ -206,6 +206,9 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         worn, suit = np.load(clothes), None
         if not (np.allclose(worn["rotations"], rotations, atol=1e-4) and np.allclose(worn["identity"], identity, atol=1e-4)):
             raise ValueError(f"{clothes} was made for another person or pose")
+        from .dressing import shod
+        if "shoes" in worn and str(worn["shoes"]) != shod.worn_with(shoes):
+            raise ValueError(f"{clothes} was made for {str(worn['shoes']) or 'bare feet'}, not for {shod.worn_with(shoes) or 'bare feet'}")
         from .dressing import finish
         free = finish.above_collar(worn)[:, None]                           # sculpted collarbones stay under the shirt they were not dressed with
         figure.rest = plain.rest + free * (figure.rest - plain.rest)

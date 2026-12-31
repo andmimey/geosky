@@ -19,6 +19,9 @@ from ..paramset import P, ParamSet
 from .sculpt import lip_tone
 
 LOOKS = ("woman", "man")
+#: shoes of people who were not given any, and how common they are: model, color of the upper (None is the model's own), weight
+SHOES = (("sneaker", None, 5), ("sneaker", (0.030, 0.030, 0.032), 4), ("sneaker", (0.030, 0.042, 0.080), 2), ("sneaker", (0.20, 0.20, 0.19), 2),
+         ("sneaker", (0.075, 0.080, 0.050), 1), ("leather", None, 3), ("leather", (0.012, 0.011, 0.011), 3), ("leather", (0.17, 0.085, 0.038), 1))
 #: muted colors for the plain suits of a group, linear RGB: blue-black, slate, olive, umber, wine, moss gray, stone gray, dusty blue. Nothing
 #: near a skin color, which reads as bare from afar
 SUITS = ((0.025, 0.030, 0.038), (0.070, 0.080, 0.092), (0.075, 0.078, 0.042), (0.095, 0.062, 0.040), (0.075, 0.026, 0.030),
@@ -48,6 +51,7 @@ class PeopleParams(ParamSet):
     hands: dict = P(None, doc="Parameters of `geosky params hands`.", group="who")
     expression: str = P("relaxed", doc='A whole face ("laugh") or controls ({"smile": 0.6}); people/expression.py lists them. Seen on a person near a camera.', group="who")
     suit: str = P(None, doc='Color of the plain suit: "#4a5240", or linear RGB. Left out, a muted one is drawn; false leaves it off.', group="who")
+    shoes: str = P(None, doc='sneaker, leather, or the parameters of `geosky params shoes`: {"model": "sneaker", "color": [0.03, 0.05, 0.12]}. A list in a group. Left out, a pair is drawn; false is barefoot.', group="who")
     pose: str = P("", doc="What they do: people/poses.py lists the names. A list of names in a group. Left out, one stands and a group does a bit of everything.", group="pose")
     moment: int = P(None, 0, None, "Which moment of a pose that has several: walk has 0 to 5, sit_ground 0 and 1. Left out, the seed draws it.", "pose")
     on: str = P(None, doc='What someone sits on or leans against: "rocks.0", "trees.0". A height in meters for sit is a bench of that height (0.45).', group="pose")
@@ -97,6 +101,14 @@ def entries(value, notes: list) -> list[dict]:
             raise ValueError(f"people[{n}].path needs two or more points [x, y]")
         if entry.get("detail", "auto") not in ("auto", "full", 1, 2, 3, 4):
             raise ValueError(f'people[{n}].detail is "auto", "full" or 1 to 4, not {entry["detail"]!r}')
+        if entry.get("shoes") not in (None, True, False):
+            from .shoes import chosen
+            for one in entry["shoes"] if isinstance(entry["shoes"], (list, tuple)) else [entry["shoes"]]:
+                try:
+                    made = chosen(one)
+                except (ValueError, TypeError, AttributeError) as wrong:
+                    raise ValueError(f"people[{n}].shoes: {wrong}") from None
+                notes += [f"people[{n}].shoes: {note}" for note in (made.notes if made else [])]
         if any(k in entry for k in ("path", "area")) and "count" not in entry:
             entry["count"] = 6
         out.append(entry)
@@ -126,6 +138,7 @@ class Person:
     hands: dict = field(default_factory=dict)
     expression: object = "relaxed"
     suit: object = None
+    shoes: object = None
     on: object = None
     look_at: object = None
     detail: object = "auto"
@@ -301,7 +314,15 @@ def _somebody(entry: dict, n: int, k: int, seed: int, group: bool, who: dict) ->
         suit = tuple(float(v) for v in base * (np.exp(rng.normal(0.0, 0.16)) if group else 1.0) * (1 + (rng.normal(0.0, 0.05, 3) if group else 0)))
     elif suit is not False:
         suit = linear(suit)
-    return dict(entry=n, seed=own, **who, sculpt=dict(entry.get("sculpt") or {}), hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
+    shoes = entry.get("shoes")
+    if shoes is None or shoes is True:
+        rng = np.random.default_rng([own, 6151])                                                  # apart, so that nothing else of a person changes
+        weights = np.array([w for *_, w in SHOES], float)
+        model, color, _ = SHOES[int(rng.choice(len(SHOES), p=weights / weights.sum()))]
+        shoes = {"model": model, **({"color": color} if color else {})}
+    else:
+        shoes = _one(shoes, np.random.default_rng([own, 6151]))
+    return dict(entry=n, seed=own, **who, shoes=shoes, sculpt=dict(entry.get("sculpt") or {}), hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
                 expression=_one(entry.get("expression", "relaxed"), rng), look_at=entry.get("look_at"), detail=entry.get("detail", "auto"),
                 moment=entry.get("moment"))
 

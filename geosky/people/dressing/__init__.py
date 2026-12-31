@@ -5,4 +5,4 @@
     dressing.use(solve)                                  # another solver: solve(data, job, **more) -> positions, report
 """
 from .solver import MissingSolver, available, solve, use       # noqa: F401
-from .wardrobe import NotWorn, find, key, wear                 # noqa: F401
+from .wardrobe import NotWorn, find, in_shoes, key, wear       # noqa: F401

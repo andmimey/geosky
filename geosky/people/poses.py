@@ -244,13 +244,13 @@ def _varied(pose: dict, rng, much: float) -> dict:
 
 
 def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | None = None, look=None, fingers=None, moment: int | None = None,
-          vary: float = 1.0, rounds: int = 3, nod: float = hand_pose.NOD):
+          vary: float = 1.0, rounds: int = 3, nod: float = hand_pose.NOD, soles_high: float = 0.0):
     """Rotations (64, 3) and a shift (3,) for ``body``: the pose, varied by ``seed`` (``vary`` 0 is as written), on this ``ground``.
 
     ``seat`` is the height sat on, for a pose with a bench. ``look`` is a point the head turns to. ``fingers`` are the turns of
     ``Body.hands``; None leaves the model's own hands. A pose with ``back`` leans against the plane y = 0 from the front.
     ``nod`` is how many degrees whoever stands or walks holds the chin lower than the body does; ``gaze`` and ``look`` start from there.
-    It differs a little from person to person; 0 is 0 for all."""
+    It differs a little from person to person; 0 is 0 for all. ``soles_high`` is what shoes put between the feet and the ground, in meters."""
     rng = np.random.default_rng([seed, 47])
     spec = _varied(pick(pose, seed, moment) if isinstance(pose, str) else pose, rng, vary)
     height = ground or (lambda x, y: np.zeros(np.shape(x)))
@@ -345,7 +345,7 @@ def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | No
         if "seat" in spec:
             low = v[seated]
             shift[2] -= float((low[:, 2] - (height(low[:, 0], low[:, 1]) if spec["seat"] == "ground" else under)).min()) + SEAT_SINK
-        gaps = {s: gap(foot_of[s]) for s in sides}
+        gaps = {s: gap(foot_of[s]) - soles_high for s in sides}
         for s in sides:
             if on[s]:
                 targets[s][2] -= gaps[s]

@@ -218,3 +218,42 @@ def test_the_chin_is_lowered_by_as_much_as_asked_and_a_little_differently_for_ea
     lower = [chin(seed=s) - chin(seed=s, nod=0.0) for s in range(1, 9)]
     assert min(lower) > hand_pose.NOD - poses.NOD_VARIES - 0.6 and max(lower) < hand_pose.NOD + poses.NOD_VARIES + 0.6 and np.std(lower) > 0.4
     assert np.allclose(poses.solve(one, "sit", seed=3, seat=0.45, fingers=fingers)[0], poses.solve(one, "sit", seed=3, seat=0.45, fingers=fingers, nod=0.0)[0])
+
+
+def test_everybody_has_shoes_unless_told_otherwise():
+    draw = lambda **entry: cast.draw(cast.entries([entry], []), 3, cast.Site(), [])
+    plain = draw(count=40, area={"center": [0, 0], "radius": 30})
+    models = [p.shoes["model"] for p in plain]
+    assert {"sneaker", "leather"} == set(models) and models.count("sneaker") > models.count("leather")
+    bare = draw(count=40, area={"center": [0, 0], "radius": 30}, shoes=False)
+    assert not any(p.shoes for p in bare)
+    assert [(p.position, p.suit, p.pose) for p in bare] == [(p.position, p.suit, p.pose) for p in plain]      # shoes change nothing else
+    some = draw(count=30, area={"center": [0, 0], "radius": 30}, shoes=["leather", {"model": "sneaker", "color": [0.1, 0.1, 0.1]}])
+    assert {str(p.shoes) for p in some} == {"leather", str({"model": "sneaker", "color": [0.1, 0.1, 0.1]})}
+    with pytest.raises(ValueError):
+        cast.entries([{"shoes": "clogs"}], [])
+
+
+@needs_body
+def test_shoes_far_off_are_the_shoes_near_by():
+    from geosky.people import lod, poses, shoes, traits
+    from geosky.people.dressing.geometry import Points
+    from geosky.people.shoes_far import Far
+    m = model.Model()
+    names, segment = [str(n) for n in m.joint_names], np.asarray(m.control)[np.asarray(m.w_idx)[:, 0]]
+    far, who = Far(m.template, m.template_joints, segment, m.J), traits.design(m, {**traits.LOOKS["man"], "height": 1.5}, seed=5)
+    rest, joints = m.shape(who)[:2]
+    params = shoes.ShoeParams(model="sneaker")
+    for level in (1, 2, 3, 4):
+        small = lod.LodModel(level=level, carriers=True)
+        body = poses.Body(small, who, names)
+        turns, shift = poses.solve(body, "stand", seed=3, rounds=2, soles_high=shoes.height(params))
+        v = np.asarray(body(turns, shift)[0], float)
+        p, t, tint, gone, tucked = far.pair(params, level, small.vertex_indices, body.rest, v)
+        assert len(p) == len(tint) and t.max() == len(p) - 1 and len(gone) == len(tucked) > 0
+        assert np.einsum("ij,ij->i", p[t[:, 0]], np.cross(p[t[:, 1]], p[t[:, 2]])).sum() > 0                    # facing out
+        assert abs(p[:, 2].min()) < (0.008 if level == 4 else 0.003)                                           # on the ground; at level 4 6 mm are a tenth of a pixel
+        if level in (1, 4):
+            posed = m(who, None, turns, shift)[0]
+            near = np.concatenate([one.v for one in shoes.make(shoes.Foot(rest, posed, joints, segment, m.J, "left"), params).values()])
+            assert np.median(Points(near).query(p[:len(p) // 2])[0]) < 0.004

@@ -5,25 +5,48 @@
 geosky's own solver gives the same folds every time; ZOZO's does not (runs differ by up to 2 cm in places), and there a picture
 is only repeatable from a kept file. Raises ``solver.MissingSolver`` if the file is not there and nothing can make it.
 """
+import ast
 import hashlib
 import os
 import zipfile
 import zlib
 import numpy as np
 
+from geosky.people import shoes as footwear
+from geosky.people.shoes import chosen
+
+from . import shod
+
 SOURCES = ("body.py", "geometry.py", "measure.py", "pattern.py", "timeline.py", "dress.py", "simulate.py")     # what shapes a result
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def shapes_a_body(folder=None):
+    """The files of geosky.people that a body's shape depends on: model.py and deform.py, and whatever they import from beside them, and so
+    on. Found and not listed, so that nobody has to think of the wardrobe who gives bodies another shape in a new file."""
+    folder = folder or os.path.dirname(footwear.__file__)
+    found, ask = {}, ["model", "deform"]
+    while ask:
+        path = os.path.join(folder, ask.pop() + ".py")
+        if path in found or not os.path.exists(path):
+            continue
+        with open(path, "rb") as f:
+            found[path] = f.read().replace(b"\r\n", b"\n")
+        for node in ast.walk(ast.parse(found[path])):
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                ask += [node.module.split(".")[0]] if node.module else [one.name for one in node.names]
+    return [found[path] for path in sorted(found)]
 
 
 def version():
     """Changes with any change to the code that shapes a garment, geosky's own body and cloth solver included."""
     from geosky import native
-    from geosky.people import deform, model
-    beside = [os.path.join(os.path.dirname(model.__file__), n) for n in ("flank.py", "cloth.py")]      # shapes the body; the solver
     h = hashlib.sha256()
-    for path in [os.path.join(HERE, n) for n in SOURCES] + [deform.__file__, model.__file__] + [p for p in beside if os.path.exists(p)]:
+    for path in [os.path.join(HERE, n) for n in SOURCES] + [os.path.join(os.path.dirname(footwear.__file__), "cloth.py")]:
         with open(path, "rb") as f:
             h.update(f.read().replace(b"\r\n", b"\n"))
+    for text in shapes_a_body():
+        h.update(text)
     if native.core is not None and hasattr(native.core, "cloth_run"):   # the solver itself: another build, other folds
         with open(native.FILE, "rb") as f:
             h.update(f.read())
@@ -38,6 +61,18 @@ def key(identity, rotations, what=("trousers", "tee"), h=0.014, code=None, **mor
         d.update(repr(a.shape).encode() + a.astype("<f8").tobytes())
     d.update(repr((tuple(what), round(float(h), 6), sorted(more.items()), code or version())).encode())
     return d.hexdigest()[:20]
+
+
+def in_shoes(shoes):
+    """What the shoes add to a garment's key: the model, the sole and the code that draws them. Nothing for the barefoot."""
+    shoes = chosen(shoes)
+    if not shoes:
+        return {}
+    d = hashlib.sha256()
+    for path in (footwear.__file__, shod.__file__):
+        with open(path, "rb") as f:
+            d.update(f.read().replace(b"\r\n", b"\n"))
+    return {"shoes": shod.worn_with(shoes) + " " + d.hexdigest()[:12]}
 
 
 def folder(cache=None):
@@ -78,10 +113,11 @@ def why(log):
     return "cloth passes through cloth or skin" if log["finished"] else "the solver could not go on"
 
 
-def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, seated=False):
-    """The garment file for this person, from the wardrobe or newly made (some minutes)."""
+def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, seated=False, shoes=None):
+    """The garment file for this person, from the wardrobe or newly made (some minutes). ``shoes`` as for ``person.build``: the trousers
+    are cut to the ground under them and fall over them."""
     from . import solver
-    more = {"seated": True} if seated else {}
+    more = {**({"seated": True} if seated else {}), **in_shoes(shoes)}
     path = find(identity, rotations, what, h, cache, **more)
     if path:
         return path
@@ -93,7 +129,7 @@ def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, sea
     person.poses[name] = np.asarray(rotations, float)
     path = os.path.join(folder(cache), key(identity, rotations, what, h, **more) + ".npz")
     work = os.path.join(folder(cache), "work", os.path.basename(path)[:-4])
-    log = dress(person, (name,), work, what, h=h)[0]
+    log = dress(person, (name,), work, what, h=h, shoes=chosen(shoes))[0]
     if not log["tries"][-1]["worn"]:                                    # never kept as if it were good
         raise NotWorn(f"the clothes did not go on in {len(log['tries'])} tries, each with the arms a little further out: {why(log)}. "
                       f"The same person will end the same way again; another --seed or other traits may not. What came of it is in {work}_{name}.npz")

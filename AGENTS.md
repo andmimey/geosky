@@ -102,7 +102,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   A camera can look at someone: `{"look_at": "people.0", "distance": 0.8}` is a portrait from the side they face, `"part": "figure"`
   the whole body, `azimuth` and `elevation` go round them. `"people.1.4"` is the fifth of a group. Tall grass hides feet: use
   `park` or `lawn` where they should show. See `examples/oak_walk.json`, `people_meadow.json` (30 people) and `people_crowd.json` (200).
-  One person outside a scene can wear sewn clothes: `geosky person woman --clothes` (1 to 6 minutes the first time, then kept; needs `geosky native`). People in scenes wear the suit.
+  One person outside a scene can wear sewn clothes: `geosky person woman --clothes` (1 to 6 minutes the first time, then kept; needs `geosky native`). With `--shoes` as well, the trousers are cut and draped over those shoes. People in scenes wear the suit, and shoes (`"shoes": "leather"`, or false for barefoot).
 - `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
   branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`

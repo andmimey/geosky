@@ -186,6 +186,7 @@ geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
 geosky person man --views figure     # from head to foot, the weight on one leg
 geosky person woman --clothes --views figure   # sewn and draped: 1 to 6 minutes the first time, then kept; needs `geosky native`
 geosky person man --views figure,foot --shoes leather          # or sneaker, or JSON with a color and a sole height
+geosky person man --clothes --shoes sneaker --views figure      # trousers cut to the ground under the soles, and falling over the shoe
 ```
 
 ```python
@@ -252,7 +253,8 @@ People stand in scenes like trees and rocks, near by or far off, alone or as a c
 ```
 
 They walk, stand, sit on the ground or on a rock, look up or lean on a trunk, with their feet on the slope they stand on
-(`geosky/people/poses.py`), and each is drawn as finely as the nearest camera needs. `geosky params people` lists what can be set.
+(`geosky/people/poses.py`), and each is drawn as finely as the nearest camera needs. Everybody wears shoes
+unless the entry says `"shoes": false`: sneakers and leather shoes in quiet colors, or what it asks for. `geosky params people` lists what can be set.
 
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
 for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two

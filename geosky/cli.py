@@ -220,9 +220,9 @@ def _dress(who: dict) -> str | None:
     if age is not None:
         identity = years.older(model, identity, age)                # as person.build does it, after the stance is worked out
     try:
-        if dressing.find(identity, turns) is None and dressing.available():
+        if dressing.find(identity, turns, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
             print("geosky: sewing and draping clothes for this person, once; some minutes", file=sys.stderr)
-        return os.path.abspath(dressing.wear(identity, turns))
+        return os.path.abspath(dressing.wear(identity, turns, shoes=who.get("shoes")))
     except dressing.MissingSolver as err:
         print(f"geosky: {err}", file=sys.stderr)
         return None

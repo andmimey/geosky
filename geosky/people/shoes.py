@@ -757,8 +757,35 @@ def hidden(foot: Foot, params: ShoeParams, deep: float = 0.010) -> np.ndarray:
     return foot.rows[p[:, 2] < np.where(p[:, 1] > top, rim + 0.001, rim) - deep]
 
 
-def make(foot: Foot
-, params: ShoeParams, posed: bool = True) -> dict:
+def outside(foot: Foot, params: ShoeParams, around: int = 44, up: int = 26, room: float = 0.0035):
+    """The whole shoe with its bow under one smooth, closed, convex skin, in the frame of the shoe: what a trouser leg lies on, which spans
+    the hollows anyway. Cloth is woven of edges a centimeter long and cannot follow the ridges of the shoe itself.
+    Returns vertices and triangles, which face outward once ``foot.place`` has put them where the foot is."""
+    p = np.concatenate([part.v for part in make(foot, params, posed=False).values()])
+    low, high = p.min(0), p.max(0)
+    middle, size = 0.5 * (low + high), 0.5 * (high - low)
+    p = p - middle
+    # how far the shoe reaches in every direction, and from that where a ray from its middle leaves it
+    k = np.arange(4000) + 0.5
+    z, turn = 1 - 2 * k / len(k), np.pi * (1 + 5 ** 0.5) * k
+    ways = np.c_[np.sqrt(1 - z * z) * np.cos(turn), np.sqrt(1 - z * z) * np.sin(turn), z]
+    reach = np.concatenate([(ways[i:i + 200] @ p.T).max(1) for i in range(0, len(ways), 200)]) + room
+    t, u = np.pi * (np.arange(1, up) / up), 2 * np.pi * np.arange(around) / around
+    rays = np.stack([np.sin(t)[None] * np.cos(u)[:, None], np.broadcast_to(np.cos(t), (around, up - 1)), np.sin(t)[None] * np.sin(u)[:, None]], axis=-1)
+    rays = np.concatenate([rays.reshape(-1, 3), [[0, 1.0, 0], [0, -1.0, 0]]]) * size
+    along = np.maximum(rays @ ways.T, 0)
+    v = rays / (along / reach).max(1)[:, None] + middle
+    q, i = _quads(around, up - 1), np.arange(around)
+    ends = [np.c_[i * (up - 1), np.roll(i, -1) * (up - 1), np.full(around, around * (up - 1))],
+            np.c_[np.roll(i, -1) * (up - 1) + up - 2, i * (up - 1) + up - 2, np.full(around, around * (up - 1) + 1)]]
+    tri = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]], *ends])
+    n = np.cross(v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]])
+    turned = ((v[tri].mean(1) - middle) * n).sum(1) * np.linalg.det(foot.turn) < 0
+    tri[turned] = tri[turned][:, ::-1]
+    return v, tri
+
+
+def make(foot: Foot, params: ShoeParams, posed: bool = True) -> dict:
     """The pieces of one shoe by name, where the foot is; with ``posed`` False in the frame of the shoe, straight."""
     lifted = height(params)
     last = Last(foot, params)
