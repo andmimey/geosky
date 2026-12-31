@@ -1,0 +1,14 @@
+{
+  "name": "tundra", "seed": 3,
+  "sky": {"sun_elevation": 22, "sun_azimuth": 230},
+  "terrain": {"preset": "tundra"},
+  "grass": {"preset": "tundra"},
+  "water": [
+    {"preset": "bog_pool", "at": [-3, 12]},
+    {"preset": "bog_pool", "at": [13, 24], "radius": 3.5},
+    {"preset": "bog_pool", "at": [-20, 38], "radius": 7},
+    {"preset": "bog_pool", "at": [9, 58], "radius": 8}
+  ],
+  "cameras": {"location": [0, -2], "eye_height": 2, "lens": 28, "look_at": [1, 30, -0.8]},
+  "render": {"resolution": [1500, 1000], "exposure": 0.4, "look": "AgX - Medium High Contrast"}
+}
