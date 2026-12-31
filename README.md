@@ -62,14 +62,18 @@ words about anything that looks off. If Blender is somewhere else, set `GEOSKY_B
 ### The compiled core
 
 The slowest loops also exist in Rust, in `native/`. They are optional: geosky does everything
-without them, and gives the same trees, land, rocks, grass and clouds, number for number. To build
-them, install [Rust](https://rustup.rs) 1.88 or later and run
+without them except sewing clothes, and gives the same trees, land, rocks, grass and clouds, number
+for number. To build them, install [Rust](https://rustup.rs) 1.88 or later (on Windows it asks for the
+C++ build tools of Visual Studio as well: say yes) and run
 
 ```
 geosky native                        # about 20 seconds; the first time it downloads the crates it needs
 ```
 
-One build serves your own Python and Blender's. `geosky doctor` says whether the core is in use, and
+One build serves your own Python and Blender's on the same system; Windows and Linux (WSL too) each
+need their own. Clothes are draped outside Blender, by the Python that runs `geosky`, so where geosky runs in
+WSL the core built there is enough and Blender on Windows only opens the finished file. (The build on
+Windows itself has not been tried.) `geosky doctor` says whether the core is in use, and
 `GEOSKY_NATIVE=0` switches it off. Build again after you update geosky. The build is tuned to the
 processor it runs on; add `--portable` for a file that also runs on other machines with the same system.
 
@@ -310,6 +314,7 @@ than silently drawn.
 | `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
+| `geosky/people/cloth.py` | Sews and drapes clothes on a body: patterns in, resting cloth and a verdict out (needs the compiled core) |
 | `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |
 
