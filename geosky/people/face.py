@@ -362,6 +362,8 @@ def hair_material(strands) -> bpy.types.Material:
     lighter = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.ramp(along, 0.15, 1.0), float(strands.bleach)))
     left = g.math("MAXIMUM", g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.attr("pigment"), lighter)), 1e-4)
     much = g.math("MULTIPLY", g.math("LOGARITHM", left, float(np.e)), -1.0)
+    if strands.deep[0] > 0:                                                 # only the roots, which show at the front line and nowhere else
+        much = g.math("MULTIPLY", much, g.ramp(along, 0.04, float(strands.deep[1]), 1.0 + float(strands.deep[0]), 1.0))
     color = EUMELANIN * (1 - strands.red) + PHEOMELANIN * strands.red
     own = strands.pigment[strands.pigment > 0.1]                         # without the gray hairs
     dark = float(np.clip((np.median(own) - 0.46) / 0.20, 0, 1)) if len(own) else 0.0

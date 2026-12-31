@@ -15,7 +15,7 @@ STYLES = [s for s in hair.STYLES if s not in ("crop", "bob")]            # those
 @pytest.fixture(scope="module")
 def person():
     m = model.Model()
-    identity = traits.design(m, {**traits.LOOKS["woman"], "brow_height": 0.9067}, seed=3)
+    identity = traits.design(m, "woman", seed=3)
     return Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity))
 
 
@@ -49,7 +49,7 @@ def test_hair_stays_out_of_the_body_and_off_the_eyes(person, grown, style):
     s = grown(style)
     assert np.isfinite(s.points).all() and len(s) > 5000
     some = s.points[::max(1, len(s) // 300), 2:].reshape(-1, 3)
-    assert (inside(person, some) > 2 * MM).mean() < (0.035 if style == "pixie" else 0.02)      # a pixie is 0.015 to 0.03, from face to face
+    assert (inside(person, some) > 2 * MM).mean() < 0.02
     if style not in ("long", "tousled", "pixie"):                                 # those may hang before the outer corner of an eye
         for side in ("left_eye", "right_eye"):
             eye = person.vertices[person["pupils"] & person[side]].mean(0)
@@ -117,21 +117,25 @@ def test_a_beard_leaves_lips_and_cheeks_free(person):
 
 
 def test_a_fringe_falls_over_the_forehead_and_ends_above_the_eyes(person):
-    brows = person.vertices[person["left_brow_region"] | person["right_brow_region"], 2].mean()
+    hairs = next(s for s in hair.grow(person, params=hair.HairParams(style="buzz", density=0.05, seed=3)) if s.name == "brows")
     eyes = person.vertices[person["pupils"], 2].mean()
     middle, front = person.vertices[person["nose_region"], 0].mean(), person.vertices[person["ears"], 1].min() - 0.03
+    under = np.abs(hairs.points[:, 0, 0] - middle) < 0.035
+    brows = hairs.points[under, 0, 2].mean()                             # of this face, and only what the fringe hangs over
+
+    top = person.vertices[person["skin"], 2].max() - 0.035
 
     def ends(style, fringe):
         s = hair.grow(person, params=hair.HairParams(style=style, fringe=fringe, density=0.2, seed=3))[0]
         tips = s.points[:, -1]
-        over = (np.abs(tips[:, 0] - middle) < 0.035) & (tips[:, 1] < front)
+        over = (np.abs(tips[:, 0] - middle) < 0.035) & (tips[:, 1] < front) & (tips[:, 2] < top)    # not the short hair above it
         some = s.points[over][::5, 2:].reshape(-1, 3)
         assert (inside(person, some) > 2 * MM).mean() < 0.02
         return tips[over, 2]
     for style in ("crop", "bob", "bun"):
         full, half = ends(style, 1.0), ends(style, 0.4)
         assert len(full) > 200
-        assert eyes < np.percentile(full, 5) and abs(np.median(full) - brows) < 0.015
+        assert eyes < np.percentile(full, 5) and abs(np.median(full) - brows) < 0.012
         assert np.median(half) > np.median(full) + 0.01
 
 
@@ -170,3 +174,40 @@ def test_brows_can_thin_out_toward_the_nose(person):
     count = lambda p, a, b: ((np.abs(p[:, 0]) >= a) & (np.abs(p[:, 0]) < b)).sum()
     assert count(calm, 0, middle) < 0.8 * count(plain, 0, middle)            # fewer at the nose
     assert count(calm, outer, 1) == count(plain, outer, 1)                   # and the rest is left alone
+
+
+def test_short_hair_is_not_thinned_into_dots_at_portrait_distance(grown):
+    for style, kept in (("buzz", 0.85), ("bob", 0.55)):
+        strands = grown(style)
+        share = len(hair.thin([strands], 1.5)[0]) / len(strands)
+        assert (share > kept) == (style == "buzz")
+
+
+def test_a_buzz_cut_thins_out_toward_the_forehead(person):
+    params = hair.HairParams(style="buzz", seed=3)
+    scalp = hair.grow(person, params=params)[0]
+    rest = person.rest.astype(float)
+    line = hair.Hairline(person, params, np.random.default_rng(np.random.SeedSequence(3).spawn(6)[0]))
+    near = hair.Nearest(person.vertices)(scalp.points[:, 0])[1][:, 0]
+    inside, front, _, _ = line(rest[near])
+    count = [((front > 0.9) & (inside > a) & (inside < a + 0.006)).sum() for a in (0.0, 0.009, 0.024)]
+    assert count[0] < 0.5 * count[2] and count[0] < count[1] < 1.1 * count[2]
+
+
+def test_roots_darken_the_skin_only_under_short_hair(person):
+    top = person["skin"] & (person.vertices[:, 2] > person.vertices[person["skin"], 2].max() - 0.02)
+    dark = {}
+    for style in ("buzz", "bob"):
+        params = hair.HairParams(style=style, seed=3)
+        dark[style] = hair.under_skin(person, hair.grow(person, params=params), params)
+    assert dark["buzz"][top].mean() > 0.4 and dark["buzz"].max() <= 1
+    assert not dark["bob"].any()
+    assert dark["buzz"][person["left_brow_region"]].max() < 0.05
+
+
+def test_tied_hair_hugs_the_nape_and_does_not_follow_the_shoulders(person, grown):
+    skin = hair.Nearest(person.vertices[person["skin"] & person["head"] & ~person["ears"]])
+    for style in ("slick", "bun"):
+        points = grown(style).points[:, :18]
+        low = points[..., 2] < np.percentile(points[:, 0, 2], 0.5) + 0.03
+        assert (skin(points[low][::7])[0] > 0.016).mean() < 0.005

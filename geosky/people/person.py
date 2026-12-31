@@ -254,6 +254,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     skin.tint_mouth(skin_params.melanin, materials["teeth_gums"], materials["tongue"])           # add_parts filled them again
     _own(body, name)
     someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets, made["frames"])
+    face._put(body.data, "roots", hair_shapes.under_skin(figure, someone.strands, hair))
     if suit:
         cut = suits.Cut(data)
         someone.covered = cut(data["rest"], cut.arm_share) > 0

@@ -46,6 +46,7 @@ A_OXY = np.array([0.045, 0.30, 0.235])         # oxygenated blood: takes green m
 A_DEOXY = np.array([0.26, 0.27, 0.15])         # venous blood under thin skin: darker, toward blue-violet
 A_VEIN = np.array([0.34, 0.10, 0.03])          # a vein seen through skin: red is lost, so it reads blue-green
 A_HAIR = np.array([1.12, 0.93, 0.82])          # cut hair in the skin: near neutral, a little cold
+ROOTS = 0.9                                    # how dark the skin gets where black hair is clipped close
 
 
 def lab_to_linear(lab):
@@ -669,6 +670,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         rad = g.math("SQRT", g.add(0.055 ** 2, g.mul(foot_mm, foot_mm, 0.10)))
         dot = g.mul(g.ramp(g.math("DIVIDE", pore_d, rad), 0.4, 1.3, 1.0, 0.0), g.ramp(pore_id, 0.42, 0.48, 1.0, 0.0), g.math("DIVIDE", 0.055, rad), g.math("DIVIDE", 0.055, rad))
         absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(grow, beard, g.add(0.55, g.mul(dot, 3.0)))))
+    absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(g.attr("roots"), ROOTS)))       # of short hair: hair.under_skin
     ax = g.xyz(absorb)
     ramp = g.node("ShaderNodeValToRGB", ins={0: g.mul(mel, 1.0 / MEL_MAX)})
     el = ramp.color_ramp.elements
