@@ -506,3 +506,18 @@ def test_who_stands_holds_the_chin_a_little_lower(body):
         way = figure.vertices[figure["nose_region"]].mean(0) - figure.vertices[figure["ears"]].mean(0)
         return np.degrees(np.arctan2(way[2], -way[1]))
     assert slope(0.0) - slope(hand_pose.NOD) == pytest.approx(5.0, abs=0.3)
+
+
+@needs_body
+def test_the_hip_does_not_step_out_like_a_shelf(body):
+    from geosky.people import traits
+    published = model.Model(flank=False)
+    head = body.group("head") > 0
+    for seed in (3, 4):
+        who = traits.design(body, "woman", seed=seed)
+        before, after = published.shape(who)[0], body.shape(who)[0]
+        sharpest = lambda v: max(-body._flank.outline(np.asarray(v, float), s)[3].min() for s in (1, -1))
+        assert sharpest(before) > 8 and sharpest(after) < 6.5
+        assert np.array_equal(before[head], after[head])                         # nothing above the collar moves
+        assert np.abs(after - before).max() < 0.012
+    assert np.array_equal(body.shape(None)[0], body.template)

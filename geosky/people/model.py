@@ -131,7 +131,9 @@ def twist_angle(r, axis):
 
 
 class Model:
-    def __init__(self, path: str | None = None):
+    def __init__(self, path: str | None = None, flank: bool = True):
+        """``flank`` keeps the hip from standing out like a shelf below the waist (``flank.smooth``); False is GNM as it was published."""
+        self.flank = flank
         path = path or model_path()
         if not os.path.exists(path):
             raise FileNotFoundError(f"{path} is not there; `geosky people fetch` downloads and converts it")
@@ -206,6 +208,9 @@ class Model:
                 c = identity[cols]
                 if c.any():
                     v[rows] += (c @ basis).reshape(-1, 3)
+            if self.flank and identity.any():
+                from .flank import smooth
+                v = smooth(self, v)
             self._bind = v
             self._joints = self.template_joints + (identity @ self.joint_basis).reshape(-1, 3)
             self._bind.setflags(write=False)                     # kept for the next call: not the caller's to change
