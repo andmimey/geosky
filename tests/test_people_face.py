@@ -233,3 +233,59 @@ def test_the_hair_turns_with_the_head(body):
     params = hair.HairParams(density=0.2)
     a, b = hair.grow(straight, (), params)[0], hair.grow(turned, (), params)[0]
     assert np.allclose(a.points @ turn, b.points, atol=1e-6)
+
+
+@needs_body
+@pytest.mark.parametrize("hood", [0.0, 1.9])
+def test_the_lids_go_along_wherever_the_eyes_look(hood):
+    """Beyond 12 degrees up the edge of the upper lid was taken for the lower one, and the eyes of hooded lids came out shut."""
+    from geosky.people import traits
+    body = model.Model()
+    figure = surface.Figure.from_model(body, traits.design(body, {"lid_hood": hood}, seed=8, variety=0.5))
+    between = np.mean([g.center for g in eyes.globes(figure).values()], axis=0)
+    for aside, up in ((0, -20), (0, 15), (0, 20), (-20, 0), (18, 16)):
+        at = between + 3 * np.array([np.tan(np.radians(aside)), -1.0, np.tan(np.radians(up))])
+        now, found = eyes.settle(figure, at)
+        for upper, lower in found["cover_mm"].values():
+            assert abs(upper - 1.7) < 0.3 and abs(lower - 0.4) < 0.3, (aside, up)
+
+
+@needs_body
+def test_no_eye_comes_out_through_its_lid(body):
+    """A cornea that turns under a lid lifts it. One woman in twelve had an iris in front of her upper lid when she looked aside."""
+    for seed in (0, 11):
+        figure = surface.Figure.from_model(body, body.sample_identity(seed) if seed else None)
+        between = np.mean([g.center for g in eyes.globes(figure).values()], axis=0)
+        rest = eyes._heights(figure)
+        for aside in (-15, 15):
+            now, _ = eyes.settle(figure, between + 3 * np.array([np.tan(np.radians(aside)), -1.0, 0.0]))
+            for side, (near, height, _, globe) in eyes._heights(now).items():
+                before = dict(zip(*rest[side][:2]))
+                front = globe.local(now.vertices[near])[:, 2] > 0
+                out = np.array([before.get(k, -1.0) for k in near]) > 0.0005
+                assert height[out & front].min() > 0.0003, (seed, aside, side)
+
+
+def globe_through_lids(person):
+    """How many millimeters the clear shell stands in front of the outer skin of the lids, away from the corners."""
+    worst = 0.0
+    for globe in eyes.globes(person).values():
+        points, normals, quads, skin, shell, _ = eyes._piece(person, globe, levels=2)
+        own_shell = eyes._shell(points[np.unique(quads[shell])], globe)
+        on = np.unique(quads[skin])
+        reach, own = own_shell(points[on])
+        q, high = globe.local(points[on]) / surface.MM, (own - reach) / surface.MM
+        outer = (normals[on] * surface.unit(points[on] - globe.center)).sum(1) > 0.6
+        lid = outer & (high > -2.5) & (abs(q[:, 1]) > 1) & (abs(q[:, 0]) < 8) & (q[:, 2] > 5)
+        worst = max(worst, -high[lid].min())
+    return worst
+
+
+@needs_body
+@pytest.mark.parametrize("seed", [31, 49])                        # the globe comes through the upper lids of one, the lower lids of the other
+def test_no_globe_comes_through_a_lid(seed):
+    m = model.Model()
+    person = surface.Figure.from_model(m, m.sample_identity(seed, 1.0))
+    assert globe_through_lids(person) > 0.3
+    now, _ = eyes.settle(person, None, eyes.EyeParams())
+    assert globe_through_lids(now) < 0.12
