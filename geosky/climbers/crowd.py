@@ -21,16 +21,21 @@ class Crowd:
     def clear(self) -> None:
         self.table[:] = 0.0
 
-    @staticmethod
-    def _slot(at: np.ndarray) -> np.ndarray:
-        h = at[..., 0] * 73_856_093 ^ at[..., 1] * 19_349_663 ^ at[..., 2] * 83_492_791
-        return (h ^ (h >> 17)) & (SLOTS - 1)
+    def _slots(self, points: np.ndarray, around: bool) -> np.ndarray:
+        """The slot of the cell that each point is in, or those of all 27 cells around it, as rows in the order of AROUND."""
+        x, y, z = np.floor(points / self.cell).astype(np.int64).T
+        if around:
+            near = np.arange(-1, 2)
+            x, y, z = (x[:, None] + near)[:, :, None, None], (y[:, None] + near)[:, None, :, None], (z[:, None] + near)[:, None, None, :]
+        h = x * 73_856_093 ^ y * 19_349_663 ^ z * 83_492_791
+        h ^= h >> 17
+        h &= SLOTS - 1
+        return h.reshape(len(points), -1) if around else h
 
     def add(self, points: np.ndarray, weight=1.0) -> None:
         if not len(points):
             return
-        at = np.floor(points / self.cell).astype(np.int64)
-        slots = self._slot(at[:, None] + AROUND[None])
+        slots = self._slots(points, True)
         amount = np.broadcast_to(np.asarray(weight, np.float32), (len(points),))[:, None] * SHARE[None]
         if len(points) > 20_000:
             self.table += np.bincount(slots.ravel(), amount.ravel(), SLOTS).astype(np.float32)
@@ -38,4 +43,4 @@ class Crowd:
             np.add.at(self.table, slots.ravel(), amount.ravel())
 
     def at(self, points: np.ndarray) -> np.ndarray:
-        return self.table[self._slot(np.floor(points / self.cell).astype(np.int64))]
+        return self.table[self._slots(points, False)]

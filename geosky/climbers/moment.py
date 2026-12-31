@@ -157,7 +157,7 @@ def _leaves(plant, stems: Stems, where: np.ndarray, now: float, age: float, seas
         starts = cal.leaf_out[0] + (cal.leaf_out[1] - cal.leaf_out[0]) * rand(1)
         grown = np.where(first, _ramp(lived, 0.0, OPENING), _ramp(season, 0.0, 0.0) * _ramp(season - starts, 0.0, cal.unfold))
         opened = grown * np.where(first, fresh, (1.0 - fresh) * _ramp(lasts - old, 0.0, GOING))
-        young = np.where(first, 1.0 - _ramp(lived, 0.08, 0.35), 1.0 - _ramp(season - starts, 0.02, 2.0 * cal.unfold))
+        young = np.where(first, 1.0 - _ramp(lived, 0.03, 0.22), 1.0 - _ramp(season - starts, 0.02, 2.0 * cal.unfold))
         # leaves in the light turn first
         rank = np.clip(0.55 * rand(2) + 0.45 * (1.0 - np.clip(leaf.light / 0.7, 0.0, 1.0)), 0.0, 1.0)
         if cal.turn:
@@ -217,7 +217,9 @@ def _flowers(plant, stems: Stems, where: np.ndarray, age: float, season: float) 
     aloft = np.isin(stems.kind[node], AIR)
     turn = 2.0 * np.pi * unit_hash(rows, plant.seed + 63)
     normal, heading = stems.normal[node], stems.heading[node]
-    out = np.where(aloft[:, None], np.cos(turn)[:, None] * normal + np.sin(turn)[:, None] * np.cross(heading, normal), unit(normal + 0.5 * np.cos(turn)[:, None] * np.cross(heading, normal)))
+    # from a loose shoot they hang below it or beside it
+    around = np.cos(turn)[:, None] * normal + np.sin(turn)[:, None] * np.cross(heading, normal)
+    out = np.where(aloft[:, None], unit(around - (0.15 + np.maximum(around @ UP, 0.0))[:, None] * UP), unit(normal + 0.5 * np.cos(turn)[:, None] * np.cross(heading, normal)))
     base = stems.pos[node] + (stems.radius[node] + 0.02 + 0.05 * unit_hash(rows, plant.seed + 64) * ~aloft)[:, None] * out
     way = unit(-UP + 0.28 * out + 0.1 * (unit_hash(rows, plant.seed + 65)[:, None] - 0.5) * heading)
     size = 0.72 + 0.5 * unit_hash(rows, plant.seed + 66)
