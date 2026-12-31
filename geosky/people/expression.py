@@ -537,6 +537,16 @@ class Face:
         self.closed_degrees = {side: r[1] for side, r in reach.items()}
         for side, lids in self.lids.items():
             lids.overlap = (np.radians(reach[side][1] + 1.8) * shape[side] + ends[side]).astype(F)
+        # that is enough for most; where a corner still opens under raised brows, it closes by what is missing
+        full = np.array([1.0 if name.startswith(("blink", "brow_inner_up", "brow_outer_up")) else 0.0 for name in self.names])
+        for _ in range(4):
+            v = self.upright(self.figure.vertices)
+            v[self.rows] = self._moved(full)
+            lack = {side: patch.gap(v, self.rows, top, corner=True) + 0.1 for side, (patch, top) in close.items()}
+            for side, lids in self.lids.items():
+                lids.overlap = (lids.overlap + max(lack[side], 0.0) * MM / lids.R * ends[side] / ends[side].max()).astype(F)
+            if max(lack.values()) <= 0.03:
+                break
 
     def upright(self, vertices):
         """``vertices`` of the posed body with the head as it is at rest: straight, and in the middle."""
@@ -907,18 +917,20 @@ class _Patch:
         fine = fine.reshape(-1, 4)
         return many[used], vertex_normals(many[used], fine), fine
 
-    def gap(self, v, rows, top) -> float:
-        """How far the lids stand apart at the widest place, in millimeters; below 0 they overlap everywhere."""
+    def gap(self, v, rows, top, corner=False) -> float:
+        """How far the lids stand apart at the widest place, in millimeters; below 0 they overlap everywhere. ``corner`` looks at the outer 4 mm
+        alone and up to the last one, which is left out else."""
         side = np.zeros(len(v))
         side[rows] = top
         many, fine, parent = subdivide(np.column_stack([v[self.used], side[self.used]]), self.quads, self.levels)
         skin = np.unique(fine[self.skin[parent]])
         p, which = self.globe.local(many[skin, :3]), many[skin, 3]
         r = np.linalg.norm(p, axis=1)
-        seen = (p[:, 2] > 0.4 * self.globe.radius) & (r > self.shell(p) + 0.00005)
+        seen = (p[:, 2] > (0.2 if corner else 0.4) * self.globe.radius) & (r > self.shell(p) + 0.00005)
         widest = -np.inf
-        for x in np.linspace(self.ends[0] + 0.0025, self.ends[1] - 0.0025, 15):
-            here = seen & (np.abs(p[:, 0] - x) < 0.0008)
+        places = self.ends[1] - np.linspace(0.0040, 0.0010, 7) if corner else np.linspace(self.ends[0] + 0.0025, self.ends[1] - 0.0025, 15)
+        for x in places:
+            here = seen & (np.abs(p[:, 0] - x) < (0.0004 if corner else 0.0008))
             up, low = here & (which > 0.3), here & (which < -0.3)
             if up.any() and low.any():
                 widest = max(widest, p[up, 1].min() - p[low, 1].max())

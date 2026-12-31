@@ -55,8 +55,8 @@ def body():
         pytest.skip("no body model")
     m = model.Model()
     people = {}
-    for look, seed, brows in (("woman", 3, 0.9067), ("man", 5, -0.2429)):    # with raised brows and closed eyes the outer corners of others can open by up to 1 mm
-        figure = surface.Figure.from_model(m, traits.design(m, {**traits.LOOKS[look], "brow_height": brows}, seed=seed))
+    for look, seed in (("woman", 3), ("man", 5)):
+        figure = surface.Figure.from_model(m, traits.design(m, look, seed=seed))
         nose = figure.vertices[figure["nose_region"]].mean(0)
         people[look] = expression.Face(m, eyes.settle(figure, nose + [0.4, -1.6, 0.0])[0])
     return m, people
@@ -280,15 +280,19 @@ def test_front_teeth_touch_but_do_not_overlap(body):
 
 @needs_body
 def test_raised_brows_do_not_open_the_outer_corner_of_closed_eyes(body):
-    for face in body[1].values():
-        v = (face({"blink": 1, "brow_inner_up": 1, "brow_outer_up": 1}) @ face.turn.T)[face.rows]
-        for lids in face.lids.values():
-            near = lids.globe.local(v[lids.near])
-            up, low = near[lids.upper], near[lids.lower]
-            up, low = up[np.argsort(up[:, 0])], low[np.argsort(low[:, 0])]
-            end = min(up[-1, 0], low[-1, 0])
-            x = np.linspace(end - 0.004, end - 0.0009, 9)                  # the outer corner, where the brows pull
-            assert (np.interp(x, up[:, 0], up[:, 2]) - np.interp(x, low[:, 0], low[:, 2])).max() < -0.2 * MM
+    m = body[0]
+    figure = surface.Figure.from_model(m, traits.design(m, "man", seed=1))                       # the widest open of twenty before each face looked at its own corner
+    worst = expression.Face(m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0.4, -1.6, 0.0])[0])
+    for face in (*body[1].values(), worst):
+        upright = dataclasses.replace(face.figure, vertices=face.upright(face.figure.vertices))
+        for side, lids in face.lids.items():
+            patch, top = expression._Patch(upright, lids.globe), np.zeros(len(face.rows))
+            rim = lids.globe.local(upright.vertices[expression.places(m)["rim_" + side]])[:, 0]
+            patch.ends = rim.min(), rim.max()
+            top[lids.near] = np.where(lids.top, 1.0, -1.0)
+            for brows in ({}, {"brow_inner_up": 1, "brow_outer_up": 1}, {"brow_outer_up": 1}):
+                v = face.upright(face({"blink": 1, **brows}))
+                assert patch.gap(v, face.rows, top, corner=True) < 0.0                           # on the skin as it is drawn, up to 1 mm from the corner
 
 
 @needs_body
