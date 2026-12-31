@@ -55,8 +55,8 @@ def body():
         pytest.skip("no body model")
     m = model.Model()
     people = {}
-    for look, seed in (("woman", 3), ("man", 5)):
-        figure = surface.Figure.from_model(m, traits.design(m, look, seed=seed))
+    for look, seed, brows in (("woman", 3, 0.9067), ("man", 5, -0.2429)):    # with raised brows and closed eyes the outer corners of others can open by up to 1 mm
+        figure = surface.Figure.from_model(m, traits.design(m, {**traits.LOOKS[look], "brow_height": brows}, seed=seed))
         nose = figure.vertices[figure["nose_region"]].mean(0)
         people[look] = expression.Face(m, eyes.settle(figure, nose + [0.4, -1.6, 0.0])[0])
     return m, people

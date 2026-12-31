@@ -182,7 +182,7 @@ def test_a_person_has_the_traits_asked_for(body):
     for look in traits.LOOKS:
         for seed in (0, 3):
             got = traits.measure(body, traits.design(body, look, seed=seed))
-            for name, value in traits.LOOKS[look].items():
+            for name, value in traits.settled(traits.LOOKS[look], seed).items():
                 assert abs(got[name][1] - value) < 0.02, name
     average = {k: 1000 * x for k, (x, _) in traits.measure(body, None).items()}                 # millimeters
     for name, low, high in (("eye_height", 6, 12), ("eye_width", 20, 33), ("eye_distance", 56, 70), ("nose_width", 30, 46),

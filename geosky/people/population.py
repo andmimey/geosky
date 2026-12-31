@@ -468,7 +468,7 @@ def _one(plan, seed: int, k: int) -> Who:
              "red": float(0.75 + 0.2 * luck[5]) if redhead else float(0.18 + 0.25 * luck[5]), "bleach": float((0.05 + 0.22 * luck[6]) * (1 - old)),
              "recession": float(np.clip(hair["recession"] + 0.12 * _near(extra), 0, 1)), "raised": float(np.clip(hair["raised"] + 2.5 * _near(extra), -5, 28)),
              "brow_dense": float(np.clip(0.72 + 0.23 * inside + 0.08 * _near(extra), 0.45, 1.2)), "brow_full": float(np.clip((0.60 + 0.30 * inside + 0.22 * styling) * (1 + 0.14 * _near(extra)) * (1 + (0.12 if inside > 0.5 else -0.2) * old), 0.5, 1.7)),
-             "brow_arch": float(np.clip(0.48 - 0.2 * styling + 0.13 * _near(extra), 0.05, 1)), "brow_lower": float(np.clip(1.3 + 1.2 * inside + 0.6 * _near(extra), 0, 4.5)),
+             "brow_arch": float(np.clip(0.45 - 0.1 * inside + 0.1 * _near(extra), 0.1, 0.7)), "brow_lower": float(np.clip(-1.0 + 0.4 * _near(extra), -3, 2)),
              "brow_length": float(after["brow_length"] * (0.85 + 0.15 * inside)), "lash_length": float(np.clip(after["lash_length"] * (1.03 - 0.06 * styling) * (1 + 0.05 * _near(extra)), 5, 11)),
              "lash_density": float(after["lash_density"])}
     hair |= _cut(mix.get("hair"), styling, texture, age, plan["cut"], cutting, hair["bald"])
@@ -555,6 +555,10 @@ def _note(who: Who, bias: float = 1.0) -> str:
 
 
 # ---------------------------------------------------------------- the body model
+#: how much higher the brows sit than the body model has them, in its standard deviations, and how much of what the rest brings is kept (the lids differ too)
+BROWS = (0.8, 0.7)
+
+
 class _Solver:
     """From measures and tendencies to GNM's identity numbers. All of it is linear, so what does not depend on the person is kept."""
 
@@ -631,6 +635,10 @@ class _Solver:
         z = z + own + self.face_part @ (self.more * (self.face_rows @ own))
         want = (np.array([who.measures[n] for n in self.names]) - self.zero) / self.size
         z += self.back @ (want - self.A @ z)
+        if "brow_height" not in who.traits:                                  # no survey has it; portraits do: see tests/test_people_brows.py
+            row = self.how[self.traits.index("brow_height")]
+            row = row / np.linalg.norm(row)
+            z += row * (BROWS[0] + (BROWS[1] - 1) * (row @ z))
         if who.traits:
             unknown = sorted(set(who.traits) - set(self.traits))
             if unknown:

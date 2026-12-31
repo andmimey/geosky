@@ -66,8 +66,10 @@ class HairParams(ParamSet):
     baby: float = P(1.0, 0.0, 3.0, "Amount of short pale hairs in front of the line.", "hairline")
     brow_full: float = P(1.0, 0.3, 2.0, "Width of the brows.", "brows")
     brow_dense: float = P(1.0, 0.2, 1.5, "How closely the hairs of the brows stand. 0.5 lets the skin show, as in pale or plucked brows.", "brows")
+    brow_inner: float = P(0.65, 0.2, 1.5, "How closely the hairs stand at the inner end of the brows, against the middle. Lower fades out toward the nose and looks calmer.", "brows")
+    brow_tail: float = P(0.7, 0.3, 1.5, "Width of the outer end of the brows, against the middle.", "brows")
     brow_arch: float = P(0.45, 0.0, 1.0, "1 follows the arch of the body model, 0 is straight.", "brows")
-    brow_lower: float = P(2.2, -5.0, 6.0, "Millimeters the brows sit below the brow line of the body model.", "brows")
+    brow_lower: float = P(-1.0, -5.0, 6.0, "Millimeters the brows sit below the brow line of the body model, below 0 above it. 2 and more is a low, stern brow close to the eye.", "brows")
     brow_length: float = P(8.2, 3.0, 14.0, "Length of the brow hairs in millimeters.", "brows")
     beard: float = P(0.0, 0.0, 25.0, "Length of a beard in millimeters, 0 for none. 2 is a stubble, 8 a short full beard.", "beard")
     lash_length: float = P(8.8, 3.0, 14.0, "Length of the upper lashes in millimeters. Past 11 they look glued on.", "lashes")
@@ -844,7 +846,7 @@ def _brows(rng, skin, params):
         u[m] = (p[m, 0] * sg - low) / (high - low)
         off[m] = p[m, 2] - np.polyval(ridge, u[m])
         slope[m] = np.polyval(np.polyder(ridge), u[m]) / (high - low)
-    k = off / (params.brow_full * np.interp(u, [0, .15, .5, .8, 1], [.0036, .0046, .0043, .0034, .0024]))
+    k = off / (params.brow_full * np.interp(u, [0, .15, .5, .8, 1], [.0036, .0046, .0043, .0034, .0024]) * (1 + (params.brow_tail - 1) * step(u, .4, 1.0)))
     dense = np.exp(-.9 * np.abs(k) ** 2.4) * step(u, -.04, .16) * step(u, 1.06, .66)              # the tail thins out, it does not end in a line
     dense = dense * np.clip(.88 + .16 * Noise(rng, 2, .0045)(p[:, [0, 2]]), 0, 1)
     dense = np.maximum(dense, .018 * (np.abs(k) < 1.6) * (u > -.05) * (u < 1.02))                # strays above and below
@@ -852,7 +854,7 @@ def _brows(rng, skin, params):
     rise = np.interp(u, [0, .10, .28, .55, 1], [1.25, .80, .36, .10, -.05]) - np.interp(u, [0, .3, 1], [.1, .45, .30]) * np.clip(k, -1.6, 1.6)
     way = np.column_stack([sign * 1.0, np.zeros(len(p)), slope + rise])
     size = np.interp(u, [0, .12, .5, .8, 1], [.62, .85, 1.0, .92, .62])
-    keep = rng.random(len(p)) < dense * params.brow_dense
+    keep = rng.random(len(p)) < dense * params.brow_dense * (params.brow_inner + (1 - params.brow_inner) * step(u, 0.0, 0.35))
     root, normal, p, way, size = root[keep], normal[keep], p[keep], way[keep], size[keep]
     n = len(p)
     stray = rng.random(n) < .06

@@ -34,15 +34,16 @@ import numpy as np
 
 F = np.float32
 
-#: starting points, to be changed at will
+#: starting points, to be changed at will. A pair is a middle and a spread: each seed gets its own value (``settled``). Brows are such a pair, as faces differ
+#: most there and the average of the body model has them lower over the eyes than people in photographs.
 LOOKS = {
     "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": -1.5, "cheek_width": -0.2, "chin_width": -1.0,
               "chin_height": -0.3, "chin_depth": 0.3, "nose_width": -1.2, "nose_length": -0.3, "lip_height": 1.0, "mouth_width": 0.0,
-              "brow_ridge": -0.6, "neck_width": -1.6, "shoulder_width": -1.2, "waist_width": -1.3, "hip_width": 0.4,
+              "brow_ridge": -0.6, "brow_height": (1.1, 1.3), "neck_width": -1.6, "shoulder_width": -1.2, "waist_width": -1.3, "hip_width": 0.4,
               "chest_depth": 0.2, "belly_depth": -1.3, "height": -0.7},
     "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": -0.4, "cheek_width": -0.3, "chin_height": 0.6,
             "chin_depth": 0.8, "nose_width": -0.4, "nose_length": 0.2, "nose_depth": 0.8, "lip_height": 0.1, "mouth_width": 0.2,
-            "brow_ridge": 0.8, "neck_width": -0.2, "shoulder_width": 0.9, "waist_width": -0.9, "hip_width": -1.0,
+            "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 0.9, "waist_width": -0.9, "hip_width": -1.0,
             "belly_depth": -1.3, "height": 0.7},
 }
 
@@ -237,10 +238,16 @@ def measure(model, identity) -> dict:
     return {n: (float(x), float((x - m) / s)) for n, x, m, s in zip(names, now, mean, spread)}
 
 
+def settled(wanted: dict, seed: int = 0, variety: float = 0.5) -> dict:
+    """The traits with every pair (middle, spread) turned into the one number this seed has. The spread is that of the usual ``variety`` of 0.5."""
+    luck = np.random.default_rng([seed, 30871])
+    return {n: float(v[0] + v[1] * 2 * variety * np.clip(luck.standard_normal(), -1.8, 1.8)) if isinstance(v, (tuple, list)) else v for n, v in wanted.items()}
+
+
 def design(model, wanted: dict | str, seed: int = 0, variety: float = 0.5) -> np.ndarray:
     """Identity numbers of the most ordinary person with the ``wanted`` traits (see the head of this file).
     ``wanted`` may be the name of one of ``LOOKS``."""
-    wanted = LOOKS[wanted] if isinstance(wanted, str) else dict(wanted)
+    wanted = settled(LOOKS[wanted] if isinstance(wanted, str) else wanted, seed, variety)
     names, change, _ = directions(model)
     unknown = sorted(set(wanted) - set(names))
     if unknown:
