@@ -212,6 +212,8 @@ def cmd_person(a) -> int:
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
             "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
+    if a.who:
+        args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
@@ -279,7 +281,9 @@ def main(argv=None) -> int:
     pe.add_argument("--source", help="a gnm_body.npz you have already, instead of downloading it")
     pe.set_defaults(fn=cmd_people)
     po = sub.add_parser("person", help="the head of a computed person (experimental)")
-    po.add_argument("look", choices=["woman", "man"], help="where to start from; --traits changes it")
+    po.add_argument("look", nargs="?", choices=["woman", "man"], default="woman", help="where to start from; --traits changes it")
+    po.add_argument("--who", help='draw the person by weights instead: \'{"sex": "woman", "ancestry": {"south_asian": 1}, "age": 60}\' or a preset such as large_city '
+                    '(`geosky params population` and `geosky presets population` list what there is)')
     po.add_argument("--seed", type=int, default=3, help="another person with the same traits")
     po.add_argument("--traits", help='changes, in standard deviations: \'{"jaw_width": 1}\' (geosky/people/traits.py lists them)')
     po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")

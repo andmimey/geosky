@@ -192,7 +192,7 @@ vertices, joints = person(rotations)
 The shape of the body, its 352 numbers for who someone is and 383 for what the face does, are Google's
 [GNM](https://github.com/google/GNM) v4 body model (Apache-2.0), which was learned from 3D scans of people. This is
 the one part of geosky that is not worked out from rules, and the file is downloaded from them, not kept here.
-Only `skin_flat_*.npz`, the body's skin unrolled flat, is derived from it and shipped (Apache-2.0 as well).
+Only `skin_flat_*.npz`, the body's skin unrolled flat, and the means of heads in `population_stats.npz` are derived from it and shipped (Apache-2.0 as well).
 The code is geosky's own. `geosky/people/model.py` gives the same vertices as GNM's to a thousandth of a millimeter
 and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
 correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
@@ -203,6 +203,26 @@ the arms hang.
 `geosky/people/traits.py` finds a person by what they look like, in place of 352 unnamed numbers:
 `traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 44 traits, from height to the bend of the nose, measured
 on the body and counted in standard deviations from the average, and `"woman"` and `"man"` are two sets to start from.
+
+`geosky/people/population.py` decides who somebody is, by weights in place of fixed kinds:
+
+```
+geosky person --who '{"sex": "woman", "ancestry": {"south_asian": 1}, "age": 60}'
+geosky person --who large_city --seed 12       # anybody from a mix; `geosky presets population` lists the mixes
+```
+
+```python
+who = population.draw(m, {"sex": {"woman": 1, "man": 1}, "ancestry": {"east_asian": 2, "west_african": 1}, "age": [25, 60]}, seed=4)
+someone = person.build(m, **who.settings())                       # who.note says in words who was drawn
+people = population.draw_group(m, "world", count=30, seed=4)      # fifteen women and fifteen men, nobody twice
+```
+
+Sex, ancestry (13 broad groups, blends of them, and people of several), age and build are tendencies: they move means and chances, and people within a
+group differ more than groups do. What you give as a number is kept. A slim build is a body mass index near 20, average near 24 and heavy near 29. `bias` says how much the groups count, from 0 (not at all) over 1 (as measured) to
+1.5. Body measures vary together as they do in ANSUR II, a survey of 6,068 people; height is that of people born in 1996 and weight that of national surveys (a guess for northern and southern Europe), weight and waist over the years
+those of NHANES; heads start from the sampler that comes with GNM. Nose and mouth follow published means. Much about hair, eyes and lids is a guess, and
+`geosky/people/population_groups.json` says of every field whether it is measured or guessed, with the sources. `tools/population_tables.py` works the numbers out again
+from the public files.
 
 Everything on the body is worked out, with no photographs. The skin is pores with furrows between them, laid over the body
 at true scale, and its color is pigment and blood; `melanin` runs evenly from very pale to very dark, set by published

@@ -232,10 +232,11 @@ VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure")
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
-             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None) -> dict:
+             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None, who: dict | str | None = None) -> dict:
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
     ``traits.design``; ``skin_params``, ``eyes``, ``hair`` and ``hands`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` as for ``build``, and
-    ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open."""
+    ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open.
+    ``who`` draws the person from a mix of ``population.py`` instead of ``look``; everything else given here still counts."""
     import os
     import time
 
@@ -248,8 +249,17 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     if unknown:
         raise ValueError(f"no view {', '.join(unknown)}; there are {', '.join(VIEWS)}")
     model = Model()
-    wanted = {**people_traits.LOOKS[look], **(traits or {})}
-    identity = people_traits.design(model, wanted, seed=seed, variety=variety)
+    if who is not None:
+        from . import population
+        mix = {"preset": who} if isinstance(who, str) else dict(who)
+        mix["traits"] = {**(mix.get("traits") or {}), **(traits or {})}
+        drawn = population.draw(model, {**mix, **({"age": age} if age is not None else {})}, seed=seed)
+        look, age, identity = drawn.look, drawn.age, drawn.identity
+        skin_params, eyes, hair = {**drawn.skin, **(skin_params or {})}, {**drawn.eyes, **(eyes or {})}, {**drawn.hair, **(hair or {})}
+        eyes["skin"] = skin_params["melanin"]
+    else:
+        wanted = {**people_traits.LOOKS[look], **(traits or {})}
+        identity = people_traits.design(model, wanted, seed=seed, variety=variety)
     turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
     with_age = years.settings(age, look, seed) if age is not None else {"skin": {}, "hair": {}}
     skin_params = SkinParams.from_dict({**with_age["skin"], "seed": seed, **(skin_params or {})})
@@ -282,7 +292,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     across = 0.5 * (someone.vertices[:, 0].min() + someone.vertices[:, 0].max())
     cameras["figure"] = (np.array([across + 1.5, -6.4, 0.72 * tall]), np.array([across, 0.0, 0.50 * tall]), 112, (1000, 1500), 0.55)
     os.makedirs(out, exist_ok=True)
-    report = {"look": look, "seed": seed, "notes": notes, "traits": {k: round(v[1], 2) for k, v in people_traits.measure(model, identity).items()},
+    report = {**({"who": drawn.to_dict()} if who is not None else {}), "look": look, "seed": seed, "notes": notes, "traits": {k: round(v[1], 2) for k, v in people_traits.measure(model, identity).items()},
               "built_seconds": round(time.time() - started, 1), "images": {}}
     for view in views:
         at, target, lens, size, exposure = cameras[view]
