@@ -119,3 +119,10 @@ def test_the_corners_of_the_mouth_do_not_tear(body):
     q = young.quads[(near & young["skin"])[young.quads].all(1)]
     size = lambda f: np.linalg.norm(f.rest[q] - f.rest[np.roll(q, 1, 1)], axis=2)
     assert (size(old) / np.maximum(size(young), 1e-6)).max() < 2.0
+
+
+def test_women_thin_but_never_go_bald():
+    for seed in range(40):
+        old = age.settings(85, "woman", seed)["hair"]
+        assert old["bald"] == 0 and 0.6 < old["density"] < 0.85
+    assert max(age.settings(75, "man", seed)["hair"]["bald"] for seed in range(40)) > 0.5

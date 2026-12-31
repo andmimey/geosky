@@ -574,23 +574,30 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     micro_h = g.mul(g.add(pore_h, fur_h, sink_h), see1)
     micro_h = g.add(micro_h, g.mul(fine, see2, -12 * UM))
     micro_h = g.mul(micro_h, not_lips)
-    # skin is never flat at the millimetre scale
+    # skin is never flat at the millimetre scale. In low sun its bumps glint; glints about as wide as a pixel are merged into
+    # plates by the denoiser, so bumps fade into roughness well before they get that small
+    see3, see4 = seen(0.12 * MM), seen(0.22 * MM)
     soft_part = g.add(0.75, g.mul(pore_r, 0.6))                                   # nose, inner cheek and chin are the least even
-    lump = g.add(g.mul(g.sub(g.noise(P, 240.0, 2.0), 0.5), 90 * UM),
-                 g.mul(g.sub(g.noise(P, 560.0, 2.0), 0.5), g.mul(soft_part, 78 * UM)),
-                 g.mul(g.sub(g.noise(P, 1100.0, 1.0), 0.5), g.mul(see1, 26 * UM)))
+    lump = g.add(g.mul(g.sub(g.noise(P, 240.0, 1.0), 0.5), 90 * UM),
+                 g.mul(g.sub(g.noise(P, 560.0, 1.0), 0.5), g.mul(soft_part, see4, 78 * UM)),
+                 g.mul(g.sub(g.noise(P, 1100.0, 1.0), 0.5), g.mul(see3, 26 * UM)))
     # wrinkles: lines of a noise that is stretched along the flow of each region
     def lines(vec, half, detail=1.0):
         return g.ramp(g.math("ABSOLUTE", g.sub(g.noise(vec, 1.0, detail), 0.5)), 0.0, half, 1.0, 0.0)
-    brow_l = lines(g.combine(g.mul(px, 22.0), g.mul(py, 22.0), g.mul(pz, 1.0 / (5.5 * MM))), 0.07)
-    brow_fine = lines(g.combine(g.mul(px, 90.0), g.mul(py, 90.0), g.mul(pz, 1.0 / (1.1 * MM))), 0.10)
     wob = g.add(eye_r, g.mul(g.sub(g.noise(P, 110.0, 2.0), 0.5), 3.2 * MM))
     eye_l = lines(g.combine(g.mul(wob, 1.0 / (1.25 * MM)), g.mul(px, 110.0), g.mul(pz, 110.0)), 0.10, 2.0)
     come = g.ramp(g.noise(P, 130.0, 1.0), 0.36, 0.62, 0.30, 1.0)
     come_big = g.ramp(g.noise(P, 45.0, 1.0), 0.35, 0.65, 0.35, 1.0)
     lip_l = lines(g.combine(g.mul(px, 1.0 / (0.62 * MM)), g.mul(py, 60.0), g.mul(pz, 130.0)), 0.16, 2.0)
     lip_soft = g.sub(g.noise(g.combine(g.mul(px, 1.0 / (2.2 * MM)), g.mul(py, 60.0), g.mul(pz, 110.0)), 1.0, 1.0), 0.5)
-    wr_h = g.mul(wr_brow, g.add(g.mul(brow_l, come_big, -(18 + 150 * age) * UM), g.mul(brow_fine, -14 * UM)))
+    # across the forehead: no ruled lines but pieces of 1 to 3 cm that begin and end, wander and differ in depth; hardly any at 25
+    older = float(np.clip((age - 0.25) / 0.55, 0.0, 1.0))
+    bent = g.add(pz, g.mul(g.sub(g.noise(P, 38.0, 2.0), 0.5), 7 * MM))
+    broken = g.ramp(g.noise(g.combine(g.mul(px, 55.0), g.mul(py, 55.0), g.mul(pz, 260.0)), 1.0, 1.0), 0.44, 0.66, 0.0, 1.0)
+    short = g.ramp(g.noise(g.combine(g.mul(px, 130.0), g.mul(py, 130.0), g.mul(pz, 420.0)), 1.0, 1.0), 0.48, 0.70, 0.0, 1.0)
+    brow_l = lines(g.combine(g.mul(px, 16.0), g.mul(py, 16.0), g.mul(bent, 1.0 / (6.5 * MM))), 0.07)
+    brow_fine = lines(g.combine(g.mul(px, 60.0), g.mul(py, 60.0), g.mul(bent, 1.0 / (2.1 * MM))), 0.12)
+    wr_h = g.mul(wr_brow, g.add(g.mul(brow_l, g.add(0.35 * older, g.mul(broken, 1.0 - 0.35 * older)), -(9 + 150 * older) * UM), g.mul(brow_fine, short, see4, -(3 + 16 * older) * UM)))
     wr_h = g.add(wr_h, g.mul(wr_eye, eye_l, come, -(25 + 110 * age) * UM))
     lip_h = g.mul(lips, g.add(g.mul(lip_l, -95 * UM), g.mul(lip_soft, 260 * UM)))
     fold_h, fold_red = _folds(g, P, age, come, come_big)
@@ -676,7 +683,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     col = g.mix(sock, col, (*map(float, lining), 1.0))                         # inside of the cheeks
 
     # ---- surface: matte overall, oil on the T zone, relief that is too small to see is added as roughness
-    hidden = g.add(g.mul(g.sub(1.0, see1), 0.05), g.mul(g.sub(1.0, see2), 0.04))
+    hidden = g.add(g.mul(g.sub(1.0, see1), 0.05), g.mul(g.sub(1.0, see2), 0.04), g.mul(g.sub(1.0, see3), 0.02), g.mul(g.sub(1.0, see4), 0.04))
     wet = g.ramp(eye_r, 0.008, 0.017, 1.0, 0.0)                              # lids and lid margin are a little moist
     rough = g.add(0.50 + spec.get("rough", 0.0), g.mul(oil, -0.10), g.mul(lips, -0.20), g.mul(wet, -0.08), g.mul(sock, -0.18), hidden,
                   g.mul(g.sub(g.noise(P, 1300.0, 2.0), 0.5), 0.10), g.mul(blot_mid, 0.13), g.mul(blot_fine, 0.12), g.mul(g.math("MAXIMUM", pit, g.mul(funnel, 0.6)), open_, thinner, g.mul(pore_r, 0.22)))

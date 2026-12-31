@@ -334,16 +334,44 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     return made.all
 
 
+# absorption of the two pigments of hair in red, green and blue, as the Principled Hair shader has them
+EUMELANIN, PHEOMELANIN = np.array([0.506, 0.841, 1.653]), np.array([0.343, 0.733, 1.924])
+#: toward the sun: how even the absorption of dark hair gets over the colors, and how much there is more of it
+SUN_EVEN, SUN_MORE = 0.2, 0.4
+
+
+def _sun():
+    """The way to the sun, or None: the strongest sun lamp there is."""
+    lamps = [ob for ob in bpy.context.scene.objects if ob.type == "LIGHT" and ob.data.type == "SUN" and not ob.hide_render]
+    if not lamps:
+        return None
+    lamp = max(lamps, key=lambda ob: ob.data.energy)
+    return (lamp.matrix_world if lamp.parent else lamp.matrix_basis).to_3x3().col[2].normalized()        # matrix_world is late for a new lamp
+
+
 def hair_material(strands) -> bpy.types.Material:
-    """Hair by its pigment, read from the curves: each hair has its own, and its tip is lighter."""
+    """Hair by its pigment, read from the curves: each hair has its own, and its tip is lighter.
+
+    One hair of dark brown lets enough light through to glow orange with the sun behind it, which real dark hair hardly does. More
+    pigment would cure that and turn it black in front light. So dark hair absorbs more, and more evenly over the colors, only where
+    one looks toward the sun. With the sun behind the camera hardly anything changes, and hair of medium brown and lighter stays as it is.
+    The sun is read when the hair is made: set the sky first."""
     mat = _material("hair_" + strands.name)
     g = _Nodes(mat)
     along = g.node("ShaderNodeHairInfo").outputs["Intercept"]
     lighter = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.ramp(along, 0.15, 1.0), float(strands.bleach)))
-    shader = g.node("ShaderNodeBsdfHairPrincipled", parametrization="MELANIN")
-    g.link(g.math("MULTIPLY", g.attr("pigment"), lighter), shader.inputs["Melanin"])
-    shader.inputs["Melanin Redness"].default_value = float(strands.red)
-    shader.inputs["Random Roughness"].default_value = 0.12
+    left = g.math("MAXIMUM", g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.attr("pigment"), lighter)), 1e-4)
+    much = g.math("MULTIPLY", g.math("LOGARITHM", left, float(np.e)), -1.0)
+    color = EUMELANIN * (1 - strands.red) + PHEOMELANIN * strands.red
+    own = strands.pigment[strands.pigment > 0.1]                         # without the gray hairs
+    dark = float(np.clip((np.median(own) - 0.46) / 0.20, 0, 1)) if len(own) else 0.0
+    even = color + (color @ [0.2126, 0.7152, 0.0722] - color) * SUN_EVEN * dark
+    toward, sun = 0.0, _sun() if dark > 0 else None
+    if sun is not None:
+        dot = g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: g.node("ShaderNodeNewGeometry").outputs["Incoming"], 1: tuple(-sun)})
+        toward = g.ramp(dot.outputs["Value"], 0.0, 0.5)
+    absorb = [g.math("MULTIPLY", much, g.math("ADD", float(a), g.math("MULTIPLY", toward, float(b * (1 + SUN_MORE * dark) - a)))) for a, b in zip(color, even)]
+    shader = g.node("ShaderNodeBsdfHairPrincipled", parametrization="ABSORPTION", ins={"Absorption Coefficient": g.vec(*absorb), "Random Roughness": 0.12})
     g.out(shader.outputs[0])
     return mat
 

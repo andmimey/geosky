@@ -50,7 +50,7 @@ def test_hair_stays_out_of_the_body_and_off_the_eyes(person, grown, style):
     assert np.isfinite(s.points).all() and len(s) > 5000
     some = s.points[::max(1, len(s) // 300), 2:].reshape(-1, 3)
     assert (inside(person, some) > 2 * MM).mean() < 0.02
-    if style != "long":                                                  # that may hang before the outer corner of an eye
+    if style not in ("long", "tousled", "pixie"):                                 # those may hang before the outer corner of an eye
         for side in ("left_eye", "right_eye"):
             eye = person.vertices[person["pupils"] & person[side]].mean(0)
             before = (np.hypot(s.points[..., 0] - eye[0], s.points[..., 2] - eye[2]) < 0.012) & (s.points[..., 1] < eye[1])
@@ -114,3 +114,49 @@ def test_a_beard_leaves_lips_and_cheeks_free(person):
     length = np.linalg.norm(np.diff(beard.points, axis=1), axis=2).sum(1)
     assert length.max() < 9 * MM
     assert len(hair.thin([beard], 8.0)[0]) < 0.3 * len(beard)
+
+
+def test_a_fringe_falls_over_the_forehead_and_ends_above_the_eyes(person):
+    brows = person.vertices[person["left_brow_region"] | person["right_brow_region"], 2].mean()
+    eyes = person.vertices[person["pupils"], 2].mean()
+    middle, front = person.vertices[person["nose_region"], 0].mean(), person.vertices[person["ears"], 1].min() - 0.03
+
+    def ends(style, fringe):
+        s = hair.grow(person, params=hair.HairParams(style=style, fringe=fringe, density=0.2, seed=3))[0]
+        tips = s.points[:, -1]
+        over = (np.abs(tips[:, 0] - middle) < 0.035) & (tips[:, 1] < front)
+        some = s.points[over][::5, 2:].reshape(-1, 3)
+        assert (inside(person, some) > 2 * MM).mean() < 0.02
+        return tips[over, 2]
+    for style in ("crop", "bob", "bun"):
+        full, half = ends(style, 1.0), ends(style, 0.4)
+        assert len(full) > 200
+        assert eyes < np.percentile(full, 5) and abs(np.median(full) - brows) < 0.015
+        assert np.median(half) > np.median(full) + 0.01
+
+
+def test_pulled_back_hair_has_thickness_over_the_head(person, grown):
+    points = grown("bun").points[:, :20]
+    crown = person.vertices[person["skin"], 2].max()
+    assert 3 * MM < np.percentile(points[..., 2], 99.9) - crown < 14 * MM
+
+
+def test_a_strict_bun_lets_no_hair_escape(person):
+    lowest = {loose: hair.grow(person, params=hair.HairParams(style="bun", loose=loose, density=0.4, seed=3))[0].points[:, -1] for loose in (0.0, 2.0)}
+    ears = person.vertices[person["ears"], 1].min()
+    before = {k: int((v[:, 1] < ears + 0.02).sum()) for k, v in lowest.items()}
+    assert before[0.0] == 0 and 5 < before[2.0] < 200
+
+
+def test_texture_makes_a_crop_stand_up(person):
+    top = [np.percentile(hair.grow(person, params=hair.HairParams(texture=t, density=0.2, seed=3))[0].points[..., 2], 99) for t in (0.0, 1.0)]
+    assert top[1] > top[0] + 2 * MM
+
+
+def test_a_pixie_lies_over_the_ears_and_leaves_the_neck_free(person, grown):
+    points = grown("pixie").points
+    ears, chin = person.vertices[person["ears"]], person.vertices[person["chin_region"], 2].min()
+    tips = points[:, -1]
+    beside = (np.abs(tips[:, 1] - ears[:, 1].mean()) < 0.02) & (tips[:, 2] < ears[:, 2].max() + 0.02)
+    assert beside.sum() > 100 and ears[:, 2].min() < np.median(tips[beside, 2]) < ears[:, 2].max()
+    assert np.percentile(points[..., 2], 0.5) > chin

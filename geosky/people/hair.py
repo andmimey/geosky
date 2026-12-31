@@ -23,19 +23,21 @@ from .surface import MM, Figure, Nearest, Noise, step, unit, vertex_normals
 
 
 #: styles whose hair is parted and falls, and styles that are tied behind the head
-STYLES = ("crop", "bob", "long", "ponytail", "bun", "slick", "coily", "buzz")
-FALLING, TIED = ("bob", "long"), ("ponytail", "bun", "slick")
+STYLES = ("crop", "bob", "long", "ponytail", "bun", "slick", "tousled", "pixie", "coily", "buzz")
+FALLING, TIED = ("bob", "long", "tousled", "pixie"), ("ponytail", "bun", "slick")
 
 
 @dataclass
 class HairParams(ParamSet):
     style: str = P("crop", doc="crop: short, longer on top, tapered at the sides. buzz: clipped to a few millimeters. coily: tight coils cut round. "
-                   "bob: parted, to the chin. long: parted, over the shoulders. ponytail, bun: combed back and tied. slick: combed back, short.", group="cut", choices=list(STYLES))
+                   "bob: parted, to the chin. long: parted, over the shoulders. ponytail, bun: combed back and tied. slick: combed back, short. "
+                   "tousled: grown over the ears, wavy and uneven. pixie: short and soft, over the top of the ears, close at the nape.", group="cut", choices=list(STYLES))
     length: float = P(30.0, 5.0, 60.0, "Length of the hair on top of a crop, in millimeters.", "cut")
     sides: float = P(0.34, 0.1, 1.0, "Length over the ears against the top, in a crop. 0.15 is clipped short, 0.6 grown out.", "cut")
     nape: float = P(0.13, 0.05, 1.0, "Length at the nape against the top, in a crop.", "cut")
     sweep: float = P(1.0, -1.0, 1.0, "Which way the top of a crop is combed: -1 to the person's right, 1 to the left.", "cut")
-    fringe: float = P(0.0, 0.0, 1.0, "0 lifts the front of a crop off the forehead, 1 combs it down.", "cut")
+    fringe: float = P(0.0, 0.0, 1.0, "Hair over the forehead: 0 for none, 0.5 ends halfway down, 1 at the brows. Not for buzz, coily and slick.", "cut")
+    texture: float = P(0.0, 0.0, 1.0, "How much the top of a crop stands up in separate strands that point different ways.", "cut")
     tufts: float = P(0.45, 0.0, 1.0, "How much hairs gather in tufts and strands. 0 is just washed, 0.8 is wet or waxed.", "cut")
     part: float = P(22.0, -40.0, 40.0, "Where a bob is parted, in millimeters to the person's left of the middle.", "bob")
     fall: float = P(12.0, -30.0, 60.0, "Height of the ends of a bob above the bottom of the chin, in millimeters.", "bob")
@@ -48,6 +50,7 @@ class HairParams(ParamSet):
     coil: float = P(2.6, 1.0, 8.0, "Radius of the coils of coily hair in millimeters. 1.5 is very tight, 5 is curly.", "coily")
     afro: float = P(38.0, 10.0, 120.0, "How far coily hair stands off the head, in millimeters.", "coily")
     tie: float = P(0.45, 0.0, 1.0, "Height of the band of tied hair: 0 at the nape, 1 near the crown.", "tied")
+    loose: float = P(1.0, 0.0, 4.0, "How many hairs escape the band at the temples, the ears and the nape. 0 is strictly combed.", "tied")
     density: float = P(1.0, 0.2, 1.6, "Hairs on the scalp against an ordinary head.", "cut")
     pigment: float = P(0.66, 0.0, 1.0, "How dark the hair is: 0.2 blond, 0.5 brown, 0.65 dark brown, 0.85 nearly black.", "color")
     red: float = P(0.30, 0.0, 1.0, "Share of red in the pigment. 0.7 and more is red hair.", "color")
@@ -162,7 +165,7 @@ class Hairline:
         mixed = person["ears"][person.quads]
         joint = np.unique(person.quads[mixed.any(1) & ~mixed.all(1)])    # where the ear grows out of the head: its rim stands off and higher
         over = self.crown[2] - rest[joint, 2].max() + 0.010
-        burn = over + (self.crown[2] - ear_z + 0.008 * size - over) * params.sideburn * (1.0 if params.style in ("crop", "buzz", "coily", "slick") else 0.25)
+        burn = over + (self.crown[2] - ear_z + 0.008 * size - over) * params.sideburn * (1.0 if params.style in ("crop", "buzz", "coily", "slick") else 0.85 if params.style in TIED else 0.25)
         low = self.crown[2] - ear[:, 2].min()                            # the ear lobes
         self.low = low + 0.018 * size                                    # the nape ends a finger's width under them
         self.angles = np.array([0, .38, .67, .86, before - .36, before - .20, before - .06, before + .06, before + .20,
@@ -178,8 +181,9 @@ class Hairline:
         angle = np.arctan2(np.abs(x - self.crown[0]), -(y - self.ear_y))
         front, nape = step(angle, 1.25, .75), step(angle, 1.95, 2.3)
         depth = np.interp(angle, self.angles, self.depths)
-        depth = depth - front * c.raised * MM
-        depth = depth - c.recession * .021 * np.exp(-((angle - .60) / .17) ** 2)                 # the temples go back
+        tied = c.style in TIED
+        depth = depth - front * (c.raised + 4.0 * tied * np.exp(-(angle / .50) ** 2)) * MM          # pulled back, the line itself shows
+        depth = depth - (.6 if tied else 1.0) * c.recession * .021 * np.exp(-((angle - .60) / .17) ** 2)                 # the temples go back
         depth = depth + (.35 + c.recession) * .0035 * np.exp(-(angle / .20) ** 2)                # a slight peak in the middle
         depth = depth + self.lean * np.sign(x - self.crown[0]) * front
         q = np.column_stack([x, y, z * .35])
@@ -232,7 +236,7 @@ def _crop(rng, skin, line, params, root, normal, p, inside, front, nape):
     whorl = unit(whorl + eye[:, None] * rng.normal(0, .9, (n, 3)))
     top = step(p[:, 1] - line.ear_y, .010, -.060) * step(np.abs(p[:, 0] - crown[0]), .072, .040)
     swept = unit(np.column_stack((.95 * params.sweep + ripple, -.35 + ripple * .8, np.full(n, .35))))
-    w = (top * (1 - params.fringe))[:, None]
+    w = top[:, None]
     direction = unit(whorl * (1 - w) + swept * w + nape[:, None] * step(crown[2] - p[:, 2], .075, .125)[:, None] * [0, 0, -1.6])
     edge = step(inside, -.002, .014)
     depth = (crown[2] - p[:, 2]) / line.size
@@ -241,7 +245,16 @@ def _crop(rng, skin, line, params, root, normal, p, inside, front, nape):
     share = share * (1 - nape * (1 - params.nape / params.sides) * step(depth, .070, line.low / line.size - .010))
     length = params.length * MM * share * (.45 + .55 * edge) * rng.uniform(.70, 1.18, n) * (1 + .12 * Noise(rng, 3, .02)(p))
     lift = .40 + .85 * w[:, 0] * (.55 + .45 * edge) + .3 * eye + rng.normal(0, .10, n)
-    points = _comb(rng, skin, root, normal, direction, length, lift, .48, 9, spread=.16)
+    bend = .48
+    if params.texture > 0:
+        rough = params.texture * step(depth, .070, .025)
+        way = np.column_stack([Noise(rng, 3, .011)(p) for _ in range(3)]) + .5 * np.column_stack([Noise(rng, 3, .004)(p) for _ in range(3)])
+        direction = unit(direction + .55 * rough[:, None] * way)
+        lift, bend = lift + rough * (.8 + .4 * Noise(rng, 3, .010)(p)), .48 - .25 * rough
+        length = length * (1 + .28 * rough * Noise(rng, 3, .007)(p))
+    points = _comb(rng, skin, root, normal, direction, length, lift, bend, 9, spread=.16)
+    if params.texture > 0:
+        points = _gather(points, root, rng, 60, .75 * params.texture, reach=.009)
     return _gather(points, root, rng, 14, params.tufts, reach=.006)
 
 
@@ -276,9 +289,9 @@ def _upright(skin):
 
 
 class _Depth:
-    """How far places are off the skin, and which way is out, from a grid of 10 mm: for many hairs over wide shoulders."""
+    """How far places are off the skin, and which way is out, from a grid of 12 mm: for many hairs over wide shoulders."""
 
-    def __init__(self, points, out, low, high, step=.010):
+    def __init__(self, points, out, low, high, step=.012):
         pick = np.unique(np.floor(points / .012), axis=0, return_index=True)[1]
         points, out = points[pick], out[pick]
         self.low, self.step, self.size = np.asarray(low, float), step, np.ceil((np.asarray(high) - low) / step).astype(int) + 1
@@ -331,6 +344,9 @@ def _bob(rng, skin, line, part, params, root, normal, p):
     # the ends: a soft uneven line, longer at the front than at the nape
     drop = bottom + .012 * behind + .0125 * Noise(rng, 3, .030)(P0) + .0080 * Noise(rng, 3, .012)(P0) + rng.normal(0, .004, m)
     middle = body[person["chin_region"], 0].mean()
+    if params.style == "pixie":
+        drop += .024 * step(P0[:, 1] - line.ear_y, -.040, -.075)         # swept aside over the brow, not into the eye
+        drop = np.minimum(drop, P0[:, 2] - .007 - .020 * step(line(P0)[0], 0, .035))            # the nape: a finger's width long and shorter downward
     if long:                                                             # hair from the front of the head falls over the chest, the rest behind the shoulders
         lock = Noise(rng, 3, .022)
         falls_ahead = lambda q: q[:, 1] - line.ear_y + .012 * lock(q) < -.040
@@ -389,6 +405,7 @@ def _bob(rng, skin, line, part, params, root, normal, p):
         return unit(way) * (np.linalg.norm(legs, axis=2)[i] * w[..., None]).sum(1)[..., None]
 
     guides = Nearest(key(P0, side))
+    guides.cell = .012                                                   # from the size of the key it would come out too wide, and slow
     lie = unit(np.column_stack([flat, np.full(m, -.2)]))
     agree = lambda own, i: np.clip((own[:, None] * lie[i]).sum(2), 0, 1) ** 3 + 1e-3
     _, i = guides(key(P0, side), 9)
@@ -408,20 +425,21 @@ def _bob(rng, skin, line, part, params, root, normal, p):
     row, f = np.arange(count)[:, None], (at - i)[..., None]
     path = path[row, i] * (1 - f) + path[row, i + 1] * f
     q = key(p, mine)
+    tame = np.clip(np.linalg.norm(np.diff(path, axis=1), axis=2).sum(1) / .070, .08, 1)[:, None]                 # short hair cannot wander far
     for size, amp in ((.034, .0075), (.012, .0048), (.005, .0022)):      # locks wander together, more toward the ends
         for a in range(3):
             phase, strength = Noise(rng, 3, size)(q), Noise(rng, 3, size)(q)
-            path[:, :, a] += params.wave * amp * strength[:, None] * t ** 1.3 * np.sin(t * (13 if long else 5.5) + 3 * phase[:, None])
-    path += rng.normal(0, .0016, (count, 1, 3)) * t[:, None]
+            path[:, :, a] += tame * params.wave * amp * strength[:, None] * t ** 1.3 * np.sin(t * (13 if long else 5.5) + 3 * phase[:, None])
+    path += tame[..., None] * rng.normal(0, .0016, (count, 1, 3)) * t[:, None]
     early = t / .14 * np.exp(1 - t / .14)                                # near the scalp hairs cross each other, or they look combed with a rake
-    path += rng.normal(0, .0011, (count, 1, 3)) * early[:, None] * np.clip(rng.exponential(.9, count), 0, 2)[:, None, None]
+    path += tame[..., None] * rng.normal(0, .0011, (count, 1, 3)) * early[:, None] * np.clip(rng.exponential(.9, count), 0, 2)[:, None, None]
     turn_in = .013 * params.bend * step(t, .72, 1.0) ** 1.5 * (.7 + .5 * Noise(rng, 3, .03)(q))[:, None]
     behind = part.away(p, mine)[1][:, None]
-    turn_in = turn_in * (0 if long else 1)
+    turn_in = turn_in * (0 if long else tame)
     path[:, :, 0] -= mine[:, None] * turn_in * (1 - behind)
     path[:, :, 1] -= turn_in * behind
     loose = rng.random(count) < .035
-    path[loose] += (rng.normal(0, .009, (count, 1, 3)) * t[:, None] ** 1.5)[loose]
+    path[loose] += (tame[..., None] * rng.normal(0, .009, (count, 1, 3)) * t[:, None] ** 1.5)[loose]
     # what still lies in the skin comes out, by what is missing at a few places along the hair
     knots = np.r_[np.arange(2, steps - 1, 3), steps - 1] if long else np.arange(2, steps, 6)
     j = np.clip(np.searchsorted(knots, np.arange(steps), side="right") - 1, 0, len(knots) - 2)
@@ -430,8 +448,13 @@ def _bob(rng, skin, line, part, params, root, normal, p):
     def come_out(path, reach, over=.0015):
         spots = (p[:, None] + path[:, knots]).reshape(-1, 3)
         ask = np.flatnonzero(spots[:, 2] > chin - .01) if long else np.arange(len(spots))        # below that, the shoulders are minded apart
-        far, i = near(spots[ask], within=reach)
-        ask, i = ask[np.isfinite(far[:, 0])], i[np.isfinite(far[:, 0]), 0]
+        # many hairs pass the same few millimeters: one search for each cell of 4 mm, the distance itself for each place
+        cell = np.floor((spots[ask] - solid.min(0) + .05) / .004).astype(np.int64)
+        cell = np.clip(cell, 0, 2047)
+        _, first, same = np.unique((cell[:, 0] * 2048 + cell[:, 1]) * 2048 + cell[:, 2], return_index=True, return_inverse=True)
+        far, i = near((cell[first] + .5) * .004 + solid.min(0) - .05, within=reach + .0035)
+        found = np.isfinite(far[:, 0])[same.ravel()]
+        ask, i = ask[found], i[same.ravel()[found], 0]
         gap = ((spots[ask] - solid[i]) * out[i]).sum(1)
         push = np.zeros_like(spots)
         push[ask] = out[i] * np.maximum(over - gap, 0)[:, None]
@@ -472,14 +495,10 @@ def _bob(rng, skin, line, part, params, root, normal, p):
     return points
 
 
-def _tied(rng, skin, line, params, root, normal, p):
-    """Hair combed over the skull to a band behind it, and from there a tail that falls, or a knot wound around it.
-
-    On the way every hair keeps its direction from the middle of the head turning toward the band, and lies as high over the skin as
-    others lie under it. In the tail each has its own place in the round bundle."""
-    person, count = skin.person, len(p)
-    body, fall = _upright(skin)
-    ok = person["skin"] & ~person["ears"] & ~person["mouth_sock"] & ~person["eye_sockets"] & person["head"] & (body[:, 2] > line.crown[2] - 1.35 * line.low)
+def _skull(skin, line):
+    """The middle of the head, and a function that says how far the skin is from there in any direction."""
+    person = skin.person
+    ok = person["skin"] & ~person["ears"] & ~person["mouth_sock"] & ~person["eye_sockets"] & person["head"] & (skin.rest[:, 2] > line.crown[2] - 1.35 * line.low)
     middle = np.array([line.crown[0], line.ear_y + .018, line.crown[2] - .088 * line.size])
     ray = unit(skin.rest[ok] - middle)
     size = np.linalg.norm(skin.rest[ok] - middle, axis=1)
@@ -497,6 +516,17 @@ def _tied(rng, skin, line, params, root, normal, p):
         f, g = u - i, v - k
         return (skull[i, k] * (1 - g) + skull[i, k + 1] * g) * (1 - f) + (skull[i + 1, k] * (1 - g) + skull[i + 1, k + 1] * g) * f
 
+    return middle, surface
+
+
+def _tied(rng, skin, line, params, root, normal, p):
+    """Hair combed over the skull to a band behind it, and from there a tail that falls, or a knot wound around it.
+
+    On the way every hair keeps its direction from the middle of the head turning toward the band, and lies as high over the skin as
+    others lie under it. In the tail each has its own place in the round bundle."""
+    person, count = skin.person, len(p)
+    body, fall = _upright(skin)
+    middle, surface = _skull(skin, line)
     slick = params.style == "slick"
     up = -.42 + 1.05 * params.tie
     band = unit(np.array([0.0, np.cos(up), np.sin(up)]))
@@ -515,8 +545,15 @@ def _tied(rng, skin, line, params, root, normal, p):
     turn = np.sin(np.maximum(angle, 1e-3))[:, None]
     d = unit((np.sin((1 - s) * angle[:, None]) / turn)[..., None] * a[:, None] + (np.sin(s * angle[:, None]) / turn)[..., None] * np.atleast_2d(band)[:, None])
     lie = rng.uniform(0, 1, count)                                        # deep or on top
-    high = .0008 + (.0015 + .0075 * lie[:, None] * step(t, .1, .95)) * step(t, 0, .12)
-    puff = .004 * params.volume * step(p[:, 2], line.crown[2] - .07, line.crown[2] - .01)[:, None] * np.sin(np.pi * t)
+    # the further a hair has come, the more others lie under it: 3 mm soon behind the line, up to 8 over the crown
+    gone = angle[:, None] * s * .095
+    high = .0006 + (.0012 + (.0045 + .0040 * params.volume) * (1 - np.exp(-gone / .024)) * (.40 + .60 * lie[:, None]))
+    high = .0006 + (high - .0006) * step(gone, 0, .010)
+    # the comb leaves ridges, which run along with the hair
+    north = unit(np.column_stack([a[:, 0], a[:, 2] - (a * band).sum(1) * np.broadcast_to(band, a.shape)[:, 2]]))
+    ridges = sum(amp * Noise(rng, 2, wide)(north) for wide, amp in ((.30, .0010), (.12, .0002)))
+    high = high + (ridges * (.4 + .6 * lie))[:, None] * step(gone, .004, .030) * (1 - .7 * step(t, .8, 1))
+    puff = .003 * params.volume * step(p[:, 2], line.crown[2] - .07, line.crown[2] - .01)[:, None] * np.sin(np.pi * t)
     path = middle + d * (surface(d) + high + puff)[..., None]
     path += (p - path[:, 0])[:, None] * (1 - step(t, 0, .25))[None, :, None]                      # from its own root
     ripple = Noise(rng, 3, .012)(p)[:, None] * .0012 + Noise(rng, 3, .004)(p)[:, None] * .0007
@@ -526,7 +563,7 @@ def _tied(rng, skin, line, params, root, normal, p):
         path[:, 1:] += rng.normal(0, .0007, (count, 1, 3)) * t[None, 1:, None]
         path[:, 0] = p
         points = root[:, None] + (path - p[:, None]) @ skin.turn
-        for much, pull, reach in ((150, .25, .014), (16, .42, .005)):    # wet strands
+        for much, pull, reach in ((150, .12, .014), (16, .42, .005)):    # wet strands
             points = _gather(points, root, rng, much, pull * params.tufts / .45, reach)
         return points
     # its place in the band
@@ -589,9 +626,73 @@ def _tied(rng, skin, line, params, root, normal, p):
     path[:, 0] = p
     points = root[:, None] + (path - p[:, None]) @ skin.turn
     head = points[:, :steps]
-    for much, pull, reach in ((120, .18, .012), (12, .25, .004)):
+    for much, pull, reach in ((120, .05, .012), (12, .25, .004)):
         head = _gather(head, root, rng, much, pull * params.tufts / .45, reach)
     points[:, 1:steps - 4] += (head - points[:, :steps])[:, 1:steps - 4] * (1 - step(np.arange(1, steps - 4), steps - 12, steps - 5))[None, :, None]
+    return points
+
+
+def _fringe(rng, skin, line, params, points, root, normal, p, front):
+    """The hair just behind the line falls over the forehead: up from the root, over, and down to an uneven end."""
+    person, rest = skin.person, skin.rest
+    middle, surface = _skull(skin, line)
+    brow = rest[person["left_brow_region"] | person["right_brow_region"], 2].mean()
+    top = line(np.array([[line.crown[0], line.ear_y - .10, line.crown[2]]]))[0][0]
+    line_z = line.crown[2] - top                                         # height of the hairline in the middle
+    x = p[:, 0] - line.crown[0]
+    behind = p[:, 1] - np.percentile(p[front > .9, 1], 2) if (front > .9).any() else np.zeros(len(p))
+    wide, deep = .056 * line.size, .042 * line.size
+    share = step(np.abs(x) + .006 * Noise(rng, 3, .010)(p), wide + .006, wide - .010) * step(behind + .005 * Noise(rng, 3, .010)(p), deep, deep - .012) * front
+    pick = np.flatnonzero(rng.random(len(p)) < share)
+    if not len(pick):
+        return points
+    n, q = len(pick), p[pick]
+    lock, strand = Noise(rng, 3, .013)(q), Noise(rng, 3, .005)(q)
+    t = np.linspace(0, 1, points.shape[1])
+    # where it ends: at the brows for 1, halfway up the forehead for less; a little to one side
+    low = line_z + (brow + .004 - line_z) * (.35 + .65 * params.fringe)
+    end_z = low + .0055 * lock + .0035 * strand + rng.normal(0, .0025, n) + rng.exponential(.006, n)
+    end_x = x[pick] * 1.05 + .005 * params.sweep + .006 * lock + .004 * strand + rng.normal(0, .0015, n)
+    front_y = -np.sqrt(np.maximum(.098 ** 2 - end_x ** 2, 1e-5)) * line.size
+    a = unit(q - middle)
+    b = unit(np.column_stack([end_x, front_y + line.ear_y - middle[1], end_z - middle[2]]))
+    turn = np.arccos(np.clip((a * b).sum(1), -1, 1))[:, None]
+    s = t[None] ** 1.15
+    d = unit(np.sin((1 - s) * turn)[..., None] * a[:, None] + np.sin(s * turn)[..., None] * b[:, None])
+    order = np.clip(behind[pick] / deep, 0, 1)                           # from further back it lies on top
+    high = .0010 + (.0035 + .0060 * order + .0030 * rng.random(n))[:, None] * np.sin(np.pi * np.minimum(t * 1.25, 1) * .5) ** .8
+    high = high - (.0030 + .0030 * order)[:, None] * step(t, .55, 1.0)   # the ends come back to the skin
+    path = middle + d * (surface(d) + high)[..., None]
+    path += (q - path[:, 0])[:, None] * (1 - step(t, 0, .30))[None, :, None]
+    path[:, :, 0] += (.0035 * params.wave * Noise(rng, 3, .009)(q))[:, None] * np.sin(3.2 * t + 2 * lock[:, None]) * t
+    path[:, 1:] += rng.normal(0, .0007, (n, 1, 3)) * t[None, 1:, None]
+    new = root[pick, None] + (path - q[:, None]) @ skin.turn
+    for much, pull, reach in ((130, .45, .012), (18, .55, .005)):
+        new = _gather(new, root[pick], rng, much, pull * params.tufts / .45, reach)
+    points[pick] = new
+    return points
+
+
+def _loose(rng, skin, line, params, points, root, normal, p, inside):
+    """A few hairs that escaped the band: from the temples, before and behind the ears and at the nape they hang in soft arcs."""
+    away = np.abs(p[:, 0] - line.crown[0])
+    temple = (inside < .016) & (p[:, 2] < line.crown[2] - .060 * line.size) & (p[:, 1] < line.ear_y + .02) & (away > .045 * line.size)
+    nape = (inside < .010) & (p[:, 1] > line.ear_y + .03)
+    pick = np.concatenate([rng.permutation(np.flatnonzero(which))[:int(rng.poisson(much * params.loose * min(params.density, 1)))]
+                           for which, much in ((temple, 55), (nape, 30))])
+    if not len(pick):
+        return points
+    n, t = len(pick), np.linspace(0, 1, points.shape[1])[None, :, None]
+    lock = Noise(rng, 3, .012)(p[pick])
+    out = unit(normal[pick] @ skin.turn.T)
+    front = p[pick, 1] < line.ear_y + .02
+    length = np.where(front, rng.uniform(.025, .085, n), rng.uniform(.015, .045, n)) * (1 + .3 * lock)
+    down = np.column_stack([out[:, 0] * .03, np.where(front, .10 + .18 * lock, .10), np.full(n, -1.0)])
+    back = np.column_stack([np.zeros(n), np.where(front, .9, .2), np.full(n, -.1)])
+    path = length[:, None, None] * ((out[:, None] * .30 + back[:, None] * .5) * (t - .75 * t * t) + down[:, None] * (.35 * t + .65 * t * t))
+    path += (length * .10 * rng.normal(0, 1, n))[:, None, None] * np.sin(t * 5 + rng.uniform(0, 6, (n, 1, 1))) * t * np.array([.4, 1, 0])
+    path += out[:, None] * .004 * np.sin(np.pi * np.minimum(t * 1.5, 1) / 2)               # clear of the cheek
+    points[pick] = root[pick, None] + path @ skin.turn
     return points
 
 
@@ -668,8 +769,10 @@ def _scalp(rng, skin, line, params, bare):
         keep = rng.random(len(p)) < (1 + (more - 1) * part.near(p)) / more
         root, normal, p = root[keep], normal[keep], p[keep]
     inside, front, burning, nape = line(p)
-    fade = max(params.fade, 17.0) if style in TIED else params.fade      # pulled back, nothing covers the line
+    fade = max(params.fade, 24.0) if style in TIED else params.fade      # pulled back, nothing covers the line
     ramp = front * fade * MM + (1 - front) * .011 + (.020 * burning + .016 * nape if style in ("crop", "buzz") else 0)
+    if style in TIED:                                                    # the line falls steeply there: a soft edge is a long way down it
+        ramp = ramp + .030 * np.exp(-((np.arctan2(np.abs(p[:, 0] - line.crown[0]), line.ear_y - p[:, 1]) - 1.05) / .38) ** 2) + .012 * burning
     chance = np.maximum(step(inside, -.0015, ramp) ** 1.25, .010 * (inside > -.006))             # strays in front of the line
     if params.bald > 0:                                                  # first the crown, then the forehead, then what is between them
         back = (p[:, 1] - line.ear_y) / line.size
@@ -681,29 +784,40 @@ def _scalp(rng, skin, line, params, bare):
     keep = rng.random(len(p)) < chance
     root, normal, p, inside, front, nape = (a[keep] for a in (root, normal, p, inside, front, nape))
     if bob:
+        if style == "tousled":                                           # a bob that ends at the ears, with every lock its own length
+            params = replace(params, fall=np.clip(params.fall + 40, -30, 60), wave=2.4 * params.wave, layers=2.6 * params.layers, volume=1.25 * params.volume,
+                             bend=0.0, tufts=min(1.5 * params.tufts, 1.0))
+        if style == "pixie":                                             # ends over the ears; what grows below that, at the nape, stays short
+            params = replace(params, fall=params.fall + 66, wave=.9 * params.wave, layers=1.9 * params.layers, volume=.75 * params.volume, bend=.8 * params.bend)
         points = _bob(rng, skin, line, part, params, root, normal, p)
     elif style in TIED:
-        points = _tied(rng, skin, line, params, root, normal, p)
+        points = _loose(rng, skin, line, params, _tied(rng, skin, line, params, root, normal, p), root, normal, p, inside)
     elif style == "coily":
         points = _coily(rng, skin, line, params, root, normal, p, inside)
     else:
-        cut = params if style == "crop" else replace(params, length=params.clip, sides=.86, nape=.70, fringe=1.0, tufts=0.0)
+        cut = params if style == "crop" else replace(params, length=params.clip, sides=.86, nape=.70, fringe=0.0, texture=0.0, sweep=0.0, tufts=0.0)
         points = _crop(rng, skin, line, cut, root, normal, p, inside, front, nape)
+    if params.fringe > 0 and style not in ("buzz", "coily", "slick"):
+        points = _fringe(rng, skin, line, params, points, root, normal, p, front)
     whole = style not in ("crop", "buzz")                                # cut ends of long hair are not points
-    radius = .000040 * (.62 + .38 * step(inside, -.002, .014)) * rng.uniform(.70, 1.2, len(p))
+    fine = .42 if style in TIED else .62                                 # the first hairs of the line are thin
+    radius = .000040 * (fine + (1 - fine) * step(inside, -.002, .024 if style in TIED else .014)) * rng.uniform(.70, 1.2, len(p))
     width = _width(points.shape[1], {"buzz": .75}.get(style, .12 if whole else .04), power=1.3 if whole else 1.8)
     return Strands("scalp", points, radius, _shades(rng, p, replace(params, pigment=min(params.pigment * 1.18, 1.0)) if style == "buzz" else params), width, params.red * (.6 if style == "buzz" else 1), params.bleach if bob or style in TIED else params.bleach * .4), near
 
 
 def _baby(rng, skin, line, params, near):
-    root, normal, p = skin.scatter(rng, near, 130 * params.baby)
+    tied = params.style in TIED
+    root, normal, p = skin.scatter(rng, near, (230 if tied else 130) * params.baby)
     inside, front, _, nape = line(p)
-    keep = rng.random(len(p)) < np.exp(-((inside - .002) / .0055) ** 2) * (.35 + .65 * front)
+    keep = rng.random(len(p)) < np.exp(-((inside - .002) / (.0075 if tied else .0055)) ** 2) * (.35 + .65 * front)
     root, normal, p, front = root[keep], normal[keep], p[keep], front[keep]
     n = len(p)
     way = np.column_stack((np.sign(p[:, 0]) * .35 + params.sweep * .5 * front, np.full(n, -.2), .7 * front - .8 * (1 - front)))
+    if tied:                                                             # they lie back with the others, not quite
+        way = np.column_stack((np.sign(p[:, 0]) * .25, np.full(n, .5), .9 * front + .1))
     way = way + Noise(rng, 3, .010)(p)[:, None] * [.6, 0, -.4] + rng.normal(0, .30, (n, 3))
-    points = _comb(rng, skin, root, normal, way, rng.uniform(.0025, .0085, n), rng.uniform(.15, .55, n), .6, 7, wobble=.14)
+    points = _comb(rng, skin, root, normal, way, rng.uniform(.0025, .0085, n) * (1.9 if tied else 1), rng.uniform(.15, .55, n), .6, 7, wobble=.14)
     return Strands("baby", points, .0000165 * rng.uniform(.7, 1.3, n), _shades(rng, p, params) * .62, _width(7, .04), params.red)
 
 
@@ -764,16 +878,16 @@ def _beard(rng, skin, line, params):
         under = low - .026 * size + (.050 * step(p[:, 1], line.ear_y - .055 * size, line.ear_y - .008 * size)) * size       # rises to the lobe of the ear
         jaw = step(p[:, 2] + wander, cheek + .003, cheek - .009) * step(p[:, 2] + wander, under - .003, under + .012)
         jaw = jaw * step(p[:, 1], line.ear_y - .008 * size, line.ear_y - .020 * size)
-        jaw = jaw * (1 - .75 * np.exp(-((x - .55 * wide) / (.22 * wide)) ** 2 - ((p[:, 2] - mouth + .013) / .005) ** 2))      # thin beside the tuft under the lip
+        jaw = jaw * (1 - .60 * np.exp(-((x - .55 * wide) / (.22 * wide)) ** 2 - ((p[:, 2] - mouth + .013) / .005) ** 2))      # thin beside the tuft under the lip
         lip = step(p[:, 2] + .5 * wander, nose - .001, nose - .005) * step(x + wander, wide + .010, wide + .001) * (p[:, 2] > mouth)
-        lip = lip * (1 - .5 * np.exp(-(x / .003) ** 2))
+        lip = lip * (1 - .22 * np.exp(-(x / .0025) ** 2))
         return np.maximum(jaw, lip)
 
     lip_skin = person["upper_lip"] | person["lower_lip"]
     bare = lip_skin | person["ears"] | person["mouth_sock"] | person["eye_sockets"] | person["nose_region"]
     near = person["skin"] & ~bare & (v[:, 2] < ear_z + .02) & (v[:, 2] > low - .05) & (v[:, 1] < line.ear_y + .01)
-    root, normal, p = skin.scatter(rng, near, 105 * params.density)
-    keep = rng.random(len(p)) < dense(p) * np.where(p[:, 2] > mouth - .002, 1.0, .82)
+    root, normal, p = skin.scatter(rng, near, 150 * params.density)
+    keep = rng.random(len(p)) < dense(p) * np.where(p[:, 2] > mouth - .002, 1.0, .80)
     root, normal, p = root[keep], normal[keep], p[keep]
     n = len(p)
     x = p[:, 0] - middle
@@ -781,7 +895,7 @@ def _beard(rng, skin, line, params):
     under = step(p[:, 2], low + .004, low - .012)                        # under the jaw it lies forward and down
     way = np.column_stack([np.where(above, np.sign(x) * (.5 + 25 * np.abs(x)), -x * 3), -.7 * under - .15, np.full(n, -1.0)])
     way = way + .35 * np.column_stack([Noise(rng, 3, .011)(p) for _ in range(3)])
-    length = params.beard * MM * rng.uniform(.45, 1.1, n) * np.where(above, .72, 1.0) * (.55 + .45 * step(p[:, 2], mouth + .03, mouth - .005))
+    length = params.beard * MM * rng.uniform(.45, 1.1, n) * np.where(above, .85, 1.0) * (.55 + .45 * step(p[:, 2], mouth + .03, mouth - .005))
     curl = min(params.beard / 8, 1.0)
     points = _comb(rng, skin, root, normal, way, length, rng.uniform(.45, 1.0, n), .55, 9, wobble=.16, spread=.35)
     t = np.linspace(0, 1, 9)
@@ -789,7 +903,7 @@ def _beard(rng, skin, line, params):
     points += (.05 * curl * length)[:, None, None] * (step(t, 0, .3) * np.stack([np.cos(turn), np.sin(turn), np.cos(turn + 2)]).transpose(0, 1, 2)).transpose(1, 2, 0)
     points = _gather(points, root, rng, 9, .35 * curl, reach=.004)
     color = replace(params, pigment=params.pigment * .92, gray=min(1.25 * params.gray, 1.0))
-    return Strands("beard", points, .000046 * rng.uniform(.65, 1.2, n), _shades(rng, p, color, 1.4), _width(9, .25), min(params.red * 1.25, 1.0))
+    return Strands("beard", points, .000052 * rng.uniform(.70, 1.2, n), _shades(rng, p, color, 1.4), _width(9, .25), min(params.red * 1.25, 1.0))
 
 
 def _lashes(rng, lids, params):
