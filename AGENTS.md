@@ -89,7 +89,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
   paints), `wet` lets it glisten and `lift` floats it. See "A small world".
-- `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
+- `water`: a pond, a lake or the sea, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
+  `"sea"`. A list holds several. See "Water".
+- `water` with a `drop` instead of a preset: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
   branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`
   or `island`, and `at` is the place it lands, `[x, y]` (needed on land). With `ride` (meters) a
@@ -134,6 +136,42 @@ beyond, so put `position` where the camera goes through it.
 | The camera comes out in the wrong place | another `seed`, or move `position` by a few hundred meters: the pattern goes with it |
 
 How to film a camera inside it without grain, bands or steps is in the docstring of `geosky/sky/clouds.py`.
+
+### Water
+
+A body of water lies where the land is low. You say where, and the outline and the depth come from the heights of the land:
+
+    "water": {"preset": "pond", "at": [0, 2]}                    digs a basin there, because the preset has a radius
+    "water": {"preset": "lake", "at": [40, 250], "depth": 9}     fills the hollow that is there
+    "water": {"preset": "lake", "level": -3}                     floods all ground below that height
+    "water": "sea"                                               on the terrain preset coast, or without any land
+
+- Trees that a `count` would have put into the water are left out, grass stops at the edge, and the camera stands on the
+  water where there is no land.
+- The surface is made for the first camera: fine where it looks, coarse elsewhere. Other cameras near it are well served, one on the far
+  shore is not.
+- `parts.water` in the report has the level, the greatest depth and where it is, the area, the height of the waves, how
+  many meters one can see down, and for a sea where the surf is and how far it runs up.
+- What is in the water gives its color: `peat` makes it brown, `algae` green, `silt` pale and cloudy. With none of them it is
+  blue, and the bed shows.
+- What is mirrored in it is the scene itself, so give it something to mirror: a sky with `high_clouds`, trees on the far shore, a slope. From a low
+  camera water is a mirror, and one sees the bed only by looking down steeply.
+
+| You see | Change |
+| --- | --- |
+| "is no hollow, so water runs off it" | give `radius` to dig a basin, or move `at` to the hollow that the message names |
+| The hollow runs over before it is as deep as asked | the report says so; `radius` digs it deeper |
+| The mirror image is torn to streaks | lower `wind_speed` to 1 or less; `patchiness` 0 for one even surface |
+| Flat and dull, like paint | turn the camera toward the sun or a dark far shore; raise `wind_speed` to 3 |
+| The bed does not show | lower `silt`, `algae` and `peat`; raise the camera |
+| Outline too round, or too ragged | `irregularity` |
+| A bare brown rim | `beach` 0 brings the grass down to the water; `mud` and `bed` say what the rim is made of |
+| Too much white along a beach | lower `foam` or `swell`; raise `beach_slope`, which leaves room for fewer lines of breakers |
+| Waves come from the wrong side | `swell_direction` for the surf, `wind_direction` for the rest: both are the bearing they run toward |
+| Steps along the waterline | lower `fine_cell` of the terrain, or raise its `resolution` |
+
+Waves near a shore rise, steepen and turn to foam, but do not curl over. Rocks and trunks in the water make no
+waves and no foam of their own. Rivers belong to `terrain`; they are drawn with the same water, and do not move yet.
 
 ## Steering a tree
 
@@ -252,6 +290,7 @@ be filmed this way:
 | `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
+| `water.time` | seconds: waves run, break and run up the beach, and the lanes of wind drift (`wind_speed` and the others may change with it). 0.04 from picture to picture is real time |
 | `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
 | `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |

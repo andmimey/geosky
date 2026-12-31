@@ -90,6 +90,13 @@ def lowest_below(z: np.ndarray, start: tuple[int, int]) -> tuple[int, int]:
     return divmod(cell, z.shape[1])
 
 
+def hollows(z: Window) -> tuple[float, float, float]:
+    """The deepest hollow on a grid of heights that would hold water: how deep, and where its lowest point lies."""
+    held = erosion.fill_pits(z.values, slope_step=1e-6, max_passes=1200) - z.values
+    j, i = np.unravel_index(int(np.argmax(held)), held.shape)
+    return float(held[j, i]), float(z.x0 + i * z.cell), float(z.y0 + j * z.cell)
+
+
 def brim(z: np.ndarray, at: tuple[int, int]) -> float:
     """Level at which water standing at ``at`` begins to run away over the lowest place in the rim."""
     return float(erosion.fill_pits(z, slope_step=1e-6, max_passes=1200)[at])
@@ -155,12 +162,30 @@ class Basin:
 
 
 @dataclass
+class Strand:
+    """The face of a beach. Where waves run up and down they pile the sand steeper than the land around it.
+
+    Heights near the water are stretched by ``steeper``, and the more the closer they are to it, so that ground far above ``high`` or
+    below ``deep`` (both in meters from the level) stays as it was."""
+
+    level: float
+    steeper: float                    # at most 3, or the ground would fall again behind the beach
+    high: float
+    deep: float
+
+    def ground(self, x, y, z) -> np.ndarray:
+        above = np.asarray(z, np.float64) - self.level
+        reach = np.where(above > 0.0, self.high, self.deep)
+        return self.level + above * (1.0 + (self.steeper - 1.0) * np.exp(-((above / reach) ** 2)))
+
+
+@dataclass
 class Pool:
     """Water that stands at one level. ``cover`` is above 0 where it may lie, and None where it lies on all ground below the level."""
 
     level: float
     cover: Window | None = None
-    basin: Basin | None = None
+    basin: Basin | Strand | None = None
     deepest: float = 0.0
     area: float = 0.0
     lowest: tuple[float, float] | None = None
@@ -206,20 +231,25 @@ def fill(height_at, at, depth: float | None = None, level: float | None = None, 
         level, natural = basin.level, height_at
         height_at = lambda px, py: basin.ground(px, py, natural(px, py))
         reach = 2.4 * radius
+    given, before = list(notes), 0.0
     while True:
-        z = survey(height_at, x, y, reach)
+        z, notes = survey(height_at, x, y, reach), list(given)
         bottom = lowest_below(z.values, z.nearest(x, y))
         if level is None:
             top = brim(z.values, bottom)
             held = top - z.values[bottom]
             wanted = held if depth is None else depth
+            if held > 1.02 * before and held < wanted * 1.001 and basin is None and 2.0 * reach <= widest:
+                before, reach = held, 2.0 * reach              # the rim may lie farther out
+                continue
             if held < min(wanted, 0.05):
                 raise ValueError(f"the ground at ({x:g}, {y:g}) is no hollow, so water runs off it: give \"radius\" to dig a basin there, "
-                                 "or \"level\" to flood all low ground")
+                                 "or \"level\" to flood all low ground" + _elsewhere(survey(height_at, x, y, 600.0)))
             if wanted > held * 1.001 and held >= 0.4:
                 notes.append(f"the hollow holds {held:.2f} m and then runs over, not {wanted:g} m; filled to the brim. Give \"radius\" to dig it deeper")
             if held < 0.4 and (depth is None or depth > held * 1.001):
-                notes.append(f"the hollow at this place is only {held:.2f} m deep. Give \"radius\" and \"depth\" to dig a basin")
+                notes.append(f"the hollow at this place is only {held:.2f} m deep. Give \"radius\" and \"depth\" to dig a basin"
+                             + _elsewhere(survey(height_at, x, y, 600.0)))
             now = z.values[bottom] + min(wanted, held) - 1e-4
         else:
             now = level
@@ -241,6 +271,11 @@ def fill(height_at, at, depth: float | None = None, level: float | None = None, 
     pool = Pool(float(now), cover, basin, float(under.max()), float(np.count_nonzero(wet) * z.cell ** 2),
                 (float(z.x0 + i * z.cell), float(z.y0 + j * z.cell)))
     return pool, notes
+
+
+def _elsewhere(z: Window) -> str:
+    deep, x, y = hollows(z)
+    return f". The deepest hollow within 600 m is at ({x:.0f}, {y:.0f}) and holds {deep:.1f} m" if deep > 0.5 else ""
 
 
 def lay(land, pools: list[Pool], runup: list[float] | None = None, bare: float = 0.0) -> None:

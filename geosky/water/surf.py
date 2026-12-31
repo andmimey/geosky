@@ -187,14 +187,14 @@ class Surf:
             wave += tall * (shape - (before + behind) * np.clip(1.0 - np.abs(u), 0.0, 1.0))
             # Foam stays where it was made while the crest runs on.
             made = _ease(-1.6 * before * self.period, 0.15 * self.period * before, age)
-            left = 0.62 * np.exp(-np.maximum(age, 0.0) / 1.5) + 0.38 * np.exp(-np.maximum(age, 0.0) / 6.5)
+            left = 0.68 * np.exp(-np.maximum(age, 0.0) / 1.2) + 0.32 * np.exp(-np.maximum(age, 0.0) / 5.0)
             clear *= 1.0 - np.clip(broken * made * left, 0.0, 1.0)
             # On the beach the water of the crest climbs as a tongue and falls back.
             lobes = size * (1.0 + 0.32 * noise2(s / 7.0, number * 2.17 + 0.5, self.seed + 45) + 0.12 * noise2(s / 2.6, number * 4.1 + 0.5, self.seed + 46))
             v = np.clip(age / (1.15 * self.period), 0.0, 1.0)
             tongue = self.run * lobes * (4.0 * v * (1.0 - v)) ** 0.85
             climb = np.maximum(climb, tongue)
-            bare *= 1.0 - 0.8 * np.where(age > 0.0, np.exp(-np.maximum(age, 0.0) / 3.2), 0.0) * _ease(0.0, 0.12, v)
+            bare *= 1.0 - 0.55 * np.where(age > 0.0, np.exp(-np.maximum(age, 0.0) / 2.2), 0.0) * _ease(0.0, 0.12, v)
         # Thin at its tip and level behind: the water lies on the sand and does not cut into it.
         over = climb - 0.18 * self.run + depth
         film = np.where(over > 0.0, over ** 2 / (np.abs(over) + 0.10), np.maximum(over, -0.25))
@@ -203,5 +203,5 @@ class Surf:
         rise = share * (sheet * (1.0 - mixed) + wave * mixed) + (1.0 - share) * np.where(depth > 0.0, 0.0, -0.02)
         tip = np.where(over > 0.0, np.exp(-over / 0.035), 0.0)
         ashore = np.maximum(tip * 0.85, 1.0 - bare)
-        foam = share * ((1.0 - clear) * mixed + np.maximum(ashore, (1.0 - clear) * 0.7) * (1.0 - mixed))
+        foam = share * ((1.0 - clear) * mixed + np.maximum(ashore, (1.0 - clear) * 0.45) * (1.0 - mixed))
         return {"rise": rise, "foam": np.clip(foam, 0.0, 1.0)}

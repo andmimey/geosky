@@ -60,6 +60,7 @@ class WaterParams(ParamSet):
     bed: float = P(0.5, 0.0, 1.0, "What covers the shore and the shallows: 0 clean sand, 0.5 sand with stones, 1 pebbles.", "shore")
     mud: float = P(0.0, 0.0, 1.0, "Dark mud in place of sand: 0 none, 0.7 the edge of a pond, 1 a bog.", "shore")
     beach: float = P(0.1, 0.0, 1.0, "Height of the bare strip above the water, about 1.6 meters at 1. 0 lets the turf come down to the water.", "shore")
+    beach_slope: float = P(0.05, 0.0, 0.2, "For the sea: slope of the sand where waves run up it. Flatter land is made steeper near the water, up to three times, because waves pile up sand. 0.02 is a wide flat strand with many lines of breakers, 0.05 an ordinary beach, 0.1 a steep one where waves break at your feet, 0 leaves the land alone.", "shore")
     foam: float = P(1.0, 0.0, 2.0, "Amount of foam from breaking waves and whitecaps. 0 for none.", "shore")
     light_net: float = P(0.7, 0.0, 1.0, "Strength of the moving net of bright lines that the waves throw on a shallow bed in the sun. 1 is what a flat, clean bed shows.", "shore")
 
@@ -217,7 +218,7 @@ def plan(specs: list[dict], land=None, seed: int = 0) -> list[Body]:
         land.mud = first.mud
         runs = []
         for b in bodies:
-            _find_surf(b, land)
+            _find_shore(b, land)
             runs.append(b.beach.runup(b.params.swell, b.params.swell_period) if b.beach is not None else 0.0)
         basin.lay(land, [b.pool for b in bodies], runs, 0.0 if first.beach <= 0.0 else 0.25 + 1.6 * first.beach)
         for b in bodies:
@@ -242,10 +243,10 @@ def _hand_over(land) -> None:
     land.water_level = land.sampler.water_level = None
 
 
-def _find_surf(body: Body, land) -> None:
-    """Find the shore nearest to the stage and how waves come in there."""
+def _find_shore(body: Body, land) -> None:
+    """Find the shore nearest to the stage, shape its beach and work out how waves come in there."""
     p = body.params
-    if p.kind != "sea" or p.swell <= 0.0:
+    if p.kind != "sea":
         return
     stage = land.params.stage_x, land.params.stage_y
     z = basin.survey(body.height_at, *stage, 1200.0, 241)
@@ -254,10 +255,21 @@ def _find_surf(body: Body, land) -> None:
     wet = depth > 0.0
     if not wet.any() or wet.all():
         return
-    shore = np.abs(depth) < max(1.0, float(np.abs(depth).min()) * 1.5)
+    shore = np.zeros_like(wet)
+    shore[:, 1:] |= wet[:, 1:] != wet[:, :-1]
+    shore[1:] |= wet[1:] != wet[:-1]
     away = np.where(shore, np.hypot(xs - stage[0], ys - stage[1]), np.inf)
     j, i = np.unravel_index(int(np.argmin(away)), away.shape)
     body.surf_at = float(xs[j, i]), float(ys[j, i])
+    if body.pool.basin is None and p.beach_slope > 0.0:
+        near = (np.hypot(xs - body.surf_at[0], ys - body.surf_at[1]) < 200.0) & (np.abs(depth) < 1.5)
+        gy, gx = np.gradient(z.values, z.cell)
+        steeper = float(np.clip(p.beach_slope / max(float(np.median(np.hypot(gx, gy)[near])) if near.any() else 1.0, 1e-3), 1.0, 3.0))
+        if steeper > 1.05:
+            plain, strand = body.height_at, basin.Strand(body.pool.level, steeper, 1.6, 6.0)
+            body.pool.basin, body.height_at = strand, lambda px, py: strand.ground(px, py, plain(px, py))
+    if p.swell <= 0.0:
+        return
     if p.swell_direction is None:
         # From the deep water toward the land, turned aslant so that the crests do not all arrive at once.
         near = np.hypot(xs - body.surf_at[0], ys - body.surf_at[1]) < 500.0

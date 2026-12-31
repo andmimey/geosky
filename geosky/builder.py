@@ -149,6 +149,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     height_at = (lambda x, y: sampler.height_at(x, y)) if sampler is not None else None
     # where there is ground at all: an island has an edge
     on_ground = getattr(sampler, "on_turf", None)
+    if asked and not bodies:
+        report["notes"].append("water: ponds on a floating island are not made yet, so there is none")
     if bodies and sampler is not None:
         spec["trees"] = _out_of_water(spec["trees"], sampler, report["notes"])
 
