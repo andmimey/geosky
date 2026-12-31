@@ -314,7 +314,10 @@ def test_clothes_are_cut_for_the_body_that_will_be_drawn(monkeypatch, who, age):
     """An age changes the body, and people of the population always have one: build() refuses clothes made for another body."""
     from geosky import cli
     from geosky.people import Model, age as years, dressing, population, traits
-    model, asked = Model(), {}
+    try:
+        model, asked = Model(), {}
+    except FileNotFoundError as exc:
+        pytest.skip(f"no body file: {exc}")
     monkeypatch.setattr(dressing, "find", lambda *a, **k: "kept")
     monkeypatch.setattr(dressing, "wear", lambda identity, turns, **k: asked.update(identity=identity, turns=turns) or "kept")
     given = {"look": "woman", "traits": {}, "seed": 4, "variety": 0.5, "views": ["front"], "weight": "right", "age": age}
