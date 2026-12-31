@@ -24,7 +24,9 @@ and 64 samples. `final` is 256 samples.
     geosky plant saguaro --age 130             one cactus or succulent from four sides
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
-    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks, plants
+    geosky environments                        forest, desert, tundra, city ...: what each has, by part
+    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks, water, plants
+    geosky presets grass --environment desert  only the presets that belong to an environment
     geosky params [part]                       every parameter: default, range, meaning
     geosky skeletons out.png beech ash         growth previews in seconds, no Blender
     geosky reference                           rewrite docs/reference.md
@@ -51,6 +53,8 @@ degrees) gives shape; a noon sun flattens everything.
 Each part takes `"preset"` plus any of that part's parameters as overrides. Parts you leave out
 are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 
+- `environment`: a word such as `desert` that fills in the ground, the sky and the ground cover where the spec has none. See
+  "Environments".
 - `season`: `spring`, `summer`, `autumn` or `winter`, or a time of year from 0 to 1 (0.3 is late
   April, 0.85 early November). With a time, every tree is shown at that day by its own calendar:
   an oak half turned, a larch already bare, a spruce unchanged. A tree may give its own `season`.
@@ -367,6 +371,53 @@ them; with the sun behind the ball they are gray. A camera can go into the cloud
 With 250 the skyline of someone standing on it is 28 m away, and from 500 m off the whole ball is in a 35 mm picture. A
 camera beside the ball at the height of its top sees whatever stands at the origin on the skyline. Trees and rocks
 are placed by `x` and `y` on the upper half, and trees stand upright, so keep them near the top. Clouds are not bent.
+
+## Environments
+
+Every preset of the species, plants, grass, terrain, rocks, water and clouds names the environments it belongs to. `geosky environments`
+lists them all; this is the short form. The terrain and the ground cover are what a spec gets that names the environment.
+
+| `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
+| --- | --- | --- | --- | --- |
+| `forest` | `flat` | `wild` | `english_oak`, `beech`, `norway_spruce`, `scots_pine` | `lake`, `pond` |
+| `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
+| `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
+| `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
+| `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
+| `wetland` | `flat`, its low ground flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
+| `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
+| `ocean` | none | none | none | `sea` (added) |
+| `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel` | `park_lake` |
+
+    {"environment": "desert",
+     "plants": [{"species": "saguaro", "age": 130}, {"species": "prickly_pear", "position": [3, 2]}]}
+
+- It adds only what is missing. A `terrain`, `grass` or `sky` setting of your own stays as it is, `"grass": false` keeps grass away, and
+  `"terrain": {"washes": 0.8}` without a preset changes one number of the land that is chosen.
+- The first of the `notes` in the report says what it chose. Copy that into the spec once you want to change it.
+- Trees, plants, rocks and ponds need a place, so they are never added. A sea, or the flooded ground of a wetland, comes only with the
+  land that goes with it.
+- There is no paving and there are no walls for a city, and no snow cover for a winter tundra.
+
+### Desert and tundra ground
+
+| You want | Set |
+| --- | --- |
+| Bare desert hills or mountains | `"cover": "desert"` on any terrain preset, with `heath` and `scrub` 0 |
+| A pavement of stones; bare earth | `stones` 0.8; 0.1 |
+| A black, old plain; a red one | `varnish` 0.8; `soil_color` [0.36, 0.15, 0.07] |
+| Wider dry stream beds, or none | `washes` 0.9, or 0; `relief` is how deep they are cut |
+| Lower mountains, or an open horizon | `horizon_relief`; 0 for none. `peaks_distance` is how far off they stand |
+| Dunes in long ridges; star-shaped ones | `dune_crossing` 0; 1. The wind blows toward `wind_direction`, and ripples and crests lie across it |
+| Ripples that show | a sun 10 to 20 degrees high and off to the side; the camera at eye height |
+| White or red dunes | `sand_color` |
+| The net of frost cracks | a camera 20 m up or more, a low sun, no grass; `polygon_size`, `polygons` |
+| Pools in the tundra | `"water": {"preset": "bog_pool", "at": [-3, 12]}`, or `"radius": 0, "level": -1.1` to flood all low ground |
+| Paler ground, more lichen | `lichen` 0.8, and grass of lower `density` |
+
+In the desert the stones near the cameras are real ones, and their number is in the report under `parts.terrain.stones`. Farther
+off they are painted. A long lens has real ones farther out. The camera at the origin stands on a dune crest in a sand
+sea, beside a dry wash on the stony plain, and on a low rise in the tundra.
 
 ## Plants that are neither trees nor grass
 
