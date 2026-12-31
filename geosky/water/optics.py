@@ -83,7 +83,8 @@ def with_sight(depth: float, silt: float = 0.0) -> Optics:
 
 
 def _mixture(amount: float, silt: float) -> Optics:
-    return water(peat=0.25 * amount * (1.0 - silt), algae=4.0 * amount * (1.0 - silt), silt=(4.0 + 40.0 * silt) * amount, silt_tone=0.6 - 0.45 * silt)
+    brown = (1.0 - silt) ** 4                             # a little rock flour already outweighs what colors a lake
+    return water(peat=0.25 * amount * brown, algae=4.0 * amount * brown, silt=(4.0 + 40.0 * silt) * amount, silt_tone=0.04 + 0.56 * brown)
 
 
 def slant(cos_above):

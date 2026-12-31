@@ -166,6 +166,7 @@ A body of water lies where the land is low. You say where, and the outline and t
 | The bed does not show | lower `silt`, `algae` and `peat`; raise the camera |
 | Outline too round, or too ragged | `irregularity` |
 | A bare brown rim | `beach` 0 brings the grass down to the water; `mud` and `bed` say what the rim is made of |
+| Shallows are brown, should be turquoise | `pale_sand` 1, with little `peat` and `silt` |
 | Too much white along a beach | lower `foam` or `swell`; raise `beach_slope`, which leaves room for fewer lines of breakers |
 | Waves come from the wrong side | `swell_direction` for the surf, `wind_direction` for the rest: both are the bearing they run toward |
 | Steps along the waterline | lower `fine_cell` of the terrain, or raise its `resolution` |

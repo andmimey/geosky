@@ -45,6 +45,7 @@ ROCK_LIGHT = (0.185, 0.168, 0.145)
 SCREE_DARK = (0.092, 0.081, 0.068)
 SCREE_LIGHT = (0.215, 0.190, 0.158)
 SAND_DRY = (0.440, 0.310, 0.180)
+SAND_CORAL = (0.700, 0.640, 0.530)
 SAND_WET = (0.150, 0.105, 0.066)
 MUD_DARK = (0.030, 0.023, 0.015)
 MUD_LIGHT = (0.085, 0.066, 0.043)
@@ -56,13 +57,13 @@ MIST_HEIGHT = 20.0          # meters over which mist on a valley floor thins to 
 
 
 def ground_material(p, name: str, water_level: float | None = None, haze: dict | None = None, river: bool = False,
-                    rest: bool = False, mud: float | None = None):
+                    rest: bool = False, shore: dict | None = None):
     """Material for the land surface. ``p`` is a TerrainParams.
 
     ``river`` turns on gravel, wet edges and damp ground from the river layers. With ``rest`` the
     textures are laid out by the stored resting height, so that they stay on the ground while the ground
-    itself rises or sinks from frame to frame. ``mud`` (0 to 1) says that the land carries the layer of its height above
-    the water around it, and how muddy that shore is.
+    itself rises or sinks from frame to frame. ``shore`` says that the land carries the layer of its height above
+    the water around it, and what that shore is made of: ``mud`` and ``pale`` sand, both 0 to 1. ``run`` is how high waves run up it, in meters.
     """
     import bpy
 
@@ -127,16 +128,18 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     # ------------------------------------------------------------------------------- sand
     dune_grain = g.noise(pos, 220.0, 2.0, 0.6)
     drift = g.step(g.add(g.mul(broad, 0.6), g.mul(patch, 0.4)), 0.36, 0.64)
-    sand = g.mix(drift, g.scale_color(SAND_DRY, 0.84), SAND_DRY)
+    shored = water_level is not None or shore is not None
+    mud, pale = (shore.get("mud", 0.0), shore.get("pale", 0.0)) if shore is not None else (0.0, 0.0)
+    dry = tuple(a + (b - a) * pale for a, b in zip(SAND_DRY, SAND_CORAL))
+    sand = g.mix(drift, g.scale_color(dry, 0.84), dry)
     sand = g.mix(g.step(dune_grain, 0.3, 0.7, 0.0, 0.18), sand, SAND_WET)
     sand_mask = p.sand
-    shored = water_level is not None or mud is not None
     if shored:
-        above = g.attribute(SHORE) if mud is not None else g.sub(height, water_level)
+        above = g.attribute(SHORE) if shore is not None else g.sub(height, water_level)
         reach = 0.25 + 1.6 * p.beach
-        shore = g.step(g.add(above, g.mul(g.sub(patch, 0.5), 1.1 * reach)), 0.75 * reach, 1.25 * reach, 1.0, 0.0)
-        shore = g.mul(shore, g.step(slope, 24.0, 12.0), 1.0 if p.beach > 0.0 else 0.0)
-        sand_mask = g.math("MAXIMUM", sand_mask, shore)
+        strip = g.step(g.add(above, g.mul(g.sub(patch, 0.5), 1.1 * reach)), 0.75 * reach, 1.25 * reach, 1.0, 0.0)
+        strip = g.mul(strip, g.step(slope, 24.0, 12.0), 1.0 if p.beach > 0.0 else 0.0)
+        sand_mask = g.math("MAXIMUM", sand_mask, strip)
         if p.shingle > 0.0:
             gravel = g.step(g.add(g.mul(patch, 0.5), g.mul(tuft, 0.5)),
                             0.70 - 0.60 * p.shingle, 0.80 - 0.60 * p.shingle)
@@ -145,11 +148,11 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         if mud:
             # Mud reaches as far up as the water keeps the ground soaked. Under water it covers everything but the odd stone.
             sand = g.mix(g.mul(mud, g.step(g.add(patch, g.mul(above, -0.8)), 0.30, 0.60)), sand, g.mix(tuft, MUD_DARK, MUD_LIGHT))
-            shore = g.step(g.add(above, g.mul(g.sub(patch, 0.5), 0.10), g.mul(g.sub(tuft, 0.5), 0.10)), 0.02, 0.09, 1.0, 0.0)
-            sand_mask = g.math("MAXIMUM", sand_mask, shore)
-        elif mud is not None:
-            sand_mask = g.math("MAXIMUM", sand_mask, g.step(g.add(above, g.mul(g.sub(patch, 0.5), 0.10)), 0.0, 0.08, 1.0, 0.0))
-        sand = g.mix(wet, sand, g.scale_color(sand, 0.45))
+        if shore is not None:
+            # No turf under water, whatever the strip above it is.
+            soaked = g.step(g.add(above, g.mul(g.sub(patch, 0.5), 0.10), g.mul(g.sub(tuft, 0.5), 0.10)), 0.02, 0.09, 1.0, 0.0)
+            sand_mask = g.math("MAXIMUM", sand_mask, soaked)
+        sand = g.mix(wet, sand, g.scale_color(sand, 0.45 + 0.25 * pale))
     color = g.mix(sand_mask, color, sand)
     sand_relief = _wind_ripples(g, pos, p) if p.sand > 0.0 else g.add(g.mul(tuft, 0.05), g.mul(thatch, 0.004))
     if shored and p.shingle > 0.0:
@@ -158,6 +161,13 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
 
     # Roughness follows the cover: wet stone and damp gullies shine a little, dry ground does not.
     roughness = 0.95
+    run = shore.get("run", 0.0) if shore is not None else 0.0
+    if run > 0.0:
+        # Sand that a wave has just left keeps a film of water and mirrors the sky.
+        film = g.mul(g.step(g.add(above, g.mul(g.sub(patch, 0.5), 0.2 * run)), -0.45 * run, 0.05 * run, 1.0, 0.0),
+                     g.step(above, -1.7 * run, -1.3 * run), sand_mask)
+        roughness = g.mix_value(film, roughness, 0.20)
+        relief_fine = g.mix_value(film, relief_fine, g.mul(relief_fine, 0.35))
     if p.boulders > 0.0:
         color, relief_fine = _boulders(g, p, pos, broad, g.step(distance, 30.0, 90.0), color, relief_fine)
 

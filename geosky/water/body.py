@@ -59,6 +59,7 @@ class WaterParams(ParamSet):
     # -------------------------------------------------------------------------- shore
     bed: float = P(0.5, 0.0, 1.0, "What covers the shore and the shallows: 0 clean sand, 0.5 sand with stones, 1 pebbles.", "shore")
     mud: float = P(0.0, 0.0, 1.0, "Dark mud in place of sand: 0 none, 0.7 the edge of a pond, 1 a bog.", "shore")
+    pale_sand: float = P(0.0, 0.0, 1.0, "Color of the sand: 0 yellow-brown, 1 white as on a coral shore. Pale sand is what makes clear shallow water turquoise.", "shore")
     beach: float = P(0.1, 0.0, 1.0, "Height of the bare strip above the water, about 1.6 meters at 1. 0 lets the turf come down to the water.", "shore")
     beach_slope: float = P(0.05, 0.0, 0.2, "For the sea: slope of the sand where waves run up it. Flatter land is made steeper near the water, up to three times, because waves pile up sand. 0.02 is a wide flat strand with many lines of breakers, 0.05 an ordinary beach, 0.1 a steep one where waves break at your feet, 0 leaves the land alone.", "shore")
     foam: float = P(1.0, 0.0, 2.0, "Amount of foam from breaking waves and whitecaps. 0 for none.", "shore")
@@ -85,7 +86,7 @@ PRESETS: dict[str, dict] = {
     "mountain_lake": {
         "description": "Clear, cold and nearly still: the bed shows through the shallows, then deep blue-green under the reflected slopes.",
         "environments": ["mountain", "forest", "tundra"],
-        "peat": 0.07, "algae": 0.5, "silt": 0.4, "silt_tone": 0.1, "wind_speed": 1.4, "patchiness": 0.8, "bed": 1.0, "beach": 0.12,
+        "peat": 0.07, "algae": 0.5, "silt": 0.4, "silt_tone": 0.1, "wind_speed": 1.0, "patchiness": 0.8, "bed": 1.0, "beach": 0.12,
     },
     "glacier_lake": {
         "description": "Turquoise with rock flour from the ice above; the bed is lost within a few meters.",
@@ -121,7 +122,7 @@ PRESETS: dict[str, dict] = {
     },
     "lagoon": {
         "description": "Warm, clear and shallow over pale sand: turquoise near the shore and blue beyond.",
-        "environments": ["coast", "ocean"], **_SEA, "wind_speed": 3.0, "swell": 0.2, "swell_period": 5.0, "peat": 0.015, "algae": 0.15, "silt": 0.1, "bed": 0.0,
+        "environments": ["coast", "ocean"], **_SEA, "wind_speed": 3.0, "swell": 0.2, "swell_period": 5.0, "peat": 0.015, "algae": 0.15, "silt": 0.1, "bed": 0.0, "pale_sand": 1.0,
     },
 }
 
@@ -215,11 +216,11 @@ def plan(specs: list[dict], land=None, seed: int = 0) -> list[Body]:
     if land is not None and bodies:
         first = bodies[0].params
         land.params = replace(land.params, beach=first.beach, shingle=first.bed)
-        land.mud = first.mud
         runs = []
         for b in bodies:
             _find_shore(b, land)
             runs.append(b.beach.runup(b.params.swell, b.params.swell_period) if b.beach is not None else 0.0)
+        land.shore = {"mud": first.mud, "pale": first.pale_sand, "run": max(runs)}
         basin.lay(land, [b.pool for b in bodies], runs, 0.0 if first.beach <= 0.0 else 0.25 + 1.6 * first.beach)
         for b in bodies:
             b.height_at = land.sampler.height_at

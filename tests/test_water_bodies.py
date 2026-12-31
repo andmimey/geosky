@@ -232,7 +232,7 @@ def flat_land(height_at):
     x, y = (v.ravel() for v in np.meshgrid(np.linspace(-50, 50, 101), np.linspace(-50, 50, 101)))
     points = np.stack([x, y, height_at(x, y)], axis=1).astype(np.float32)
     return SimpleNamespace(params=TerrainParams(size=100.0), surface={"points": points, "layers": {"slope": np.zeros(x.size, np.float32)}, "water": None},
-                           sampler=PointSampler(lambda px, py: (np.asarray(height_at(px, py), np.float64), None)), water_level=None, river=None, mud=0.0)
+                           sampler=PointSampler(lambda px, py: (np.asarray(height_at(px, py), np.float64), None)), water_level=None, river=None, shore={})
 
 
 def test_a_pond_is_laid_into_the_land():
@@ -247,7 +247,7 @@ def test_a_pond_is_laid_into_the_land():
     above, dry = land.surface["layers"]["shore"], land.surface["layers"]["dry"]
     wet = s.under_water(points[:, 0], points[:, 1])
     assert np.all(above[wet] < 0.0) and np.all(dry[wet] == 0.0) and dry[np.hypot(points[:, 0] - 20, points[:, 1]) > 35].min() == 1.0
-    assert land.mud == pond.params.mud
+    assert land.shore["mud"] == pond.params.mud
 
 
 def test_the_surface_covers_the_water_and_carries_its_depth():

@@ -198,7 +198,7 @@ class Terrain:
     water_level: float | None
     river: rivers.River | None = None
     report: dict = field(default_factory=dict)
-    mud: float = 0.0                      # share of mud along the shore of a pond laid into the land
+    shore: dict = field(default_factory=dict)      # shore of water laid into the land, see terrain_material.ground_material
 
 
 def resolve(spec: dict) -> TerrainParams:
@@ -712,7 +712,7 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
     ground = bpy.data.objects.new("terrain", mesh)
     mesh.materials.append(materials.ground_material(p, "terrain", terrain.water_level, haze,
                                                     river=terrain.river is not None, rest="rest" in layers,
-                                                    mud=terrain.mud if "shore" in layers else None))
+                                                    shore=terrain.shore if "shore" in layers else None))
     target.objects.link(ground)
     objects = [ground]
     if surface["water"] is not None:

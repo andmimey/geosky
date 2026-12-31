@@ -137,6 +137,8 @@ class Surf:
         d = beach.depth
         self.reach = 0.5 * d.cell * (d.values.shape[0] - 1)
         self.middle = d.x0 + self.reach, d.y0 + self.reach
+        # Small waves make less foam, and it is gone sooner.
+        self.white, self.lasts = float(min(1.0, (height / 0.7) ** 0.6)), float(np.clip(0.45 + 0.55 * height, 0.5, 1.4))
         self.deep = 4.0 * height + 1.0, 1.7 * height + 0.4    # the surf takes over from the open sea between these depths
 
     # ---------------------------------------------------------------------------------- shares
@@ -185,16 +187,17 @@ class Surf:
             shape = 1.0 / np.cosh(np.clip(np.where(u < 0.0, u / before, u / behind), -30.0, 30.0)) ** 2
             # Less its own mean, so that waves neither add water nor take any. The shares of neighboring crests add up to one.
             wave += tall * (shape - (before + behind) * np.clip(1.0 - np.abs(u), 0.0, 1.0))
-            # Foam stays where it was made while the crest runs on.
-            made = _ease(-1.6 * before * self.period, 0.15 * self.period * before, age)
-            left = 0.68 * np.exp(-np.maximum(age, 0.0) / 1.2) + 0.32 * np.exp(-np.maximum(age, 0.0) / 5.0)
+            # A broken crest tumbles down its own front, so that is white as well. The foam stays where it was made while the crest runs on.
+            made = _ease(-2.8 * before * self.period, -1.1 * before * self.period, age)
+            since = np.maximum(age, 0.0) / self.lasts
+            left = self.white * (0.68 * np.exp(-since / 1.2) + 0.32 * np.exp(-since / 5.0))
             clear *= 1.0 - np.clip(broken * made * left, 0.0, 1.0)
             # On the beach the water of the crest climbs as a tongue and falls back.
             lobes = size * (1.0 + 0.32 * noise2(s / 7.0, number * 2.17 + 0.5, self.seed + 45) + 0.12 * noise2(s / 2.6, number * 4.1 + 0.5, self.seed + 46))
             v = np.clip(age / (1.15 * self.period), 0.0, 1.0)
             tongue = self.run * lobes * (4.0 * v * (1.0 - v)) ** 0.85
             climb = np.maximum(climb, tongue)
-            bare *= 1.0 - 0.55 * np.where(age > 0.0, np.exp(-np.maximum(age, 0.0) / 2.2), 0.0) * _ease(0.0, 0.12, v)
+            bare *= 1.0 - 0.55 * self.white * np.where(age > 0.0, np.exp(-since / 2.2), 0.0) * _ease(0.0, 0.12, v)
         # Thin at its tip and level behind: the water lies on the sand and does not cut into it.
         over = climb - 0.18 * self.run + depth
         film = np.where(over > 0.0, over ** 2 / (np.abs(over) + 0.10), np.maximum(over, -0.25))
