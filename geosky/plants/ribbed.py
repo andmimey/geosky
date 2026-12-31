@@ -6,9 +6,10 @@ can be shown at any age and nothing jumps: an areole is born in the middle of th
 dome and ends up on the shaft. New ribs start as a fine line at the bottom of a groove, and an arm as a bud under the skin.
 
 Sizes at each age come from a growth law with three numbers: the best yearly growth, the height at which a seedling has
-reached half of it, and the height where growth ends. For the saguaro they are set to published measurements: about 4 cm at 10
-years, 30 cm at 20, 1 m at 30, first arms after 60 at some 4 m, 9 m at 150 (Steenbergh and Lowe, Ecology of the Saguaro
-III, 1983; Pierson and Turner, "An 85-year study of saguaro demography", Ecology 79, 1998).
+reached half of it, and the height where growth ends. For the saguaro they give about 4 cm at 10 years, 30 cm at 20, 1 m at
+30, first arms after 60 at some 4 m and 9 m at 150. That is inside what the U.S. National Park Service gives for Saguaro
+National Park, where sites differ widely: 3 to 8 cm at 5 to 10 years, 0.6 m at 20 to 40, about 2 m at 35 to 70, and arms once
+the stem is 4 to 5 m tall (Steenbergh and Lowe, Ecology of the Saguaro II, National Park Service, 1977).
 """
 
 from __future__ import annotations
