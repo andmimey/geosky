@@ -108,6 +108,7 @@ class Person:
         self.vertices = self.faced = self.face(values, strength, gaze)
         self.parts, self.strands = self.held(self.vertices)
         short = self.face.creases(self.vertices)
+        fold = self.held.lid_fold(self.vertices) if "lid_fold" in self.figure.marks else None      # measured before the head moves
         self._move(body)
         self.body.data.vertices.foreach_set("co", self.vertices.astype(F).ravel())
         self.body.data.update()
@@ -117,6 +118,8 @@ class Person:
                 if name in sheet.values:
                     face._put(ob.data, name, sheet.values[name])
             ob.data.update()
+        if fold is not None:
+            face._put(self.body.data, "lid_fold", fold)
         for name, group in CREASES.items():
             face._put(self.body.data, name, np.stack([short[area] for area in group], 1))
 
@@ -269,6 +272,8 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         body.data.materials.append(materials[slot])
     skin.add_skin_attributes(body, data)
     face._put(body.data, "tooth", figure.marks["tooth"])
+    if "lid_fold" in figure.marks:
+        face._put(body.data, "lid_fold", figure.marks["lid_fold"])
     made = hands.shapes(data, hand_params)
     if shoes:
         made = footwear.without_toenails(made, model.joint_names)

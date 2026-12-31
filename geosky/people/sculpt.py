@@ -252,7 +252,7 @@ def eyes(params: SculptParams | dict | None) -> dict:
     fold and lowers it, a hollow lid shows more of itself."""
     params = SculptParams.from_dict(params or {}) if params is None or isinstance(params, dict) else params
     a = float(params.lid_hood)
-    return {"fold": float(np.clip(1.0 - 0.35 * a, 0.3, 1.4)), "fold_height": float(np.clip(5.8 - 1.9 * a, 3.4, 8.5))} if a else {}
+    return {"fold": float(np.clip(1.0 - 0.35 * a, 0.3, 1.4)), "fold_height": float(np.clip(3.2 - 1.1 * a, 1.6, 5.0))} if a else {}
 
 
 def lip_tone(melanin: float, seed: int = 0, look: str = "woman") -> float:

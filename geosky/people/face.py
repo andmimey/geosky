@@ -269,7 +269,7 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g = _Nodes(made.new("lid_fold"))
     t = g.attr("fold_t"); s_ = g.attr("fold_s")
     line = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", t), 0.0, 0.9, 1.0, 0.0), g.math("MULTIPLY", g.ramp(s_, 0.02, 0.35), g.ramp(s_, 0.98, 0.75)))
-    line = g.math("MULTIPLY", line, 0.75 * min(1.0, params.fold))
+    line = g.math("MULTIPLY", line, 0.75 * min(1.0, params.fold) ** 1.5)
     g.out(g.node("ShaderNodeBsdfTransparent", ins={"Color": g.mix(line, (1, 1, 1, 1), (0.66, 0.47, 0.43, 1.0))}).outputs[0])
     # ---- caruncle and plica
     for name, base, sss, tr in (("caruncle", (0.60, 0.21, 0.175), 0.0010, 0.20), ("plica", (0.62, 0.20, 0.17), 0.0008, 0.75)):

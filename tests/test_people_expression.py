@@ -228,6 +228,24 @@ def test_lashes_and_tears_go_with_the_lids(held):
 
 
 @needs_body
+@pytest.mark.parametrize("values", ["bored", "blank", {"squint": 1}, {"blink": 0.5}, {"blink": 1}])
+def test_lashes_stay_out_of_lids_and_eyeballs_as_they_move(held, values):
+    face, parts, strands, hold = held
+    v = face(values)
+    lashes = next(x for x in hold(v)[1] if x.name == "lashes").points
+    now = dataclasses.replace(face.figure, vertices=v)
+    for side, (points, normals) in eyes.skin_around(now).items():
+        p = lashes[np.linalg.norm(lashes[:, 0] - points.mean(0), axis=1) < 0.03][:, 3:]
+        far, i = surface.Nearest(points)(p.reshape(-1, 3))
+        high = ((p.reshape(-1, 3) - points[i[:, 0]]) * normals[i[:, 0]]).sum(1).reshape(p.shape[:2])
+        if values == {"blink": 1}:                                       # the lids close on the roots of the lower lashes: only their tips are free
+            high = high[:, -2:]
+        assert (high.min(1) < -0.3 * MM).mean() < 0.05, side
+        q = face.lids[side].globe.local(face.upright(p.reshape(-1, 3)))
+        assert (np.linalg.norm(q, axis=1) - face.lids[side].shell(q)).min() > 0
+
+
+@needs_body
 def test_tears_stay_on_the_eyeball(held):
     face, parts, _, hold = held
     p, _ = hold(face({"blink": 0.6, "squint": 0.5}))

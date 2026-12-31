@@ -20,6 +20,7 @@ from dataclasses import replace
 import numpy as np
 
 from . import eyes as eye_shapes
+from .hair import _over_skin
 from .surface import MM, Figure, Nearest, step, subdivide, unit, vertex_normals
 
 F = np.float32
@@ -899,6 +900,13 @@ class Held:
         lift = lids.lift(p)
         return float(step(1 - (lids.edge(p, lift, lids.upper) - lids.edge(p, lift, lids.lower)).max() / lids.open.max(), 0.15, 0.9))
 
+    def lid_fold(self, vertices):
+        """The mark ``lid_fold`` of the figure for the vertices of a face: a lid that closes draws its fold out flat."""
+        mark = np.array(self.face.figure.marks["lid_fold"])
+        for side in self.face.lids:
+            mark[np.abs(self.face.figure.marks["lid_fold_" + side]) < 0.0099, 1] *= 1 - 0.85 * self._shut(vertices, side)
+        return mark
+
     def _root(self, strand):
         root = np.asarray(strand.points[:, 0], float)
         go = np.flatnonzero(((root > self.box[0]) & (root < self.box[1])).all(1))
@@ -973,7 +981,29 @@ class Held:
                 carry = lambda d: np.einsum("nj,njk->nk", d, turn)
                 lids.append(replace(lid, root=self._seat(root, heights, looks), out=carry(lid.out), normal=carry(lid.normal)))
             parts = replace(parts, sheets=sheets, lids=lids)
-        return parts, self._carry(self.strands, self.roots, moved, turns)
+        return parts, [self._part_lashes(s, old.points, vertices, moved, turns) if s.name == "lashes" else s
+                       for old, s in zip(self.strands, self._carry(self.strands, self.roots, moved, turns))]
+
+    def _part_lashes(self, strand, rest, vertices, moved, turns):
+        """When an eye shuts, its upper lashes tip down with the edge of the lid, by more than the skin they stand on turns, and come to hang
+        over the cheek. The edge also comes down on the roots of the lower lashes: they give way and point out between the lids.
+        ``rest`` are the points of the open eye."""
+        for k, globe in enumerate(self.globes):
+            shut = self._shut(vertices, globe.side)
+            if shut <= 0:
+                continue
+            points, skin = np.array(strand.points, float), slice(self.starts[k], self.starts[k + 1])
+            own = np.flatnonzero(np.linalg.norm(rest[:, 0] - globe.center, axis=1) < 2 * globe.radius)
+            upper = own[(rest[own, -1] - rest[own, 0]) @ globe.up > 0]
+            angle, d = np.radians(34.0) * shut, points[upper] - points[upper, :1]
+            f, u = d @ globe.forward, d @ globe.up
+            points[upper] += (f * np.cos(angle) + u * np.sin(angle) - f)[..., None] * globe.forward + (u * np.cos(angle) - f * np.sin(angle) - u)[..., None] * globe.up
+            clear = float(step(shut, 0.2, 0.9))
+            if clear > 0:
+                near = np.linalg.norm(moved[skin] - globe.center, axis=1) < 0.024
+                points[own] = _over_skin(points[own], globe.forward, moved[skin][near], turns[skin][near, 0], clear=clear)
+            strand = replace(strand, points=points)
+        return strand
 
     def also(self, strands, vertices) -> list:
         """More hair grown on the figure at rest, such as ``hair.down``, on the face ``vertices``."""

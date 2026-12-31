@@ -32,7 +32,7 @@ class EyeParams(ParamSet):
     upper_cover: float = P(1.7, -1.0, 5.0, "Millimeters of the iris under the upper lid, above the pupil. 1 is wide awake, 3 sleepy; below 0 white shows over the iris and the person stares.", "lids")
     lower_cover: float = P(0.4, -2.0, 3.0, "Millimeters of the iris under the lower lid. Below 0 white shows under the iris; 1 and more is a squint against the sun.", "lids")
     fold: float = P(1.0, 0.0, 2.0, "Depth of the fold in the upper lid. 0 leaves the smooth lid of the body model.", "lids")
-    fold_height: float = P(5.8, 3.0, 10.0, "Millimeters from the edge of the upper lid to its fold.", "lids")
+    fold_height: float = P(3.2, 1.2, 8.0, "Millimeters of lid that show between its edge and its fold, as seen from the front: 1.5 to 3 for most, more on a deep-set eye.", "lids")
     gaze: float = P(1.0, 0.0, 1.0, "How far the eyes turn from straight ahead to the point looked at. They never turn more than 22 degrees.", "gaze")
     gaze_down: float = P(0.0, -15.0, 15.0, "Degrees the eyes turn down after that.", "gaze")
     iris: list = P([0.10, 0.13, 0.09], doc="Color of the iris, linear RGB. Brown 0.13 0.075 0.035, blue 0.12 0.15 0.17.", group="globe")
@@ -42,7 +42,7 @@ class EyeParams(ParamSet):
     veins: float = P(1.0, 0.0, 3.0, "Strength of the veins in the white. 2 is a tired eye.", "globe")
     glare: float = P(0.20, 0.0, 0.5, "How much the tear film blurs what the cornea mirrors. At 0 a horizon cuts the pupil with a ruler.", "globe")
     tears: float = P(0.36, 0.0, 1.0, "Height of the strip of tears along the lower lid, in millimeters. 0 leaves it out.", "wet")
-    lid_red: float = P(0.55, 0.0, 1.0, "How red the wet edge of the lids is.", "wet")
+    lid_red: float = P(0.42, 0.0, 1.0, "How red the wet edge of the lids is.", "wet")
     lid_wet: float = P(1.0, 0.0, 1.0, "How much the edge of the lids shines.", "wet")
     corner: float = P(1.0, 0.0, 1.5, "Size of the pink flesh in the inner corner. 0 leaves it out.", "wet")
     lip_color: float = P(0.42, 0.0, 1.0, "How much redder the lips are than the skin alone makes them. 1 looks painted.", "lips")
@@ -135,6 +135,18 @@ def _piece(person: Figure, globe: Globe, levels: int = 3, reach: float = 0.036):
     values, fine, parent = subdivide(np.column_stack([v[used], mark[used]]), quads.reshape(-1, 4), levels)
     points = values[:, :3]
     return points, vertex_normals(points, fine), fine, person.faces("skin")[pick][parent], person.faces("eye_exteriors")[pick][parent], values[:, 3]
+
+
+def skin_around(person: Figure) -> dict:
+    """The smooth skin around both eyes, a point every half millimeter: ``{side: (points, normals)}``. Lashes keep clear of it."""
+    out = {}
+    for side, globe in globes(person).items():
+        points, normals, quads, skin, _, _ = _piece(person, globe, levels=2)
+        used = np.unique(quads[skin])
+        at = globe.local(points[used])
+        used = used[(at[:, 2] > 0) & (np.linalg.norm(at, axis=1) < 0.024)]                # no lash reaches further
+        out[side] = points[used], normals[used]
+    return out
 
 
 def _shell(points, globe: Globe):
@@ -258,30 +270,53 @@ def _clear(person: Figure) -> Figure:
     return person
 
 
+def _upper_edge(person: Figure, globe: Globe):
+    """The edge of the upper lid as seen from the front, in the axes of the eye and smoothed: a function from ``x`` to (share of the way
+    from the inner to the outer corner, height, slope there). None for an eye that is shut."""
+    try:
+        opening = _Opening(person, globe)
+        seen = globe.iris - lid_cover(person)[globe.side][0] * MM
+    except ValueError:
+        return None
+    x, y = opening.flat[: opening.outer + 1, :2].T
+    low, high = x[0], x[-1]
+    bow = np.polyfit((x - low) / (high - low), y, 4)
+    bow[-1] -= max(np.polyval(bow, -low / (high - low)) - seen, 0.0)     # a thick lid touches the eyeball a millimeter behind and above its lip
+
+    def at(q):
+        u = (q - low) / (high - low)
+        inside = np.clip(u, 0.0, 1.0)
+        slope = np.clip(np.polyval(np.polyder(bow), inside) / (high - low), -0.9, 0.9)
+        return u, np.polyval(bow, inside) + slope * (q - low - inside * (high - low)), slope
+    return at
+
+
 def _press_fold(person: Figure, params: EyeParams) -> Figure:
-    """The fold of the upper lid: a groove, and the skin above it hanging slightly over. Leaves the distance to the
-    groove in ``marks``, where ``parts`` reads it."""
+    """The fold of the upper lid: a groove beside the edge of the lid, closer to it at the inner corner and gone at both ends, and the skin
+    above it hanging slightly over. Leaves the distance to the groove and how deep it is in ``marks``, where ``parts`` and the skin read it."""
     v, marks = person.vertices.astype(float).copy(), dict(person.marks)
     skin = np.zeros(len(v), bool)
     skin[np.unique(person.quads[person.faces("skin")])] = True
+    at, deep = np.full(len(v), 0.01), np.zeros(len(v))
     for side, globe in globes(person).items():
-        R = globe.radius
+        R, edge = globe.radius, _upper_edge(person, globe)
+        if edge is None:
+            continue
         near = np.flatnonzero(skin & (np.linalg.norm(v - globe.center, axis=1) < 2.4 * R))
         p = globe.local(v[near])
-        out = np.clip(((p[:, 0] / R - 0.08) / 0.84) ** 2, 0, 1)                     # 0 in the middle, 1 at the corners
-        front = np.linalg.norm(p, axis=1) > R
-        middle = front & (p[:, 1] > 0) & (np.abs(p[:, 0]) < 0.0025) & (p[:, 2] > 0.6 * R)
-        if not middle.any():
-            continue
-        edge = -0.0025 + (p[middle, 1].min() + 0.0025) * (1 - out) ** 0.8
-        away = np.where(front & (p[:, 2] > 0), np.clip(p[:, 1] - edge - params.fold_height * MM * (1 - 0.45 * out), -0.01, 0.01), 0.01)
-        ends = step(1 - out, 0.02, 0.45)
+        front = (np.linalg.norm(p, axis=1) > R) & (p[:, 2] > 0)
+        u, line, slope = edge(p[:, 0])
+        high = params.fold_height * MM * np.interp(u, [0, 0.15, 0.4, 0.75, 1.0], [0.50, 0.74, 1.0, 1.0, 0.80])
+        away = np.where(front, np.clip((p[:, 1] - line) / np.sqrt(1 + slope ** 2) - high, -0.01, 0.01), 0.01)
+        ends = step(u, 0.0, 0.30) * step(u, 1.10, 0.80)
         groove = params.fold * ends * np.exp(-(away / 0.0013) ** 2)
         over = params.fold * ends * np.exp(-((away - 0.0028) / 0.0019) ** 2)
-        v[near] += unit(v[near] - globe.center) * (0.0008 * over - 0.0011 * groove)[:, None] - np.outer(0.0009 * over, globe.up)
+        v[near] += unit(v[near] - globe.center) * (0.0008 * over - 0.0008 * groove)[:, None] - np.outer(0.0009 * over, globe.up)
         mark = np.full(len(v), 0.01)
         mark[near] = np.where(ends > 0.02, away, 0.01)
         marks["lid_fold_" + side] = mark
+        at[near[front]], deep[near] = away[front], params.fold * min(params.fold, 1.0) ** 0.5 * ends * front * step(away, -0.0065, -0.0045) * step(away, 0.0095, 0.0065)
+    marks["lid_fold"] = np.column_stack([at, deep, np.zeros(len(v))])
     return replace(person, vertices=v, marks=marks)
 
 
@@ -459,6 +494,31 @@ def _tears(o: _Opening, params: EyeParams, rng):
                    "lid_dip_mm": [round(float(rise[m].mean()) / MM, 2) for m in (o.upper, ~o.upper)]}
 
 
+def _lash_line(o: _Opening, heights):
+    """Where the lashes stand: on the front rim of the lid, where its edge turns from facing the eyeball to facing forward. Thick lids,
+    and the inner third of most, turn late: a fixed height over the globe put the lashes behind the rim there, and they grew into the
+    skin. Returns points, the way along the skin away from the opening, and normals."""
+    for more in (5, 4, 3, 2, 1, 0):                                      # lines further up are not closed on every face
+        try:
+            rows, normals = o.climb(np.concatenate([heights, heights[-1] + 0.4 * MM * np.arange(1, more + 1)]), lower=0.7)
+            break
+        except ValueError:
+            continue
+    walked = np.concatenate([np.zeros((1, o.n)), np.linalg.norm(np.diff(rows, axis=0), axis=2).cumsum(0)])
+    front = np.maximum.accumulate((normals * unit(rows - o.globe.center)).sum(2), axis=0)
+    ready = np.minimum((front + 1) / 1.15, walked / 0.0006)              # 1 where it has turned, and not on the first half millimeter
+    k = np.clip((ready < 1).sum(0), 1, len(rows) - 1)
+    i = np.arange(o.n)
+    t = ((1 - ready[k - 1, i]) / np.maximum(ready[k, i] - ready[k - 1, i], 1e-9)).clip(0, 1)[:, None]
+    root = o.even(rows[k - 1, i] * (1 - t) + rows[k, i] * t, 1.6)
+    nearest = Nearest(rows.reshape(-1, 3))(root)[1][:, 0]                # evening it out must not lift it off the skin or sink it
+    normal = unit(o.even(normals.reshape(-1, 3)[nearest], 0.8))
+    root = root + normal * ((rows.reshape(-1, 3)[nearest] - root) * normal).sum(1)[:, None]
+    ahead = unit(np.roll(root, -3, 0) - np.roll(root, 3, 0))
+    out = unit(np.cross(ahead, normal))
+    return root, out * np.sign((out * (root - o.line.mean(0))).sum(1))[:, None], normal
+
+
 def _lid_edge(o: _Opening):
     """A film over the edge of the lids, and the lines the lashes grow from.
 
@@ -472,13 +532,7 @@ def _lid_edge(o: _Opening):
     lifted = rows + normals * np.interp(np.arange(len(rows)), [0, 2, len(rows) - 1], [0.00002, 0.00007, 0.00008])[:, None, None]
     film = Sheet("lid_edge_" + o.globe.side, "lid_edge", lifted.reshape(-1, 3), _strip(lifted, True, normals.mean(0)),
                  {"film_t": np.minimum(done, 1.0).ravel(), "film_s": np.tile(o.along * o.length, len(rows))})
-    # the lashes stand where 0.6 of the way is done, and point on from there
-    want = 0.6
-    k = np.clip((done < want).sum(0), 1, len(rows) - 1)
-    i = np.arange(o.n)
-    t = ((want - done[k - 1, i]) / np.maximum(done[k, i] - done[k - 1, i], 1e-9)).clip(0, 1)[:, None]
-    root = o.even(rows[k - 1, i] * (1 - t) + rows[k, i] * t, 0.6)
-    out, normal = unit(o.even(rows[k, i] - rows[np.maximum(k - 2, 0), i], 0.6)), unit(o.even(normals[k, i], 0.6))
+    root, out, normal = _lash_line(o, heights)
     lids = []
     for upper in (True, False):
         pick = np.flatnonzero(o.upper) if upper else np.flatnonzero(~o.upper)[::-1]

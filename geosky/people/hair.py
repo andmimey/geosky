@@ -20,6 +20,7 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from . import haircut
+from .eyes import skin_around
 from .surface import MM, Figure, Nearest, Noise, step, unit, vertex_normals
 
 
@@ -84,6 +85,8 @@ class HairParams(ParamSet):
     beard: float = P(0.0, 0.0, 25.0, "Length of a beard in millimeters, 0 for none. 2 is a stubble, 8 a short full beard.", "beard")
     lash_length: float = P(8.8, 3.0, 14.0, "Length of the upper lashes in millimeters. Past 11 they look glued on.", "lashes")
     lash_density: float = P(1.0, 0.0, 2.0, "Number of lashes against an ordinary eye.", "lashes")
+    lash_gray: float = P(0.0, 0.0, 1.0, "Share of the lashes without color, 0 to 1. They turn gray later than the head.", "lashes")
+    lash_curl: float = P(66.0, 0.0, 85.0, "How steeply the tips of the upper lashes rise, in degrees over the horizontal. 30 is nearly straight.", "lashes")
     seed: int = P(0, 0, None, "Another head of hair with the same settings.")
 
 
@@ -885,7 +888,18 @@ def _brow_lines(skin, params):
     return fit
 
 
+def _apart(points, least):
+    """Which points to keep so that no two are closer than ``least``: the first of each crowd stays."""
+    kept, n = np.empty_like(points), 0
+    keep = np.zeros(len(points), bool)
+    for i, p in enumerate(points):
+        if not n or ((kept[:n] - p) ** 2).sum(1).min() > least ** 2:
+            kept[n], keep[i], n = p, True, n + 1
+    return keep
+
+
 def _brows(rng, skin, params):
+    """Both brows: hairs that stand evenly and lie over each other, upright at the nose, flat toward the temple, with soft edges."""
     person, rest = skin.person, skin.rest
     x, z = rest[:, 0], rest[:, 2]
     weight, fit = np.zeros(len(rest)), _brow_lines(skin, params)
@@ -894,7 +908,7 @@ def _brows(rng, skin, params):
         low, high, ridge = fit[sign]
         u = (x * sign - low) / (high - low)
         weight += (np.abs(z - np.polyval(ridge, u)) < .016) & (u > -.35) & (u < 1.35) & (rest[:, 1] < rest[region, 1].max() + .01) & ~person["eye_sockets"]
-    root, normal, p = skin.scatter(rng, np.minimum(weight, 1), 275)
+    root, normal, p = skin.scatter(rng, np.minimum(weight, 1), 275 * 1.45)
     sign = np.where(p[:, 0] > 0, 1, -1)
     u, off, slope = np.zeros((3, len(p)))
     for sg, (low, high, ridge) in fit.items():
@@ -904,19 +918,20 @@ def _brows(rng, skin, params):
         slope[m] = np.polyval(np.polyder(ridge), u[m]) / (high - low)
     k = off / (params.brow_full * np.interp(u, [0, .15, .5, .8, 1], [.0036, .0046, .0043, .0034, .0024]) * (1 + (params.brow_tail - 1) * step(u, .4, 1.0)))
     dense = np.exp(-.9 * np.abs(k) ** 2.4) * step(u, -.04, .16) * step(u, 1.06, .66)              # the tail thins out, it does not end in a line
-    dense = dense * np.clip(.88 + .16 * Noise(rng, 2, .0045)(p[:, [0, 2]]), 0, 1)
+    dense = dense * np.clip(.92 + .08 * Noise(rng, 2, .0045)(p[:, [0, 2]]), 0, 1)
     dense = np.maximum(dense, .018 * (np.abs(k) < 1.6) * (u > -.05) * (u < 1.02))                # strays above and below
     # upright at the nose end, turning flat along the arch; upper hairs come down to the ridge, lower ones rise to it
     rise = np.interp(u, [0, .10, .28, .55, 1], [1.25, .80, .36, .10, -.05]) - np.interp(u, [0, .3, 1], [.1, .45, .30]) * np.clip(k, -1.6, 1.6)
     way = np.column_stack([sign * 1.0, np.zeros(len(p)), slope + rise])
     size = np.interp(u, [0, .12, .5, .8, 1], [.62, .85, 1.0, .92, .62])
     keep = rng.random(len(p)) < dense * params.brow_dense * (params.brow_inner + (1 - params.brow_inner) * step(u, 0.0, 0.35))
+    keep[keep] = _apart(root[keep], .0062 / np.sqrt(275 * params.brow_dense))                    # by chance alone they stand in tufts with bare skin between
     root, normal, p, way, size = root[keep], normal[keep], p[keep], way[keep], size[keep]
     n = len(p)
-    stray = rng.random(n) < .06
+    stray = rng.random(n) < .04
     length = params.brow_length * MM * size * rng.uniform(.55, 1.12, n) * np.where(rng.random(n) < .2, .6, 1)
-    points = _comb(rng, skin, root, normal, way, length, .30 + rng.normal(0, .07, n) + .25 * stray, .75, 8, wobble=.07, spread=np.where(stray, .36, .11)[:, None])
-    points = _gather(points, root, rng, 5, .40, reach=.0016)
+    points = _comb(rng, skin, root, normal, way, length, .30 + rng.normal(0, .07, n) + .25 * stray, .75, 8, wobble=.07, spread=np.where(stray, .28, .11)[:, None])
+    points = _gather(points, root, rng, 4, .14, reach=.0012)
     return Strands("brows", points, .000038 * rng.uniform(.6, 1.2, n), np.clip(_shades(rng, p, replace(params, gray=.65 * params.gray), .7) * 1.18, 0, .97), _width(8, .02, .55), params.red)
 
 
@@ -966,39 +981,78 @@ def _beard(rng, skin, line, params):
     return Strands("beard", points, (.000052 - .000019 * short) * rng.uniform(.70, 1.2, n), _shades(rng, p, color, 1.4), _width(9, .25), min(params.red * 1.25, 1.0))
 
 
-def _lashes(rng, lids, params):
-    """All four lash lines: uneven rows, in groups that lean together, longest past the middle of the upper lid."""
+#: rows of lashes one behind the other: share of the hairs, and millimeters from the edge of the lid outward
+_LASH_ROWS = {True: ((.44, 0.0), (.34, .32), (.22, .66)), False: ((.62, 0.0), (.38, .30))}
+
+
+def _lash_places(rng, upper, count):
+    """Where the lashes of one lid stand: share of the way along it, sorted, and millimeters outward. Each row runs from near the inner
+    corner to the outer one without a break, thinner at the start; no hair is far from its even place, so no gap opens."""
+    u = np.linspace(.07 if upper else .06, .985 if upper else .975, 200)
+    grown = np.cumsum(np.interp(u, [0, .14, .34, 1], [.45, .75, 1, 1]))
+    at, off = [], []
+    for share, out in _LASH_ROWS[upper]:
+        n = max(2, int(round(count * share)))
+        q = (np.arange(n) + rng.uniform(0, 1) + rng.uniform(-.40, .40, n)) / n
+        at.append(np.interp(np.clip(q, 0, 1) * grown[-1], grown, u))
+        off.append(np.full(n, out))
+    at, off = np.concatenate(at), np.concatenate(off)
+    order = np.argsort(at)
+    return at[order], off[order]
+
+
+def _over_skin(path, forward, points, normals, turns=8, clear=1.0):
+    """Lashes lifted where they would run inside the lid or the cheek: each is bent ``forward``, out of the face, as a whole, so it stays a
+    smooth curve of the same length and does not hang over the eyeball. ``points`` and ``normals`` are the fine skin around the eye, ``clear`` the share of the
+    usual distance they keep from it."""
+    path, t = path.copy(), np.linspace(0, 1, path.shape[1])
+    near, need = Nearest(points), clear * (.00008 + .00045 * t)
+    length = np.linalg.norm(np.diff(path, axis=1), axis=2)
+    left = np.arange(len(path))                                          # those that may still touch
+    for _ in range(turns):
+        p = path[left]
+        far, i = near(p.reshape(-1, 3), within=.002)
+        i = i[:, 0]
+        high = np.where(np.isfinite(far[:, 0]), ((p.reshape(-1, 3) - points[i]) * normals[i]).sum(1), 1.0).reshape(p.shape[:2])
+        steep = np.maximum(normals[i] @ forward, .4).reshape(high.shape)
+        lack = ((np.maximum(need - high, 0) / steep)[:, 1:] / t[1:] ** .7).max(1)
+        low = lack > .00003
+        if not low.any():
+            break
+        left = left[low]
+        p = p[low] + (lack[low, None] * t ** .7)[..., None] * forward
+        path[left, 1:] = p[:, :1] + (unit(np.diff(p, axis=1)) * length[left][..., None]).cumsum(1)
+    return path
+
+
+def _lashes(rng, lids, params, skins=None):
+    """All four lash lines. Upper lids carry 90 to 170 lashes of 7 to 10 mm in staggered rows, lower lids about 80 of 5 to 6 mm that are
+    finer. They sweep outward and up, longest in the outer third; neighbors lean together a little at the tips.
+    ``skins`` is the skin around each eye (``eyes.skin_around``), which they do not go through."""
     steps = 12
     t = np.linspace(0, 1, steps)
     paths, radii = [], []
     for lid in lids:
         s = np.concatenate([[0], np.linalg.norm(np.diff(lid.root, axis=0), axis=1).cumsum()])
-        count = max(6, int(s[-1] / MM * (5.4 if lid.upper else 2.8) * params.lash_density))
-        low, high = (.10, .985) if lid.upper else (.16, .97)             # none at the inner corner
-        gap, at, u, groups, group = (high - low) / count, [], low, 0, []
-        while u < high:                                                  # groups of 1 to 6 whose tips meet, with uneven gaps
-            k = int(rng.integers(2, 7)) if rng.random() < .62 else 1
-            at += (u + np.sort(rng.uniform(0, k * gap, k))).tolist()
-            group += [groups] * k
-            u += k * gap * (rng.uniform(.55, 1.3) + (rng.random() < .14) * rng.uniform(.3, .8))
-            groups += 1
-        at, group, m = np.clip(at, low, high), np.array(group), len(at)
+        at, off = _lash_places(rng, lid.upper, max(6, s[-1] / MM * (5.4 if lid.upper else 3.0) * params.lash_density))
+        m = len(at)
+        group = np.repeat(np.arange(m), rng.choice([1, 2, 3, 4], m, p=(.25, .30, .27, .18)))[:m]
+        groups = group[-1] + 1
         pick = lambda a: np.column_stack([np.interp(at * s[-1], s, a[:, j]) for j in range(3)])
         root, out, normal = pick(lid.root), unit(pick(lid.out)), unit(pick(lid.normal))
-        row = rng.choice(3, m, p=(.45, .38, .17)) if lid.upper else rng.choice(2, m, p=(.65, .35))
-        root = root + out * (row * .00042 + rng.normal(0, .00012, m))[:, None] - normal * .00015
-        # toward the nose at the inner corner, strongly outward at the outer one
-        fan = np.interp(at, [0, .3, .6, 1], [-.40, -.08, .22, .72] if lid.upper else [-.35, -.05, .20, .62])
-        fan = fan + (rng.normal(0, .15, groups) + .16 * Noise(rng, 1, .22)(np.arange(groups) / groups))[group] + rng.normal(0, .12, m)
-        shape = np.interp(at, [0, .15, .4, .7, .92, 1], [.42, .62, .88, 1.0, .86, .62])
-        length = params.lash_length * MM * (1.0 if lid.upper else .56) * shape * rng.uniform(.55, 1.10, m) * rng.uniform(.86, 1.08, groups)[group]
-        length = length * np.where(rng.random(m) < .10, .55, 1.0)
-        # the angle above the horizontal: first out over the edge of the lid, then curling
+        root = root + out * (off * MM + rng.normal(0, .00007, m))[:, None] - normal * .00015
+        # toward the nose at the inner corner, strongly outward at the outer one; the sweep changes slowly along the lid
+        fan = np.interp(at, [0, .25, .55, .82, 1], [-.42, -.12, .20, .62, .95] if lid.upper else [-.42, -.10, .18, .55, .80])
+        fan = fan + .09 * Noise(rng, 1, .12)(at) + rng.normal(0, .07, groups)[group] + rng.normal(0, .085, m)
+        shape = np.interp(at, [0, .12, .35, .6, .8, .93, 1], [.45, .60, .84, .96, 1.0, .92, .74])
+        length = params.lash_length * MM * (1.0 if lid.upper else .64) * shape * rng.uniform(.72, 1.09, m)
+        length = length * np.where(rng.random(m) < .15, rng.uniform(.45, .78, m), 1.0)             # some are still growing
+        # the angle above the horizontal: first out over the edge of the lid, then curling; the outer rows start steeper
         if lid.upper:
-            a0 = np.radians(4 + rng.normal(0, 7, m) + rng.normal(0, 5, groups)[group])
-            a1 = np.radians(40 + rng.normal(0, 8, m) + rng.normal(0, 8, groups)[group])
+            a0 = np.radians(-4 + 9 * off + rng.normal(0, 4, m))
+            a1 = np.radians(params.lash_curl * np.interp(at, [0, .3, 1], [.8, 1, .92]) + rng.normal(0, 5, groups)[group] + rng.normal(0, 6, m))
         else:
-            a0, a1 = np.radians(-52 + rng.normal(0, 9, m)), np.radians(-14 + rng.normal(0, 13, m))
+            a0, a1 = np.radians(-58 - 8 * off + rng.normal(0, 5, m)), np.radians(-24 + rng.normal(0, 5, groups)[group] + rng.normal(0, 10, m))
         a = a0[:, None] + (a1 - a0)[:, None] * t ** 1.1
         lean = fan[:, None] * (.75 + .45 * t)
         d = unit((np.cos(a) * np.cos(lean))[..., None] * lid.forward + np.sin(a)[..., None] * lid.up + (np.cos(a) * np.sin(lean))[..., None] * lid.aside)
@@ -1008,11 +1062,14 @@ def _lashes(rng, lids, params):
         np.add.at(tip, group, path[:, -1])
         pull = (tip / size)[group] - path[:, -1]
         pull = pull - (pull @ lid.up)[:, None] * lid.up * .6             # they lean sideways to meet
-        paths.append(path + (pull * (rng.uniform(.15, .65, groups)[group] * (size[group, 0] > 1))[:, None])[:, None] * t[None, :, None] ** 1.6)
-        radii.append((.000036 if lid.upper else .000025) * rng.uniform(.7, 1.12, m) * np.clip(shape + .15, .6, 1))
+        path = path + (pull * rng.uniform(.10, .55, groups)[group][:, None])[:, None] * t[None, :, None] ** 1.6
+        paths.append(_over_skin(path, lid.forward, *skins[lid.side]) if skins else path)
+        radii.append((.000034 if lid.upper else .000025) * rng.uniform(.75, 1.12, m) * np.clip(shape + .15, .65, 1))
     order = rng.permutation(sum(map(len, radii)))
     points, radius = np.concatenate(paths)[order], np.concatenate(radii)[order]
     dark = np.clip(params.pigment + .22 + rng.normal(0, .04, len(order)), .05, .97)
+    if params.lash_gray > 0:
+        dark = np.where(rng.random(len(order)) < params.lash_gray, .013, dark)
     return Strands("lashes", points, radius, dark, _width(steps, .10), params.red)
 
 
@@ -1046,7 +1103,7 @@ def grow(person: Figure, lids=(), params: HairParams | None = None) -> list:
         out.append(_baby(streams[2], skin, line, params, near))
     out.append(_brows(streams[3], skin, params))
     if len(lids) and params.lash_density > 0:
-        out.append(_lashes(streams[4], lids, params))
+        out.append(_lashes(streams[4], lids, params, skin_around(person)))
     if params.beard > 0:
         out.append(_beard(streams[5], skin, line, params))
     return out

@@ -485,7 +485,7 @@ def _one(plan, seed: int, k: int) -> Who:
             "moles": float(np.clip((0.35 + 1.1 * luck[9]) * (1 + 0.7 * old), 0, 3)), "lips": float(np.clip(0.60 + 0.16 * (1 - inside) + 0.08 * _near(extra), 0.4, 1.0)), "blood": float(np.clip(1.0 + 0.15 * _near(extra), 0.7, 1.35)),
             "rough": float(np.clip(aged["rough"] + 0.03 * _near(extra), -0.1, 0.2)), **given_skin}
     fold = float(np.clip(fold + spread[5] * _near(tint), 0, 1.5))
-    eyes = {"iris": iris, "skin": melanin, "fold": fold, "fold_height": float(np.clip(5.8 + 0.9 * (fold - 1) + 0.5 * _near(tint), 3, 8)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),
+    eyes = {"iris": iris, "skin": melanin, "fold": fold, "fold_height": float(np.clip(3.3 + 0.9 * (fold - 1) - 0.7 * inside + 0.4 * _near(tint), 1.5, 5)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),
             "seed": seed_own, **(mix.get("eyes") or {})}
 
     who = Who(seed=seed_own, sex=sex, look="man" if sex >= 0.5 else "woman", ancestry=shares, age=age, build=plan["build"] or _build_word(own_weight), height=height / 1000,

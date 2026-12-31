@@ -602,6 +602,10 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     wr_h = g.add(wr_h, g.mul(wr_eye, eye_l, come, -(25 + 110 * age) * UM))
     lip_h = g.mul(lips, g.add(g.mul(lip_l, -95 * UM), g.mul(lip_soft, 260 * UM)))
     fold_h, fold_red = _folds(g, P, age, come, come_big)
+    lid = g.xyz(g.attr("lid_fold", "Vector"))                                     # the fold of the upper lid: finer than the body's own faces can show
+    lid_at = g.math("ABSOLUTE", g.add(lid[0], g.mul(g.sub(g.noise(P, 260.0, 1.0), 0.5), 0.5 * MM)))
+    lid_line = g.add(g.mul(g.ramp(lid_at, 0.0, 0.30 * MM, 1.0, 0.0), 0.6), g.mul(g.ramp(lid_at, 0.0, 0.9 * MM, 1.0, 0.0), 0.4))
+    fold_h = g.add(fold_h, g.mul(lid_line, lid[1], -320 * UM))
     worn = float(np.clip((age - 0.42) / 0.40, 0.0, 1.0))                          # after forty the skin gets slack: a net of fine creases
     if worn > 0:
         net = []
@@ -690,9 +694,10 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     rough = g.add(0.50 + spec.get("rough", 0.0), g.mul(oil, -0.10), g.mul(lips, -0.20), g.mul(wet, -0.08), g.mul(sock, -0.18), hidden,
                   g.mul(g.sub(g.noise(P, 1300.0, 2.0), 0.5), 0.10), g.mul(blot_mid, 0.13), g.mul(blot_fine, 0.12), g.mul(g.math("MAXIMUM", pit, g.mul(funnel, 0.6)), open_, thinner, g.mul(pore_r, 0.22)))
     coat = g.add(0.03, g.mul(oil, g.add(0.10, g.mul(blot_mid, 0.12))), g.mul(lips, 0.25), g.mul(wet, 0.22))
+    rim = g.ramp(g.attr("lid_edge"), 0.0, 0.5, 1.0, 0.12)                       # the lids hold a firm plate: sun does not shine through their edge
     bsdf = g.node("ShaderNodeBsdfPrincipled", subsurface_method="RANDOM_WALK_SKIN",
                   ins={"Base Color": col, "Roughness": rough, "IOR": 1.40, "Subsurface Weight": 1.0,
-                       "Subsurface Radius": (1.0, 0.37, 0.19), "Subsurface Scale": spec.get("scatter", 0.0036) * (1.0 - 0.35 * m),
+                       "Subsurface Radius": (1.0, 0.37, 0.19), "Subsurface Scale": g.mul(rim, spec.get("scatter", 0.0036) * (1.0 - 0.35 * m)),
                        "Subsurface IOR": 1.40, "Subsurface Anisotropy": 0.6,
                        "Coat Weight": coat, "Coat Roughness": 0.30, "Coat IOR": 1.40,
                        "Sheen Weight": 0.03 * max(0.0, 1.0 - 1.3 * m), "Sheen Roughness": 0.45})
