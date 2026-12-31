@@ -102,8 +102,8 @@ def _place(climber, node, slot, slots, length, crowd, light, BUSH, AIR) -> dict:
         at = reach[:, None] * way
         taken = crowd.at(pos + at + 0.45 * length * size[:, None] * unit(way - p.hang * UP))
         score = taken + 0.25 * abs(turn) + 0.2 * draw(3)
-        # over leaves that are there already the stalk brings the new one farther out
-        lift = np.where(aloft, 0.0, np.minimum(0.16 + 0.17 * np.minimum(taken, 4.0), 0.9)) * (reach + 0.25 * length)
+        # over leaves that are there already the stalk brings the new one farther out, and on level ground stalks stand up
+        lift = np.where(aloft, 0.0, np.minimum(0.16 + 0.17 * np.minimum(taken, 4.0) + 0.4 * np.maximum(out @ UP, 0.0), 0.9)) * (reach + 0.25 * length)
         here = np.sqrt(np.maximum(1.0 - (lift / np.maximum(reach, 1e-6)) ** 2, 0.09))[:, None] * at + lift[:, None] * out
         better = score < best
         best, spot = np.where(better, score, best), np.where(better[:, None], here, spot)

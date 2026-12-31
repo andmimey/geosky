@@ -285,7 +285,8 @@ rock, the land.
   `start` is the place of each along its foot, in meters to the right of the middle as you face it; on the ground
   `position` is where they stand.
 - A wall is drawn for you: `face` is `brick` or `plaster`, `position` is the middle of the foot of its front, `bearing` the way
-  the front looks. For a second climber on the same wall write `"on": "climbers.1"`.
+  the front looks. For a second climber on the same wall write `"on": "climbers.0"`, the entry that has the wall.
+  Trees and rocks are counted from 0 in the order they are placed; of a scatter of rocks, `rocks.0` is the first.
 - How a species holds on decides what it can climb. Ivy and Virginia creeper stick to anything. Wisteria winds, so it needs
   a stem that it can reach round: up to 17 cm in radius unless you change `grasp`. On a wall or an old trunk it stands up knee-high
   and falls over, as a real one does. Give it a tree of 15 to 25 years.
@@ -307,6 +308,7 @@ rock, the land.
 | It runs out along every branch of the crown | raise `thinnest` |
 | Wisteria lies on the ground | its support is too thick: a younger tree, or a higher `grasp` |
 | No flowers | `flowers_from` (years), and a season near 0.345 |
+| Ivy on the ground is lost in the grass | grass does not make room for it: leave `grass` out there, or use the `lawn` preset |
 | Slow or heavy | see below |
 
 Close and far: the leaves are a few dozen models drawn many times, so a tree with 150,000 ivy leaves is fine in memory. The stems and
