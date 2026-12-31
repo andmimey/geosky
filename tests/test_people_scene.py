@@ -1,0 +1,161 @@
+"""People in a scene: what the spec takes, where they stand, how finely they are drawn and how they are posed. NumPy only."""
+
+import json
+import os
+
+import numpy as np
+import pytest
+
+from geosky import spec as spec_mod
+from geosky.people import cast, model
+
+needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky people fetch")
+
+
+class Hill:
+    """A slope with a pond, as a terrain's sampler."""
+
+    def __init__(self, a=0.15, b=-0.2):
+        self.a, self.b = a, b
+
+    def height_at(self, x, y):
+        return 3.0 + self.a * np.asarray(x, float) + self.b * np.asarray(y, float)
+
+    def slope_at(self, x, y):
+        return np.where(np.asarray(x) > 30, 45.0, np.degrees(np.arctan(np.hypot(self.a, self.b))))
+
+    def under_water(self, x, y):
+        return np.hypot(np.asarray(x) + 10, y) < 4
+
+
+def test_spec_takes_people_and_says_what_it_does_not_know():
+    out = spec_mod.normalize({"people": [{"look": "woman", "poes": "walk", "variety": 3}, {"count": 4}, "man"]})
+    assert [e.get("look") for e in out["people"]] == ["woman", None, "man"] and out["people"][0]["variety"] == 1.2
+    assert any("poes" in n for n in out["notes"]) and any("variety" in n for n in out["notes"])
+    assert spec_mod.normalize({"trees": "english_oak"})["people"] == []
+    for wrong in ({"pose": "fly"}, {"look": "robot"}, {"path": [[0, 0]]}, {"detail": 7}):
+        with pytest.raises(ValueError):
+            spec_mod.normalize({"people": [wrong]})
+
+
+def test_nobody_stands_in_anything_or_in_anyone():
+    notes = []
+    given = cast.entries([{"count": 60, "area": {"center": [0, 0], "radius": 18}, "spacing": 1.4}], notes)
+    trunks, branch = [(3.0, 3.0, 0.8), (-2.0, 6.0, 0.5)], [(6.0, -5.0, 5.2, 0.1)]                       # the branch hangs 0.8 m over the slope
+    hill = Hill()
+    branch = [(6.0, -5.0, float(hill.height_at(6.0, -5.0)) + 0.8, 0.1)]
+    people = cast.draw(given, 1, cast.Site(hill, trunks, [(8.0, 8.0, 1.5)], branch), notes)
+    at = np.array([p.position for p in people])
+    assert len(people) == 60 and not notes
+    for x, y, r in [*trunks, (8.0, 8.0, 1.5), (-10, 0, 3.99)]:
+        assert np.hypot(at[:, 0] - x, at[:, 1] - y).min() > r
+    assert np.hypot(at[:, 0] - 6, at[:, 1] + 5).min() > 0.2
+    apart = np.linalg.norm(at[:, None] - at[None], axis=2) + 9 * np.eye(60)
+    assert apart.min() > 0.6 and np.quantile(apart.min(1), 0.7) > 0.9                                  # friends stand closer than strangers
+    again = cast.draw(given, 1, cast.Site(hill, trunks, [(8.0, 8.0, 1.5)], branch), [])
+    assert [p.position for p in again] == [p.position for p in people]
+
+
+def test_a_group_that_does_not_fit_says_so_and_one_person_is_moved_aside():
+    notes = []
+    given = cast.entries([{"position": [0.1, 0]}, {"count": 50, "area": {"center": [20, 0], "radius": 3}, "spacing": 3}], notes)
+    people = cast.draw(given, 1, cast.Site(None, [(0, 0, 0.7)]), notes)
+    assert np.hypot(*people[0].position) > 1.0 and len(people) < 20 and len(notes) == 2
+
+
+def test_people_of_a_group_differ_and_no_suit_looks_like_skin():
+    people = cast.draw(cast.entries([{"count": 80}], []), 2, cast.Site(), [])
+    assert len({p.seed for p in people}) == 80 and len({p.pose for p in people}) >= 4 and {p.look for p in people} == {"woman", "man"}
+    skin = np.array([p.skin["melanin"] for p in people])
+    assert skin.min() < 0.2 and skin.max() > 0.6
+    suits = np.array([p.suit for p in people])
+    assert suits.max() < 0.3 and len(np.unique(suits.round(3), axis=0)) > 40
+    assert (suits[:, 0] / suits[:, 2]).max() < 3.2                                                     # skin is far redder than it is blue, and lighter
+    json.dumps([p.suit for p in people])
+
+
+def test_who_somebody_is_does_not_depend_on_where_they_are_or_what_they_do(monkeypatch):
+    given = cast.entries([{"count": 5}], [])
+    monkeypatch.setattr(cast, "draw_who", lambda entry, seed, group: dict(look="man", variety=0.0, traits={}, age=40, skin={"melanin": 0.5}, hair={}, eyes={}, identity=[seed]))
+    swapped = cast.draw(given, 2, cast.Site(), [])
+    monkeypatch.undo()
+    plain = cast.draw(given, 2, cast.Site(), [])
+    assert [(p.position, p.pose, p.suit) for p in swapped] == [(p.position, p.pose, p.suit) for p in plain]
+    assert all(p.look == "man" and p.identity == [p.seed] for p in swapped)
+    notes = []
+    assert "who" not in cast.entries([{"who": {"sex": {"woman": 1}}}], notes)[0] and len(notes) == 1
+
+
+def test_walkers_follow_their_path():
+    people = cast.draw(cast.entries([{"count": 20, "path": [[0, 0], [40, 0], [40, 40]], "path_width": 2}], []), 1, cast.Site(), [])
+    for p in people:
+        x, y = p.position
+        assert p.pose == "walk" and (abs(y) < 2 or abs(x - 40) < 2)
+        along = min(abs((p.facing - b + 180) % 360 - 180) for b in ((90, 270) if abs(y) < 2 and x < 38 else (0, 90, 180, 270)))
+        assert along < 25
+
+
+def test_level_follows_the_camera_that_needs_most():
+    view = cast.View.looking("main", (0, -10, 1.6), (0, 0, 1.6), 50, (1600, 1000))
+    near, far, behind = view.pixels_tall((0, 0, 0)), view.pixels_tall((0, 90, 0)), view.pixels_tall((0, -30, 0))
+    assert near == pytest.approx(1.7 * 1600 * 50 / 36 / 10, rel=0.05) and behind == 0
+    assert cast.level_for(near) == "full" and cast.level_for(far) in (3, 4) and cast.level_for(behind) == 4 and cast.level_for(near, 2) == 2
+    assert view.pixels_tall((20, 0, 0)) == 0                                                           # beside the picture
+    levels = [cast.level_for(t) for t in (400, 200, 100, 40, 10)]
+    assert levels == ["full", 1, 2, 3, 4]
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        assert view.pixels_tall((*view.ground(rng, 5, 80), 0)) > 0
+
+
+def test_a_seat_is_found_on_the_edge_of_a_rock():
+    rock = lambda x, y: 0.46 * float(max(abs(x), abs(y)) < 0.6)
+    x, y, facing, height = cast.seat_on(rock, lambda x, y: 0.0, (-0.6, -0.6), (0.6, 0.6), 180.0)
+    assert height == pytest.approx(0.46) and -0.6 < y < -0.2 and abs(facing - 180) <= 25
+    assert cast.seat_on(lambda x, y: 0.1, lambda x, y: 0.0, (-0.6, -0.6), (0.6, 0.6)) is None
+
+
+@pytest.fixture(scope="module")
+def body():
+    if not os.path.exists(model.model_path()):
+        pytest.skip("the body model is not here: geosky people fetch")
+    from geosky.people import lod, poses, traits
+    from geosky.people.model import Model
+    m = Model()
+    small = lod.LodModel(level=3, carriers=True)
+    return poses, m, poses.Body(m).hands(), [poses.Body(small, traits.design(m, traits.LOOKS[look], seed=seed, variety=0.6), [str(n) for n in m.joint_names])
+                                             for look, seed in (("woman", 21), ("man", 34))]
+
+
+@needs_body
+def test_every_pose_has_its_feet_on_a_slope(body):
+    poses, _, fingers, bodies = body
+    ground = lambda x, y: 0.15 * np.asarray(x) - 0.2 * np.asarray(y)
+    for name in poses.POSES:
+        for one in bodies:
+            turns, shift = poses.solve(one, name, seed=4, ground=ground, fingers=fingers, seat=0.45 if name == "sit" else None, rounds=2)
+            v, _ = one(turns, shift)
+            gaps = []
+            for s in ("left", "right"):
+                foot = v[one.part(f"{s}_foot", f"{s}_toe_base")]
+                gaps.append(float((foot[:, 2] - ground(foot[:, 0], foot[:, 1])).min()))
+            assert min(gaps) > -0.004 and min(gaps) < 0.004, (name, gaps)
+            assert np.isfinite(turns).all()
+
+
+@needs_body
+def test_arms_swing_against_the_legs(body):
+    poses, _, fingers, bodies = body
+    one = bodies[0]
+    turns, shift = poses.solve(one, "walk", seed=1, fingers=fingers, moment=0, vary=0.0)
+    _, joints = one(turns, shift)
+    y = lambda n: joints[one.J[n]][1]
+    legs, arms = y("left_foot") - y("right_foot"), y("left_hand") - y("right_hand")
+    assert abs(legs) > 0.35 and legs * arms < 0
+
+
+@needs_body
+def test_two_people_never_stand_quite_alike(body):
+    poses, _, fingers, bodies = body
+    a, b = [poses.solve(bodies[0], "stand", seed=s, fingers=fingers)[0] for s in (1, 2)]
+    assert np.abs(a - b).max() > 0.03

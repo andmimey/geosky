@@ -127,9 +127,10 @@ class Person:
         pixel = np.maximum(np.where(seen, depth, np.linalg.norm(q, axis=1)), 0.01) * 2 * wide / res[0]
         return float((a / (pixel * edge * np.where(seen, 1.0, OUTSIDE)) ** 2 + 1).sum())
 
-    def view(self, camera, resolution, edge: float = 1.0) -> dict:
+    def view(self, camera, resolution, edge: float = 1.0, most: float = MOST_QUADS) -> dict:
         """Make the person as fine as this camera needs: skin divided until its edges are ``edge`` pixels long, hair
-        thinned with distance, and down on the skin when the camera is within half a meter."""
+        thinned with distance, and down on the skin when the camera is within half a meter. ``most`` is
+        the number of quads to stay under, for a scene that holds more than this person."""
         bpy.context.view_layer.update()
         eye = np.array(camera.matrix_world.translation)
         gap = np.linalg.norm(self.vertices @ np.array(self.body.matrix_world)[:3, :3].T
@@ -147,15 +148,15 @@ class Person:
         for m in [m for m in bpy.data.materials if m.name.startswith("hair_") and not m.users]:   # of the hair before
             bpy.data.materials.remove(m)
         count = self.quads_for(camera, resolution, edge)
-        if count > MOST_QUADS:
-            edge *= float(np.sqrt(count / MOST_QUADS)) * 1.05
+        if count > most:
+            edge *= float(np.sqrt(count / most)) * 1.05
         fine = self.body.modifiers.new("fine", "SUBSURF")
         fine.levels, fine.use_adaptive_subdivision, fine.adaptive_space, fine.adaptive_pixel_size = 1, True, "PIXEL", edge
         cycles = bpy.context.scene.cycles
         cycles.dicing_camera, cycles.offscreen_dicing_scale, cycles.max_subdivisions = camera, OUTSIDE, 9
         for name in ("skin", "hands"):
             skin.set_view(camera, resolution, self.materials[name])
-        return {"distance": round(distance, 3), "quads": round(min(count, MOST_QUADS)), "edge_pixels": round(edge, 2),
+        return {"distance": round(distance, 3), "quads": round(min(count, most)), "edge_pixels": round(edge, 2),
                 "hairs": {s.name: len(s) for s in drawn}}
 
 
@@ -168,23 +169,25 @@ def _own(ob, name):
 
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
-          suit: bool | None = True, age: float | None = None, look: str = "woman") -> Person:
+          suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
-    body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes; False or
-    None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
-    be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently."""
+    body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes, or its
+    color in linear RGB; False or None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
+    be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently.
+    ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground."""
     with_age = years.settings(age, look, getattr(skin_params, "seed", 0)) if age is not None else {"skin": {}, "hair": {}}
     skin_params, hair = years.fill(SkinParams, skin_params, with_age["skin"]), years.fill(HairParams, hair, with_age["hair"])
     if age is not None:
         identity = years.older(model, identity, age)
     name = name or f"person_{next(_number)}"
     eyes = eyes or EyeParams(skin=skin_params.melanin)
-    figure = Figure.from_model(model, identity, rotations=rotations)
+    figure = Figure.from_model(model, identity, rotations=rotations, translation=shift)
     if age is not None:
         figure = years.sag(figure, age)
-    figure.vertices[:, 2] -= figure.vertices[:, 2].min()
+    if shift is None:
+        figure.vertices[:, 2] -= figure.vertices[:, 2].min()
     figure = ears.fold(figure)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
     figure = faces.settle_teeth(figure, skin_params.seed)
@@ -205,7 +208,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
     _own(hands.add(body, made, materials["hands"], materials["nails"]), name)
     if suit:
-        materials["suit"] = suits.wear(body, data, materials)
+        materials["suit"] = suits.wear(body, data, materials, suits.COLOR if suit is True else suit)
     sheets = face.add_parts(body, parts, eyes)
     for ob in sheets:
         _own(ob, name)

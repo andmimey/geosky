@@ -89,6 +89,18 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
   paints), `wet` lets it glisten and `lift` floats it. See "A small world".
+- `people` (experimental; needs `geosky people fetch` once): a list of persons and groups. A person: `{"look": "woman",
+  "pose": "walk", "position": [3, -6], "facing": 180, "look_at": "main"}`; `seed` makes it someone else, `age` is 20 to 85, and `skin`, `hair`, `eyes`,
+  `hands` and `suit` (a color) take a word, a number or parameters. A `count` makes it a group: `area` with a `center` and a
+  `radius` or `size`, or `{"view": "main", "near": 8, "far": 150}` for the ground a camera sees, or a `path` of points to walk along;
+  `look`, `skin`, `hair`, `pose` may be lists there, and every person draws one; `age_range` mixes ages. Poses: `stand`, `stand_even`, `walk` (`moment` 0 to
+  5), `look_up`, `hands_on_hips`, `sit` (`"on": "rocks.0"` or a height such as 0.45), `sit_ground`, `lean` (`"on": "trees.0"`). Feet
+  follow the ground; nobody stands in a trunk, a rock, low branches, water or someone else, and the notes say who was moved.
+  Each person is drawn as finely as the camera that shows them largest needs: from 300 pixels tall in full (half a minute and more
+  each, so mind groups close to a camera), below that at four cheaper levels. `parts.people` of the report gives level and place of each.
+  A camera can look at someone: `{"look_at": "people.0", "distance": 0.8}` is a portrait from the side they face, `"part": "figure"`
+  the whole body, `azimuth` and `elevation` go round them. `"people.1.4"` is the fifth of a group. Tall grass hides feet: use
+  `park` or `lawn` where they should show. See `examples/oak_walk.json` and `examples/people_meadow.json`.
 - `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
   branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`

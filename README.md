@@ -214,6 +214,18 @@ the body has no toes, so they are cut into its feet when a picture is made. `peo
 with the palms to the thighs, and `weight="right"` puts the weight on one leg. `geosky params skin`, `eyes`, `hair` and `hands` list what can be
 changed, and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
 
+People stand in scenes like trees and rocks, near by or far off, alone or as a crowd:
+
+```json
+"people": [{"look": "woman", "pose": "walk", "position": [0, 0], "facing": 210},
+           {"count": 30, "area": {"view": "main", "near": 8, "far": 150}}],
+"cameras": [{"name": "main", "location": [0, -9], "look_at": [0, 0, 1.5]},
+            {"name": "face", "look_at": "people.0", "distance": 0.8}]
+```
+
+They walk, stand, sit on the ground or on a rock, look up or lean on a trunk, with their feet on the slope they stand on
+(`geosky/people/poses.py`), and each is drawn as finely as the nearest camera needs. `geosky params people` lists what can be set.
+
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
 for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two
 hundred different people in 75 ms. Its docstring says what each level gives up and from what distance that

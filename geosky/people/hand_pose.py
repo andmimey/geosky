@@ -150,15 +150,15 @@ def _soles(model, vertices, joints) -> dict:
     return soles
 
 
-def _stance(model, joints, soles, weight, feet):
+def _stance(model, joints, soles, weight, feet, much=1.0):
     """A person who stands on one leg and rests the other (contrapposto): turns about the axes of the world for hips, spine, neck
-    and legs, each on top of its parent's. ``feet`` is half the distance between the ankles, in meters.
+    and legs, each on top of its parent's. ``feet`` is half the distance between the ankles, in meters, and ``much`` how far hips and chest tilt.
 
     ``soles`` is from ``_soles``. The hip over the standing leg goes up and out, the other knee bends for it, the chest leans back over the standing foot and
     the head stays level. The legs are solved from where the feet are, so both soles lie flat."""
     J, s = model.J, 1.0 if weight == "left" else -1.0
     turn = lambda *degrees: _matrix([0.0, 0.0, 1.0], np.radians(degrees[1])) @ _matrix([0.0, 1.0, 0.0], np.radians(degrees[0]))
-    hips, chest, head = turn(-5.0 * s, 5.0 * s), turn(3.0 * s, -4.0 * s), turn(0.5 * s, 2.0 * s)
+    hips, chest, head = (turn(much * a * s, much * b * s) for a, b in ((-5.0, 5.0), (3.0, -4.0), (0.5, 2.0)))
     w = np.zeros((model.nj, 3))
     w[J["hips"]] = _vector(hips)
     for n in ("spine_1", "spine_2", "spine_3"):
