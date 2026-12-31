@@ -21,7 +21,7 @@ from ..paramset import P, ParamSet
 from . import basin, optics, sheet
 from .basin import Pool
 from .surf import Beach, Surf
-from .waves import PATCHES, Sea, Waves
+from .waves import PATCHES, Sea, Waves, ease
 
 KINDS = ("still", "sea")
 #: What a preset can say about where it belongs.
@@ -324,7 +324,7 @@ def surface(body: Body, eye: sheet.Eye, waves: Waves) -> Surface | None:
     east, north, rise = np.zeros_like(x), np.zeros_like(x), np.zeros_like(x)
     # Waves die out where the water is shallower than they are high.
     tall = max(waves.sea.height, 0.02)
-    left = basin._ease(0.0, max(1.5 * tall, 0.10), depth)
+    left = ease(0.0, max(1.5 * tall, 0.10), depth)
     if surf is not None:
         left = np.minimum(left, surf.open_sea(x, y))
     if waves.sea.height > FLAT:

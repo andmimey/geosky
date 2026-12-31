@@ -16,13 +16,9 @@ import numpy as np
 
 from ..ground import terrain_erosion as erosion
 from ..ground.terrain_noise import fbm2, noise2
+from .waves import ease
 
 DRY = 500.0            # "meters above the water" for ground that has nothing to do with it
-
-
-def _ease(lo, hi, x):
-    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 @dataclass
@@ -131,11 +127,11 @@ class Basin:
         u, v = dx * np.cos(bearing) + dy * np.sin(bearing), dy * np.cos(bearing) - dx * np.sin(bearing)
         far = np.hypot(u / (1.0 + 0.35 * irregular), v * (1.0 + 0.25 * irregular)) / radius
         bays = fbm2(gx / (0.95 * radius) + 5.1, gy / (0.95 * radius), seed + 5502, 4, gain=0.48)
-        rise = far + 0.62 * irregular * bays * _ease(0.15, 0.8, far)
+        rise = far + 0.62 * irregular * bays * ease(0.15, 0.8, far)
         if level is None:
             level = float(np.percentile(land[np.abs(rise - 1.0) < 0.12], 34.0)) - 0.02 * min(radius, 20.0)
         # The shore follows the land: out into the low ground, back from the high ground.
-        rise = rise + 0.45 * irregular * np.tanh((land - level) / (0.16 * radius)) * _ease(0.2, 0.9, rise)
+        rise = rise + 0.45 * irregular * np.tanh((land - level) / (0.16 * radius)) * ease(0.2, 0.9, rise)
         window.values = rise
         return cls(float(level), float(depth), float(radius), window, int(seed))
 
@@ -152,10 +148,10 @@ class Basin:
         uneven = 0.85 + 0.15 * np.clip(noise2(px / (0.35 * self.radius), py / (0.35 * self.radius), self.seed + 5503), -1.0, 1.0)
         # A shelf where one can wade, then the slope into the deep part, then a flat floor.
         wade = min(0.18 * self.radius, 0.25 * self.depth)
-        bed = self.level - uneven * (wade * _ease(0.0, 0.22, inside) * 0.8 + (self.depth - 0.8 * wade) * _ease(0.10, 0.78, inside))
+        bed = self.level - uneven * (wade * ease(0.0, 0.22, inside) * 0.8 + (self.depth - 0.8 * wade) * ease(0.10, 0.78, inside))
         up = np.clip(r - 1.0, 0.0, None)
         bank = self.level + np.minimum(0.16 * up * self.radius, 0.35 + 0.05 * up * self.radius)
-        keep = _ease(0.02, self.BANK, up)
+        keep = ease(0.02, self.BANK, up)
         banks = bank * (1.0 - keep) + z[near] * keep
         out[near] = np.where(r < 1.0, bed, banks)
         return out
@@ -312,7 +308,7 @@ def lay(land, pools: list[Pool], runup: list[float] | None = None, bare: float =
         above[near] = np.minimum(above[near], points[near, 2] - pool.level - run)
     surface["layers"]["shore"] = above
     # Grass stands down to the water's edge, thinly over the last hand's width, and not on a beach.
-    surface["layers"]["dry"] = _ease(0.0, 0.08, above - bare).astype(np.float32)
+    surface["layers"]["dry"] = ease(0.0, 0.08, above - bare).astype(np.float32)
     sampler.pools = list(pools)
 
 

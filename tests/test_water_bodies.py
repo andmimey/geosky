@@ -196,6 +196,17 @@ def test_waves_run_up_the_sand_and_no_farther(beach):
     assert 0.3 < run < 1.5 and 0.5 * run < highest < 2.0 * run
 
 
+def test_the_edge_of_the_water_moves_no_faster_than_water_runs(beach):
+    x, y = np.meshgrid(np.linspace(-40, 40, 41), np.arange(20.0, 56.0, 0.05))
+    edges = []
+    for t in np.arange(0.0, 24.0, 0.1):
+        wet = Surf(beach, 1.0, 8.0, 160.0, 3, t).at(x, y, -shore(x, y))["rise"] - shore(x, y) > 0.0
+        edges.append(np.where(wet.any(axis=0), y[np.argmax(wet, axis=0), 0], np.nan))       # the place highest up the beach that is wet
+    speed = np.abs(np.diff(edges, axis=0)) / 0.1
+    assert np.nanmax(speed) < 9.0 and np.nanpercentile(speed, 99.0) < 5.0
+    assert np.nanmin(np.ptp(edges, axis=0)) > 2.0                                            # and it does move
+
+
 # ------------------------------------------------------------------------------------------- light
 
 def test_clear_water_is_blue_and_what_is_in_it_shows():

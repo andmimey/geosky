@@ -9,7 +9,7 @@ moment always looks the same and nothing is carried from one picture to the next
 
 Heights grow as the wave slows (G. Green, 1837) until they reach about 0.8 of the depth and break (J. McCowan, 1894); in
 the surf a wave keeps about 0.6 of the depth. How high the water runs up a beach is from H. F. Stockdon and others, "Empirical
-parameterization of setup, swash, and runup", Coastal Engineering 53, 2006, and its tongue climbs and falls back as a ball
+parameterization of setup, swash, and runup", Coastal Engineering 53, 2006, and its tongue climbs and falls back about as a ball
 thrown up a slope does (M. C. Shen and R. E. Meyer, "Climb of a bore on a beach", Journal of Fluid Mechanics 16, 1963).
 
 The surface is one height over each place, so a crest can stand up steeply and fall into foam, but not curl over.
@@ -24,16 +24,11 @@ import numpy as np
 from ..ground.terrain_erosion import blur
 from ..ground.terrain_noise import noise2
 from .basin import Window, survey
-from .waves import GRAVITY
+from .waves import GRAVITY, ease
 
 BREAKS_AT = 0.80        # height over depth at which a crest falls
 KEEPS = 0.58            # height over depth that a broken wave keeps
 OLDEST = 4              # crests whose foam is still followed
-
-
-def _ease(lo, hi, x):
-    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 def wave_number(period: float, depth) -> np.ndarray:
@@ -137,6 +132,9 @@ class Surf:
         d = beach.depth
         self.reach = 0.5 * d.cell * (d.values.shape[0] - 1)
         self.middle = d.x0 + self.reach, d.y0 + self.reach
+        # Water thrown up a slope comes back after 2 u / (g slope) seconds, with u from the height it reaches. On a flat beach the next
+        # wave runs into it before that.
+        self.swash = float(np.clip(2.0 * np.sqrt(2.0 * self.run / GRAVITY) / beach.slope, 1.2 * period, 2.0 * period))
         # Small waves make less foam, and it is gone sooner.
         self.white, self.lasts = float(min(1.0, (height / 0.7) ** 0.6)), float(np.clip(0.45 + 0.55 * height, 0.5, 1.4))
         self.deep = 4.0 * height + 1.0, 1.7 * height + 0.4    # the surf takes over from the open sea between these depths
@@ -145,11 +143,11 @@ class Surf:
     def edge(self, x, y) -> np.ndarray:
         """1 around the place the surf was worked out for, 0 at the rim of that area."""
         out = np.maximum(np.abs(x - self.middle[0]), np.abs(y - self.middle[1])) / self.reach
-        return 1.0 - _ease(0.80, 0.98, out)
+        return 1.0 - ease(0.80, 0.98, out)
 
     def open_sea(self, x, y) -> np.ndarray:
         """Share of the open sea's long waves that is left at points: 1 far out, 0 where the surf has taken over."""
-        return 1.0 - (1.0 - _ease(self.deep[1], self.deep[0], self.beach.depth.at(x, y))) * self.edge(x, y)
+        return 1.0 - (1.0 - ease(self.deep[1], self.deep[0], self.beach.depth.at(x, y))) * self.edge(x, y)
 
     # ---------------------------------------------------------------------------------- the surface
     def _crests(self, x, y):
@@ -161,7 +159,8 @@ class Surf:
         for k in range(1, -OLDEST, -1):
             number = newest + k
             late = 0.13 * noise2(s / 55.0, number * 3.71 + 0.5, self.seed + 41) + 0.03 * noise2(s / 9.0, number * 5.3 + 0.5, self.seed + 42)
-            size = 1.0 + 0.55 * noise2(s / 75.0, number * 1.31 + 0.5, self.seed + 43) + 0.30 * noise2(number * 0.23, np.full_like(s, 0.5), self.seed + 44)
+            size = (1.0 + 0.55 * noise2(s / 75.0, number * 1.31 + 0.5, self.seed + 43) + 0.30 * noise2(s / 21.0, number * 2.93 + 0.5, self.seed + 50)
+                    + 0.30 * noise2(number * 0.23, np.full_like(s, 0.5), self.seed + 44))
             yield (count - number - late) * self.period, np.clip(size, 0.3, 1.7), number, s
 
     def at(self, x, y, depth) -> dict[str, np.ndarray]:
@@ -176,33 +175,38 @@ class Surf:
         for age, size, number, s in self._crests(x, y):
             tall = size * grown
             near = tall / (BREAKS_AT * broad)
-            broken = _ease(0.86, 1.25, near)
-            steep = _ease(0.35, 1.0, near)
+            broken = ease(0.86, 1.25, near)
+            steep = ease(0.35, 1.0, near)
             limit = KEEPS * broad * 1.18
             tall = tall / (1.0 + (tall / limit) ** 4) ** 0.25
             # A long round swell, then a peak with flat water between, then a wall of water with a long back.
-            before = (0.20 - 0.10 * _ease(0.0, 0.6, steep)) * (1.0 - steep) + np.maximum(1.0 * tall / (speed * self.period), 0.018) * steep
-            behind = 0.20 - 0.09 * _ease(0.0, 0.7, steep) + 0.13 * broken
+            before = (0.20 - 0.10 * ease(0.0, 0.6, steep)) * (1.0 - steep) + np.maximum(1.0 * tall / (speed * self.period), 0.018) * steep
+            behind = 0.20 - 0.09 * ease(0.0, 0.7, steep) + 0.13 * broken
             u = age / self.period
             shape = 1.0 / np.cosh(np.clip(np.where(u < 0.0, u / before, u / behind), -30.0, 30.0)) ** 2
             # Less its own mean, so that waves neither add water nor take any. The shares of neighboring crests add up to one.
             wave += tall * (shape - (before + behind) * np.clip(1.0 - np.abs(u), 0.0, 1.0))
+            # The white water of a broken crest is lumpy, and boils as it goes.
+            boil = noise2(s / 1.7 + 2.3 * age, number * 7.3 + 0.8 * self.time, self.seed + 47) + 0.5 * noise2(s / 0.6 - 4.0 * age, number * 5.9 + 1.7 * self.time, self.seed + 49)
+            wave += 0.28 * broken * tall * shape * boil
             # A broken crest tumbles down its own front, so that is white as well. The foam stays where it was made while the crest runs on.
-            made = _ease(-2.8 * before * self.period, -1.1 * before * self.period, age)
+            made = ease(-2.8 * before * self.period, -1.1 * before * self.period, age)
             since = np.maximum(age, 0.0) / self.lasts
-            left = self.white * (0.68 * np.exp(-since / 1.2) + 0.32 * np.exp(-since / 5.0))
+            thick = np.clip(0.75 + 0.7 * noise2(s / 11.0, number * 3.3 + 0.5, self.seed + 48), 0.25, 1.2)
+            left = self.white * (0.68 * np.exp(-since / (1.2 * thick)) + 0.32 * thick * np.exp(-since / 5.0))
             clear *= 1.0 - np.clip(broken * made * left, 0.0, 1.0)
             # On the beach the water of the crest climbs as a tongue and falls back.
             lobes = size * (1.0 + 0.32 * noise2(s / 7.0, number * 2.17 + 0.5, self.seed + 45) + 0.12 * noise2(s / 2.6, number * 4.1 + 0.5, self.seed + 46))
-            v = np.clip(age / (1.15 * self.period), 0.0, 1.0)
-            tongue = self.run * lobes * (4.0 * v * (1.0 - v)) ** 0.85
+            v = np.clip(age / self.swash, 0.0, 1.0)
+            up, down = np.clip(v / 0.45, 0.0, 1.0), np.clip((v - 0.45) / 0.55, 0.0, 1.0)
+            tongue = self.run * lobes * (1.0 - (1.0 - up) ** 1.7) * np.cos(0.5 * np.pi * down) ** 2      # it slows down climbing, and seeps away at last
             climb = np.maximum(climb, tongue)
-            bare *= 1.0 - 0.55 * self.white * np.where(age > 0.0, np.exp(-since / 2.2), 0.0) * _ease(0.0, 0.12, v)
+            bare *= 1.0 - 0.55 * self.white * np.where(age > 0.0, np.exp(-since / 2.2), 0.0) * ease(0.0, 0.12, v)
         # Thin at its tip and level behind: the water lies on the sand and does not cut into it.
         over = climb - 0.18 * self.run + depth
         film = np.where(over > 0.0, over ** 2 / (np.abs(over) + 0.10), np.maximum(over, -0.25))
         sheet = film - depth
-        mixed = _ease(0.02, 0.30 + 0.35 * self.height, depth)
+        mixed = ease(0.02, 0.30 + 0.35 * self.height, depth)
         rise = share * (sheet * (1.0 - mixed) + wave * mixed) + (1.0 - share) * np.where(depth > 0.0, 0.0, -0.02)
         tip = np.where(over > 0.0, np.exp(-over / 0.035), 0.0)
         ashore = np.maximum(tip * 0.85, 1.0 - bare)

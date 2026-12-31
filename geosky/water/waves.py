@@ -99,13 +99,13 @@ class Sea:
         if not hasattr(self, "_bent"):
             grid = np.geomspace(1e-3, 3.0 * SMALLEST, 1500)
             slope = spectrum(grid, self.wind, self.fetch) * grid ** 2
-            free = _ease(np.log(3.0), np.log(12.0), np.log(grid / self._peak()))
+            free = ease(np.log(3.0), np.log(12.0), np.log(grid / self._peak()))
             whole, short = np.trapezoid(slope, grid), np.trapezoid(slope * free, grid)
             goal = steepness(self.wind)
             bent = float(np.clip(1.0 + (goal - whole) / max(short, 1e-12), 0.25, 2.0))
             self._bent = bent, float(min(1.0, goal / max(whole + (bent - 1.0) * short, 1e-12)))
         bent, all_of_it = self._bent
-        return all_of_it * (1.0 + (bent - 1.0) * _ease(np.log(3.0), np.log(12.0), np.log(k / self._peak())))
+        return all_of_it * (1.0 + (bent - 1.0) * ease(np.log(3.0), np.log(12.0), np.log(k / self._peak())))
 
     @property
     def height(self) -> float:
@@ -119,7 +119,8 @@ class Sea:
         return float(np.trapezoid(spectrum(grid, self.wind, self.fetch) * self._tail(grid) * grid ** 2, grid))
 
 
-def _ease(lo, hi, x):
+def ease(lo, hi, x):
+    """0 below ``lo``, 1 above ``hi`` and a smooth step between them."""
     t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
@@ -289,7 +290,7 @@ class Waves:
         for pair in zip(moments[::2], moments[1::2]):
             for moment, press in zip(pair, self._sum(*(self._heights(index, m * every) * long for m in pair))):
                 age = self.time - moment * every
-                size = np.maximum(size, _ease(0.80 * limit, 1.25 * limit, press) * _ease(0.0, 0.45, age) * np.exp(-age / last) * _ease(1.6 * last, 1.2 * last, age))
+                size = np.maximum(size, ease(0.80 * limit, 1.25 * limit, press) * ease(0.0, 0.45, age) * np.exp(-age / last) * ease(1.6 * last, 1.2 * last, age))
         return size
 
 

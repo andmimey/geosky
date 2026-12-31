@@ -186,6 +186,9 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     top = p.snow_line if p.snow_line is not None and p.snow_line > 0.0 else 1.6 * max(p.relief, 1.0)
     ragged = g.add(g.mul(g.sub(patch, 0.5), 24.0), g.mul(g.sub(ledges, 0.5), 62.0), g.mul(g.sub(tuft, 0.5), 9.0),
                    g.step(height, 0.35 * top, 1.1 * top, 0.0, 15.0))
+    if shore is not None:
+        # Sand and silt settle on the bed of still water and leave only its steepest rock bare.
+        ragged = g.add(ragged, g.step(above, -0.25, 0.35, -25.0, 0.0))
     steep = g.add(slope, ragged, g.mul(hollow, -7.0))
     loose = g.add(slope, ragged, g.mul(hollow, 10.0), g.mul(flow, 6.0))
     scree_mask = g.mul(g.step(loose, p.rock_slope - 9.0, p.rock_slope - 3.0), p.scree)
@@ -219,6 +222,8 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         holds = g.add(slope, g.mul(g.sub(patch, 0.5), 22.0), g.mul(g.sub(ledges, 0.5), 30.0), g.mul(hollow, -12.0))
         snow_mask = g.mul(g.step(lying, p.snow_line - 0.06 * span, p.snow_line + 0.10 * span),
                           g.step(holds, 54.0, 47.0))
+        if shore is not None:
+            snow_mask = g.mul(snow_mask, g.step(above, 0.0, 0.1))
         color = g.mix(snow_mask, color, SNOW)
         relief_fine = g.mix_value(snow_mask, relief_fine, g.mul(patch, 0.25))
         roughness = g.mix_value(snow_mask, roughness, g.step(patch, 0.35, 0.65, 0.48, 0.72))
