@@ -462,10 +462,21 @@ def _upper_part(last, params):
     rows = v.shape[1]
     far = np.concatenate([np.zeros((around, 1)), np.cumsum(np.linalg.norm(np.diff(v, axis=1), axis=2), axis=1)], axis=1)
     edge = far[:, up - 1:up]
-    marks = {"from_sole": far, "from_edge": edge - far, "along": (v[..., 1] - last.start) / last.length, "across": v[..., 0] / last.wide,
+    marks = {"from_sole": far, "from_edge": edge - far, "along": (v[..., 1] - last.start) / last.length, "across": v[..., 0] / last.wide, **_threads(last, v, up),
              "lining": np.broadcast_to(np.arange(rows)[None] > up + 3, far.shape).astype(float), "collar": np.broadcast_to(collar[:, None], far.shape),
              **{name: np.concatenate([x, np.repeat(x[:, -1:], rows - up, 1)], axis=1) for name, x in (("panel", panel), ("run", run))}}
     return Part(v.reshape(-1, 3), _quads(around, rows), {k: np.asarray(x, float).reshape(-1) for k, x in marks.items()}), outer[::2, ::2], n[::2, ::2]
+
+
+def _threads(last, v, up):
+    """Where the threads of a canvas run, across the shoe and along it, in meters."""
+    # over the toes the cloth lies flat and is pulled down at the rim: straight threads seen from above, and longer by what the rim falls
+    crown = v[:, :up, 2].max()
+    fall = np.maximum(0, crown - v[..., 2])
+    out = unit(np.c_[_finer(last.out, 0, True), np.zeros(len(v))])
+    warp = v[..., 0] + 0.8 * fall * out[:, None, 0]
+    weft = v[..., 1] + 0.8 * fall * out[:, None, 1]
+    return {"warp": warp, "weft": weft}
 
 
 def _creases(last, v, wear):
@@ -645,7 +656,8 @@ def _laces(last, outer, normals, tongue, params):
     """Bars straight across from eyelet to eyelet, and a bow at the top that lies down on both sides."""
     m, rows = last.m, last.m["rows"]
     leather = params.model == "leather"
-    wide, thick = (0.0030, 0.0022) if leather else (0.0072, 0.0017)
+    wide, thick = (0.0024, 0.0018) if leather else (0.0055, 0.0014)
+
     edge, along = _opening(last)
     depth = 0.0095 if leather else 0.0100                                 # eyelets lie so far from the edge
     pieces, eyelets = [], []
@@ -753,6 +765,7 @@ def make(foot: Foot
     upper, outer, normals = _upper_part(last, params)
     tongue, over = _tongue(last, outer, params)
     laces, eyelets = _laces(last, outer, normals, over, params)
+    tongue.marks.update(warp=tongue.v[:, 0], weft=np.asarray(tongue.marks["along"]) * 0.11)
     parts = {"upper": upper, "tongue": tongue, "sole": _sole(last, params, lifted), "laces": laces,
              "eyelets": _rings(eyelets, 0.0026, 0.0009) if params.model == "sneaker" else _rings(eyelets, 0.0017, 0.0005)}
     if params.model == "leather":
@@ -805,7 +818,7 @@ def _materials(params: ShoeParams) -> dict:
         if canvas:
             x = g.xyz(at)
             wave = lambda v: g.math("SINE", g.mul(v, 2 * np.pi / (1.1 * MM)))
-            weave = g.mul(wave(g.sub(g.math("ABSOLUTE", x[0]), x[2])), wave(g.sub(x[1], g.mul(x[2], 0.6))))       # never both the same way, wherever the shoe turns
+            weave = g.mul(wave(g.attr("warp")), wave(g.attr("weft")))
             lint = g.noise(at, 1500.0, 2.0)
             return g.mix(g.ramp(g.add(g.mul(weave, 0.25), big), 0.25, 0.75), times(base, 0.86 * dull), times(base, 1.06 * dull)), 0.90, \
                 g.add(g.mul(weave, 0.07 * MM), g.mul(lint, 0.08 * MM))

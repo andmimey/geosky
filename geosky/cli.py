@@ -205,6 +205,32 @@ def cmd_people(a) -> int:
     return 0
 
 
+def _dress(who: dict) -> str | None:
+    """The garment file for the person that ``person.portrait`` will make of ``who``; None, and a word why, if there can be none."""
+    from .people import Model, age as years, dressing, hand_pose, population, traits
+    model, age = Model(), who["age"]
+    if who.get("who") is not None:
+        mix = {"preset": who["who"]} if isinstance(who["who"], str) else dict(who["who"])
+        mix["traits"] = {**(mix.get("traits") or {}), **who["traits"]}
+        drawn = population.draw(model, {**mix, **({"age": age} if age is not None else {})}, seed=who["seed"])
+        identity, age = drawn.identity, drawn.age
+    else:
+        identity = traits.design(model, {**traits.LOOKS[who["look"]], **who["traits"]}, seed=who["seed"], variety=who["variety"])
+    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
+    if age is not None:
+        identity = years.older(model, identity, age)                # as person.build does it, after the stance is worked out
+    try:
+        if dressing.find(identity, turns) is None and dressing.available():
+            print("geosky: sewing and draping clothes for this person, once; some minutes", file=sys.stderr)
+        return os.path.abspath(dressing.wear(identity, turns))
+    except dressing.MissingSolver as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return None
+    except dressing.NotWorn as err:
+        print(f"geosky: {err}. The plain suit stays on", file=sys.stderr)
+        return None
+
+
 def cmd_person(a) -> int:
     given = lambda text: json.loads(text) if text else {}
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
@@ -216,6 +242,8 @@ def cmd_person(a) -> int:
             "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
     if a.who:
         args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
+    if a.clothes and not a.bare:
+        args["clothes"] = _dress(args)
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
@@ -301,6 +329,7 @@ def main(argv=None) -> int:
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
     po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
+    po.add_argument("--clothes", action="store_true", help="trousers and a T-shirt, sewn and draped to this body (the first time takes minutes)")
     po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')
     po.add_argument("--bare", action="store_true", help="without the plain suit")
     po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")

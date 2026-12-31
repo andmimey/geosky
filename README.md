@@ -172,7 +172,7 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 ## People (experimental)
 
 A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes, hair,
-nails and toes. No clothes yet, only shoes: until then they wear a plain dark suit (`--bare` leaves it off).
+nails and toes. They wear a plain dark suit (`--bare` leaves it off), or real clothes: `--clothes` sews trousers and a T-shirt to the body's own measures.
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
@@ -184,6 +184,7 @@ geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_wi
 geosky person man --sculpt '{"lean": 0.7, "nose_bump": 0.6}'      # hollow cheeks, a clear jaw, a bent nose
 geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
 geosky person man --views figure     # from head to foot, the weight on one leg
+geosky person woman --clothes --views figure   # sewn and draped: 1 to 6 minutes the first time, then kept; needs `geosky native`
 geosky person man --views figure,foot --shoes leather          # or sneaker, or JSON with a color and a sole height
 ```
 

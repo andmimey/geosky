@@ -1,0 +1,329 @@
+"""Sewn clothes: drafting, measures, the wardrobe's key, and what happens without a solver. NumPy only; no solver is run.
+
+Tests that need the body file are skipped until ``geosky people fetch`` has been run."""
+import sys
+
+import numpy as np
+import pytest
+
+_kept = {n: m for n, m in sys.modules.items() if n.split(".")[0] == "scipy"}
+sys.modules.update({n: None for n in [*_kept, "scipy", "scipy.spatial"]})       # nothing here may lean on it
+try:
+    from geosky.people import dressing                                # noqa: E402
+    from geosky.people.dressing import geometry, solver, wardrobe     # noqa: E402
+    from geosky.people.dressing.timeline import timeline              # noqa: E402
+finally:                                                              # and the tests that follow get it back
+    for _name in ("scipy", "scipy.spatial"):
+        sys.modules.pop(_name, None)
+    sys.modules.update(_kept)
+
+
+@pytest.fixture(autouse=True)
+def nobody_solves(monkeypatch):
+    monkeypatch.delenv(solver.VARIABLE, raising=False)
+    monkeypatch.setattr(solver, "core", lambda: None)
+    solver.use(None)
+    yield
+    solver.use(None)
+
+
+@pytest.fixture(scope="module")
+def people():
+    from geosky.people import Model, traits
+    try:
+        m = Model()
+    except Exception as exc:
+        pytest.skip(f"no body file: {exc}")
+    from geosky.people.dressing.body import Person
+    return {look: Person(identity=traits.design(m, traits.LOOKS[look], seed=1, variety=0.6)) for look in ("woman", "man")}
+
+
+@pytest.fixture(scope="module")
+def drafts(people):
+    from geosky.people.dressing.dress import cut
+    return {k: cut(p, ("trousers", "tee"), 0.02) for k, p in people.items()}
+
+
+def test_triangles_fill_the_square_and_no_point_lies_in_a_circle():
+    p = np.random.default_rng(2).random((120, 2))
+    t = geometry.delaunay(p)
+    a, b, c = p[t[:, 0]], p[t[:, 1]], p[t[:, 2]]
+    area = 0.5 * ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
+    h = p[geometry.hull(p)]
+    whole = 0.5 * (h[:, 0] * np.roll(h[:, 1], -1) - h[:, 1] * np.roll(h[:, 0], -1)).sum()
+    assert (area > 0).all() and np.isclose(area.sum(), whole)
+    d = 2 * ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
+    bb, cc = ((b - a) ** 2).sum(1), ((c - a) ** 2).sum(1)
+    mid = a + np.c_[(c - a)[:, 1] * bb - (b - a)[:, 1] * cc, (b - a)[:, 0] * cc - (c - a)[:, 0] * bb] / d[:, None]
+    r = np.linalg.norm(mid - a, axis=1)
+    assert (np.linalg.norm(p[None] - mid[:, None], axis=2) > r[:, None] - 1e-9).all()
+
+
+def test_the_curve_keeps_its_points_and_never_overshoots():
+    x, y = np.array([0.0, 1.0, 2.0, 5.0]), np.array([0.0, 3.0, 3.1, 1.0])
+    assert np.allclose(geometry.monotone(x, y, x), y)
+    fine = geometry.monotone(x, y, np.linspace(0, 5, 400))
+    assert fine.min() >= 0 and fine.max() <= 3.1 + 1e-12
+
+
+def test_parts_that_do_not_touch_get_their_own_number():
+    mark = geometry.parts([(0, 1), (1, 2), (4, 3)], 6)
+    assert mark[0] == mark[1] == mark[2] and mark[3] == mark[4] and len(set(mark)) == 3
+
+
+def test_a_cut_through_the_body_is_measured_all_round():
+    from geosky.people.dressing.measure import girth
+    a = np.linspace(0, 2 * np.pi, 400, endpoint=False)
+    assert np.isclose(girth(np.c_[0.1 * np.cos(a), 0.1 * np.sin(a)]), 0.2 * np.pi, rtol=1e-3)
+
+
+def test_measures_are_a_persons(people):
+    from geosky.people.dressing.measure import measure
+    for p in people.values():
+        m = measure(p)
+        assert 70 < m["bust"] < 130 and 50 < m["waist"] < m["hips"] < 130
+        L = m["_levels"]
+        assert L["crotch"] < L["hips"] < L["waist"] < L["bust"] < L["neck"]
+
+
+def test_every_piece_is_a_sheet_without_folded_triangles(drafts):
+    for m, garments in drafts.values():
+        for g in garments:
+            for p in g.pieces:
+                a, b, c = (p.uv[p.tri[:, k]] for k in range(3))
+                area = (b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]
+                assert (area > 0).all() or (area < 0).all()
+                assert len(np.unique(p.tri)) == len(p.uv)
+
+
+def test_a_shirt_narrower_than_the_bust_is_sewn_wide_enough_to_pass_it(drafts):
+    for m, garments in drafts.values():
+        tee = garments[1]
+        front, back = tee.pieces[:2]
+        round_ = 2 * (front.uv[front.runs["side L"], 0] + back.uv[back.runs["side L"], 0])
+        assert round_.min() * tee.info["wide"] >= m["bust"] / 100
+        assert tee.info["wide"] < 1.2
+
+
+def test_the_trousers_waist_fits_the_waist(drafts):
+    for m, garments in drafts.values():
+        assert garments[0].info["waist"] < garments[0].info["hip"]
+
+
+def test_the_timeline_rises_and_the_shrinking_shirt_ends_at_its_own_size():
+    cloth = {"name": "tee", "param": {"friction": 0.25, "bend": 1.2}, "press": 12.0, "wide": 1.1}
+    line = timeline({"sew": 1.4, "hold": 0.3, "fall": 0.9, "slides": 0.8, "tug": 3.0, "free": 4.48, "garments": [cloth]})
+    for track in (line["gravity"], *line["garments"]["tee"].values()):
+        t = [x for x, _ in track]
+        assert all(b > a for a, b in zip(t, t[1:]))
+    assert line["garments"]["tee"]["shrink-x"][0][1] == 1.1 and line["garments"]["tee"]["shrink-x"][-1][1] == 1.0
+    assert line["gravity"][0][1] == 0 and line["gravity"][-1][1] == pytest.approx(-9.8)
+
+
+def test_the_key_knows_body_pose_clothes_and_code():
+    who, pose = np.zeros(5), np.zeros((4, 3))
+    k = lambda *a, **b: wardrobe.key(*a, **{"code": "x", **b})
+    first = k(who, pose)
+    assert first == k(who.astype(np.float32), pose + 1e-9)
+    others = [k(who + 0.01, pose), k(who, pose + 0.01), k(who, pose, ("tee",)), k(who, pose, h=0.012), k(who, pose, code="y"), k(who, pose, seated=True)]
+    assert len({first, *others}) == 7
+
+
+def test_without_a_solver_it_says_what_to_install(tmp_path, monkeypatch):
+    assert not solver.available()
+    with pytest.raises(solver.MissingSolver, match=solver.VARIABLE):
+        wardrobe.wear(np.zeros(5), np.zeros((4, 3)), cache=str(tmp_path))
+    with pytest.raises(solver.MissingSolver):
+        solver.solve({}, {})
+    monkeypatch.setenv(solver.VARIABLE, str(tmp_path))                # a folder without a solver in it
+    assert not solver.available()
+
+
+def test_another_solver_can_take_the_place():
+    solver.use(lambda data, job, **more: ({"index": np.arange(1)}, {"finished": True}))
+    assert solver.available() and solver.solve({}, {})[1]["finished"]
+
+
+def test_no_point_of_the_mesh_is_left_out(monkeypatch):
+    points = np.random.default_rng(1).random((60, 2))
+    whole, calls = geometry._delaunay, []
+    def loses_one(p):                                                  # as rounding does it, now and then
+        calls.append(1)
+        out = whole(p)
+        return out[(out != 7).all(axis=1)] if len(calls) == 1 else out
+    monkeypatch.setattr(geometry, "_delaunay", loses_one)
+    out = geometry.delaunay(points)
+    assert len(calls) == 2 and len(np.unique(out)) == 60
+
+
+@pytest.mark.parametrize("log, said", [
+    ({"error": "a seam was still 2.0 mm open when it was joined", "poses": {}}, "2.0 mm open"),
+    ({"error": "", "finished": True, "poses": {"given": {"trousers": {"seam_gap_mm_max": 0.0, "band_slid_mm": 68.0}}}}, "slid 68 mm"),
+    ({"error": "", "finished": False, "poses": {"given": "broke down"}}, "broke down")])
+def test_what_did_not_go_on_is_told_and_not_kept(tmp_path, monkeypatch, log, said):
+    from geosky.people.dressing import body, dress
+    monkeypatch.setattr(solver, "core", lambda: object())
+    monkeypatch.setattr(body, "Person", lambda identity: type("P", (), {"poses": {}})())
+    monkeypatch.setattr(dress, "dress", lambda *a, **k: ({**log, "tries": [{"worn": False}]},))
+    who, pose = np.zeros(5), np.zeros((4, 3))
+    with pytest.raises(dressing.NotWorn, match=said):
+        dressing.wear(who, pose, cache=str(tmp_path))
+    assert dressing.find(who, pose, cache=str(tmp_path)) is None
+
+
+def test_another_build_of_the_solver_makes_another_garment(tmp_path, monkeypatch):
+    from geosky import native
+    names = []
+    for build in (b"one", b"two"):
+        (tmp_path / "core").write_bytes(build)
+        monkeypatch.setattr(native, "core", type("C", (), {"cloth_run": None}))
+        monkeypatch.setattr(native, "FILE", str(tmp_path / "core"))
+        names.append(wardrobe.version())
+    assert names[0] != names[1]
+
+
+def test_geoskys_own_solver_comes_before_the_other(tmp_path, monkeypatch):
+    class Cloth:
+        @staticmethod
+        def drape(data, job, params, keep):
+            rest = {"tee": data["tee_start"]}
+            return rest, {"kept": [rest] * len(keep), "seconds": 0.0}
+    monkeypatch.setattr(solver, "core", lambda: Cloth)
+    data = {"times": np.array([0.0, 1.0]), "tee_start": np.zeros((3, 3), np.float32)}
+    out, report = solver.solve(data, {"session": {"fps": 30.0}}, out=str(tmp_path / "x"))
+    assert solver.available() and out["tee"].shape == (31, 3, 3) and len(out["index"]) == 31 and report["finished"]
+    assert (tmp_path / "x_job.npz").exists() and (tmp_path / "x_job.json").exists()
+
+
+def test_a_job_the_solver_refuses_is_a_failed_try(tmp_path, monkeypatch):
+    class Cloth:
+        @staticmethod
+        def drape(*a, **k):
+            raise ValueError("This job cannot be solved. The cloth starts inside the body.")
+    monkeypatch.setattr(solver, "core", lambda: Cloth)
+    data = {"times": np.array([0.0, 1.0]), "tee_start": np.zeros((3, 3), np.float32)}
+    out, info = solver.solve(data, {"session": {"fps": 30.0}, "garments": [{"name": "tee"}]}, out=str(tmp_path / "x"))
+    assert out["tee"].shape == (1, 3, 3) and not info["finished"] and "inside the body" in wardrobe.why({**info, "poses": {}})
+
+
+def test_the_waistband_is_checked_here_and_not_left_to_the_solver():
+    from geosky.people.dressing import dress
+    log = {"finished": True, "report": {"finished": True}, "poses": {"given": {"trousers": {"seam_gap_mm_max": 0.0, "band_slid_mm": 47.0}}}}
+    assert not dress.worn(log) and "slid 47 mm" in wardrobe.why(log)
+    log["poses"]["given"]["trousers"]["band_slid_mm"] = 34.0
+    assert dress.worn(log)
+    del log["poses"]["given"]["trousers"]["band_slid_mm"]             # not measured is not passed
+    assert not dress.worn(log)
+
+
+def test_what_is_kept_is_worn_without_solving(tmp_path):
+    who, pose = np.zeros(5), np.zeros((4, 3))
+    path = tmp_path / "wardrobe" / (wardrobe.key(who, pose) + ".npz")
+    path.parent.mkdir()
+    np.savez(path, body_v=np.zeros((4, 3)), push=np.zeros((4, 3)), identity=who, rotations=pose)
+    assert wardrobe.wear(who, pose, cache=str(tmp_path)) == str(path)
+
+
+def test_a_sculpted_face_leaves_the_skin_under_the_clothes_alone(people):
+    from dataclasses import fields
+
+    from geosky.people import Model, sculpt
+    from geosky.people.surface import Figure
+    model = Model()
+    plain = Figure.from_model(model, None)
+    full = {f.name: 1.0 for f in fields(sculpt.SculptParams) if isinstance(f.default, float)}
+    moved = np.linalg.norm(sculpt.shape(model, plain, full).vertices - plain.vertices, axis=1)
+    shoulders = plain.vertices[:, 2] < 0.80 * plain.vertices[:, 2].max()
+    assert len(full) > 5 and moved.max() > 1e-3 and moved[shoulders].max() < 1e-4
+
+
+def test_nothing_is_sculpted_below_the_edge_of_a_collar():
+    from geosky.people.dressing import finish
+    a = np.linspace(-np.pi, np.pi, 80, endpoint=False)
+    ring = np.c_[0.07 * np.cos(a), 0.07 * np.sin(a), 1.40 + 0.02 * np.sin(a)]          # higher behind than in front
+    skin = np.array([[0, -0.06, 1.37], [0, -0.06, 1.41], [0, 0.06, 1.41], [0, 0.06, 1.45], [0, -0.05, 1.6], [0.2, 0.0, 1.35]])
+    free = finish.above_collar({"tee_piece_names": np.array(["tee front", "rib front"]), "tee_v": ring, "tee_piece": np.ones(80, int), "body_v": skin})
+    assert free.tolist() == [0, 1, 0, 1, 1, 0]
+
+
+def test_a_broken_file_in_the_wardrobe_counts_as_not_there(tmp_path):
+    who, pose = np.zeros(5), np.zeros((4, 3))
+    path = tmp_path / "wardrobe" / (wardrobe.key(who, pose) + ".npz")
+    path.parent.mkdir()
+    np.savez(path, body_v=np.random.default_rng(0).random((500, 3)), push=np.zeros((500, 3)), identity=who, rotations=pose)
+    whole = path.read_bytes()
+    assert dressing.find(who, pose, cache=str(tmp_path)) == str(path)
+    for broken in (whole[:len(whole) // 2], b"", whole[:3000] + b"x" + whole[3001:]):
+        path.write_bytes(broken)
+        assert dressing.find(who, pose, cache=str(tmp_path)) is None
+
+
+def test_a_pose_given_as_turns_lets_the_arms_be_held_further_out(people):
+    p = next(iter(people.values()))
+    p.poses["given"] = p.hang()
+    reach = []
+    for deg in (0, 4, 8, 4):
+        p.open_arms("given", deg)
+        reach.append(p.pose("given")[1][[p.J["left_hand"], p.J["right_hand"]], 0])
+    left, right = np.array(reach).T
+    assert left[2] > left[1] + 0.02 > left[0] + 0.04 and right[2] < right[1] - 0.02 < right[0] - 0.04
+    assert left[3] == left[1]                                        # told from the first pose, not added up
+
+
+def test_a_seam_is_drawn_where_it_is_and_not_over_whole_triangles():
+    """Two squares sewn along one side: after cutting, only points on the seam itself have no distance to it."""
+    from geosky.people.dressing.finish import Finished
+    square = np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]]) * 0.02
+    uv = np.vstack([square, square])
+    v = np.vstack([np.c_[square, np.zeros(4)], np.c_[square + [0.02, 0], np.zeros(4)]])
+    tri = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])
+    d = {"g_v": v, "g_tri": tri, "g_uv": uv, "g_ties": np.array([[1, 4], [2, 7]]), "g_seam": np.zeros(2, int), "g_seam_names": np.array(["side"]),
+         "g_piece": np.repeat([0, 1], 4), "g_border": np.ones(8, bool), "g_piece_names": np.array(["a", "b"])}
+    f = Finished(d, "g", rounds=2)
+    assert len(f.tri) == 4 * 16
+    on = f.seam_d < 1e-9
+    assert on.sum() == 5 and np.ptp(f.v[on][:, 0]) < 1e-9                  # four short edges in one line
+    at, ok = f.onto(1, np.array([[0.007, 0.004]]), 0.0)
+    assert ok[0] and 0.02 < at[0, 0] < 0.03 and abs(at[0, 2]) < 1e-9
+
+
+def test_a_fold_stuck_across_the_back_is_not_worn():
+    from geosky.people.dressing import dress, wardrobe
+    x, z = np.meshgrid(np.linspace(-0.08, 0.08, 9), np.linspace(1.0, 1.3, 16), indexing="ij")
+    v = np.stack([x, np.full_like(x, 0.1), z], axis=-1)
+    at = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = (q.ravel() for q in (at[:-1, :-1], at[1:, :-1], at[1:, 1:], at[:-1, 1:]))
+    tri, piece = np.vstack([np.c_[a, b, c], np.c_[a, c, d]]), np.zeros(x.size, int)
+    assert dress.folded_over(v.reshape(-1, 3), tri, piece, 0) == (0, 0)
+    v[:, 8:, 2] -= 0.04                                               # one row comes down past the row below it
+    cm2, any_way = dress.folded_over(v.reshape(-1, 3), tri, piece, 0)
+    assert 20 < cm2 < 50 and cm2 == any_way
+    upright = np.stack([x, np.full_like(x, 0.1), z], axis=-1)
+    upright[5:, :, 0] -= 0.04
+    along, any_way = dress.folded_over(upright.reshape(-1, 3), tri, piece, 0)
+    assert along == 0 and any_way > 20                                # a pleat from top to bottom is how a loose shirt hangs
+    fine = {"seam_gap_mm_max": 0.0, "band_slid_mm": 3.0}
+    log = {"finished": True, "report": {}, "error": None, "poses": {"given": {"trousers": fine, "tee": {**fine, "folded_over_cm2": 0.0}}}}
+    assert dress.worn(log)
+    log["poses"]["given"]["tee"]["folded_over_cm2"] = cm2
+    assert not dress.worn(log) and "across the back" in wardrobe.why(log)
+
+
+@pytest.mark.parametrize("who, age", [(None, None), (None, 70), ("woman", None)])
+def test_clothes_are_cut_for_the_body_that_will_be_drawn(monkeypatch, who, age):
+    """An age changes the body, and people of the population always have one: build() refuses clothes made for another body."""
+    from geosky import cli
+    from geosky.people import Model, age as years, dressing, population, traits
+    model, asked = Model(), {}
+    monkeypatch.setattr(dressing, "find", lambda *a, **k: "kept")
+    monkeypatch.setattr(dressing, "wear", lambda identity, turns, **k: asked.update(identity=identity, turns=turns) or "kept")
+    given = {"look": "woman", "traits": {}, "seed": 4, "variety": 0.5, "views": ["front"], "weight": "right", "age": age}
+    if who:
+        given["who"] = who = sorted(population.PRESETS)[0]
+        drawn = population.draw(model, {"preset": who, "traits": {}}, seed=4)
+        wanted = years.older(model, drawn.identity, drawn.age)
+    else:
+        wanted = traits.design(model, dict(traits.LOOKS["woman"]), seed=4, variety=0.5)
+        wanted = years.older(model, wanted, age) if age else wanted
+    assert cli._dress(given)
+    assert np.allclose(asked["identity"], wanted, atol=1e-5)
