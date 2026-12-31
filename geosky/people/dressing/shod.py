@@ -3,8 +3,8 @@
     shell = Shells(person, ShoeParams(model="sneaker"))
     more, tri = shell.frames(body_frames, grown)       # grown 0: hidden in the foot, 1: the outside of the shoe
 
-While the pieces are sewn the shells are inside the feet, so that flat cloth closes around the legs as it does barefoot; they grow
-while it falls. The bow counts with the shoe: cloth lies on it.
+While the pieces are sewn the shells are as narrow as the feet, so that flat cloth closes around the legs as it does barefoot; they
+grow when the feet are through the trousers and nearly flat. The bow counts with the shoe: cloth lies on it.
 """
 import numpy as np
 
@@ -26,7 +26,9 @@ class Shells:
             hull, tri = shoes.outside(foot, params)
             s = np.clip(hull[:, 1] / foot.length, 0.10, 0.85)                # small, it lies around a line through the middle of the foot
             line = np.c_[np.zeros(len(s)), s * foot.length, np.interp(s, (0.1, 0.5, 0.85), (0.030, 0.026, 0.011))]
-            self.feet.append((side, hull, line + 0.25 * (hull - line), tri))
+            # its sole is where it will be from the start: a sole that grows down drags the hem along and catches it
+            small = np.c_[np.full((len(s), 2), 0.25), np.where(hull[:, 2] < line[:, 2], 1.0, 0.4)]
+            self.feet.append((side, hull, line + small * (hull - line), tri))
 
     def frames(self, body, grown):
         """The shells for every frame of the body (frames, vertices, 3), and their triangles."""

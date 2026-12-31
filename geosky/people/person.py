@@ -13,11 +13,12 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 
 import bpy
 import numpy as np
 
-from . import ears, face, hand_pose, hands, skin
+from . import ears, face, hand_pose, hands, motion, skin
 from . import age as years
 from . import shoes as footwear
 from . import suit as suits
@@ -89,12 +90,14 @@ class Person:
         self.model, self.body, self.figure, self.parts, self.strands, self.hair = model, body, figure, parts, strands, hair
         self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
         self.at_rest = parts, strands
+        self.carrier, self.moved, self.along, self.posed, self.clothes = None, None, [], (None, None), []       # for small movements of a posed body
         self.covered = None                                                 # vertices under the suit, if there is one
         self.frames = frames                                                # of hands and feet, for a camera: middle, along, palm or sole, thumb or big toe
 
-    def show(self, values="relaxed", strength: float = 1.0):
+    def show(self, values="relaxed", strength: float = 1.0, gaze=None, body: dict | None = None):
         """Put a face on: a dict of controls, or the name of one of ``expression.EXPRESSIONS``. Eyelids, lashes, brows and tears go
-        along. Call ``view`` afterwards. The first time takes some seconds, after that about one."""
+        along. Call ``view`` afterwards. The first time takes some seconds, after that about one. For a film ``motion.Motion`` gives all four for
+        any time: ``gaze`` turns the eyes, degrees to the person's left and up, and ``body`` moves head, chest and shoulders a little (``motion.Moment``)."""
         if self.face is None:
             self.face = faces.Face(self.model, self.figure)
             self.held = self.face.hold(*self.at_rest)
@@ -102,8 +105,10 @@ class Person:
                 places = self.face.crease_places()
                 face._put(self.body.data, name + "_at", np.stack([places[area][1] for area in group], 1))
                 face._put(self.body.data, name + "_in", np.stack([places[area][0] for area in group], 1))
-        self.vertices = self.face(values, strength)
+        self.vertices = self.faced = self.face(values, strength, gaze)
         self.parts, self.strands = self.held(self.vertices)
+        short = self.face.creases(self.vertices)
+        self._move(body)
         self.body.data.vertices.foreach_set("co", self.vertices.astype(F).ravel())
         self.body.data.update()
         for ob, sheet in zip(self.sheets, self.parts.sheets):
@@ -112,9 +117,27 @@ class Person:
                 if name in sheet.values:
                     face._put(ob.data, name, sheet.values[name])
             ob.data.update()
-        short = self.face.creases(self.vertices)
         for name, group in CREASES.items():
             face._put(self.body.data, name, np.stack([short[area] for area in group], 1))
+
+    def _move(self, body):
+        """Head, chest and shoulders, and all that is fixed to them."""
+        if self.carrier is None:
+            if not body:
+                return
+            self.carrier = motion.Carrier(self.model, *self.posed, self.figure)
+            small = [ob for ob in self.body.children if ob.type == "MESH" and not ob.get("geosky_face")] + list(self.clothes)       # nails, shoes, cloth
+            for ob in small:
+                at = np.empty(3 * len(ob.data.vertices), F)
+                ob.data.vertices.foreach_get("co", at)
+                self.along.append((ob, at.reshape(-1, 3), self.carrier.tie(at.reshape(-1, 3))))
+        self.moved = moved = self.carrier.at(body)
+        self.vertices = moved(self.vertices)
+        self.parts = replace(self.parts, sheets=[replace(s, vertices=moved.head(s.vertices)) for s in self.parts.sheets])
+        self.strands = [replace(s, points=_turned(moved, s.points)) for s in self.strands]
+        for ob, at, ties in self.along:
+            ob.data.vertices.foreach_set("co", moved.near(at, ties).astype(F).ravel())
+            ob.data.update()
 
     def quads_for(self, camera, resolution, edge: float = 1.0) -> float:
         """About how many quads the skin is divided into when an edge is ``edge`` pixels long."""
@@ -146,7 +169,8 @@ class Person:
         drawn = hair_shapes.thin(self.strands, distance)
         if distance < 0.5 and not (self.covered is not None and self.covered[gap.argmin()]):
             down = hair_shapes.down(self.figure, self.figure.vertices[gap.argmin()], 0.05, self.at_rest[0].lids, self.hair)
-            drawn += hair_shapes.thin(self.held.also([down], self.vertices) if self.held else [down], distance)
+            down = self.held.also([down], self.faced) if self.held else [down]
+            drawn += hair_shapes.thin([replace(s, points=_turned(self.moved, s.points)) for s in down] if self.moved else down, distance)
         for ob in face.add_hair(self.body, drawn):
             _own(ob, self.body.name)
         for m in [m for m in bpy.data.materials if m.name.startswith("hair_") and not m.users]:   # of the hair before
@@ -162,6 +186,11 @@ class Person:
             skin.set_view(camera, resolution, self.materials[name])
         return {"distance": round(distance, 3), "quads": round(min(count, most)), "edge_pixels": round(edge, 2),
                 "hairs": {s.name: len(s) for s in drawn}}
+
+
+def _turned(moved, points):
+    """Hairs that go with the head as one."""
+    return moved.head(points.reshape(-1, 3)).reshape(points.shape)
 
 
 def _own(ob, name):
@@ -258,6 +287,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     _own(body, name)
     someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets, made["frames"])
     face._put(body.data, "roots", hair_shapes.under_skin(figure, someone.strands, hair))
+    someone.posed = identity, rotations
     if suit:
         cut = suits.Cut(data)
         someone.covered = cut(data["rest"], cut.arm_share) > 0
@@ -312,7 +342,9 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     skin_params = SkinParams.from_dict(_with_lips({**with_age["skin"], "seed": seed, **(skin_params or {})}, look))
     sculpted = SculptParams.from_dict(sculpt or {})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **(eyes or {})})
-    hair = HairParams.from_dict({**with_age["hair"], "style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
+    hair = hair or {}
+    cut = hair_shapes.usual(look, seed, hair.get("bald", with_age["hair"].get("bald", 0.0)))
+    hair = HairParams.from_dict({**with_age["hair"], "style": cut, "seed": seed, **hair})
     hand_params = HandParams.from_dict(hands or {})
     notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes + sculpted.notes
     shoes = footwear.chosen(shoes)

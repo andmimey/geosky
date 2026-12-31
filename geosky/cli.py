@@ -377,7 +377,7 @@ def main(argv=None) -> int:
     po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")
     po.add_argument("--age", type=float, help="years, 20 to 85: changes the face, and the skin and hair where nothing else is asked for")
     po.add_argument("--skin", type=float, help="0 very pale to 1 very dark")
-    po.add_argument("--hair", choices=["crop", "bob", "long", "ponytail", "bun", "slick", "tousled", "pixie", "coily", "buzz"])
+    po.add_argument("--hair", choices=["crop", "bob", "long", "ponytail", "bun", "slick", "tousled", "pixie", "coily", "buzz", "lob", "layers", "textured", "side part"])
     po.add_argument("--skin-params", help="JSON; `geosky params skin` lists them")
     po.add_argument("--hair-params", help="JSON; `geosky params hair` lists them")
     po.add_argument("--eyes", help="JSON; `geosky params eyes` lists them")

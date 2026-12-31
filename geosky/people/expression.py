@@ -291,7 +291,8 @@ EXPRESSIONS = {
     "blank": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.50, "frown": 0.09},
     "bored": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.80, "frown": 0.08},
     "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08},
-    "laugh": {"smile": 0.85, "cheek_raise": 0.85, "squint": 0.18, "jaw_open": 0.30, "upper_lip_up": 1.0, "nose_wrinkle": 0.10},
+    # The eyes are narrow and the cheeks up: with open eyes over a wide mouth it is a cry. "wide_eyes" keeps the upper lids from sinking, which looks drunk. The corners go wider than the lip goes up, or the mouth is a slot.
+    "laugh": {"smile": 0.95, "cheek_raise": 1.0, "squint": 0.55, "wide_eyes": 0.42, "jaw_open": 0.30, "upper_lip_up": 0.60, "nose_wrinkle": 0.05},
     "sad": {"brow_inner_up": 0.75, "frown": 0.38, "chin_raise": 0.30, "blink": 0.20},
     "angry": {"brow_lower": 0.95, "wide_eyes": 0.20, "nose_wrinkle": 0.30, "lip_press": 0.60, "frown": 0.15},
     "surprised": {"brow_inner_up": 0.65, "brow_outer_up": 0.65, "wide_eyes": 0.65, "jaw_open": 0.38},
@@ -448,6 +449,11 @@ def tuck_in(figure: Figure, points, margin: float = 0.0015) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- one person's face
+#: How far the upper and the lower lid turn with an eye that looks up or down. Upper lids move nearly as the eye does (Becker and Fuchs 1988).
+LID_WITH_GAZE = 0.75, 0.40
+SHUT_WITH_GAZE = 0.08                    # shut lids overlap by this much of the angle the eye is turned, on top of what shuts them at rest
+
+
 class _Lids:
     """The lids of one eye as they rest: which skin follows which lid, and how far that lid has to go to close.
     ``v`` are the vertices that can move at all (an upright head), ``skin`` which of them are skin, ``rim`` the edge of the lids."""
@@ -505,10 +511,11 @@ class _Lids:
     def lift(p):
         return np.arctan2(p[:, 1], np.maximum(p[:, 2], 1e-5))
 
-    def shell(self, p):
-        """The radius of the clear shell in the direction of points. The table goes by the cosine, evenly from -1 to 1."""
+    def shell(self, p, look=None):
+        """The radius of the clear shell in the direction of points. The table goes by the cosine, evenly from -1 to 1. ``look`` is where
+        the eye looks, if not where it does at rest: the bulge of the cornea goes along."""
         r = np.sqrt(np.einsum("ij,ij->i", p, p))
-        a = (p[:, 2] / np.maximum(r, 1e-9) + 1) * (0.5 * (len(self.table) - 1))
+        a = ((p[:, 2] if look is None else p @ look) / np.maximum(r, 1e-9) + 1) * (0.5 * (len(self.table) - 1))
         i = np.minimum(a.astype(np.int32), len(self.table) - 2)
         low = self.table[i]
         return low + (self.table[i + 1] - low) * (a - i)
@@ -516,8 +523,9 @@ class _Lids:
     def edge(self, p, lift, row):
         return np.interp(self.grid, p[row, 0], lift[row])
 
-    def move(self, v, blink):
-        """Bring the lids of ``v`` (all moved by the directions already) to the opening they should have."""
+    def move(self, v, blink, look=None):
+        """Bring the lids of ``v`` (all moved by the directions already) to the opening they should have. ``look`` is where the eye looks
+        (aside, up, forward), if not where it does at rest: the lids go up and down with it, the upper one most."""
         p = (v[self.near] - self.center) @ self.axes
         r = np.sqrt(np.einsum("ij,ij->i", p, p))
         lift = self.lift(p)
@@ -525,14 +533,26 @@ class _Lids:
         now = self.edge(p, lift, self.upper) - self.edge(p, lift, self.lower)
         least = 0.24 * (1 - blink) * self.open                           # only a blink closes an eye
         want = np.maximum(now + blink * self.pulled, least) * (1 - blink) - blink * self.overlap
+        if look is not None:                                             # the cornea under them lifts lids that just meet: they shut further
+            want = want - blink * SHUT_WITH_GAZE * F(np.arccos(np.clip(look[2], -1, 1)))
         more = np.interp(p[:, 0], self.grid, now - want).astype(F)
         a = more * (0.86 * self.up - 0.14 * self.down) + blink ** 2 * self.pinch                   # the upper lid does nearly all of the way
+        if look is not None:
+            a = a - F(np.arcsin(np.clip(look[1], -1, 1))) * np.maximum((LID_WITH_GAZE[0] * (1 - blink) + 0.6 * blink) * self.up,
+                                                                       (LID_WITH_GAZE[1] * (1 - blink) + 0.6 * blink) * self.down)
         cos, sin = np.cos(a), np.sin(a)
         p[:, 1], p[:, 2] = p[:, 1] * cos - p[:, 2] * sin, p[:, 2] * cos + p[:, 1] * sin
         # skin that lies on the globe keeps its height over it and never comes nearer than at rest: it rides over the cornea
-        wish = self.shell(p) + np.maximum(keep, self.high)
+        wish = self.shell(p, look) + np.maximum(keep, self.high)
         p *= (1 + self.touch * (wish / r - 1) + blink * self.drawn / r)[:, None]
         v[self.near] = p @ self.axes.T + self.center
+
+
+def _gaze(left, up):
+    """The turn of an eye by degrees to the person's left and up, for rows: new = old @ turn."""
+    a, b = np.radians(left), np.radians(up)
+    c, s, d, t = np.cos(a), np.sin(a), np.cos(b), np.sin(b)
+    return np.array([[1.0, 0, 0], [0, d, t], [0, -t, d]]).T @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.0]])
 
 
 class Face:
@@ -676,10 +696,11 @@ class Face:
                     self.change[k] += (back * share).astype(F).ravel()
 
     # ---- moving
-    def _moved(self, w):
+    def _moved(self, w, turn=None):
         v = self.rest + (np.asarray(w, F) @ self.change).reshape(-1, 3)
         for side, lids in self.lids.items():
-            lids.move(v, float(w[self.names.index("blink_" + side)]))
+            look = None if turn is None else ((lids.globe.forward @ turn) @ lids.axes).astype(F)
+            lids.move(v, float(w[self.names.index("blink_" + side)]), look)
         z = [np.interp(self.x, v[row, 0], v[row, 2]) for row in self.seam]
         lack = self.gap - 0.0004 - 0.0008 * w[self.names.index("lip_press")] - (z[0] - z[1])
         if lack.max() > 0:                                               # the lips part by what they lack, each half of it
@@ -689,13 +710,19 @@ class Face:
             v[row, 1] = np.minimum(v[row, 1], np.polyval(curve, v[row, 0] - aside) + back - free)
         return v
 
-    def __call__(self, values=None, strength: float = 1.0) -> np.ndarray:
+    def __call__(self, values=None, strength: float = 1.0, gaze=None) -> np.ndarray:
         """Vertices of the figure with this face. ``values`` is a dict of controls, the name of one of ``EXPRESSIONS``, or an
-        array from ``settle_values``; ``strength`` makes all of it weaker."""
+        array from ``settle_values``; ``strength`` makes all of it weaker. ``gaze`` turns both eyes away from where they look at rest: degrees
+        to the person's left and up."""
         w = values if isinstance(values, np.ndarray) else settle_values(values, strength)
         out = np.array(self.figure.vertices)
-        if np.any(w):
-            out[self.rows] = (self._moved(w) - self.off) @ self.turn
+        turn = None if gaze is None or not np.any(gaze) else _gaze(*gaze)
+        if np.any(w) or turn is not None:
+            out[self.rows] = (self._moved(w, turn) - self.off) @ self.turn
+        if turn is not None:
+            for lids in self.lids.values():
+                eye = lids.globe.mask
+                out[eye] = ((self.upright(self.figure.vertices[eye]) - lids.globe.center) @ turn + lids.globe.center - self.off) @ self.turn
         return out
 
     def figure_with(self, values=None, strength: float = 1.0) -> Figure:
@@ -892,6 +919,15 @@ class Held:
             out.append((p, np.stack([n, t, np.cross(n, t)], 1)))
         return out
 
+    def _looks(self, vertices):
+        """Where each eye looks, in the axes it has at rest; None if it did not turn."""
+        out = []
+        for globe in self.globes:
+            pupil = globe.mask & self.face.figure["eye_interiors"] & self.face.figure["pupils"]
+            look = unit(globe.local(vertices[pupil]).mean(0))
+            out.append(None if look[2] > 1 - 1e-7 else look)
+        return out
+
     def _heights(self, points):
         """For points that lie on an eyeball: which, which eye, and how high over it."""
         out = []
@@ -901,13 +937,13 @@ class Held:
             out.append((globe, patch, near, np.linalg.norm(p[near], axis=1) - patch.shell(p[near])))
         return out
 
-    def _seat(self, points, heights):
-        for globe, patch, near, high in heights:
+    def _seat(self, points, heights, looks):
+        for (globe, patch, near, high), look in zip(heights, looks):
             if len(near):
                 p = globe.local(points[near])
                 length = np.linalg.norm(p, axis=1)
                 share = step(high, 0.0008, 0.0002)
-                points[near] = globe.center + (points[near] - globe.center) * (1 + share * ((patch.shell(p) + high) / length - 1))[:, None]
+                points[near] = globe.center + (points[near] - globe.center) * (1 + share * ((patch.shell(p, look) + high) / length - 1))[:, None]
         return points
 
     def __call__(self, vertices):
@@ -915,7 +951,7 @@ class Held:
         moved, turns = self._moved(vertices)
         parts = self.parts
         if parts:
-            sheets, lids = [], []
+            sheets, lids, looks = [], [], self._looks(vertices)
             for sheet in parts.sheets:
                 if sheet.material == "lip_film":                         # a part of the body itself: divided again
                     sheet = eye_shapes._lip_film(replace(self.face.figure, vertices=vertices), parts.values["lip_border"], parts.values["lip_meet"])
@@ -929,13 +965,13 @@ class Held:
                     place = tie(moved, turns)[0]
                     if sheet.material in ("caruncle", "plica"):          # the flesh in the corner stays where it is; the lids slide over it
                         place = tie.base + 0.25 * (place - tie.base)
-                    sheet = replace(sheet, vertices=self._seat(place, heights), values=values)
+                    sheet = replace(sheet, vertices=self._seat(place, heights, looks), values=values)
                 sheets.append(sheet)
             for k, lid in enumerate(parts.lids):
                 tie, heights = self.ties[k]
                 root, turn = tie(moved, turns)
                 carry = lambda d: np.einsum("nj,njk->nk", d, turn)
-                lids.append(replace(lid, root=self._seat(root, heights), out=carry(lid.out), normal=carry(lid.normal)))
+                lids.append(replace(lid, root=self._seat(root, heights, looks), out=carry(lid.out), normal=carry(lid.normal)))
             parts = replace(parts, sheets=sheets, lids=lids)
         return parts, self._carry(self.strands, self.roots, moved, turns)
 
@@ -982,9 +1018,9 @@ class _Patch:
         middle, mean = [cos[slot == i].mean() for i in full], [length[slot == i].mean() for i in full]
         self.profile = np.interp(np.linspace(-1, 1, 4001), middle[::-1], mean[::-1]).astype(F)
 
-    def shell(self, p):
-        """The radius of the clear shell in the direction of points given in the axes of the eye."""
-        return np.interp(p[:, 2] / np.maximum(np.linalg.norm(p, axis=1), 1e-9), np.linspace(-1, 1, 4001), self.profile)
+    def shell(self, p, look=None):
+        """The radius of the clear shell in the direction of points given in the axes of the eye; ``look`` as in ``_Lids.shell``."""
+        return np.interp((p[:, 2] if look is None else p @ look) / np.maximum(np.linalg.norm(p, axis=1), 1e-9), np.linspace(-1, 1, 4001), self.profile)
 
     def smooth(self, vertices):
         """Points and normals of the fine skin, and its quads."""
@@ -993,16 +1029,16 @@ class _Patch:
         fine = fine.reshape(-1, 4)
         return many[used], vertex_normals(many[used], fine), fine
 
-    def gap(self, v, rows, top, corner=False) -> float:
+    def gap(self, v, rows, top, corner=False, look=None) -> float:
         """How far the lids stand apart at the widest place, in millimeters; below 0 they overlap everywhere. ``corner`` looks at the outer 4 mm
-        alone and up to the last one, which is left out else."""
+        alone and up to the last one, which is left out else. ``look`` is where the eye looks, as for the lids."""
         side = np.zeros(len(v))
         side[rows] = top
         many, fine, parent = subdivide(np.column_stack([v[self.used], side[self.used]]), self.quads, self.levels)
         skin = np.unique(fine[self.skin[parent]])
         p, which = self.globe.local(many[skin, :3]), many[skin, 3]
         r = np.linalg.norm(p, axis=1)
-        seen = (p[:, 2] > (0.2 if corner else 0.4) * self.globe.radius) & (r > self.shell(p) + 0.00005)
+        seen = (p[:, 2] > (0.2 if corner else 0.4) * self.globe.radius) & (r > self.shell(p, look) + 0.00005)
         widest = -np.inf
         places = self.ends[1] - np.linspace(0.0040, 0.0010, 7) if corner else np.linspace(self.ends[0] + 0.0025, self.ends[1] - 0.0025, 15)
         for x in places:

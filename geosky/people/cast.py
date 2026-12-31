@@ -281,7 +281,8 @@ def _plain_who(entry: dict, seed: int, group: bool) -> dict:
     skin.setdefault("lips", lip_tone(skin["melanin"], seed, look))
     hair = _one(entry.get("hair"), rng)
     hair = dict(hair) if isinstance(hair, dict) else {"style": hair} if hair else {}
-    hair.setdefault("style", ("bob" if rng.random() < 0.85 else "crop") if look == "woman" else "crop")
+    luck = rng.random()
+    hair.setdefault("style", ("lob" if luck < 0.6 else "layers") if look == "woman" else "textured" if luck < 0.5 else "side part")
     dark = float(np.clip(rng.normal(0.42 + 0.75 * skin["melanin"], 0.14), 0.18, 0.95))              # fair hair hardly goes with dark skin
     gray = float(rng.random() < 0.18) * float(rng.uniform(0.2, 0.9))
     age = _one(entry.get("age"), rng)

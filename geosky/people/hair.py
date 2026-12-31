@@ -19,24 +19,34 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..paramset import P, ParamSet
+from . import haircut
 from .surface import MM, Figure, Nearest, Noise, step, unit, vertex_normals
 
 
 #: styles whose hair is parted and falls, and styles that are tied behind the head
-STYLES = ("crop", "bob", "long", "ponytail", "bun", "slick", "tousled", "pixie", "coily", "buzz")
+STYLES = ("crop", "bob", "long", "ponytail", "bun", "slick", "tousled", "pixie", "coily", "buzz", *haircut.CUTS)
 FALLING, TIED = ("bob", "long", "tousled", "pixie"), ("ponytail", "bun", "slick")
+
+
+def usual(look: str, seed: int = 0, bald: float = 0.0) -> str:
+    """The cut somebody has who asks for none: a lob for women, a side part or a textured crop for men, by ``seed``."""
+    if look != "man":
+        return "lob"
+    return "crop" if bald > 0.3 else ("side part", "textured")[int(np.random.default_rng([int(seed), 61]).random() < 0.5)]
 
 
 @dataclass
 class HairParams(ParamSet):
     style: str = P("crop", doc="crop: short, longer on top, tapered at the sides. buzz: clipped to a few millimeters. coily: tight coils cut round. "
                    "bob: parted, to the chin. long: parted, over the shoulders. ponytail, bun: combed back and tied. slick: combed back, short. "
+                   "lob: parted, soft waves to the collarbone. layers: long, in layers, with a parted fringe. textured: a broken-up crop, tapered. side part: combed over from a parting, tapered. "
                    "tousled: grown over the ears, wavy and uneven. pixie: short and soft, over the top of the ears, close at the nape.", group="cut", choices=list(STYLES))
     length: float = P(30.0, 5.0, 60.0, "Length of the hair on top of a crop, in millimeters.", "cut")
     sides: float = P(0.34, 0.1, 1.0, "Length over the ears against the top, in a crop. 0.15 is clipped short, 0.6 grown out.", "cut")
     nape: float = P(0.13, 0.05, 1.0, "Length at the nape against the top, in a crop.", "cut")
     sweep: float = P(1.0, -1.0, 1.0, "Which way the top of a crop is combed: -1 to the person's right, 1 to the left.", "cut")
     fringe: float = P(0.0, 0.0, 1.0, "Hair over the forehead: 0 for none, 0.5 ends halfway down, 1 at the brows. Not for buzz, coily and slick.", "cut")
+    shaved: float = P(0.0, 0.0, 1.0, "How far the edge of a textured crop or a side part is clipped to the skin: 0 is a soft taper, 1 a visible fade.", "cut")
     texture: float = P(0.0, 0.0, 1.0, "How much the top of a crop stands up in separate strands that point different ways.", "cut")
     tufts: float = P(0.45, 0.0, 1.0, "How much hairs gather in tufts and strands. 0 is just washed, 0.8 is wet or waxed.", "cut")
     part: float = P(22.0, -40.0, 40.0, "Where a bob is parted, in millimeters to the person's left of the middle.", "bob")
@@ -90,6 +100,7 @@ class Strands:
     red: float = 0.30
     bleach: float = 0.0
     deep: tuple = (0.0, 0.24)        # how much more the roots absorb, and up to which share of the length
+    thin: float = 0.0                # 1 for short hair, which the sun shines through at the edge: it absorbs more toward the sun
 
     def __len__(self):
         return len(self.points)
@@ -174,7 +185,7 @@ class Hairline:
         mixed = person["ears"][person.quads]
         joint = np.unique(person.quads[mixed.any(1) & ~mixed.all(1)])    # where the ear grows out of the head: its rim stands off and higher
         over = self.crown[2] - rest[joint, 2].max() + 0.010
-        burn = over + (self.crown[2] - ear_z + 0.008 * size - over) * params.sideburn * (1.0 if params.style in ("crop", "buzz", "coily", "slick") else 0.85 if params.style in TIED else 0.25)
+        burn = over + (self.crown[2] - ear_z + 0.008 * size - over) * params.sideburn * (1.0 if params.style in ("crop", "buzz", "coily", "slick", *haircut.SHORT) else 0.85 if params.style in TIED else 0.25)
         low = self.crown[2] - ear[:, 2].min()                            # the ear lobes
         self.low = low + 0.018 * size                                    # the nape ends a finger's width under them
         self.angles = np.array([0, .38, .67, .86, before - .36, before - .20, before - .06, before + .06, before + .20,
@@ -782,15 +793,18 @@ def _scalp(rng, skin, line, params, bare):
     near[np.unique(skin.triangles[wide[skin.triangles].any(1)])] = True
     near &= ~bare
     style, bob = params.style, params.style in FALLING
-    part = _Part(rng, line, params)
-    more = 6.0 if bob else 1.0                                           # closer roots along the parting, so that it stays a thin line
-    root, normal, p = skin.scatter(rng, near, {"crop": 250, "buzz": 330, "coily": 120, "ponytail": 170, "bun": 170, "slick": 190}.get(style, 150) * params.density * more)
-    if bob:
+    new = haircut.settings(params) if style in haircut.CUTS else None
+    short = style in ("crop", "buzz") or bool(new and new.top)
+    part = _Part(rng, line, replace(params, part=new.part) if new else params)
+    close = bob or bool(new and new.comb == "part")
+    more = 6.0 if close else 1.0                                         # closer roots along the parting, so that it stays a thin line
+    root, normal, p = skin.scatter(rng, near, {"crop": 250, "buzz": 330, "coily": 120, "ponytail": 170, "bun": 170, "slick": 190}.get(style, 230 if short else 150) * params.density * more)
+    if close:
         keep = rng.random(len(p)) < (1 + (more - 1) * part.near(p)) / more
         root, normal, p = root[keep], normal[keep], p[keep]
     inside, front, burning, nape = line(p)
     fade = max(params.fade, 24.0) if style in TIED else params.fade      # pulled back, nothing covers the line
-    ramp = front * fade * MM + (1 - front) * .011 + (.020 * burning + .016 * nape if style in ("crop", "buzz") else 0)
+    ramp = front * fade * MM + (1 - front) * .011 + (.020 * burning + (.028 if new else .016) * nape if short else 0)
     if style == "buzz":                                                  # nothing hangs over the line: it has to thin out by itself
         ramp = ramp + .006 * front + .004
     if style in TIED:                                                    # the line falls steeply there: a soft edge is a long way down it
@@ -816,20 +830,22 @@ def _scalp(rng, skin, line, params, bare):
         points = _tied(rng, skin, line, params, root, normal, p)
         if style != "slick":                                             # wet hair stays where the comb left it
             points = _loose(rng, skin, line, params, points, root, normal, p, inside)
+    elif new:
+        points = haircut.grow(rng, skin, line, params, root, normal, p, _upright, _gather)
     elif style == "coily":
         points = _coily(rng, skin, line, params, root, normal, p, inside)
     else:
         cut = params if style == "crop" else replace(params, length=params.clip, sides=.86, nape=.70, fringe=0.0, texture=0.0, sweep=0.0, tufts=0.0)
         points = _crop(rng, skin, line, cut, root, normal, p, inside, front, nape)
-    if params.fringe > 0 and style not in ("buzz", "coily", "slick"):
+    if params.fringe > 0 and not new and style not in ("buzz", "coily", "slick"):
         points = _fringe(rng, skin, line, params, points, root, normal, p, front)
-    whole = style not in ("crop", "buzz")                                # cut ends of long hair are not points
+    whole = not short                                                    # cut ends of long hair are not points
     soft = style in TIED or style == "buzz"
     fine = .42 if soft else .62                                          # the first hairs of the line are thin
     radius = .000040 * (fine + (1 - fine) * step(inside, -.002, .024 if soft else .014)) * rng.uniform(.70, 1.2, len(p))
     width = _width(points.shape[1], {"buzz": .75}.get(style, .12 if whole else .04), power=1.3 if whole else 1.8)
-    return Strands("scalp", points, radius, _shades(rng, p, replace(params, pigment=min(params.pigment * 1.18, 1.0)) if style == "buzz" else params), width, params.red * (.6 if style == "buzz" else 1), params.bleach if bob or style in TIED else params.bleach * .4,
-                   (ROOTS_DEEP if style in TIED else 0.0, .75 if style == "slick" else .24)), near
+    return Strands("scalp", points, radius, _shades(rng, p, replace(params, pigment=min(params.pigment * 1.18, 1.0)) if style == "buzz" else params), width, params.red * (.6 if style == "buzz" else 1), params.bleach if close or style in TIED else params.bleach * .4,
+                   (ROOTS_DEEP if style in TIED else 0.0, .75 if style == "slick" else .24), float(short and style != "buzz")), near
 
 
 #: thin hair pulled back shows only its roots at the line. They absorb this much more, or sunlight from behind turns them orange
@@ -1048,7 +1064,7 @@ def under_skin(person: Figure, strands: list, params: HairParams) -> np.ndarray:
     area = np.bincount(corner.ravel(), np.repeat(share, 4), len(found)) * 1e4
     skin = np.unique(corner)
     for s in strands:
-        if (s.name == "scalp" and params.style in ("buzz", "crop", *TIED)) or s.name == "beard":
+        if (s.name == "scalp" and params.style in ("buzz", "crop", *haircut.SHORT, *TIED)) or s.name == "beard":
             near = skin[Nearest(person.vertices[skin])(s.points[:, 0])[1][:, 0]]
             found += np.bincount(near, s.pigment, len(found)) / (330 if s.name == "scalp" else 280)
     for _ in range(3):                                                   # every root counts for the skin around it
