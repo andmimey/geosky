@@ -496,6 +496,7 @@ def test_the_patch_of_relief_repeats_without_a_seam():
             assert seam < 1.6 * step
 
 
+@needs_body
 def test_who_stands_holds_the_chin_a_little_lower(body):
     from geosky.people import hand_pose
     from geosky.people.surface import Figure
