@@ -87,7 +87,7 @@ class RibbedParams(ParamSet):
     spine_hook: float = P(0.0, 0.0, 1.5, "The longest spine turned back at its tip, as on a fishhook cactus.", "spines")
     bristle_height: float | None = P(2.4, 0.0, 20.0, "Height in meters above which areoles are those of a plant that flowers, with short thin bristles in place of stout spines. Arms have them all along. Leave empty for the same spines everywhere.", "spines")
     spine_color: str = P("#c4b8a6", doc="Color of grown spines.", group="spines")
-    spine_young: str = P("#a86b48", doc="Color of spines in their first year, near the tip.", group="spines")
+    spine_young: str = P("#9c7559", doc="Color of spines in their first year, near the tip.", group="spines")
     spine_old: str = P("#a39c91", doc="Color of old, weathered spines.", group="spines")
 
     # ---------------------------------------------------------------- skin

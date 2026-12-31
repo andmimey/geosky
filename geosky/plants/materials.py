@@ -84,9 +84,9 @@ def _skin(g: Graph, p) -> None:
     color = g.mix(g.step(scar, 0.62, 0.90), color, HOLE)
     # from far off the spines are a veil over the ridges
     row = g.mul(fuzz, g.step(rib, 0.60, 0.05), g.invert(g.mul(cork, 0.8)))
-    veil = g.mix(g.step(tip, 0.01, 0.35 * max(p.girth, 0.05), 1.0, 0.0), hex_rgb(p.spine_color), hex_rgb(p.spine_young))
+    veil = g.mix(g.step(tip, 0.01, 0.12 * max(p.girth, 0.05), 1.0, 0.0), hex_rgb(p.spine_color), hex_rgb(p.spine_young))
     # half of them stand in the shade of the others
-    color = g.mix(g.mul(row, 0.46), color, g.scale_color(veil, 0.70))
+    color = g.mix(g.mul(row, 0.42), color, g.scale_color(veil, 0.66))
     rough = g.mix_value(ragged, g.step(patch, 0.3, 0.7, 0.42, 0.58), 0.92)
     relief = g.add(g.mul(fine, 0.0006), g.mul(pores, 0.00012), g.mul(patch, 0.0012), g.mul(crease, 0.0022), g.mul(mottle, 0.0010), g.mul(ragged, g.step(plates, 0.0, 0.12), 0.0045))
     if p.wool > 0.0:
