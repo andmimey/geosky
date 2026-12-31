@@ -476,7 +476,7 @@ def _one(plan, seed: int, k: int) -> Who:
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))
     pale = float(np.clip(1.25 - 3.0 * melanin, 0, 1))
     skin = {**aged, "melanin": melanin, "seed": seed_own, "beard": round(shaved, 3), "freckles": float(np.clip((0.75 if redhead else 0.1 + 0.55 * luck[8] ** 2 * pale) + 0.3 * old, 0, 1)),
-            "moles": float(np.clip((0.35 + 1.1 * luck[9]) * (1 + 0.7 * old), 0, 3)), "lips": float(np.clip(0.68 + 0.08 * (1 - inside) + 0.08 * _near(extra), 0.45, 1.0)), "blood": float(np.clip(1.0 + 0.15 * _near(extra), 0.7, 1.35)),
+            "moles": float(np.clip((0.35 + 1.1 * luck[9]) * (1 + 0.7 * old), 0, 3)), "lips": float(np.clip(0.60 + 0.16 * (1 - inside) + 0.08 * _near(extra), 0.4, 1.0)), "blood": float(np.clip(1.0 + 0.15 * _near(extra), 0.7, 1.35)),
             "rough": float(np.clip(aged["rough"] + 0.03 * _near(extra), -0.1, 0.2)), **given_skin}
     fold = float(np.clip(fold + spread[5] * _near(tint), 0, 1.5))
     eyes = {"iris": iris, "skin": melanin, "fold": fold, "fold_height": float(np.clip(5.8 + 0.9 * (fold - 1) + 0.5 * _near(tint), 3, 8)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),

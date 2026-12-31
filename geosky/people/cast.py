@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..paramset import P, ParamSet
+from .sculpt import lip_tone
 
 LOOKS = ("woman", "man")
 #: muted colors for the plain suits of a group, linear RGB: blue-black, slate, olive, umber, wine, moss gray, stone gray, dusty blue. Nothing
@@ -264,6 +265,7 @@ def _plain_who(entry: dict, seed: int, group: bool) -> dict:
     skin = dict(skin) if isinstance(skin, dict) else {"melanin": float(skin)} if skin is not None else {}
     skin.setdefault("melanin", drawn)
     skin.setdefault("seed", seed)
+    skin.setdefault("lips", lip_tone(skin["melanin"], seed, look))
     hair = _one(entry.get("hair"), rng)
     hair = dict(hair) if isinstance(hair, dict) else {"style": hair} if hair else {}
     hair.setdefault("style", ("bob" if rng.random() < 0.85 else "crop") if look == "woman" else "crop")

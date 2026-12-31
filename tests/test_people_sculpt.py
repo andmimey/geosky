@@ -35,6 +35,8 @@ def test_lean_is_shared_out():
 
 def test_lips_differ_between_people_and_follow_the_skin():
     tones = [sculpt.lip_tone(0.2, s) for s in range(30)]
+    men = [sculpt.lip_tone(0.2, s, "man") for s in range(30)]
+    assert np.mean(men) < np.mean(tones) - 0.15 and max(men) < 0.85 and 0.7 < np.mean(tones) < 0.9 and np.std(men) > 0.03
     assert np.std(tones) > 0.05 and min(tones) >= 0.35
     assert np.mean([sculpt.lip_tone(0.9, s) for s in range(30)]) > np.mean(tones) + 0.1
 

@@ -171,6 +171,11 @@ def _own(ob, name):
             m.name = f"{m.name}.{name}"
 
 
+def _with_lips(skin: dict, look: str) -> dict:
+    """Numbers for the skin with the red of the lips that goes with the rest, unless it is given."""
+    return {"lips": shapes.lip_tone(skin.get("melanin", SkinParams().melanin), int(skin.get("seed", 0)), look), **skin}
+
+
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
           suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
@@ -188,6 +193,8 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     ``shoes`` is "sneaker", "leather", ``shoes.ShoeParams`` or a dict of some of them; the body then stands higher by their soles. None is barefoot."""
     shoes = footwear.chosen(shoes)
     with_age = years.settings(age, look, getattr(skin_params, "seed", 0)) if age is not None else {"skin": {}, "hair": {}}
+    if not isinstance(skin_params, SkinParams):
+        skin_params = _with_lips(skin_params or {}, look)
     skin_params, hair = years.fill(SkinParams, skin_params, with_age["skin"]), years.fill(HairParams, hair, with_age["hair"])
     if age is not None:
         identity = years.older(model, identity, age)
@@ -298,7 +305,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     if clothes is not None:
         turns = np.load(clothes)["rotations"]                                # the arms may have been held a little further out for the cloth
     with_age = years.settings(age, look, seed) if age is not None else {"skin": {}, "hair": {}}
-    skin_params = SkinParams.from_dict({**with_age["skin"], "seed": seed, **(skin_params or {})})
+    skin_params = SkinParams.from_dict(_with_lips({**with_age["skin"], "seed": seed, **(skin_params or {})}, look))
     sculpted = SculptParams.from_dict(sculpt or {})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **(eyes or {})})
     hair = HairParams.from_dict({**with_age["hair"], "style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})

@@ -255,6 +255,7 @@ def eyes(params: SculptParams | dict | None) -> dict:
     return {"fold": float(np.clip(1.0 - 0.35 * a, 0.3, 1.4)), "fold_height": float(np.clip(5.8 - 1.9 * a, 3.4, 8.5))} if a else {}
 
 
-def lip_tone(melanin: float, seed: int = 0) -> float:
-    """How red somebody's bare lips are (``SkinParams.lips``): people differ, and dark skin has the browner, deeper ones."""
-    return float(np.clip(0.55 + 0.35 * melanin + np.random.default_rng([seed, 41]).normal(0, 0.12), 0.35, 1.05))
+def lip_tone(melanin: float, seed: int = 0, look: str = "woman") -> float:
+    """How red somebody's bare lips are (``SkinParams.lips``), where nobody asks: men's are paler, dark skin has the browner, deeper ones, and people differ."""
+    middle = 0.51 if look == "man" else 0.73
+    return float(np.clip(middle + 0.35 * melanin + np.random.default_rng([seed, 41]).normal(0, 0.07), 0.4, 1.05))
