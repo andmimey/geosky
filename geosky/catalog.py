@@ -32,7 +32,7 @@ PARTS = {
 
 
 def collect() -> dict:
-    """Parameters (name, default, range, meaning) and presets (name, description) of every part."""
+    """Parameters (name, default, range, meaning) and presets (name, description) of every part, and the environments its presets belong to."""
     out = {}
     for part, (module_name, cls_name, presets_name) in PARTS.items():
         entry: dict = {}
@@ -46,6 +46,9 @@ def collect() -> dict:
         if presets_name and hasattr(module, presets_name):
             presets = getattr(module, presets_name)
             entry["presets"] = {k: (v.get("description", "") if isinstance(v, dict) else "") for k, v in presets.items()}
+            where = {k: list(v["environments"]) for k, v in presets.items() if isinstance(v, dict) and v.get("environments")}
+            if where:
+                entry["environments"] = where
         out[part] = entry
     return out
 
@@ -60,8 +63,13 @@ def markdown(catalog: dict) -> str:
             lines += [f"Not available: {entry['error']}", ""]
             continue
         if entry.get("presets"):
-            lines += ["| preset | what it is |", "| --- | --- |"]
-            lines += [f"| `{k}` | {v} |" for k, v in entry["presets"].items()]
+            where = entry.get("environments")
+            if where:
+                lines += ["| preset | what it is | environments |", "| --- | --- | --- |"]
+                lines += [f"| `{k}` | {v} | {', '.join(where.get(k, []))} |" for k, v in entry["presets"].items()]
+            else:
+                lines += ["| preset | what it is |", "| --- | --- |"]
+                lines += [f"| `{k}` | {v} |" for k, v in entry["presets"].items()]
             lines.append("")
         if entry.get("params"):
             lines += ["| parameter | default | range | meaning |", "| --- | --- | --- | --- |"]

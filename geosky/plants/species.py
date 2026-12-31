@@ -14,10 +14,8 @@ from __future__ import annotations
 import json
 import os
 
+from ..environments import ENVIRONMENTS
 from .forms import FORMS, load
-
-#: where a plant lives, for looking up what belongs together
-ENVIRONMENTS = ("forest", "meadow", "mountain", "desert", "tundra", "wetland", "coast", "ocean", "city")
 
 SPECIES: dict[str, dict] = {
     "saguaro": {

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from ..environments import ENVIRONMENTS, values as values_of
 from ..paramset import P, ParamSet
 from . import basin, optics, sheet
 from .basin import Pool
@@ -24,8 +25,6 @@ from .surf import Beach, Surf
 from .waves import PATCHES, Sea, Waves, ease
 
 KINDS = ("still", "sea")
-#: What a preset can say about where it belongs.
-ENVIRONMENTS = ("forest", "meadow", "mountain", "desert", "tundra", "wetland", "coast", "ocean", "city")
 REACH = 42000.0                  # meters to the edge of the sea, as far as the land goes
 FLAT = 0.015                     # waves lower than this many meters are drawn by the shader alone
 
@@ -133,7 +132,7 @@ def resolve(spec: dict) -> WaterParams:
     name = spec.get("preset", "lake")
     if name not in PRESETS:
         raise ValueError(f"Unknown water preset {name!r}. Known: {sorted(PRESETS)}")
-    merged = {k: v for k, v in PRESETS[name].items() if k not in ("description", "environments")}
+    merged = values_of(PRESETS[name])
     merged.update(values)
     p = WaterParams.from_dict(merged)
     if p.at is not None and not (isinstance(p.at, (list, tuple)) and len(p.at) == 2):

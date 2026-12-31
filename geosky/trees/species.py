@@ -1,5 +1,7 @@
 """Species presets: growth parameters plus the bark and foliage that go with them.
 
+Each names the ``environments`` it is at home in (geosky/environments.py); for a tree that man plants in streets and parks that is the city.
+
 Each preset is a starting point, not a botanical model: the numbers were tuned by eye so that
 the tree takes the habit of its species when grown in the open. ``age`` is a good age to show
 the species at.
@@ -28,6 +30,7 @@ BROADLEAF = {"side_vigor": 0.6, "side_vigor_mature": 1.0, "maturity_age": 20}
 SPECIES: dict[str, dict] = {
     "generic": {
         "description": "A plain broadleaf tree with a short trunk and a rounded crown.",
+        "environments": ["forest", "meadow", "city"],
         "age": 25,
         "params": {**BROADLEAF, "reach": 4.5},
         "bark": "generic", "foliage": "generic",
@@ -36,6 +39,7 @@ SPECIES: dict[str, dict] = {
     # temperate broadleaf trees, and ginkgo, which is no broadleaf by descent but lives and looks like one
     "english_oak": {
         "description": "English oak (Quercus robur). Stout trunk, heavy crooked limbs and a broad, domed crown that ends up wider than tall.",
+        "environments": ["forest", "meadow"],
         "age": 45,
         "params": {"calendar": "temperate_oak", "shoot_length": 0.5, "max_height": 24, "reach": 6.5, "side_vigor": 0.7, "side_vigor_mature": 1.08,
                    "maturity_age": 25, "branch_angle": 62, "branch_angle_variation": 14, "crook": 0.32, "acrotony": 0.7,
@@ -46,6 +50,7 @@ SPECIES: dict[str, dict] = {
     },
     "beech": {
         "description": "European beech (Fagus sylvatica). Smooth gray trunk, branches that sweep up and out in flat layered sprays, dense shade.",
+        "environments": ["forest"],
         "age": 45,
         "params": {"phyllotaxis": "distichous", "lateral_planar": 0.7, "shoot_length": 0.55, "max_height": 32, "reach": 6.5,
                    "side_vigor": 0.75, "side_vigor_mature": 1.05, "maturity_age": 25, "branch_angle": 48, "crook": 0.08,
@@ -56,6 +61,7 @@ SPECIES: dict[str, dict] = {
     },
     "hornbeam": {
         "description": "Hornbeam (Carpinus betulus). A fluted gray trunk and many fine ascending branches in a dense egg-shaped crown.",
+        "environments": ["forest", "city"],
         "age": 35,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.45, "max_height": 20, "reach": 4.5, "side_vigor": 0.7,
                    "side_vigor_mature": 0.95, "maturity_age": 25, "branch_angle": 38, "upward": 0.8, "shed_threshold": 0.08,
@@ -65,6 +71,7 @@ SPECIES: dict[str, dict] = {
     },
     "silver_birch": {
         "description": "Silver birch (Betula pendula). Slender white trunk, a light open crown and thin hanging twigs.",
+        "environments": ["forest", "meadow", "city"],
         "age": 25,
         "params": {"calendar": "temperate_free", "shoot_length": 0.65, "max_height": 22, "reach": 3.0, "side_vigor": 0.5, "side_vigor_mature": 0.72,
                    "twig_vigor": 0.72, "maturity_age": 30, "branch_angle": 40, "node_spacing": 0.1, "tip_radius": 0.0018,
@@ -75,6 +82,7 @@ SPECIES: dict[str, dict] = {
     },
     "black_alder": {
         "description": "Black alder (Alnus glutinosa). A straight trunk to the top with short level branches: a narrow cone for a broadleaf tree.",
+        "environments": ["wetland", "forest"],
         "age": 30,
         "params": {"calendar": "temperate_free", "shoot_length": 0.7, "max_height": 24, "reach": 3.5, "side_vigor": 0.42, "side_vigor_mature": 0.6,
                    "twig_vigor": 0.8, "maturity_age": 40, "branch_angle": 62, "horizontal": 0.4, "shed_threshold": 0.25,
@@ -83,6 +91,7 @@ SPECIES: dict[str, dict] = {
     },
     "white_poplar": {
         "description": "White poplar (Populus alba). Fast, tall and rather open, with a leaning trunk and an uneven rounded crown.",
+        "environments": ["forest", "city"],
         "age": 30,
         "params": {"calendar": "temperate_free", "shoot_length": 0.8, "max_height": 26, "reach": 5.0, "side_vigor": 0.75, "side_vigor_mature": 1.0,
                    "maturity_age": 20, "branch_angle": 50, "crook": 0.2, "shed_threshold": 0.25, "node_spacing": 0.15,
@@ -91,6 +100,7 @@ SPECIES: dict[str, dict] = {
     },
     "lombardy_poplar": {
         "description": "Lombardy poplar (Populus nigra 'Italica'). A tall narrow column: every branch turns straight up beside the trunk.",
+        "environments": ["meadow", "city"],
         "age": 30,
         "params": {"calendar": "temperate_free", "shoot_length": 0.9, "max_height": 32, "reach": 8.0, "side_vigor": 0.7, "branch_angle": 30,
                    "branch_angle_variation": 5, "upward": 1.6, "clear_trunk": 0.4, "shed_threshold": 0.2,
@@ -99,6 +109,7 @@ SPECIES: dict[str, dict] = {
     },
     "weeping_willow": {
         "description": "Weeping willow (Salix x sepulcralis). An upright trunk with arching limbs and long curtains of shoots that hang to the ground.",
+        "environments": ["city", "meadow"],
         "age": 25,
         "params": {"calendar": "temperate_free", "shoot_length": 0.95, "max_height": 12, "reach": 8.0, "side_vigor": 1.05, "branch_angle": 60,
                    "upward": 0.5, "sag": 0.35, "leaf_load": 0.05, "stiffness": 7.0, "tip_radius": 0.0018,
@@ -109,6 +120,7 @@ SPECIES: dict[str, dict] = {
     },
     "plane": {
         "description": "London plane (Platanus x hispanica). A big street tree with a tall trunk, heavy spreading limbs and flaking patchwork bark.",
+        "environments": ["city"],
         "age": 45,
         "params": {"shoot_length": 0.7, "max_height": 32, "reach": 7.5, "side_vigor": 0.7, "side_vigor_mature": 1.0,
                    "maturity_age": 30, "branch_angle": 55, "crook": 0.22, "clear_trunk": 3.5, "node_spacing": 0.15,
@@ -118,6 +130,7 @@ SPECIES: dict[str, dict] = {
     },
     "linden": {
         "description": "Common linden, or lime (Tilia x europaea). A tall, dense, regular dome whose lower branches arch down.",
+        "environments": ["city", "forest"],
         "age": 40,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.55, "max_height": 30, "reach": 5.5, "side_vigor": 0.65,
                    "side_vigor_mature": 0.95, "maturity_age": 30, "branch_angle": 50, "shed_threshold": 0.1,
@@ -126,6 +139,7 @@ SPECIES: dict[str, dict] = {
     },
     "field_elm": {
         "description": "Field elm (Ulmus minor). A tall, narrow crown carried high on a straight trunk, with fine zigzag twigs.",
+        "environments": ["forest", "meadow", "city"],
         "age": 40,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.6, "max_height": 30, "reach": 4.5, "side_vigor": 0.55,
                    "side_vigor_mature": 0.85, "maturity_age": 35, "branch_angle": 38, "upward": 0.7, "lateral_planar": 0.5,
@@ -134,6 +148,7 @@ SPECIES: dict[str, dict] = {
     },
     "wych_elm": {
         "description": "Wych elm (Ulmus glabra). Broader than the field elm: a short trunk dividing into long arching limbs.",
+        "environments": ["forest", "mountain"],
         "age": 40,
         "params": {"phyllotaxis": "distichous", "shoot_length": 0.6, "max_height": 28, "reach": 6.0, "side_vigor": 0.8,
                    "side_vigor_mature": 1.05, "maturity_age": 25, "branch_angle": 50, "upward": 0.5, "lateral_planar": 0.5,
@@ -142,6 +157,7 @@ SPECIES: dict[str, dict] = {
     },
     "ash": {
         "description": "Common ash (Fraxinus excelsior). A tall open crown of few, thick, paired twigs that curve up at the ends.",
+        "environments": ["forest", "meadow"],
         "age": 40,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.7, "max_height": 30, "reach": 6.0, "side_vigor": 0.7,
                    "side_vigor_mature": 1.0, "maturity_age": 25, "branch_angle": 45, "tip_radius": 0.004,
@@ -151,6 +167,7 @@ SPECIES: dict[str, dict] = {
     },
     "norway_maple": {
         "description": "Norway maple (Acer platanoides). Paired branches and a dense, even, rounded crown on a short trunk.",
+        "environments": ["forest", "city"],
         "age": 35,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.55, "max_height": 24, "reach": 5.5, "side_vigor": 0.75,
                    "side_vigor_mature": 1.05, "maturity_age": 20, "branch_angle": 50, "shade_cast": 0.4,
@@ -159,6 +176,7 @@ SPECIES: dict[str, dict] = {
     },
     "japanese_maple": {
         "description": "Japanese maple (Acer palmatum). A small garden tree with a low forking trunk and fine twigs in level layers.",
+        "environments": ["city", "forest"],
         "age": 25,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.3, "max_height": 7, "reach": 2.8, "side_vigor": 1.0,
                    "side_vigor_mature": 1.1, "branch_angle": 55, "horizontal": 0.7, "node_spacing": 0.07,
@@ -169,6 +187,7 @@ SPECIES: dict[str, dict] = {
     },
     "horse_chestnut": {
         "description": "Horse chestnut (Aesculus hippocastanum). Thick paired twigs, a tall domed crown, lower branches that droop and turn up at the ends.",
+        "environments": ["city"],
         "age": 45,
         "params": {"phyllotaxis": "opposite", "shoot_length": 0.5, "max_height": 26, "reach": 6.0, "side_vigor": 0.8,
                    "side_vigor_mature": 1.05, "maturity_age": 25, "tip_radius": 0.005, "node_spacing": 0.18,
@@ -179,6 +198,7 @@ SPECIES: dict[str, dict] = {
     },
     "japanese_cherry": {
         "description": "Japanese flowering cherry (Prunus serrulata). A vase of stiffly ascending limbs on a short trunk, pink in spring.",
+        "environments": ["city"],
         "age": 25,
         "params": {"shoot_length": 0.5, "max_height": 10, "reach": 4.0, "side_vigor": 1.0, "side_vigor_mature": 1.1,
                    "branch_angle": 40, "upward": 0.5, "clear_trunk": 1.8, "tip_radius": 0.0035, "node_spacing": 0.14,
@@ -187,6 +207,7 @@ SPECIES: dict[str, dict] = {
     },
     "rowan": {
         "description": "Rowan, or mountain ash (Sorbus aucuparia). A small, slender, open tree with ascending branches and red berries in autumn.",
+        "environments": ["mountain", "forest"],
         "age": 25,
         "params": {"shoot_length": 0.45, "max_height": 12, "reach": 2.6, "side_vigor": 0.7, "side_vigor_mature": 0.95,
                    "branch_angle": 40, "tip_radius": 0.0035, "node_spacing": 0.14, "budbreak": 0.4,
@@ -195,6 +216,7 @@ SPECIES: dict[str, dict] = {
     },
     "magnolia": {
         "description": "Saucer magnolia (Magnolia x soulangeana). A small tree, often with several stems, with thick sparse twigs and large flowers in spring.",
+        "environments": ["city"],
         "age": 25,
         "params": {"shoot_length": 0.35, "max_height": 8, "reach": 3.0, "side_vigor": 1.0, "side_vigor_mature": 1.1,
                    "clear_trunk": 0.6, "branch_angle": 50, "upward": 0.8, "crook": 0.2, "tip_radius": 0.004,
@@ -204,6 +226,7 @@ SPECIES: dict[str, dict] = {
     },
     "ginkgo": {
         "description": "Ginkgo (Ginkgo biloba). A few long, straight limbs that rise steeply from the trunk, with short stubby side shoots: an open, uneven, upright crown, clear yellow in autumn.",
+        "environments": ["city"],
         "age": 40,
         "params": {"shoot_length": 0.55, "max_height": 28, "reach": 6.0, "side_vigor": 0.72, "side_vigor_mature": 0.9, "maturity_age": 40,
                    "twig_vigor": 0.66, "branch_angle": 48, "upward": 0.35, "budbreak": 0.24, "acrotony": 0.8, "crook": 0.08,
@@ -215,6 +238,7 @@ SPECIES: dict[str, dict] = {
     # conifers
     "scots_pine": {
         "description": "Scots pine (Pinus sylvestris). Conical when young; with age the lower branches go and a flat, irregular crown sits on a bare orange trunk.",
+        "environments": ["forest", "mountain"],
         "age": 45,
         "params": {"phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 4, "acrotony": 1.0,
                    "shoot_length": 0.5, "max_height": 26, "reach": 4.5, "side_vigor": 0.5, "side_vigor_mature": 0.85,
@@ -225,6 +249,7 @@ SPECIES: dict[str, dict] = {
     },
     "stone_pine": {
         "description": "Stone pine, or umbrella pine (Pinus pinea). A tall bare trunk that opens into rising limbs like the ribs of an umbrella, under a wide dense dome.",
+        "environments": ["coast", "city"],
         "age": 60,
         "params": {"calendar": "mediterranean", "phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 4, "acrotony": 1.0,
                    "shoot_length": 0.42, "max_height": 15.5, "reach": 7.0, "side_vigor": 0.75, "side_vigor_mature": 1.05,
@@ -235,6 +260,7 @@ SPECIES: dict[str, dict] = {
     },
     "norway_spruce": {
         "description": "Norway spruce (Picea abies). A regular spire with whorled branches that sweep down and lift at the tips, green to the ground.",
+        "environments": ["forest", "mountain"],
         "age": 35,
         "params": {"phyllotaxis": "whorled", "whorl_count": 7, "whorl_count_lateral": 2, "interwhorl": 1.0,
                    "acrotony": 1.0, "shoot_length": 0.6, "max_height": 40, "reach": 4.5, "side_vigor": 0.42,
@@ -245,6 +271,7 @@ SPECIES: dict[str, dict] = {
     },
     "silver_fir": {
         "description": "Silver fir (Abies alba). Like a spruce but stiffer and more regular, with level tiers of flat branches.",
+        "environments": ["forest", "mountain"],
         "age": 35,
         "params": {"phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 2, "interwhorl": 0.6,
                    "acrotony": 1.0, "shoot_length": 0.55, "max_height": 40, "reach": 3.8, "side_vigor": 0.4,
@@ -255,6 +282,7 @@ SPECIES: dict[str, dict] = {
     },
     "larch": {
         "description": "European larch (Larix decidua). A deciduous conifer: a light, open cone with drooping branchlets, gold in autumn.",
+        "environments": ["mountain", "forest"],
         "age": 35,
         "params": {"calendar": "larch", "phyllotaxis": "whorled", "whorl_count": 5, "whorl_count_lateral": 3, "interwhorl": 0.5,
                    "acrotony": 0.8, "shoot_length": 0.7, "max_height": 35, "reach": 4.0, "side_vigor": 0.38,
@@ -264,6 +292,7 @@ SPECIES: dict[str, dict] = {
     },
     "cedar_of_lebanon": {
         "description": "Cedar of Lebanon (Cedrus libani). A stout trunk carrying wide, level plates of foliage with air between them; the top flattens and forks with age.",
+        "environments": ["mountain", "city"],
         "age": 60,
         "params": {"calendar": "conifer", "phyllotaxis": "whorled", "whorl_count": 3, "whorl_count_lateral": 3, "interwhorl": 0.15,
                    "acrotony": 1.0, "shoot_length": 0.48, "max_height": 28, "reach": 7.0, "side_vigor": 0.5, "side_vigor_mature": 0.75,
@@ -275,6 +304,7 @@ SPECIES: dict[str, dict] = {
     },
     "coast_redwood": {
         "description": "Coast redwood (Sequoia sempervirens). A very tall straight trunk, thick and flared at the foot, with branches that stay short for its height and dip a little.",
+        "environments": ["forest", "coast"],
         "age": 60,
         "params": {"calendar": "conifer", "phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 2, "interwhorl": 0.8,
                    "shoot_length": 0.95, "max_height": 75, "reach": 2.6, "side_vigor": 0.34, "twig_vigor": 0.78, "branch_angle": 80,
@@ -286,6 +316,7 @@ SPECIES: dict[str, dict] = {
     },
     "italian_cypress": {
         "description": "Italian cypress (Cupressus sempervirens). A dark, dense, pencil-thin column.",
+        "environments": ["city", "meadow"],
         "age": 35,
         "params": {"calendar": "mediterranean", "shoot_length": 0.5, "max_height": 25, "reach": 4.0, "side_vigor": 0.55, "twig_vigor": 0.8,
                    "branch_angle": 28, "branch_angle_variation": 4, "upward": 2.0, "leaf_years": 4, "shed_threshold": 0.05,
@@ -298,6 +329,7 @@ SPECIES: dict[str, dict] = {
     # evergreen broadleaf trees and trees of dry climates
     "olive": {
         "description": "Olive (Olea europaea). A short, thick, twisted trunk under a low gray-green crown of fine evergreen twigs.",
+        "environments": ["meadow", "coast"],
         "age": 60,
         "params": {"calendar": "mediterranean", "phyllotaxis": "opposite", "shoot_length": 0.3, "max_height": 8, "reach": 3.8, "side_vigor": 1.05,
                    "crook": 0.6, "branch_angle": 60, "clear_trunk": 1.2, "pipe_exponent": 2.3, "girth_gain": 0.08,
@@ -308,6 +340,7 @@ SPECIES: dict[str, dict] = {
     },
     "eucalyptus": {
         "description": "Blue gum eucalyptus (Eucalyptus globulus). A tall clean trunk and an open, irregular crown of hanging evergreen leaves.",
+        "environments": ["forest", "coast"],
         "age": 35,
         "params": {"calendar": "mediterranean", "shoot_length": 1.0, "max_height": 40, "reach": 6.0, "side_vigor": 0.55, "side_vigor_mature": 0.85,
                    "maturity_age": 35, "branch_angle": 40, "shed_threshold": 0.15, "clear_trunk": 5.0, "leaf_years": 2,
@@ -316,6 +349,7 @@ SPECIES: dict[str, dict] = {
     },
     "live_oak": {
         "description": "Southern live oak (Quercus virginiana). A short, thick trunk and long heavy limbs that run out low and crooked under a crown twice as wide as it is tall; evergreen.",
+        "environments": ["coast", "forest", "city"],
         "age": 55,
         "params": {"calendar": "mediterranean", "shoot_length": 0.58, "max_height": 13, "reach": 8.5, "side_vigor": 1.05,
                    "side_vigor_mature": 1.1, "maturity_age": 20, "branch_angle": 65, "branch_angle_variation": 14, "upward": 0.15,
@@ -327,6 +361,7 @@ SPECIES: dict[str, dict] = {
     },
     "umbrella_thorn": {
         "description": "Umbrella thorn acacia (Vachellia tortilis). The flat-topped tree of the African savanna: a bare trunk that forks into spreading limbs under a thin, level sheet of foliage.",
+        "environments": ["desert", "meadow"],
         "age": 40,
         "params": {"calendar": "mediterranean", "shoot_length": 0.45, "max_height": 8.5, "reach": 6.0, "side_vigor": 1.05, "branch_angle": 36,
                    "branch_angle_variation": 10, "upward": 0.7, "crook": 0.25, "shed_threshold": 0.4, "shed_patience": 1,
@@ -347,7 +382,7 @@ def describe() -> list[dict]:
 
 
 #: what a species file may hold, and what kind of value each field takes
-FIELDS = {"description": str, "based_on": str, "age": (int, float), "params": dict, "mesh": dict,
+FIELDS = {"description": str, "based_on": str, "environments": list, "age": (int, float), "params": dict, "mesh": dict,
           "bark": (str, dict), "foliage": (str, dict)}
 
 
@@ -401,7 +436,7 @@ def load(path: str) -> dict:
         raise fault(f"unknown field(s) {', '.join(unknown)}. Known: {', '.join(FIELDS)}")
     for key, value in own.items():
         if not isinstance(value, FIELDS[key]) or isinstance(value, bool):
-            wanted = {"age": "a number", "params": "an object", "mesh": "an object"}.get(
+            wanted = {"age": "a number", "params": "an object", "mesh": "an object", "environments": "a list"}.get(
                 key, "a preset name or an object" if key in ("bark", "foliage") else "text")
             raise fault(f"{key} must be {wanted}, not {value!r}")
     base = own.pop("based_on", None)

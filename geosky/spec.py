@@ -7,6 +7,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "seed": 1,                           # changes every random choice in the scene
       "season": "summer",                  # spring, summer, autumn or winter: trees and grass follow it.
                                            # Or a time of year from 0 to 1 (0.3 late April, 0.85 early November)
+      "environment": "meadow",             # fills in terrain, sky and grass where the spec has none (geosky/environments.py)
       "sky": {"sun_elevation": 35, "sun_azimuth": 140},
       "terrain": {"preset": "meadow"},     # or false for a flat plane
       "island": {"preset": "meadow"},      # instead of terrain: a floating island of soil and rock
@@ -56,11 +57,13 @@ import os
 import math
 import random
 
+from . import environments
+
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
-         "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence")
+         "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
 
 
 def load(path: str) -> dict:
@@ -189,6 +192,7 @@ def at_frame(spec: dict, index: int) -> dict:
         raise ValueError(f"the sequence has pictures 1 to {count}, not {index + 1}")
     one = json.loads(json.dumps({k: v for k, v in spec.items() if k != "sequence"}))
     vary = spec["sequence"].get("vary") or {}
+    one = environments.fill(one)               # so that a value of a part that the environment chose can be varied
     if not vary:
         raise ValueError('a sequence needs "vary": the values that change, each with the list it passes through')
     for path, keys in vary.items():
@@ -202,7 +206,10 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     ``base_dir`` is the folder of the spec file: a species file (``"species": "my_oak.json"``) and an
     obstacle mesh (``"file": "barn.obj"``) are looked for there."""
     notes = []
+    spec = environments.fill(spec)
     out = dict(spec)
+    if isinstance(spec.get("environment"), dict):
+        notes += spec["environment"]["notes"]
     for key in spec:
         if key not in PARTS and key != "notes":
             notes.append(f"unknown key {key!r} ignored (known: {', '.join(PARTS)})")

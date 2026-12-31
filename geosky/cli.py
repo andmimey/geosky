@@ -5,7 +5,9 @@
     geosky tree english_oak --age 45        one tree by itself, from four sides
     geosky plant saguaro --age 130          one cactus, succulent or other plant by itself, from four sides
     geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
-    geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks, plants)
+    geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks, water, plants)
+    geosky presets grass --environment desert   only those that belong to an environment
+    geosky environments                     list the environments, what a scene gets that names one, and the presets of each
     geosky params [part]                    list parameters with ranges and meanings
     geosky reference                        write docs/reference.md
     geosky skeletons out.png [species ...]  fast growth previews without Blender
@@ -162,8 +164,22 @@ def _catalog() -> dict:
 def cmd_presets(a) -> int:
     cat = _catalog()
     out = {k: v.get("presets") for k, v in cat.items() if isinstance(v, dict) and v.get("presets") and (not a.part or k == a.part)}
+    if a.environment and "error" not in cat:
+        out = {k: {name: about for name, about in presets.items() if a.environment in cat[k].get("environments", {}).get(name, ())}
+               for k, presets in out.items()}
+        out = {k: presets for k, presets in out.items() if presets or k == a.part}
+        if not out:
+            print(f"geosky: {a.part!r} has no presets", file=sys.stderr)
+            return 1
     print(json.dumps(out or cat, indent=1))
     return 0
+
+
+def cmd_environments(a) -> int:
+    from . import environments
+    cat = _catalog()
+    print(json.dumps(cat if "error" in cat else environments.table(cat), indent=1))
+    return 1 if "error" in cat else 0
 
 
 def cmd_params(a) -> int:
@@ -275,6 +291,7 @@ def cmd_person(a) -> int:
 
 
 def main(argv=None) -> int:
+    from . import environments
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     b = sub.add_parser("build", help="build a scene from a spec")
@@ -330,7 +347,11 @@ def main(argv=None) -> int:
     for name, fn in (("presets", cmd_presets), ("params", cmd_params)):
         p = sub.add_parser(name, help=f"list {name}")
         p.add_argument("part", nargs="?")
+        if name == "presets":
+            p.add_argument("--environment", choices=environments.ENVIRONMENTS, help="only those that belong to it")
         p.set_defaults(fn=fn)
+    en = sub.add_parser("environments", help="list the environments and what each has, by part")
+    en.set_defaults(fn=cmd_environments)
     r = sub.add_parser("reference", help="write docs/reference.md")
     r.add_argument("--out")
     r.set_defaults(fn=cmd_reference)
