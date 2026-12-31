@@ -151,9 +151,10 @@ def cmd_params(a) -> int:
 def cmd_reference(a) -> int:
     from . import catalog
     path = a.out or os.path.join(ROOT, "docs", "reference.md")
+    text = catalog.markdown(_catalog())                                # first, so that the page survives when there is no Blender
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write(catalog.markdown(_catalog()))
+        f.write(text)
     print(path)
     return 0
 
