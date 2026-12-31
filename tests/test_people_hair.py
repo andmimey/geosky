@@ -1,0 +1,116 @@
+"""The hairstyles. No Blender needed; skipped until the body is fetched."""
+
+import os
+
+import numpy as np
+import pytest
+
+from geosky.people import hair, hand_pose, model, traits
+from geosky.people.surface import MM, Figure, vertex_normals
+
+pytestmark = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body is not fetched")
+STYLES = [s for s in hair.STYLES if s not in ("crop", "bob")]            # those two are in test_people_face.py
+
+
+@pytest.fixture(scope="module")
+def person():
+    m = model.Model()
+    identity = traits.design(m, "woman", seed=3)
+    return Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity))
+
+
+@pytest.fixture(scope="module")
+def grown(person):
+    made = {}
+
+    def get(style):
+        if style not in made:
+            made[style] = hair.grow(person, params=hair.HairParams(style=style, density=0.25, seed=3))[0]
+        return made[style]
+    return get
+
+
+def inside(person, points):
+    """Meters under the skin for points near it, from the nearest vertex."""
+    pick = np.flatnonzero(person["skin"] & ~person["mouth_sock"] & ~person["eye_sockets"])
+    n = vertex_normals(person.vertices, person.quads[person.faces("skin")])[pick]
+    v = person.vertices[pick]
+    out = np.empty(len(points))
+    for a in range(0, len(points), 500):
+        q = points[a:a + 500]
+        i = ((q ** 2).sum(1)[:, None] + (v ** 2).sum(1) - 2 * q @ v.T).argmin(1)
+        far = np.linalg.norm(q - v[i], axis=1)
+        out[a:a + 500] = np.where(far < 0.03, -((q - v[i]) * n[i]).sum(1), 0)
+    return out
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_hair_stays_out_of_the_body_and_off_the_eyes(person, grown, style):
+    s = grown(style)
+    assert np.isfinite(s.points).all() and len(s) > 5000
+    some = s.points[::max(1, len(s) // 300), 2:].reshape(-1, 3)
+    assert (inside(person, some) > 2 * MM).mean() < 0.02
+    if style != "long":                                                  # that may hang before the outer corner of an eye
+        for side in ("left_eye", "right_eye"):
+            eye = person.vertices[person["pupils"] & person[side]].mean(0)
+            before = (np.hypot(s.points[..., 0] - eye[0], s.points[..., 2] - eye[2]) < 0.012) & (s.points[..., 1] < eye[1])
+            assert before.any(1).mean() < 0.001
+
+
+def test_long_hair_parts_at_the_shoulders(person, grown):
+    points = grown("long").points
+    chin = person.vertices[person["chin_region"]]
+    x, y, z = points[:, -1].T
+    ears = person.vertices[person["ears"], 1].mean()
+    low = z < chin[:, 2].min() - 0.08
+    before = low & (y < ears - 0.02)
+    assert low.mean() > 0.6 and 0.08 < before.sum() / low.sum() < 0.5
+    off = np.abs(x - chin[:, 0].mean())
+    assert (off[before] < 0.025).mean() < 0.2                            # the throat is free
+    assert np.percentile(off[low], 98) < 0.13                            # close to the neck, no cape over the arms
+
+
+def test_tied_hair_goes_behind_the_head(person, grown):
+    ears = person.vertices[person["ears"]]
+    for style in ("ponytail", "bun"):
+        tips = grown(style).points[:, -1]
+        assert (tips[:, 1] > ears[:, 1].max()).mean() > 0.99
+    assert grown("ponytail").points[:, -1, 2].mean() < grown("bun").points[:, -1, 2].mean() - 0.05
+
+
+def test_a_ponytail_bends_without_a_kink(grown):
+    legs = np.diff(grown("ponytail").points[:, 23:], axis=1)             # after the band
+    size = np.linalg.norm(legs, axis=2)
+    assert (size.max(1) / np.median(size, axis=1)).max() < 2.5
+
+
+def test_lengths_are_what_was_asked_for(person):
+    length = lambda s: np.linalg.norm(np.diff(s.points, axis=1), axis=2).sum(1)
+    for clip in (3.0, 9.0):
+        s = hair.grow(person, params=hair.HairParams(style="buzz", clip=clip, density=0.1))[0]
+        assert 0.5 * clip < np.median(length(s)) / MM < 1.1 * clip
+    crown = person.vertices[person["skin"], 2].max()
+    for afro in (20.0, 60.0):
+        s = hair.grow(person, params=hair.HairParams(style="coily", afro=afro, density=0.1))[0]
+        assert 0.6 * afro < (np.percentile(s.points[..., 2], 99.9) - crown) / MM < 1.4 * afro
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_far_away_there_are_fewer_and_wider_hairs(grown, style):
+    s = grown(style)
+    near, far = (hair.thin([s], d)[0] for d in (0.5, 8.0))
+    assert len(far) < 0.5 * len(near)
+    assert np.isclose(far.radius.sum(), near.radius.sum(), rtol=0.03)
+
+
+def test_a_beard_leaves_lips_and_cheeks_free(person):
+    assert "beard" not in [s.name for s in hair.grow(person, params=hair.HairParams(style="buzz", density=0.05))]
+    beard = next(s for s in hair.grow(person, params=hair.HairParams(style="buzz", density=0.3, beard=6)) if s.name == "beard")
+    roots, lips = beard.points[:, 0], person.vertices[person["upper_lip"] | person["lower_lip"]]
+    eyes = person.vertices[person["pupils"], 2].mean()
+    assert len(beard) > 2000 and roots[:, 2].max() < eyes
+    nearest = np.array([np.linalg.norm(roots - v, axis=1).min() for v in lips[::5]])
+    assert np.median(nearest) > 1.5 * MM
+    length = np.linalg.norm(np.diff(beard.points, axis=1), axis=2).sum(1)
+    assert length.max() < 9 * MM
+    assert len(hair.thin([beard], 8.0)[0]) < 0.3 * len(beard)

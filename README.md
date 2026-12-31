@@ -174,6 +174,7 @@ nails and toes. No clothes yet: until then they wear a plain dark suit (`--bare`
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
 geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
 geosky person woman --expression laugh
+geosky person woman --hair coily
 geosky person man --age 70           # the same man, older: face, skin and hair
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
 geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
@@ -206,7 +207,7 @@ on the body and counted in standard deviations from the average, and `"woman"` a
 Everything on the body is worked out, with no photographs. The skin is pores with furrows between them, laid over the body
 at true scale, and its color is pigment and blood; `melanin` runs evenly from very pale to very dark, set by published
 measurements of faces. The eyes have a cornea, a hollow iris, a strip of tears and a fitted lid; hair is grown strand by
-strand, in two cuts. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
+strand, in eight cuts (crop, bob, long, ponytail, bun, slick, coily, buzz) and a beard. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
 person serves for a close-up of an eye and for a figure far off. The face has 24 controls with plain
 names, such as `smile`, `blink_left` and `brow_lower`, and whole expressions made of them; lids slide over the eye, and
 lashes, brows and hair go along (`geosky/people/expression.py`). Hands have nails, tendons, veins and the folds of the palm;

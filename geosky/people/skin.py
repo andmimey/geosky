@@ -269,6 +269,12 @@ def skin_fields(data):
     # ---- regions
     face = S(g("hockey_mask"), 6)
     lips = S(g("upper_lip") | g("lower_lip"), 2)
+    # the lining of the mouth is lip where it meets the lips: at the corners a little of it shows between them, or through them
+    lining, rim = np.flatnonzero(data["g_mouth_sock"]), v[np.flatnonzero(g("upper_lip") | g("lower_lip"))]
+    far = np.array([np.linalg.norm(rim - at, axis=1).min() for at in v[lining]])
+    deep = np.zeros(nv)
+    deep[lining] = np.clip((far - 0.005) / 0.007, 0, 1)
+    lips[lining] = np.maximum(lips[lining], 1 - deep[lining])
     nose = S(g("nose_region"), 3)
     nz = v[g("nose_region")][:, 2]
     nose_low = S(g("nose_region") & (v[:, 2] < np.percentile(nz, 45)), 4)       # tip and wings
@@ -299,7 +305,7 @@ def skin_fields(data):
     f["blood"] = np.clip(blood, -0.4, 3.0)
     f["deoxy"] = np.clip(under + 0.25 * lids + 0.15 * temples, 0, 1.2)
     f["oil"] = np.clip(S(g("forehead_region") | g("nose_region") | g("chin_region") | g("middle_brow_region"), 6) + 0.25 * cheeks * nose, 0, 1)
-    f["lips"] = lips
+    f["lips"], f["lining"] = lips, deep
     # pore size: 1 on the nose tip, large on the inner cheek and forehead, small on the body, none on lids and lips
     by_nose = np.exp(-(np.linalg.norm(v - nose_c, axis=1) / (0.045 * fs)) ** 2)
     pore = 0.22 + face * (0.25 + 0.35 * by_nose) + 0.45 * nose_low + 0.15 * forehead + 0.12 * chin
@@ -432,7 +438,7 @@ def add_skin_attributes(body, data, cache=None, person=""):
     at = np.zeros((len(data["verts"]), 3))                          # one direction per vertex; only wrong along seams (nape, hands)
     vert = data["quads"][data["tiles"] == 1001]
     at[vert.ravel(), :2] = cs[corner.ravel()]
-    at[:, 2] = data["g_mouth_sock"]
+    at[:, 2] = f["lining"]
     put("sk_flow", at)
     put("sk_beard", np.stack([f["beard"], f["palm"], 0 * f["palm"]], axis=1))       # reaches the card only if the shader asks for it
     full = np.zeros((len(sel), 2), np.float32); full[sel] = uv[corner.ravel()] / TILE
