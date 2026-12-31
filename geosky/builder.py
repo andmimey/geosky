@@ -107,6 +107,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     ground_obj = None
     river, stage = None, (0.0, 0.0)
     wood, stones = [], []             # what a drop of water can land on
+    asked, bodies = spec["water"].get("body", []), []          # ponds, lakes and the sea
+    if asked:
+        from .water import body
 
     def timed(label):
         class _T:
@@ -121,7 +124,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if spec["terrain"] is not None:
         from .ground import terrain
         with timed("terrain"):
-            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"), until=terrain_until)
+            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"), until=terrain_until,
+                                change=(lambda land: bodies.extend(body.plan(asked, land, seed))) if asked else None)
         sampler = res.get("sampler")
         ground_obj = res["objects"][0]
         report["parts"]["terrain"] = res["report"]
@@ -138,11 +142,15 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         report["parts"]["island"] = res["report"]
         if spec["grass"] is None:
             report["notes"].append("the island's top is bare without grass: add \"grass\": {\"preset\": \"meadow\"}")
+    elif asked:
+        bodies = body.plan(asked, None, seed)                   # the open sea
     elif spec["grass"] is None or spec.get("ground") is not None:
         ground_obj = scene.add_ground(**(spec.get("ground") or {}))
     height_at = (lambda x, y: sampler.height_at(x, y)) if sampler is not None else None
     # where there is ground at all: an island has an edge
     on_ground = getattr(sampler, "on_turf", None)
+    if bodies and sampler is not None:
+        spec["trees"] = _out_of_water(spec["trees"], sampler, report["notes"])
 
     # ---- trees
     exclusions = []
@@ -224,7 +232,12 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         report["parts"]["rocks"] = rock_reports
 
     # ---- cameras first, so grass can be limited to what is seen
-    cameras = _cameras(spec, subjects, ground_obj, height_at, report, river, stage, camera_pins)
+    eye_on = (lambda x, y: np.maximum(height_at(x, y), sampler.water_at(x, y))) if bodies and sampler is not None else height_at
+    cameras = _cameras(spec, subjects, ground_obj, eye_on, report, river, stage, camera_pins)
+
+    # ---- ponds, lakes and the sea, with a surface fitted to the first camera
+    with timed("water"):
+        pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]
 
     # ---- grass
     if spec["grass"] is not None:
@@ -238,6 +251,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         else:
             _grass_season(g, spec["season"], grass)
         # no grass under a trunk, and thinner grass in the shade of a crown
+        if bodies and ground_obj is not None:
+            g.setdefault("density_map", "geosky_dry")
         keep_out = list(g.get("exclude", []))
         for x, y, r, crown in exclusions:
             keep_out.append({"x": x, "y": y, "radius": r, "falloff": 0.3})
@@ -281,6 +296,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     # ---- where a drop of water goes
     if spec["water"]["drop"]:
         report["parts"]["water"] = _drops(spec, wood, stones, sampler, river, cameras, report["notes"])
+    if bodies:
+        report["parts"]["water"] = report["parts"].get("water", []) + pools
+        report["notes"] += [f"water.{i}: {n}" for i, one in enumerate(pools) for n in one["notes"]]
 
     # ---- output
     if out_dir:
@@ -460,6 +478,29 @@ def _drops(spec: dict, wood: list, stones: list, sampler, river, cameras: list, 
         except ValueError as exc:
             notes.append(f"water.drop: {exc}")
     return out
+
+
+def _out_of_water(trees: list, sampler, notes: list) -> list:
+    """The trees without those that were scattered into water. A tree placed there by hand stays, with a note."""
+    kept = []
+    for t in trees:
+        x, y = t["position"][:2]
+        deep = float(sampler.water_at(x, y) - sampler.height_at(x, y))
+        if deep > 0.0 and t.get("scattered"):
+            continue
+        if deep > 0.3:
+            notes.append(f"{t['name']} stands in {deep:.1f} m of water")
+        kept.append(t)
+    if len(kept) < len(trees):
+        notes.append(f"{len(trees) - len(kept)} of the scattered trees would have stood in water and were left out")
+    return kept
+
+
+def _picture_size(spec: dict, quality: str | None) -> tuple[int, int]:
+    """Pixels of the finished pictures."""
+    r = spec["render"]
+    scale = render.QUALITY.get(quality or r.get("quality", "preview"), render.QUALITY["preview"])[1]
+    return tuple(int(v * scale) for v in r.get("resolution", (1280, 960)))
 
 
 def _show_obstacle(shape: dict) -> None:

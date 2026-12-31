@@ -15,6 +15,7 @@ PARTS = {
     "terrain": ("geosky.ground.terrain", "TerrainParams", "PRESETS"),
     "grass": ("geosky.ground.grass", "GrassParams", "PRESETS"),
     "rocks": ("geosky.ground.rocks", "RockParams", "PRESETS"),
+    "water": ("geosky.water.body", "WaterParams", "PRESETS"),
     "skin": ("geosky.people.skin", "SkinParams", None),
     "eyes": ("geosky.people.eyes", "EyeParams", None),
     "hair": ("geosky.people.hair", "HairParams", None),

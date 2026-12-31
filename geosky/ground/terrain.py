@@ -198,6 +198,7 @@ class Terrain:
     water_level: float | None
     river: rivers.River | None = None
     report: dict = field(default_factory=dict)
+    mud: float = 0.0                      # share of mud along the shore of a pond laid into the land
 
 
 def resolve(spec: dict) -> TerrainParams:
@@ -674,15 +675,19 @@ def _facts(p: TerrainParams, grids: list[Grid], sampler: Sampler, water: float |
 
 # --------------------------------------------------------------------------------- Blender
 
-def build(spec: dict, seed: int = 0, collection=None, until: float | None = None) -> dict:
+def build(spec: dict, seed: int = 0, collection=None, until: float | None = None, change=None) -> dict:
     """Make terrain in the current scene.
 
     ``spec`` is ``{"preset": name, ...overrides}``. Returns the objects, a report, and under
     ``"sampler"`` the :class:`~geosky.ground.terrain_mesh.Sampler` that other modules use to stand
     things on the ground. ``until`` is the greatest ``age`` of a valley that later pictures of the
-    same sequence will ask for.
+    same sequence will ask for. ``change`` is called with the finished :class:`Terrain` before it
+    becomes a mesh, which is how ponds are dug into it.
     """
-    return _to_scene(generate(resolve(spec), seed, until), seed, collection)
+    land = generate(resolve(spec), seed, until)
+    if change is not None:
+        change(land)
+    return _to_scene(land, seed, collection)
 
 
 def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
@@ -706,7 +711,8 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
             _attribute(mesh, materials.GROUND_LAYERS[name], values)
     ground = bpy.data.objects.new("terrain", mesh)
     mesh.materials.append(materials.ground_material(p, "terrain", terrain.water_level, haze,
-                                                    river=terrain.river is not None, rest="rest" in layers))
+                                                    river=terrain.river is not None, rest="rest" in layers,
+                                                    mud=terrain.mud if "shore" in layers else None))
     target.objects.link(ground)
     objects = [ground]
     if surface["water"] is not None:

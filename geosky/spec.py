@@ -23,7 +23,8 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
       "neighbors": {"distance": 6},         # shade as if the trees stood in a wood
       "wind": {"azimuth": 270, "strength": 0.4},
-      "water": {"drop": {"on": "trees.0"}},   # where a drop of rain goes that lands there: see report.json
+      "water": {"preset": "pond", "at": [9, -4]},   # a pond, a lake or the sea; a list for several
+                                           # {"drop": {"on": "trees.0"}} instead: where a drop of rain goes that lands there
       "cameras": [{"name": "main", "azimuth": 20, "lens": 50}],
       "render": {"quality": "preview", "resolution": [1600, 1200]},
       "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
@@ -36,7 +37,7 @@ path (keys and list positions joined by dots) and gives each a list to pass thro
 picture to the last: two numbers run from one to the other, more numbers are passed at even steps,
 lists of numbers (a position, a color) move part by part, and anything else needs one entry for
 every picture. Whatever has a time can be filmed this way: a cloud's ``time``, the grass's
-``wind_time``, a rock's ``age``, a drop's ``time``, the ``season`` as a time of year, the sun, a camera.
+``wind_time``, a rock's ``age``, the ``time`` of water or of a drop, the ``season`` as a time of year, the sun, a camera.
 
 Distances are meters, +Z is up, +Y is north, +X is east. Compass bearings (azimuth) are in
 degrees clockwise from north. ``geosky params`` and ``geosky presets`` list what each part
@@ -143,6 +144,8 @@ def _put(doc: dict, path: str, value) -> None:
     node = doc
     for depth, name in enumerate(names):
         last = depth == len(names) - 1
+        if depth == 1 and names[0] == "water" and isinstance(node, dict) and "body" in node and name not in node:
+            node = node["body"]  # "water.time" in a spec that was normalized before
         if isinstance(node, list) and not name.lstrip("-").isdigit() and len(node) == 1:
             node = node[0]  # "clouds.time" where clouds is a list of one
         if isinstance(node, dict) and name == "0" and "0" not in node and depth > 0:
@@ -235,10 +238,7 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
             ob["shape"] = {**ob["shape"], "file": _beside(ob["shape"]["file"], base_dir)}
     out["neighbors"] = part(spec.get("neighbors"))
     out["wind"] = part(spec.get("wind"))
-    water = dict(spec.get("water") or {})
-    out["water"] = {"drop": [{"on": d} if isinstance(d, str) else dict(d) for d in as_list(water.pop("drop", None))]}
-    for key in water:
-        notes.append(f"water.{key} ignored (known: drop)")
+    out["water"] = _water(as_list(spec.get("water")), notes)
     out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes, base_dir)
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):
@@ -252,6 +252,23 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
     out["notes"] = notes
     return out
+
+
+def _water(entries: list, notes: list) -> dict:
+    """The water of a scene: under ``drop`` the drops of rain to follow and, if there are any, under ``body`` the ponds, lakes
+    and seas. An entry with a preset is a body of water."""
+    drops, bodies = [], []
+    for entry in entries:
+        entry = {"preset": entry} if isinstance(entry, str) else dict(entry)
+        for asked, found in (("drop", drops), ("body", bodies)):
+            more = entry.pop(asked, None)
+            more = [] if more in (None, False) else list(more) if isinstance(more, (list, tuple)) else [more]
+            found += [{"on" if asked == "drop" else "preset": m} if isinstance(m, str) else dict(m) for m in more]
+        if "preset" in entry:
+            bodies.append(entry)
+        else:
+            notes += [f"water.{key} ignored (known: drop, and for a pond, a lake or the sea a preset)" for key in entry]
+    return {"drop": drops, **({"body": bodies} if bodies else {})}
 
 
 def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: str | None = None) -> list[dict]:
@@ -315,6 +332,7 @@ def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: s
                 continue
             tree = dict(entry)
             tree["position"] = [round(x, 2), round(y, 2)]
+            tree["scattered"] = True
             tree["seed"] = seed * 1000 + n * 97 + placed
             if age_range:
                 tree["age"] = rng.randint(int(age_range[0]), int(age_range[1]))

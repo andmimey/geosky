@@ -153,11 +153,17 @@ class Sampler:
         w = sampler.layer_at("flow", x, y)   # any stored layer, see ``layers``
     """
 
+    pools: tuple = ()                     # still water and seas laid into the land by geosky.water.basin
+
     def __init__(self, levels: list[Level], water_level: float | None = None):
         self.levels = levels
         self.water_level = water_level
         self.layers = sorted(levels[0].grid.layers)
-        self._normals = [grid_normals(level.grid) for level in levels]
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Work the normals out again, after the heights have been changed."""
+        self._normals = [grid_normals(level.grid) for level in self.levels]
 
     def _lookup(self, x, y, pick) -> np.ndarray:
         x, y = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(y, np.float64))
@@ -209,7 +215,12 @@ class Sampler:
         if "wet" in self.layers:
             out = self.layer_at("wet", x, y)
             out = np.where(np.isfinite(out), out, -np.inf)
-        return out if self.water_level is None else np.maximum(out, self.water_level)
+        return self._with_pools(out, x, y)
+
+    def _with_pools(self, level, x, y) -> np.ndarray:
+        for pool in self.pools:
+            level = np.maximum(level, pool.water_at(x, y))
+        return level if self.water_level is None else np.maximum(level, self.water_level)
 
     def under_water(self, x, y) -> np.ndarray:
         """True where the ground lies below the water surface."""
@@ -247,4 +258,4 @@ class PointSampler(Sampler):
     def water_at(self, x, y) -> np.ndarray:
         wet = self._at(x, y)[1]
         out = np.full(np.shape(self.height_at(x, y)), -np.inf) if wet is None else wet
-        return out if self.water_level is None else np.maximum(out, self.water_level)
+        return self._with_pools(out, x, y)
