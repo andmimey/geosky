@@ -179,3 +179,14 @@ def test_expression_deepens_local_folds():
     for key, control in (("crow_1", "smile_left"), ("crow_2", "squint"), ("lid", "cheek_raise"),
                          ("brow", "brow_lower"), ("forehead_1", "brow_inner_up"), ("lip_1", "pucker")):
         assert folds(**{control: 1})[key][:, 1].sum() > rest[key][:, 1].sum()
+
+
+def test_first_lines_at_middle_age():
+    def scale(years, key):
+        d = creases.depths(years, 0, 3, "woman")
+        return d[key] * d["strength"]
+
+    assert scale(30, "crow") < .01
+    assert scale(45, "crow") > .05
+    assert .5 < scale(45, "nasolabial") < scale(65, "nasolabial")
+    assert scale(85, "brow") < .12

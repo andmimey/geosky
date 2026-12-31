@@ -120,7 +120,7 @@ class SkinParams(ParamSet):
     rough: float = P(0.0, -0.3, 0.4, "Added roughness. Below 0 the skin shines, above it is powdered.", "surface")
     scatter: float = P(0.0036, 0.0, 0.02, "How far light travels inside the skin, in meters. More looks like wax.", "surface")
     seed: int = P(0, 0, None, "Moves freckles, moles and blotches.")
-    aging: float = P(1., 0., 1.5, "How quickly the eyes, mouth and folds age after 25. Try 0.7 or 1.3. Zero keeps the earlier portrait style.", "surface")
+    aging: float = P(1., 0., 1.5, "How quickly the soft parts of the face age after 25. Try 0.7 for younger or 1.3 for older. The seed varies the pace after 30. Zero keeps the earlier portrait style.", "surface")
     sharpness: float | None = P(None, 0., 1., "Width of the cut in a fold. 0 soft, 1 sharp. Omit for age, leanness and seed to decide.", "surface")
     creases: float = P(0., 0., 2., "Depth of face and neck folds on a full person. Age supplies it when omitted. Zero keeps the original skin.", "surface")
 
@@ -676,7 +676,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .27*wear), g.add(1.0, g.mul(mott, 0.35))))
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .41*wear), g.add(1.0, g.mul(mott, 0.35))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin

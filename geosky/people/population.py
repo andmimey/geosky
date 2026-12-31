@@ -38,7 +38,7 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from . import age as years
-from . import tape
+from . import features, tape
 from . import traits as named
 
 F = np.float32
@@ -133,10 +133,17 @@ class Who:
     face: np.ndarray | None = field(default=None, repr=False)               # what ``identity_of`` needs beside the measures
     _own: tuple = field(default=(), repr=False)
 
+    def features(self, sculpt=None):
+        """A low or absent fold tends to leave more skin over the lid."""
+        face = features.draw(self.seed, population=True, given=self.traits, sculpt=sculpt)
+        if "lid_hood" not in self.traits and "lid_hood" not in (sculpt or {}):
+            face.hood = float(np.clip(.85 * face.hood + 1.1 * (1 - self.eyes.get("fold", 1.)), -2, 2))
+        return face
+
     def settings(self) -> dict:
         """Arguments for ``person.build``."""
         from .eyes import EyeParams
-        return {"identity": self.identity, "skin_params": dict(self.skin), "hair": dict(self.hair), "eyes": EyeParams.from_dict(self.eyes), "age": self.age, "look": self.look}
+        return {"details": self.features(), "identity": self.identity, "skin_params": dict(self.skin), "hair": dict(self.hair), "eyes": EyeParams.from_dict(self.eyes), "age": self.age, "look": self.look}
 
     def to_dict(self) -> dict:
         """What was drawn as plain data, without the identity numbers."""
@@ -450,7 +457,10 @@ def _one(plan, seed: int, k: int) -> Who:
     pigment = float(np.clip(dark + spread[3] * own_hair, 0.12, 0.96))
     redhead = _norm.inv_cdf(min(max(luck[1], 1e-6), 1 - 1e-6)) - 0.5 * own_skin < red and pigment < 0.75
     texture = float(np.clip(curl + spread[4] * _near(tint), 0.0, 1.0))
-    if own_eyes < blue:
+    # A little of the tail beyond the cutoffs of the tables, even for rare colors.
+    if luck[10] < .015:
+        iris = 5 * luck[11]
+    elif own_eyes < blue:
         iris = float(np.clip(1.0 + 0.5 * (own_eyes - blue) + 0.35 * (luck[2] - 0.5), 0, 1.3))
     elif own_eyes < light:
         iris = 1.7 + 1.5 * (own_eyes - blue) / max(light - blue, 1e-6)
@@ -488,14 +498,9 @@ def _one(plan, seed: int, k: int) -> Who:
             "moles": float(np.clip((0.35 + 1.1 * luck[9]) * (1 + 0.7 * old), 0, 3)), "lips": float(np.clip(0.60 + 0.16 * (1 - inside) + 0.08 * _near(extra), 0.4, 1.0)), "blood": float(np.clip(1.0 + 0.15 * _near(extra), 0.7, 1.35)),
             "rough": float(np.clip(aged["rough"] + 0.03 * _near(extra), -0.1, 0.2)), **given_skin}
     fold = float(np.clip(fold + spread[5] * _near(tint), 0, 1.5))
-    eyes = {"iris": iris, "skin": melanin, "fold": fold, "fold_height": float(np.clip(3.3 + 0.9 * (fold - 1) - 0.7 * inside + 0.4 * _near(tint), 1.5, 5)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),
+    eyes = {"iris": iris, "iris_depth": features.iris_depth(seed_own), "skin": melanin, "fold": fold, "fold_height": float(np.clip(3.3 + 0.9 * (fold - 1) - 0.7 * inside + 0.4 * _near(tint), 1.5, 5)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),
             "seed": seed_own}
-    if defaults["eyes"]:
-        aged_eyes = defaults["eyes"]
-        eyes["upper_cover"] += aged_eyes["upper_cover"] - 1.7
-        eyes["fold_height"] = max(1.2, eyes["fold_height"] + aged_eyes["fold_height"] - 3.2)
-        eyes["fold"] *= aged_eyes["fold"]
-        eyes = {**aged_eyes, **eyes}
+    eyes = years.aged_eyes(eyes, defaults["eyes"])
     eyes.update(mix.get("eyes") or {})
 
     who = Who(seed=seed_own, sex=sex, look="man" if sex >= 0.5 else "woman", ancestry=shares, age=age, build=plan["build"] or _build_word(own_weight), height=height / 1000,

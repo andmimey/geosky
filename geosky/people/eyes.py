@@ -32,6 +32,7 @@ class EyeParams(ParamSet):
     upper_cover: float = P(1.7, -1.0, 5.0, "Millimeters of the iris under the upper lid, above the pupil. 1 is wide awake, 3 sleepy; below 0 white shows over the iris and the person stares.", "lids")
     lower_cover: float = P(0.4, -2.0, 3.0, "Millimeters of the iris under the lower lid. Below 0 white shows under the iris; 1 and more is a squint against the sun.", "lids")
     fold: float = P(1.0, 0.0, 2.0, "Depth of the fold in the upper lid. 0 leaves the smooth lid of the body model.", "lids")
+    hood: float = P(0., 0., 1., "How far the skin hangs over the upper lid toward the temple.", "lids")
     fold_height: float = P(3.2, 1.2, 8.0, "Millimeters of lid that show between its edge and its fold, as seen from the front: 1.5 to 3 for most, more on a deep-set eye.", "lids")
     gaze: float = P(1.0, 0.0, 1.0, "How far the eyes turn from straight ahead to the point looked at. They never turn more than 22 degrees.", "gaze")
     gaze_down: float = P(0.0, -15.0, 15.0, "Degrees the eyes turn down after that.", "gaze")
@@ -299,7 +300,7 @@ def _press_fold(person: Figure, params: EyeParams) -> Figure:
     v, marks = person.vertices.astype(float).copy(), dict(person.marks)
     skin = np.zeros(len(v), bool)
     skin[np.unique(person.quads[person.faces("skin")])] = True
-    at, deep = np.full(len(v), 0.01), np.zeros(len(v))
+    at, deep, overhang = np.full(len(v), 0.01), np.zeros(len(v)), np.zeros(len(v))
     for side, globe in globes(person).items():
         R, edge = globe.radius, _upper_edge(person, globe)
         if edge is None:
@@ -314,11 +315,17 @@ def _press_fold(person: Figure, params: EyeParams) -> Figure:
         groove = params.fold * ends * np.exp(-(away / 0.0013) ** 2)
         over = params.fold * ends * np.exp(-((away - 0.0028) / 0.0019) ** 2)
         v[near] += unit(v[near] - globe.center) * (0.0008 * over - 0.0008 * groove)[:, None] - np.outer(0.0009 * over, globe.up)
+        if params.hood:
+            # Drape the skin above the groove, leaving the lash line free to blink.
+            hood = params.hood * step(u, .22, .73) * step(u, 1.24, .94) * front
+            drape = hood * step(away, -.0005, .0028) * step(away, .010, .003)
+            overhang[near] = drape
+            v[near] += np.outer(drape * MM, 1.35 * globe.forward - 2.1 * globe.up)
         mark = np.full(len(v), 0.01)
         mark[near] = np.where(ends > 0.02, away, 0.01)
         marks["lid_fold_" + side] = mark
         at[near[front]], deep[near] = away[front], params.fold * min(params.fold, 1.0) ** 0.5 * ends * front * step(away, -0.0065, -0.0045) * step(away, 0.0095, 0.0065)
-    marks["lid_fold"] = np.column_stack([at, deep, np.zeros(len(v))])
+    marks["lid_fold"] = np.column_stack([at, deep, overhang])
     return replace(person, vertices=v, marks=marks)
 
 

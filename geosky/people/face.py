@@ -18,6 +18,7 @@ import bpy
 import numpy as np
 
 from ..scene import use_nodes
+from .features import rings
 from .eyes import EyeParams
 from .surface import MM
 
@@ -158,8 +159,10 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     cx, sy = g.math("DIVIDE", x, dn), g.math("DIVIDE", y, dn)
     seed = g.math("MULTIPLY", side, 3.7)
     # ---- iris
-    polar = g.vec(g.math("MULTIPLY", cx, 6.0), g.math("MULTIPLY", sy, 6.0), g.math("ADD", g.math("MULTIPLY", r, 0.7), seed))
-    ring = g.vec(g.math("MULTIPLY", cx, 2.0), g.math("MULTIPLY", sy, 2.0), seed)
+    offset, radius, strength, edge, darkness = rings(params.seed)
+    iris_seed = g.math("ADD", seed, offset) if offset else seed
+    polar = g.vec(g.math("MULTIPLY", cx, 6.0), g.math("MULTIPLY", sy, 6.0), g.math("ADD", g.math("MULTIPLY", r, 0.7), iris_seed))
+    ring = g.vec(g.math("MULTIPLY", cx, 2.0), g.math("MULTIPLY", sy, 2.0), iris_seed)
     fibre = g.noise(polar, 7.0, 6.0)
     fine = g.noise(polar, 19.0, 3.0)
     wob = g.math("SUBTRACT", g.noise(ring, 2.2, 2.0), 0.5)
@@ -167,8 +170,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     glow = min(1.0, float(iris.mean()) / 0.08)                                       # a dark iris has no pale heart
     inner = tuple(np.clip(iris * 1.45 + glow * np.array([0.14, 0.08, 0.0]), 0, 1))
     c = g.mix(g.ramp(r, 0.36, 0.62), inner, tuple(iris))
-    coll_r = g.math("ADD", 0.47, g.math("MULTIPLY", wob, 0.14))                      # collarette: a wavy pale ring
-    coll = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", g.math("SUBTRACT", r, coll_r)), 0.0, 0.07, 1.0, 0.0), 0.45)
+    coll_r = g.math("ADD", radius, g.math("MULTIPLY", wob, 0.14))                      # collarette: a wavy pale ring
+    coll = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", g.math("SUBTRACT", r, coll_r)), 0.0, 0.07, 1.0, 0.0), strength)
     c = g.mix(coll, c, tuple(np.clip(iris * 2.1 + glow * np.array([0.12, 0.08, 0.02]), 0, 1)))
     c = g.mix(g.ramp(fibre, 0.30, 0.72), tuple(iris * 0.42), c)
     c = g.mix(g.math("MULTIPLY", g.ramp(fine, 0.5, 0.75), 0.35), c, tuple(np.clip(iris * 1.9, 0, 1)))
@@ -176,9 +179,9 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     c = g.mix(g.math("MULTIPLY", crypt, 0.55), c, tuple(iris * 0.25))
     dull = params.dullness
     if dull:
-        grey = tuple(.82 * iris + .18 * iris.mean())
-        c = g.mix(.36*dull, c, grey)
-    c = g.mix(g.math("MULTIPLY", g.ramp(r, 0.74 - .09*dull, 1.0), 0.85 - .46*dull), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
+        grey = tuple(.37 * iris + .63 * iris.mean())
+        c = g.mix(.69*dull, c, grey)
+    c = g.mix(g.math("MULTIPLY", g.ramp(r, edge - .09*dull, 1.0), darkness * (1 - .81*dull)), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
     pd = params.pupil / 1.13                                            # the cornea magnifies the pupil by about 13%
     pr = g.math("DIVIDE", g.math("ADD", pd * MM / 2, g.math("MULTIPLY", side, -0.15 * MM / 4)), Ri)
     pr = g.math("MULTIPLY", pr, g.math("ADD", 1.0, g.math("MULTIPLY", wob, 0.10)))   # never a perfect circle
@@ -194,10 +197,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     far = g.ramp(r, 1.5, 2.6)
     white = g.mix(g.math("MULTIPLY", far, 0.55), (0.56, 0.53, 0.50, 1.0), (0.56, 0.43, 0.33, 1.0))      # yellower away from the iris
     white = g.mix(g.math("MULTIPLY", g.noise(P, 240.0, 3.0), 0.25), white, (0.46, 0.45, 0.47, 1.0))     # faint grey-blue patches
-    if dull:
-        white = g.vmath("MULTIPLY", white, (1-.12*dull, 1-.16*dull, 1-.29*dull))
-    white = g.mix(g.math("MULTIPLY", near_med, 0.80), white, (0.56, 0.25, 0.20, 1.0))                   # pink conjunctiva at the inner corner
-    white = g.mix(g.math("MULTIPLY", near_lat, 0.65), white, (0.56, 0.30, 0.24, 1.0))
+    white = g.mix(g.math("MULTIPLY", near_med, .80 - .46*dull), white, (0.56, 0.25, 0.20, 1.0))                   # pink conjunctiva at the inner corner
+    white = g.mix(g.math("MULTIPLY", near_lat, .65 - .26*dull), white, (0.56, 0.30, 0.24, 1.0))
     lnr = g.math("MULTIPLY", g.math("LOGARITHM", g.math("MAXIMUM", r, 0.5), 2.718), 3.2)
     wig = g.node("ShaderNodeTexNoise", ins={"Vector": g.vec(g.math("MULTIPLY", cx, 3.0), g.math("MULTIPLY", sy, 3.0), g.math("ADD", lnr, seed)), "Scale": 1.6, "Detail": 3.0}).outputs["Color"]
     horiz = g.math("ADD", 0.25, g.math("MULTIPLY", g.math("MULTIPLY", cx, cx), 0.75))                   # vessels come in from the corners
@@ -218,11 +219,14 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     edge = g.math("ADD", r, g.math("MULTIPLY", wob, 0.05))
     is_white = g.ramp(edge, 0.90 - .055*dull, 1.10 + .04*dull)
     white = g.mix(g.ramp(edge, 1.22, 0.98), white, (0.36, 0.37, 0.40, 1.0))          # grey-blue haze where the white thins over the cornea edge
+    if dull:
+        # Include the pink corners and the pale haze next to the iris.
+        white = g.vmath("MULTIPLY", white, (1-.31*dull, 1-.34*dull, 1-.47*dull))
     white = g.vmath("MULTIPLY", white, toward((1, 1, 1), (0.62, 0.57, 0.49)))     # pigment in the white, too
     c = g.mix(is_white, c, white)
     if params.arcus:
         ring = g.math("MULTIPLY", g.ramp(edge, .79, .94), g.ramp(edge, 1.08, .96))
-        c = g.mix(g.math("MULTIPLY", ring, .56*params.arcus), c, (.42, .43, .41, 1.))
+        c = g.mix(g.math("MULTIPLY", ring, .72*params.arcus), c, (.42, .43, .41, 1.))
     bump = g.node("ShaderNodeBump", ins={"Strength": 0.35, "Distance": 0.00006, "Height": g.math("MULTIPLY", iris_h, g.math("SUBTRACT", 1.0, is_white))})
     bsdf = g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": c, "Roughness": g.math("ADD", 0.45, g.math("MULTIPLY", pupil, 0.5)),
                                                    "Subsurface Weight": g.math("MULTIPLY", is_white, 0.7), "Subsurface Radius": (1.0, 0.55, 0.42),
@@ -282,6 +286,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g.out(g.node("ShaderNodeBsdfTransparent", ins={"Color": g.mix(line, (1, 1, 1, 1), (0.66, 0.47, 0.43, 1.0))}).outputs[0])
     # ---- caruncle and plica
     for name, base, sss, tr in (("caruncle", (0.60, 0.21, 0.175), 0.0010, 0.20), ("plica", (0.62, 0.20, 0.17), 0.0008, 0.75)):
+        if dull:
+            base = np.array(base) * (1-.29*dull, 1+.32*dull, 1+.38*dull)
         base = toward(base, (0.62, 0.62, 0.62))
         g = _Nodes(made.new(name))
         L = g.attr("local", "Vector")

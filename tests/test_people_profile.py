@@ -60,3 +60,27 @@ def test_the_population_has_a_profile_too(body, monkeypatch):
     for sex, value in now.items():
         print(sex, round(value, 1), "without", round(mean(sex), 1))
         assert value > 9.0 and value > mean(sex) + 2.0
+
+
+def test_features_have_room_to_differ_on_faces_of_one_width(body):
+    """Hold the jaw and cheeks still. Measure the two eyes, nose, ears and lips in millimeters."""
+    marks = traits.landmarks(body)
+    names = ("eye_distance", "eye_width", "eye_tilt", "nose_bend", "ear_length", "lip_balance")
+    for look in traits.LOOKS.values():
+        wanted = {**look, "cheek_width": -0.8, "jaw_width": -1.0}
+        samples = []
+        for seed in range(24):
+            v = body.shape(traits.design(body, wanted, seed))[0] / MM
+            samples.append([sum(s * v[p, a].mean() for p, a, s in marks[name]) for name in names])
+        spread = np.std(samples, axis=0)
+        assert np.all(spread > [1.5, 0.4, 0.5, 0.4, 2, 0.8]), spread
+        assert np.all(spread < [3.5, 1, 1.3, 1, 4, 2]), spread
+
+
+def test_a_named_spacing_or_lip_wins_over_the_look(body):
+    for asked in ({"eye_spacing": -0.6, "upper_lip": 0.5}, {"lip_balance": -1, "ear_length": 1},
+                  {"eye_distance": 0.1, "eye_spacing": 0.6, "upper_lip": 0.2, "lower_lip": 0.4}):
+        person = traits.design(body, {**traits.LOOKS["woman"], **asked}, seed=4)
+        got = traits.measure(body, person)
+        for name, value in asked.items():
+            assert abs(got[name][1] - value) < 0.02

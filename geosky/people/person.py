@@ -18,7 +18,7 @@ from dataclasses import replace
 import bpy
 import numpy as np
 
-from . import creases, ears, face, hand_pose, hands, motion, skin
+from . import creases, ears, face, features, hand_pose, hands, motion, skin
 from . import age as years
 from . import shoes as footwear
 from . import suit as suits
@@ -222,7 +222,8 @@ def _with_lips(skin: dict, look: str) -> dict:
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | dict | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
           suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
-          sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None, shaved: bool = False) -> Person:
+          sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None, shaved: bool = False,
+          details: features.Features | None = None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
@@ -232,6 +233,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     Age gives folds automatically. Set ``skin_params={"creases": 1, "sharpness": 1}`` for a sharp cut.
     ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground.
     ``shaved`` uses the low edge of a shaved beard for the skin shadow.
+    ``details`` takes features.draw(seed) for a plain look. Leave it out for a designed face.
     ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
     ``clothes`` is a garment file of ``dressing.wear`` for this very identity (with ``age``, what ``age.older`` makes of it) and these rotations: the body is shown as the cloth pressed it, and
     the suit is left off; ``clothes_colors`` as ``dressing.garments.add`` takes them.
@@ -246,7 +248,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     name = name or f"person_{next(_number)}"
     eyes = years.fill(EyeParams, eyes, {"skin": skin_params.melanin, **shapes.eyes(sculpt), **with_age["eyes"]})
     plain = Figure.from_model(model, identity, rotations=rotations, translation=shift)
-    figure = shapes.shape(model, plain, sculpt)
+    figure = shapes.shape(model, features.shape(model, plain, details, sculpt), sculpt)
     if clothes is not None:
         worn, suit = np.load(clothes), None
         if not (np.allclose(worn["rotations"], rotations, atol=1e-4) and np.allclose(worn["identity"], identity, atol=1e-4)):
@@ -259,7 +261,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         figure.rest = plain.rest + free * (figure.rest - plain.rest)
         figure.vertices = plain.vertices + free * (figure.vertices - plain.vertices) + worn["push"]      # skin that gave way under the cloth; all else sits on it
     if age is not None:
-        before, figure = figure, years.sag(figure, age, aging=skin_params.aging)
+        before, figure = figure, years.sag(figure, age, aging=skin_params.aging, seed=skin_params.seed, look=look)
         if clothes is not None:                                             # above the collar only, like what is sculpted
             figure.rest = before.rest + free * (figure.rest - before.rest)
             figure.vertices = before.vertices + free * (figure.vertices - before.vertices)
@@ -270,7 +272,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     if clothes is not None:                                                 # cloth lies where the body stood when it was dressed; told by the legs, as a face may be sculpted
         legs = worn["body_v"][:, 2] < 0.45 * worn["body_v"][:, 2].max()
         moved = np.median((figure.vertices - worn["body_v"])[legs], axis=0)
-    figure = ears.fold(figure)
+    figure = ears.fold(figure, details)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
     figure = faces.settle_teeth(figure, skin_params.seed)
     parts = eye_shapes.parts(figure, eyes)
@@ -318,7 +320,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     if skin_params.creases > 0:
         shape = sculpt if isinstance(sculpt, SculptParams) else SculptParams.from_dict(sculpt or {})
         lean = np.clip(shape.lean - .6 * shape.cheek_fat, -1., 1.5)
-        someone.folds = creases.CreaseParams(depth=skin_params.creases, age=years.face_age(age or 25., skin_params.aging),
+        someone.folds = creases.CreaseParams(depth=skin_params.creases, age=years.face_age(age or 25., skin_params.aging, skin_params.seed, look),
                                              sharpness=skin_params.sharpness,
                                              lean=lean, seed=skin_params.seed, sex=look)
         face._put(body.data, "fold_lips", figure["upper_lip"] | figure["lower_lip"])
@@ -358,10 +360,14 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
         mix = {"preset": who} if isinstance(who, str) else dict(who)
         mix["traits"] = {**(mix.get("traits") or {}), **(traits or {})}
         drawn = population.draw(model, {**mix, **({"age": age} if age is not None else {})}, seed=seed)
+        details = drawn.features(sculpt)
         look, age, identity = drawn.look, drawn.age, drawn.identity
-        skin_params, eyes, hair = {**drawn.skin, **(skin_params or {})}, {**drawn.eyes, **(eyes or {})}, {**drawn.hair, **(hair or {})}
-        eyes["skin"] = skin_params["melanin"]
+        skin_params = {**drawn.skin, **(skin_params or {})}
+        hair = {**drawn.hair, **(hair or {})}
+        eyes = {**drawn.eyes, "skin": skin_params["melanin"], **shapes.eyes(sculpt), **(mix.get("eyes") or {}), **(eyes or {})}
     else:
+        face_seed = people_traits.face_seed(look, seed)
+        details = features.draw(face_seed, variety, given=traits or {}, sculpt=sculpt)
         wanted = {**people_traits.LOOKS[look], **(traits or {})}
         identity = people_traits.design(model, wanted, seed=seed, variety=variety)
     turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
@@ -373,7 +379,10 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
         sculpt, skin_params, hair = shapes.defaults(model, identity, look, seed, age, sculpt, skin_params or {}, hair or {}, with_age["hair"])
     skin_params = SkinParams.from_dict(_with_lips({**with_age["skin"], "seed": seed, **(skin_params or {})}, look))
     sculpted = SculptParams.from_dict(sculpt or {})
-    eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **with_age["eyes"], **(eyes or {})})
+    if who is None:
+        base = {**features.eyes(face_seed, skin_params.melanin, variety), **shapes.eyes(sculpted)}
+        eyes = {"skin": skin_params.melanin, **years.aged_eyes(base, with_age["eyes"]), **(eyes or {})}
+    eyes = EyeParams.from_dict(eyes)
     hair = hair or {}
     cut = hair_shapes.usual(look, seed, hair.get("bald", with_age["hair"].get("bald", 0.0)))
     hair = HairParams.from_dict({**with_age["hair"], "style": cut, "seed": seed, **hair})
@@ -390,7 +399,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
     someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted, clothes=clothes,
-                    shoes=shoes, shaved=ordinary)
+                    details=details, shoes=shoes, shaved=ordinary)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),

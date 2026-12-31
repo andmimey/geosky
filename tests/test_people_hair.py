@@ -18,7 +18,10 @@ def person():
     # one head for good, whatever becomes of the looks: the numbers below were measured on it
     face = {"jaw_width": -1.5, "cheek_width": -0.2, "chin_height": -0.3, "chin_depth": 0.3, "nose_width": -1.2, "nose_length": -0.3, "lip_height": 1.0, "mouth_width": 0.0,
             "brow_height": 1.6350835682503044}
-    looks = {k: v for k, v in traits.LOOKS["woman"].items() if k not in ("midface_depth", "nose_bridge_height")}
+    # Keep the original measurements here, including the old fixed eye width and spacing.
+    looks = {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "chin_width": -1.0, "brow_ridge": -0.6,
+             "neck_width": -1.6, "shoulder_width": -1.2, "waist_width": -1.0, "hip_width": 0.0,
+             "chest_depth": -0.8, "arm_depth": (-0.7, 0.2), "belly_depth": -1.3, "height": -0.7}
     identity = traits.design(m, {**looks, **face}, seed=3)
     return Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity))
 

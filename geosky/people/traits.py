@@ -20,9 +20,9 @@ The finer traits of a face, and what more of each means (all but ``eye_spacing``
     jaw       jaw_corner      its angle stands out and low against the chin and the cheek: square. Ask for jaw_width with it
     nose      nose_bridge_height (forward between the eyes), nose_bridge_width, nose_bend (a hump; below 0 scooped),
               nose_lean (the tip to the person's left; for a nose that is not straight), nose_tip_height (long nostrils, a high tip)
-    mouth     upper_lip, lower_lip (height of the red), lip_depth (forward), mouth_tilt (corners up), philtrum_length
+    mouth     upper_lip, lower_lip (height of the red), lip_balance (more upper against lower), lip_depth (forward), mouth_tilt (corners up), philtrum_length
     face      midface_length (pupils to the base of the nose), midface_depth (that base lies forward of a line from the root of the nose to
-              the chin: a full profile; below 0 the middle of the face is sunk in), forehead_height, ear_stand_off
+              the chin: a full profile; below 0 the middle of the face is sunk in), forehead_height, ear_length, ear_stand_off
     body      arm_depth (front to back near the middle of the upper arm)
               head_height (chin to crown; low makes a tall figure look taller), neck_length, leg_length (against the height)
 
@@ -45,15 +45,26 @@ F = np.float32
 #: A height of the chin given for all (-0.3 and 0.6) made faces 5 to 7 mm longer than leaving it to the seed, and they were too long already.
 #: The depths now come near those of the 1988 survey of the US Army (Gordon et al. 1989, NATICK/TR-89/044): see tests/test_people_profile.py.
 LOOKS = {
-    "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": (-1.5, 0.5), "cheek_width": (-1.2, 0.6), "chin_width": -1.0,
+    "woman": {"eye_height": 1.1, "eye_width": (1.5, 0.75), "eye_distance": (0.3, 0.95), "eye_tilt": (0.45, 0.95),
+              "ear_length": (-0.7, 0.95), "nose_bend": (-0.15, 1.0), "lip_balance": (-0.1, 0.95),
+              "jaw_width": (-1.5, 0.5), "cheek_width": (-1.2, 0.6), "chin_width": -1.0,
               "chin_depth": (-0.6, 0.6, -0.9), "midface_depth": (0.3, 0.35), "nose_width": (0.0, 0.7), "nose_bridge_height": (0.2, 0.6),
               "lip_height": (0.8, 0.8), "mouth_width": (0.0, 0.8), "brow_ridge": -0.6, "brow_height": (1.1, 1.3), "neck_width": -1.6, "shoulder_width": -1.2,
               "waist_width": -1.0, "hip_width": 0.0, "chest_depth": -0.8, "arm_depth": (-0.7, 0.2), "belly_depth": -1.3, "height": -0.7},
-    "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": (-0.4, 0.5), "cheek_width": (-0.5, 0.6),
+    "man": {"eye_height": 0.4, "eye_width": (1.3, 0.75), "eye_distance": (0.3, 0.95), "eye_tilt": (-0.3, 0.95),
+            "ear_length": (-0.3, 0.95), "nose_bend": (-0.05, 1.0), "lip_balance": (0.2, 0.95),
+            "jaw_width": (-0.4, 0.5), "cheek_width": (-0.5, 0.6),
             "chin_depth": (-0.5, 0.6, -0.75), "midface_depth": (0.4, 0.35), "nose_width": (0.9, 0.7), "nose_depth": (0.6, 0.7), "lip_height": (0.1, 0.8),
             "mouth_width": (0.2, 0.8), "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 1.7,
             "waist_width": 0.1, "hip_width": -0.8, "chest_depth": -1.4, "arm_depth": (-0.15, 0.08), "belly_depth": -0.9, "height": 0.7},
 }
+
+
+class _ManDraw(tuple):
+    """Keep the stream when a caller copies the look and overrides a measurement."""
+
+
+LOOKS["man"] = {k: _ManDraw(v) if isinstance(v, tuple) else v for k, v in LOOKS["man"].items()}
 
 
 def _spread_at(v, pick, height, band, side):
@@ -162,6 +173,7 @@ def landmarks(model) -> dict:
     seam = lambda lip, pick: [np.flatnonzero(lip)[pick(v[lip, 2])]]
     out["upper_lip"] = [(top_of(up), 2, 1), (seam(up, np.argmin), 2, -1)]
     out["lower_lip"] = [(seam(low, np.argmax), 2, 1), (bottom_of(low), 2, -1)]
+    out["lip_balance"] = out["upper_lip"] + turned(out["lower_lip"], -1)
     out["lip_depth"] = [(front(up), 1, -0.5), (front(low), 1, -0.5), (line(-52), 1, 0.5), (line(-90), 1, 0.5)]
     out["philtrum_length"] = [(base, 2, 1), (top_of(up), 2, -1)]
     lip_x = np.where(lips, v[:, 0], 0.0)
@@ -172,6 +184,11 @@ def landmarks(model) -> dict:
     ear = {s: np.flatnonzero(g("ears") & skin_all & (v[:, 0] * s > 0)) for s in (1, -1)}
     out["ear_stand_off"] = [part for s, e in ear.items() for part in
                             ((e[v[e, 0] * s > np.percentile(v[e, 0] * s, 97)], 0, 0.5 * s), (e[v[e, 0] * s < np.percentile(v[e, 0] * s, 10)], 0, -0.5 * s))]
+
+    out["ear_length"] = []
+    for e in ear.values():
+        ordered = e[np.argsort(v[e, 2])]
+        out["ear_length"] += [(ordered[-5:], 2, 0.5), (ordered[:5], 2, -0.5)]
 
     # the body, away from arms and hands
     j = dict(zip(model.joint_names, model.template_joints))
@@ -256,17 +273,57 @@ def measure(model, identity) -> dict:
     return {n: (float(x), float((x - m) / s)) for n, x, m, s in zip(names, now, mean, spread)}
 
 
-def settled(wanted: dict, seed: int = 0, variety: float = 0.5) -> dict:
+def settled(wanted: dict, seed: int = 0, variety: float = 0.5, *, body=False) -> dict:
     """The traits with every pair (middle, spread) turned into the one number this seed has; a third number is the lowest it may get. The spread is that
-    of the usual ``variety`` of 0.5."""
-    luck = lambda n: float(np.clip(np.random.default_rng([seed, 30871, crc32(n.encode())]).standard_normal(), -1.8, 1.8))      # its own: asking for one trait leaves the others
-    return {n: float(max(v[0] + v[1] * 2 * variety * luck(n), *v[2:], -9.0)) if isinstance(v, (tuple, list)) else v for n, v in wanted.items()}
+    of the usual ``variety`` of 0.5. A draw gives way when the caller already sets the same distances."""
+    body_seed = seed
+    if not body and any(isinstance(v, _ManDraw) for v in wanted.values()):
+        seed = face_seed("man", seed)
+    def luck(name):
+        # The arm is the only body measurement with a spread in the plain looks.
+        stream = body_seed if name == "arm_depth" else seed
+        rng = np.random.default_rng([stream, 30871, crc32(name.encode())])
+        return float(np.clip(rng.standard_normal(), -1.8, 1.8))
+
+    given = {n for n, v in wanted.items() if not isinstance(v, (tuple, list))}
+    out = {}
+    for name, value in wanted.items():
+        if name in given:
+            out[name] = value
+            continue
+        # Do not fit three measures of the same two distances. A named spacing or lip wins over the draw.
+        if name == "eye_distance" and "eye_spacing" in wanted and "cheek_width" in wanted:
+            continue
+        if name == "cheek_width" and {"eye_spacing", "eye_distance"} <= given:
+            continue
+        if name == "lip_balance" and ("upper_lip" in wanted or "lower_lip" in wanted):
+            continue
+        if name == "lip_height" and len(given & {"upper_lip", "lower_lip", "lip_balance"}) >= 2:
+            continue
+        draw = luck(name)
+        # Some of the breadth of a face goes with the distance between the pupils.
+        # Share the luck, so that asking for a different cheek leaves the other draws alone.
+        if name == "eye_distance":
+            draw = np.clip(0.9 * draw + 0.44 * luck("cheek_width"), -1.8, 1.8)
+        out[name] = float(max(value[0] + value[1] * 2 * variety * draw, *value[2:], -9.0))
+    return out
+
+
+def face_seed(look, seed):
+    """Keep the old body draws. Give the two faces separate streams."""
+    return seed + (1 << 32) if look == "man" else seed
 
 
 def design(model, wanted: dict | str, seed: int = 0, variety: float = 0.5) -> np.ndarray:
     """Identity numbers of the most ordinary person with the ``wanted`` traits (see the head of this file).
     ``wanted`` may be the name of one of ``LOOKS``."""
-    wanted = settled(LOOKS[wanted] if isinstance(wanted, str) else wanted, seed, variety)
+    if isinstance(wanted, str):
+        wanted = LOOKS[wanted]
+    # Fit the body as before. The extra draws may spend only the face coefficients.
+    extra = {"eye_width", "eye_distance", "eye_tilt", "ear_length", "nose_bend", "lip_balance"}
+    separate = {k: wanted[k][0] for k in extra if isinstance(wanted.get(k), (tuple, list))}
+    original = wanted
+    wanted = settled(original, seed, variety, body=True)
     names, change, _ = directions(model)
     unknown = sorted(set(wanted) - set(names))
     if unknown:
@@ -278,5 +335,25 @@ def design(model, wanted: dict | str, seed: int = 0, variety: float = 0.5) -> np
         A = change[[names.index(n) for n in wanted]]
         size = np.linalg.norm(A, axis=1)
         A = A / size[:, None]
-        z += np.linalg.lstsq(A, np.array(list(wanted.values()), float) - A @ z, rcond=None)[0]
+        target = np.array(list(wanted.values()), float)
+        if separate:
+            base = target.copy()
+            for i, name in enumerate(wanted):
+                if name in separate:
+                    base[i] = separate[name]
+            keep = [n not in separate or n in ("eye_width", "eye_distance") for n in wanted]
+            z += np.linalg.lstsq(A[keep], base[keep] - A[keep] @ z, rcond=None)[0]
+            face = _part(model, "face_")
+            if any(isinstance(v, _ManDraw) for v in original.values()):
+                other = face_seed("man", seed)
+                target = np.array(list(settled(original, seed, variety).values()), float)
+                z[face] = variety * np.random.default_rng([other, 51907]).standard_normal(len(face))
+            # Keep the nose from stretching as the eyes move apart.
+            if "nose_length" not in wanted:
+                nose = change[names.index("nose_length")]
+                A = np.vstack([A, nose / np.linalg.norm(nose)])
+                target = np.append(target, A[-1] @ z)
+            z[face] += np.linalg.lstsq(A[:, face], target - A @ z, rcond=1e-6)[0]
+        else:
+            z += np.linalg.lstsq(A, target - A @ z, rcond=None)[0]
     return _to_identity(model, z).astype(F)

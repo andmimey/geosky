@@ -21,6 +21,7 @@ import bpy
 import numpy as np
 
 from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, sculpt, shoes, shoes_far, skin, suit, traits
+from .features import Features
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
@@ -381,7 +382,9 @@ class Stage:
             front = np.asarray(v)[head][body.rest[head, 1].argmin()] - np.asarray(joints)[body.J["head"]]
             look = np.asarray(joints)[body.J["head"]] + 40.0 * np.array([front[0], front[1], max(front[2] - 0.045, -0.03) if p.pose != "look_up" else front[2]])
         someone = person.build(self.model, body.identity, turns, look, skin_params, eyes, hair, name=p.name, expression=p.expression,
-                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look, shift=np.asarray(shift, float) - [0.0, 0.0, self.soles(p)], sculpt=sculpted, shoes=p.shoes, shaved=ordinary)
+                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look,
+                               shift=np.asarray(shift, float) - [0.0, 0.0, self.soles(p)], sculpt=sculpted, details=Features.from_dict(p.details),
+                               shoes=p.shoes, shaved=ordinary)
         self._stand(someone.body, p)
         for ob in (someone.body, *someone.body.children):
             for c in list(ob.users_collection):

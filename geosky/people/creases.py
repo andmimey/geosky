@@ -26,14 +26,14 @@ class CreaseParams(ParamSet):
 def depths(age, lean, seed, sex):
     """Peak profile scales in mm at rest. Some faces line early, a few barely line at all."""
     early, wear = np.random.default_rng(seed).random(2)
-    old = step(age, 24, 80)
+    old = step(age, 24, 80) + .15 * step(age, 30, 45) * step(age, 65, 45)
     amount = .09 + .16 * lean + .04 * (sex == "man") + .42 * early**6
     amount += old * (.68 + .12 * wear) * step(early, .01, .08)
     rest = float(np.clip(amount, .04, 1.1))
     # Ease in even on people whose cheeks already have a deep fold at 25.
-    strength = np.interp(age, [25, 35, 45, 60, 80], [0., .32, .61, .9, 1.08])
+    strength = np.interp(age, [25, 30, 35, 45, 60, 80], [0., .16, .38, .78, .94, 1.08])
     return {"strength": float(strength), "nasolabial": 1.72 * rest, "marionette": 1.85 * rest * (.46 + .54 * old),
-            "chin": .47 * rest, "brow": .38 * rest, "crow": .16 * rest}
+            "chin": .47 * rest, "brow": .105 * rest, "crow": .20 * rest}
 
 
 def _curve(points, controls, depth, width, sharpness):
@@ -102,6 +102,8 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
 
         def add(key, points, line, amounts, width, mask):
             a = _curve(points[side], line, amounts, width, tight)
+            if key in ("trough", "brow"):
+                a[:, 2] *= .58
             a[:, 1] *= p.depth * mask[side] * step(abs(a[:, 0]), 24, 18)
             if key not in result:
                 result[key] = np.zeros_like(v)
@@ -176,8 +178,8 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         local = np.column_stack((out - abs(lx), z - lz))
         add("lid", local, [(-12, 1), (-5, -6), (7, -6), (17, 2)],
             np.array([0, .8, 1, .6, 0]) * (.18*wear + .11*lift + .12*squint), 1., free)
-        add("trough", local, [(-14, -1), (-9, -14), (3, -18), (20, -9)],
-            np.array([0, 1, .87, .38, 0]) * (.29*wear + .08*lift), 1.65, free)
+        add("trough", local, [(-13, 0), (-8, -10), (4, -13), (17, -5)],
+            np.array([0, 1, .87, .38, 0]) * (.14*wear + .08*lift), 1.85, free)
         front = np.column_stack((out, z - brow[2]))
         add("brow", front, [(6+shift, 18), (2, 9), (4+shift, 1), (3, -8)],
             np.array([0, .54, 1, .5, 0]) * (base["brow"] + .34*controls.get("brow_lower", 0.) + .12*frown),
@@ -190,9 +192,9 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
             edge = top_lip if upper else low_lip
             edge += (end - edge) * (start / corner)**2
             length = fine.uniform(8, 13) * (1 if upper else -1)
-            path = [(start + t * (2.5 + shift), edge + length*t) for t in (-.22, .3, .55, 1)]
+            path = [(start + t * (1.35 + shift), edge + length*t) for t in (-.22, .3, .55, 1)]
             add("lip_" + str(i), np.column_stack((out, z)), path,
-                np.array([0, 1, .72, 0]) * fine.uniform(.09, .17) * (wear + controls.get("pucker", 0.)), .74, free)
+                np.array([0, 1, .72, 0]) * fine.uniform(.09, .17) * (1.55 if upper else 1.) * (wear + controls.get("pucker", 0.)), .74, free)
     # Run from right to left so the round side is the chin.
     bottom = lower[:, 2].min() - center[2] - 8
     front = np.column_stack((x, z))
@@ -221,7 +223,7 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
     chin_z = v[places["chin"], 2].min() - center[2]
     for i, drop in enumerate((31, 55)):
         d = z - chin_z + drop - .16*(y-55) + 1.7*np.cos(.09*x+i)
-        amount = .32 * wear * step(abs(x), 63, 31) * step(y, 130, 83) * step(y, 18, 39)
+        amount = (.42 + .07*np.sin(x/11 + i)) * wear * step(abs(x), 63, 31) * step(y, 130, 83) * step(y, 18, 39)
         ring = np.column_stack((d/1.55, amount*p.depth, np.full_like(d, tight)))
         result["neck_" + str(i)] = np.zeros_like(v)
         result["neck_" + str(i)][rows] = ring

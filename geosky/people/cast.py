@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..paramset import P, ParamSet
-from .sculpt import lip_tone
+from . import age as years, features
+from .sculpt import eyes as sculpt_eyes, lip_tone
 
 LOOKS = ("woman", "man")
 #: shoes of people who were not given any, and how common they are: model, color of the upper (None is the model's own), weight
@@ -135,6 +136,7 @@ class Person:
     hair: dict = field(default_factory=dict)
     eyes: dict = field(default_factory=dict)
     sculpt: dict | None = None
+    details: dict = field(default_factory=dict)
     hands: dict = field(default_factory=dict)
     expression: object = "relaxed"
     suit: object = None
@@ -256,7 +258,9 @@ def draw_who(entry: dict, seeds: list, group: bool) -> list[dict]:
             hair.update(asked if isinstance(asked, dict) else {"style": asked})
         if isinstance(entry.get("age"), (list, tuple)):
             age = float(_one(entry["age"], rng))
-        out.append(dict(look=one.look, variety=0.0, traits={}, age=age, skin=skin, hair=hair, eyes=dict(one.eyes), identity=one))
+        eyes = {**one.eyes, **sculpt_eyes(entry.get("sculpt")), **(mix.get("eyes") or {})}
+        out.append(dict(look=one.look, variety=0.0, traits={}, age=age, skin=skin, hair=hair, eyes=eyes,
+                        details=one.features(entry.get("sculpt")).to_dict(), identity=one))
     return out
 
 
@@ -293,10 +297,14 @@ def _plain_who(entry: dict, seed: int, group: bool) -> dict:
     for key, value in (("pigment", dark), ("gray", gray if group else 0.0), ("seed", seed)):
         if key != "gray" or age is None:                                                          # gray comes with the years then
             hair.setdefault(key, value)
-    eyes = dict(entry.get("eyes") or {})
-    if "iris" not in eyes:
-        eyes["iris"] = [0.10, 0.13, 0.09] if skin["melanin"] < 0.3 and rng.random() < 0.5 else [0.075, 0.042, 0.020]
-    return dict(look=look, variety=float(entry.get("variety", 0.6)), traits=dict(entry.get("traits") or {}), age=age, skin=skin, hair=hair, eyes=eyes)
+    variety = float(entry.get("variety", 0.6))
+    traits = dict(entry.get("traits") or {})
+    from .traits import face_seed
+    seed = face_seed(look, seed)
+    base = {**features.eyes(seed, skin["melanin"], variety), **sculpt_eyes(entry.get("sculpt"))}
+    eyes = {**years.aged_eyes(base, years.defaults(age, look, skin)["eyes"]), **(entry.get("eyes") or {})}
+    return dict(look=look, variety=variety, traits=traits, age=age, skin=skin, hair=hair, eyes=eyes,
+                details=features.draw(seed, variety, given=traits, sculpt=entry.get("sculpt")).to_dict())
 
 
 def _seed(entry: dict, n: int, k: int, seed: int) -> int:

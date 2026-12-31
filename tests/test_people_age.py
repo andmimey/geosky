@@ -149,3 +149,32 @@ def test_the_years_fill_in_eyes_lashes_and_folds():
         assert old["hair"][key] < young["hair"][key]
     rings = [age.settings(85, seed=i)["eyes"]["arcus"] for i in range(24)]
     assert min(rings) == 0 and max(rings) > .8
+
+
+def test_face_pace_and_eye_overrides():
+    for seed in range(12):
+        assert age.face_age(30, 1, seed) == 30
+        assert age.face_age(60, .7, seed) < 55 < age.face_age(60, 1.3, seed)
+    assert np.ptp([age.face_age(60, 1, seed) for seed in range(12)]) > 5
+    middle, old = [age.defaults(y, "woman", {"seed": 3})["eyes"] for y in (45, 75)]
+    eye = age.fill(eyes.EyeParams, {"iris": [.1, .13, .09], "pupil": 3.5}, old)
+    assert eye.pupil == 3.5 and eye.dullness > .9 > middle["dullness"]
+    assert eye.hood > middle["hood"] and eye.fold_height < middle["fold_height"]
+    assert eye.lip_color < middle["lip_color"] and eye.lid_red < middle["lid_red"]
+
+
+@needs_body
+def test_brows_settle_and_lips_thin(body):
+    m, identity = body
+    young = Figure.from_model(m, identity)
+    old = age.sag(Figure.from_model(m, age.older(m, identity, 85)), 85, seed=3)
+    at = expression.places(m)
+    down = (young.rest - old.rest)[:, 2] / MM
+    for side in ("left", "right"):
+        inner, outer = (down[at["brow_" + part + "_" + side]].mean() for part in ("inner", "outer"))
+        assert 1 < inner < outer
+
+    def lips(f):
+        return f.rest[at["upper_lip"], 2].max() - f.rest[at["lower_lip"], 2].min()
+
+    assert .4 < lips(old) / lips(young) < .65

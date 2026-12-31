@@ -452,7 +452,7 @@ def tuck_in(figure: Figure, points, margin: float = 0.0015) -> np.ndarray:
 # ---------------------------------------------------------------- one person's face
 #: How far the upper and the lower lid turn with an eye that looks up or down. Upper lids move nearly as the eye does (Becker and Fuchs 1988).
 LID_WITH_GAZE = 0.75, 0.40
-SHUT_WITH_GAZE = 0.08                    # shut lids overlap by this much of the angle the eye is turned, on top of what shuts them at rest
+SHUT_WITH_GAZE = 0.20                    # shut lids overlap by this much of the angle the eye is turned, on top of what shuts them at rest
 
 
 class _Lids:
@@ -622,6 +622,23 @@ class Face:
         self.closed_degrees = {side: r[1] for side, r in reach.items()}
         for side, lids in self.lids.items():
             lids.overlap = (np.radians(reach[side][1] + 1.8) * shape[side] + ends[side]).astype(F)
+            # The outer hood can hold the edge off the globe in a downward gaze.
+            # Give that part of the lid up to another 0.16 mm of overlap.
+            if "lid_fold" in figure.marks:
+                hood = figure.marks["lid_fold"][self.rows[lids.near], 2].max()
+                if hood:
+                    lids.overlap += np.radians(.65 * hood) * shape[side] * step(lids.grid, 0., .008)
+        # A low lid can look shut from the front and leave a slit from below.
+        # Check the rim itself between the corners before fitting the brow pull.
+        shut = self._moved(full)
+        for side, lids in self.lids.items():
+            p = lids.globe.local(shut[lids.near])
+            up, low = (p[row][np.argsort(p[row, 0])] for row in (lids.upper, lids.lower))
+            x = lids.grid
+            inside = (x > x[0] + 2.5 * MM) & (x < x[-1] - 2.5 * MM)
+            gap = np.interp(x, up[:, 0], up[:, 1]) - np.interp(x, low[:, 0], low[:, 1])
+            extra = max(0., gap[inside].max(initial=0.) - .25 * MM)
+            lids.overlap += (extra / lids.R * shape[side]).astype(F)
         # that is enough for most; where a corner still opens under raised brows, it closes by what is missing
         full = np.array([1.0 if name.startswith(("blink", "brow_inner_up", "brow_outer_up")) else 0.0 for name in self.names])
         wide = {side: step(lids.grid[-1] - lids.grid, 0.0075, 0.0045) * step(lids.grid[-1] - lids.grid, 0.0, 0.0008) for side, lids in self.lids.items()}
@@ -633,6 +650,15 @@ class Face:
                 lids.overlap = (lids.overlap + 1.5 * max(lack[side], 0.0) * MM / lids.R * wide[side]).astype(F)
             if max(lack.values()) <= 0.03:
                 break
+        for side, lids in self.lids.items():
+            # Keep a little overlap when seen from below. Where the outer corner
+            # has to turn far, carry the thin skin there over the globe as well.
+            lids.overlap = np.maximum(lids.overlap, np.radians(.6) * shape[side]).astype(F)
+            lift = .7 * MM * step(np.degrees(lids.overlap.max()), 18, 25)
+            if lift:
+                x = lids.globe.local(self.rest[lids.near])[:, 0]
+                corner = step(lids.grid[-1] - x, .006, .001)
+                lids.drawn += lift * corner * step(lids.high, .004, .001) * step(lids.high, -.003, -.001)
         self._keep_in()
 
     def upright(self, vertices):
@@ -706,7 +732,9 @@ class Face:
                 top[self.seam[0]], top[self.seam[1]] = 1.0, 0.0
                 lift[:, 2] = THIN["raise"] * np.clip(height - z, 0, height) * soft * top
                 lift[:, 1] = 0.5 * THIN["flat"] * step(z, 0.013, 0.003) * soft * top
-        smile[:, 1] = THIN["flat"] * step(np.abs(z), 0.014, 0.004) * across
+        # The thicker lower lip rolls back farther as the smile spreads.
+        flat = THIN["flat"] + .00075 * step(z, .002, -.003)
+        smile[:, 1] = flat * step(np.abs(z), 0.014, 0.004) * across
         left = step(x, -0.006, 0.006)[:, None]
         self.thin = []
         for name, move in (("smile_left", smile * left), ("smile_right", smile * (1 - left)), ("upper_lip_up", lift)):
