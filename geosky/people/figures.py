@@ -67,7 +67,7 @@ class Baked:
         blood = (1.0 + self.blood[rows] * zones) * (1 - self.lips[rows]) * params.blood + self.lips[rows] * (2.5 + 0.5 * (1 - m))
         blood = (np.maximum(blood, 0.15) - 1.0) * (1.0 - 0.7 * m)
         deoxy = self.deoxy[rows] * zones * (0.9 - 0.6 * m)
-        out = skin.lab_to_linear(skin.tone_lab(mel)) * np.exp(-(blood[:, None] * skin.A_OXY + deoxy[:, None] * skin.A_DEOXY))
+        out = skin.lab_to_linear(skin.picture_lab(mel)) * np.exp(-(blood[:, None] * skin.A_OXY + deoxy[:, None] * skin.A_DEOXY))
         eye = self.eye[rows]
         white = np.array([0.42, 0.38, 0.35])                                               # shaded by lids and lashes
         out[eye] = (white + (0.35 * np.asarray(iris, float) - white) * self.iris[rows][:, None])[eye]
@@ -413,7 +413,7 @@ class Stage:
                 tint = tint + (locks - tint) * (0.75 * self._brows(rows))[:, None]
             faces = np.concatenate([faces, sf + len(v)])
             v = np.concatenate([v, shell])
-            bare = skin.lab_to_linear(skin.tone_lab(np.array([skin_params.melanin])))[0]
+            bare = skin.lab_to_linear(skin.picture_lab(np.array([skin_params.melanin])))[0]
             tint = np.concatenate([tint, np.where(edge[:, None], 0.5 * (locks + bare), locks * shade[:, None])])
             inside, hairy = np.concatenate([inside, np.full(len(shell), -1.0)]), np.concatenate([hairy, np.ones(len(shell))])
         else:

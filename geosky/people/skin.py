@@ -35,10 +35,10 @@ TILE = skin_tile.TILE                          # width of the relief patch
 
 # ---- color model. L*, a*, b* (D65) of facial skin. Lightness, and the shape of a* and b* over it, follow the Colorimetric Skin Tone
 # scale, a regression over 2,517 colorimeter readings of faces: Cook, Howard, Rabbitt, Shuggi, Sirotin, Tipton, Vemury,
-# arXiv:2410.21005, figure 4C. In the light half a* and b* are drawn about halfway toward spectrophotometer means of foreheads and
-# cheeks (L* 56-61, a* 11-12, b* 14-18: Xiao et al. 2017, Skin Res Technol 23(1):21, table 2; L* 55, a* 12, b* 19: Jiang et al.
-# 2022, Vision Research 192:107976, table 2), because the two kinds of instrument differ there by 2-3 units.
-TONES = np.array([[72.0, 6.0, 8.5], [64.4, 11.0, 12.0], [58.9, 13.0, 15.0], [53.3, 14.3, 17.0], [47.8, 15.2, 18.0], [42.2, 15.5, 18.2],
+# arXiv:2410.21005, figure 4C. Down to L* 58 a* and b* follow spectrophotometer means of 187 Caucasian subjects instead (specular
+# part included, D65: foreheads and cheeks L* 59.4, a* 11.7, b* 14.9, spread 5, 3 and 2.5; the paler inner arm 63.0, 5.6, 14.0:
+# Xiao et al. 2017, Skin Res Technol 23(1):21, table 2): light skin has less red than darker skin, but hardly less yellow.
+TONES = np.array([[72.0, 6.5, 12.6], [64.4, 10.8, 14.0], [58.9, 12.7, 15.2], [53.3, 14.3, 17.0], [47.8, 15.2, 18.0], [42.2, 15.5, 18.2],
                   [36.7, 14.5, 17.0], [31.1, 12.4, 15.0], [25.6, 9.5, 12.0], [20.0, 5.6, 7.3], [12.0, 3.0, 3.5]])
 L_PALE, L_DARK = 69.0, 24.0                    # lightness at melanin 0 and 1
 MEL_MAX = 1.25                                 # moles and shadows on dark skin go beyond 1
@@ -71,11 +71,25 @@ def tone_lab(melanin):
     return np.stack([L, np.interp(L, t[:, 0], t[:, 1]), np.interp(L, t[:, 0], t[:, 2])], -1)
 
 
-def base_lab(melanin):
-    """The same tone as a base color for Cycles: Random Walk (Skin) sends back less than its base color, so it starts a little lighter.
-    Measured on the forehead in even white light at four tones (measure.py)."""
+def _pale(melanin):
+    return np.clip((0.55 - np.asarray(melanin, float)) / 0.35, 0.0, 1.0)
+
+
+def picture_lab(melanin):
+    """The tone as it is painted: light skin gets somewhat more color than measured, within the spread between people. Under a blue sky
+    and through AgX a matte ball of the color of light skin loses a quarter of its a* and b*, while a dark one gains some; that made
+    light skin look like chalk. Above melanin 0.55 this is ``tone_lab``."""
     t = tone_lab(melanin)
-    t[..., 0] += 0.6 + 0.085 * t[..., 0]
+    t[..., 1] *= 1 + 0.18 * _pale(melanin)
+    t[..., 2] *= 1 + 0.16 * _pale(melanin)
+    return t
+
+
+def base_lab(melanin):
+    """``picture_lab`` as a base color for Cycles: Random Walk (Skin) sends back less than its base color, so it starts a little
+    lighter. Light skin hardly does, since its shine adds as much again. Measured on the forehead in even white light at four tones."""
+    t = picture_lab(melanin)
+    t[..., 0] += 0.6 + 0.085 * t[..., 0] - 4.2 * _pale(melanin)
     return t
 
 
@@ -672,7 +686,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
                        "Subsurface Radius": (1.0, 0.37, 0.19), "Subsurface Scale": spec.get("scatter", 0.0036) * (1.0 - 0.35 * m),
                        "Subsurface IOR": 1.40, "Subsurface Anisotropy": 0.6,
                        "Coat Weight": coat, "Coat Roughness": 0.30, "Coat IOR": 1.40,
-                       "Sheen Weight": 0.06 * max(0.0, 1.0 - 1.3 * m), "Sheen Roughness": 0.45})
+                       "Sheen Weight": 0.03 * max(0.0, 1.0 - 1.3 * m), "Sheen Roughness": 0.45})
     g.out(bsdf.outputs[0], disp)
     mat.displacement_method = "BOTH"
     return mat
