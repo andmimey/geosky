@@ -316,6 +316,43 @@ def test_raised_brows_do_not_open_the_outer_corner_of_closed_eyes(body):
 
 
 @needs_body
+def test_lips_get_thin_when_they_are_drawn_wide(body):
+    for face in body[1].values():
+        upright = face.upright(face.figure.vertices)
+        middle = np.abs(upright[:, 0]) < 0.004
+        red = {}
+        for name in ("upper_lip", "lower_lip"):
+            lip = face.figure[name] & middle
+            red[name] = np.flatnonzero(lip & (upright[:, 1] < upright[lip, 1].min() + 0.009))
+
+        def height(control, lip):
+            return np.ptp(face.upright(face(control))[red[lip], 2])
+        def seam(control):
+            v = face.upright(face(control))[face.rows]
+            return np.array([np.interp(0.0, v[row, 0], v[row, 2]) for row in face.seam])
+
+        for lip in red:
+            still, half, full = (height(c, lip) for c in ({}, {"smile": 0.5}, {"smile": 1}))
+            assert 0.55 * still < full < 0.80 * still and full < half < still                       # the body model alone keeps nine tenths
+            assert abs(half - 0.5 * (still + full)) < 0.06 * still
+        assert height({"upper_lip_up": 1}, "upper_lip") < 0.82 * height({}, "upper_lip")
+        assert height({"upper_lip_up": 1}, "lower_lip") > 0.90 * height({}, "lower_lip")
+        assert height("laugh", "upper_lip") > 0.35 * height({}, "upper_lip")                        # thin, not gone
+        rest = seam({})
+        for strength in (0.5, 1.0):
+            smile = {"smile": strength}
+            assert abs(np.subtract(*seam(smile)) - np.subtract(*rest)) < 0.5 * MM
+            front = face.upright(face(smile))[red["lower_lip"], 1].min()
+            assert front > upright[red["lower_lip"], 1].min() + strength * 0.8 * MM
+
+        teeth = upright[face.figure["teeth"] & ~face.figure["lower_teeth_and_gums"] & middle, 2]
+        half, full = (seam({"upper_lip_up": k})[0] for k in (0.5, 1.0))
+        assert rest[0] + 2.5 * MM < half < full - 2.5 * MM
+        assert teeth.min() + 5.8 * MM < seam("laugh")[0] < full < teeth.max()
+        assert seam({"upper_lip_up": 1, "smile": 0.6})[0] < teeth.max()
+
+
+@needs_body
 def test_gums_stay_behind_the_skin_of_a_narrow_chin(body):
     m = body[0]
 

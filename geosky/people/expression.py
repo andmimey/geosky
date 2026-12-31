@@ -556,6 +556,10 @@ def _gaze(left, up):
     return np.array([[1.0, 0, 0], [0, d, t], [0, -t, d]]).T @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.0]])
 
 
+#: what a full smile and a fully raised lip take off the height of the red, on top of what the body model does, and off its fullness in meters
+THIN = {"smile": 0.17, "raise": 0.18, "flat": 0.00065}
+
+
 class Face:
     """One person's face, ready to be moved many times.
 
@@ -670,6 +674,7 @@ class Face:
                 if name not in OPEN_MOUTH and np.abs(change[tip]).max() > 0.00005:
                     fall = [1, 1, 0.5] if name == "jaw_slack" else 1.0       # only half as far down as the lips: waiting, not sad
                     change += (near * (change[tip] * fall - change)).astype(change.dtype)
+        self._thin(v, upper, lower, middle)
         self.arches = []
         teeth, below = upright["teeth"], upright["lower_teeth_and_gums"]
         for lip, arch, sign in ((upper, teeth & ~below, 1), (lower, teeth & below, -1)):     # the front of the teeth as a curve, and what lies before it
@@ -681,6 +686,32 @@ class Face:
             free = np.polyval(curve, v[:, 0]) - v[:, 1]
             row = np.flatnonzero((lip | (sock & (far < 0.009) & (np.sign(v[:, 2] - middle) == sign))) & (free > 0) & (np.abs(v[:, 0]) < 0.024))
             self.arches.append((curve, jaw[::8], row, np.minimum(free[row], 0.0006)))
+
+    def _thin(self, v, upper, lower, middle):
+        """Stretch the red toward the seam. When the upper lip lifts, roll its free edge up too."""
+        x, z = v[:, 0], v[:, 2] - middle
+        width = np.abs(x[upper | lower]).max()
+        across = step(np.abs(x) / width, 1.12, 0.68) * self.skin
+        slot = np.linspace(-width, width, 27)
+        smile, lift = np.zeros_like(v), np.zeros_like(v)
+        for lip, sign in ((upper, 1), (lower, -1)):
+            up = sign * z
+            edge = [up[lip & (np.abs(x - at) < width / 12)].max(initial=0.0) for at in slot]
+            height = np.interp(x, slot, np.convolve(np.pad(edge, 1, "edge"), [0.25, 0.5, 0.25], "valid"))
+            # Carry the skin just outside the lip along, so the border stays smooth.
+            soft = across * step(up - height, 0.012, 0.0)
+            smile[:, 2] -= sign * THIN["smile"] * np.clip(up, 0, height) * soft
+            if sign > 0:
+                top = np.where(upper, 1.0, np.where(lower, 0.0, step(z, -0.0015, 0.0005)))
+                top[self.seam[0]], top[self.seam[1]] = 1.0, 0.0
+                lift[:, 2] = THIN["raise"] * np.clip(height - z, 0, height) * soft * top
+                lift[:, 1] = 0.5 * THIN["flat"] * step(z, 0.013, 0.003) * soft * top
+        smile[:, 1] = THIN["flat"] * step(np.abs(z), 0.014, 0.004) * across
+        left = step(x, -0.006, 0.006)[:, None]
+        self.thin = []
+        for name, move in (("smile_left", smile * left), ("smile_right", smile * (1 - left)), ("upper_lip_up", lift)):
+            row = np.flatnonzero(move.any(1))
+            self.thin.append((self.names.index(name), row, move[row].astype(F)))
 
     def _keep_in(self):
         """An open jaw takes gums and teeth further than the skin of a narrow chin, a smile draws the cheeks over them: what would come through then goes
@@ -699,6 +730,9 @@ class Face:
     # ---- moving
     def _moved(self, w, turn=None):
         v = self.rest + (np.asarray(w, F) @ self.change).reshape(-1, 3)
+        for k, row, move in self.thin:
+            if w[k] > 0.06:                                             # a twitch of one corner takes up slack only
+                v[row] += move * (w[k] * step(w[k], 0.06, 0.40))
         for side, lids in self.lids.items():
             look = None if turn is None else ((lids.globe.forward @ turn) @ lids.axes).astype(F)
             lids.move(v, float(w[self.names.index("blink_" + side)]), look)
