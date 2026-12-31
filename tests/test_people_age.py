@@ -1,0 +1,128 @@
+"""Age of a person as one number. No Blender needed; tests of the body itself are skipped until it is fetched."""
+
+import os
+
+import numpy as np
+import pytest
+
+from geosky.people import age, expression, eyes, hair, model, traits
+from geosky.people.surface import MM, Figure
+
+needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body is not fetched")
+
+
+@pytest.fixture(scope="module")
+def body():
+    m = model.Model()
+    return m, traits.design(m, "woman", seed=3)
+
+
+def figure_at(m, identity, years):
+    return age.sag(Figure.from_model(m, age.older(m, identity, years)), years)
+
+
+def test_only_adults():
+    for years in (12, 19, 90):
+        with pytest.raises(ValueError, match="adults"):
+            age.settings(years)
+
+
+def test_hair_grays_and_men_lose_more_of_it():
+    grays = [age.settings(y, "woman", 1)["hair"]["gray"] for y in range(25, 86, 10)]
+    assert grays == sorted(grays) and grays[0] < 0.05 and grays[-1] > 0.85
+    for seed in range(6):
+        man, woman = (age.settings(70, look, seed)["hair"] for look in ("man", "woman"))
+        assert man["recession"] > woman["recession"] and woman["bald"] == 0
+    assert age.settings(25)["hair"]["density"] == 1
+
+
+def test_what_is_given_wins():
+    from geosky.people.hair import HairParams
+    defaults = age.settings(80, "man", 2)["hair"]
+    assert age.fill(HairParams, None, defaults).gray > 0.8
+    assert age.fill(HairParams, {"gray": 0.0}, defaults).gray == 0
+    ready = HairParams(gray=0.1)
+    assert age.fill(HairParams, ready, defaults) is ready
+
+
+@needs_body
+def test_twenty_five_changes_nothing(body):
+    m, identity = body
+    assert np.allclose(age.older(m, identity, 25), identity)
+    plain = Figure.from_model(m, identity)
+    assert age.sag(plain, 25) is plain
+
+
+@needs_body
+def test_the_face_sinks_but_eyes_and_skull_stay(body):
+    m, identity = body
+    young, old = figure_at(m, identity, 25), figure_at(m, identity, 80)
+    at = age.places(m)
+    down = lambda name: (young.rest[at[name][0], 2] - old.rest[at[name][0], 2]).mean() / MM
+    assert down("lobe") > 3 and down("nose_tip") > 2 and down("jowl") > 3 and down("corner") > 1
+    lips = lambda f: f.rest[at["upper_lip_top"][0], 2].mean() - f.rest[at["lower_lip_low"][0], 2].mean()
+    assert lips(old) < 0.85 * lips(young)
+    moved = np.linalg.norm(old.rest - young.rest, axis=1) / MM
+    assert moved[young["pupils"]].max() < 1.0 and moved[young["teeth"]].max() < 2.5
+    assert moved.max() < 12
+    assert moved[young["right_hand"]].max() < 1e-3
+
+
+@needs_body
+def test_an_old_face_still_moves(body):
+    m, identity = body
+    figure = figure_at(m, identity, 80)
+    nose = figure.vertices[figure["nose_region"]].mean(0)
+    figure = expression.settle_teeth(eyes.settle(figure, nose + [0.4, -1.6, 0.0])[0])
+    face = expression.Face(m, figure)
+    v = (face({"blink": 1}) @ face.turn.T)[face.rows]
+    for lids in face.lids.values():
+        near = lids.globe.local(v[lids.near])
+        up, low = (near[row][np.argsort(near[row, 0])] for row in (lids.upper, lids.lower))
+        x = np.linspace(low[0, 0] + 0.003, low[-1, 0] - 0.003, 15)
+        assert (np.interp(x, up[:, 0], up[:, 1]) - np.interp(x, low[:, 0], low[:, 1])).max() < 0.5 * MM
+    assert np.isfinite(face("laugh")).all()
+
+
+@needs_body
+def test_a_bald_head_keeps_its_sides(body):
+    m, identity = body
+    figure = Figure.from_model(m, identity)
+    crown = figure.rest[figure["skin"], 2].max()
+    count = {}
+    for bald in (0.0, 1.0):
+        scalp = hair.grow(figure, params=hair.HairParams(bald=bald))[0]
+        roots = scalp.points[:, 0, 2]
+        count[bald] = (roots > crown - 0.03).sum(), (roots < crown - 0.10).sum()
+    assert count[1.0][0] < 0.1 * count[0.0][0]
+    assert count[1.0][1] > 0.8 * count[0.0][1]
+
+
+@needs_body
+def test_teeth_follow_one_arc(body):
+    m, identity = body
+    figure = Figure.from_model(m, identity)
+    for seed in range(3):
+        f = expression.settle_teeth(figure, seed)
+        teeth = f.vertices[f["teeth"] & ~f["lower_teeth_and_gums"]]
+        edge = [teeth[np.abs(np.abs(teeth[:, 0]) - x) < 0.0025, 2].min() for x in (0.004, 0.011, 0.017)]
+        assert max(edge) - min(edge) < 0.9 * MM
+
+
+@needs_body
+def test_the_corners_of_the_mouth_do_not_tear(body):
+    m, identity = body
+    young, old = figure_at(m, identity, 25), figure_at(m, identity, 80)
+    near = np.zeros(len(young.rest), bool)
+    for pick in age.places(m)["corner"]:
+        near |= np.linalg.norm(young.rest - young.rest[pick].mean(0), axis=1) < 0.012
+    q = young.quads[(near & young["skin"])[young.quads].all(1)]
+    size = lambda f: np.linalg.norm(f.rest[q] - f.rest[np.roll(q, 1, 1)], axis=2)
+    assert (size(old) / np.maximum(size(young), 1e-6)).max() < 2.0
+
+
+def test_women_thin_but_never_go_bald():
+    for seed in range(40):
+        old = age.settings(85, "woman", seed)["hair"]
+        assert old["bald"] == 0 and 0.6 < old["density"] < 0.85
+    assert max(age.settings(75, "man", seed)["hair"]["bald"] for seed in range(40)) > 0.5

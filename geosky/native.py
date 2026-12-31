@@ -8,6 +8,8 @@ geosky runs without it. Every function that has a compiled twin asks here first:
 and goes on in NumPy otherwise. Both give the same numbers to the last bit, so a tree, a valley or a
 rock does not depend on whether the core was there (tests/test_native.py compares them).
 
+Clothes are the exception: people/cloth.py has no NumPy twin and says so when the core is missing.
+
 ``geosky native`` builds the core from ``native/`` and puts it beside this file, as ``_core.abi3.so`` or
 ``_core.pyd``. One file serves every Python from 3.10 on, Blender's own included. ``GEOSKY_NATIVE=0`` in the
 environment keeps to NumPy, and ``geosky doctor`` says which of the two is in use.
@@ -21,7 +23,7 @@ import subprocess
 import sys
 
 #: goes up with ``INTERFACE`` in native/src/lib.rs when a compiled function changes its arguments or meaning
-INTERFACE = 3
+INTERFACE = 4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "native")

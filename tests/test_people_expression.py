@@ -1,12 +1,13 @@
 """Controls of the face, whole expressions, and what goes along with the skin. No Blender needed."""
 
+import dataclasses
 import os
 import time
 
 import numpy as np
 import pytest
 
-from geosky.people import expression, eyes, hair, model, surface, traits
+from geosky.people import expression, eyes, hair, hand_pose, model, population, sculpt, surface, traits
 
 needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
 MM = 0.001
@@ -279,15 +280,42 @@ def test_front_teeth_touch_but_do_not_overlap(body):
 
 @needs_body
 def test_raised_brows_do_not_open_the_outer_corner_of_closed_eyes(body):
-    for face in body[1].values():
-        v = (face({"blink": 1, "brow_inner_up": 1, "brow_outer_up": 1}) @ face.turn.T)[face.rows]
-        for lids in face.lids.values():
-            near = lids.globe.local(v[lids.near])
-            up, low = near[lids.upper], near[lids.lower]
-            up, low = up[np.argsort(up[:, 0])], low[np.argsort(low[:, 0])]
-            end = min(up[-1, 0], low[-1, 0])
-            x = np.linspace(end - 0.004, end - 0.0009, 9)                  # the outer corner, where the brows pull
-            assert (np.interp(x, up[:, 0], up[:, 2]) - np.interp(x, low[:, 0], low[:, 2])).max() < -0.2 * MM
+    m = body[0]
+    others = []
+    for look, seed in (("man", 1), ("woman", 8)):                                               # open before each face looked at its own corner
+        figure = surface.Figure.from_model(m, traits.design(m, look, seed=seed))
+        others.append(expression.Face(m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0.4, -1.6, 0.0])[0]))
+    for face in (*body[1].values(), *others):
+        upright = dataclasses.replace(face.figure, vertices=face.upright(face.figure.vertices))
+        for side, lids in face.lids.items():
+            patch, top = expression._Patch(upright, lids.globe), np.zeros(len(face.rows))
+            rim = lids.globe.local(upright.vertices[expression.places(m)["rim_" + side]])[:, 0]
+            patch.ends = rim.min(), rim.max()
+            top[lids.near] = np.where(lids.top, 1.0, -1.0)
+            for brows in ({}, {"brow_inner_up": 1, "brow_outer_up": 1}, {"brow_outer_up": 1}):
+                v = face.upright(face({"blink": 1, **brows}))
+                assert patch.gap(v, face.rows, top, corner=True) < 0.0                           # on the skin as it is drawn, up to 1 mm from the corner
+
+
+@needs_body
+def test_gums_stay_behind_the_skin_of_a_narrow_chin(body):
+    m = body[0]
+
+    def outside(figure, vertices):
+        """Millimeters that gums, teeth or tongue stand out of the skin around the mouth."""
+        mouth = expression._Mouth(figure, vertices)
+        return mouth.out(vertices[mouth.parts])[0].max() / MM
+    for seed, before in ((2, 1.04), (12, 2.17), (17, None), (23, 0.59), (28, 0.37)):             # the five of a hundred where they came through; 17 only with its old body
+        bare = surface.Figure.from_model(m, population.draw(m, {}, seed=seed).identity)
+        settled = expression.settle_teeth(bare, seed)
+        assert before is None or outside(bare, bare.vertices) > 0.5 * before
+        assert outside(settled, settled.vertices) < -1.0
+        skin = settled["skin_exterior"] & ~settled["mouth_sock"]
+        assert np.allclose(settled.vertices[skin], bare.vertices[skin], atol=1e-6)
+        if seed in (12, 28):
+            face = expression.Face(m, settled)
+            for control in ("blank", {"smile": 1}, {"jaw_open": 0.5}, {"jaw_open": 1}):
+                assert outside(settled, face.upright(face(control))) < 0.0, control
 
 
 @needs_body
@@ -307,3 +335,95 @@ def test_the_lining_of_the_cheeks_closes_in_behind_the_teeth(body):
     lining = figure["mouth_sock"]
     assert 2 * MM < moved[lining].max() < 16 * MM
     assert moved[figure["upper_lip"] | figure["lower_lip"] | figure["tongue"]].max() < 1e-9
+
+
+@needs_body
+def test_a_blank_face_is_not_the_bare_one(body):
+    """Lids lower over the iris, corners of the mouth a little down, teeth apart behind closed lips, brows still."""
+    m, people = body
+    at = expression.places(m)
+    for face in people.values():
+        rest = face("rest")
+        for name, lid, corner in (("blank", 0.4, 0.2), ("bored", 0.4, 0.5)):
+            v = face(name)
+            up = lambda place: 1000 * float((v[at[place]] - rest[at[place]]).mean(0)[2])
+            assert all(up("upper_lid_" + s) < -lid for s in ("left", "right")), name
+            assert all(-3 < up("corner_" + s) < -corner for s in ("left", "right")), name
+            assert all(abs(up(b + s)) < 0.5 for b in ("brow_inner_", "brow_middle_", "brow_outer_") for s in ("left", "right")), name
+            assert up("jaw") < -1.0, name
+            sad = 1000 * float((face("sad")[at["corner_left"]] - rest[at["corner_left"]]).mean(0)[2])
+            assert up("corner_left") > 0.55 * sad, name                  # waiting, not sad
+            apart = lambda w: 1000 * float(w[at["upper_lip"], 2].min() - w[at["lower_lip"], 2].max())
+            assert apart(v) < apart(rest) + 0.3, name
+
+
+@needs_body
+def test_a_face_moves_the_same_on_a_body_that_leans(body):
+    """The weight on one leg carries the head aside by centimeters; lids, lips and teeth must still be found."""
+    m, _ = body
+    identity = traits.design(m, "woman", seed=3)
+    moved = []
+    for weight, nod in ((None, 0.0), ("left", 0.0), ("left", hand_pose.NOD)):
+        figure = surface.Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity, weight=weight, nod=nod))
+        face = expression.Face(m, figure)
+        moved.append((face("laugh") - face("rest")) @ face.turn.T)
+        if weight and not nod:
+            assert abs(face.off[0]) > 0.01                               # else this shows nothing
+    assert max(np.abs(one - moved[0]).max() for one in moved[1:]) < 0.0003
+
+
+@pytest.fixture(scope="module")
+def narrow():
+    """A face with a very narrow jaw and chin, sculpted, which is where the corners of the mouth have the least room."""
+    if not os.path.exists(model.model_path()):
+        pytest.skip("no body model")
+    m = model.Model()
+    identity = traits.design(m, {"jaw_width": -1.6, "chin_width": -1.9, "cheekbone_height": 1.1, "upper_lip": 0.5, "lower_lip": 0.6}, seed=8, variety=0.5)
+    figure = sculpt.shape(m, surface.Figure.from_model(m, identity), {"lean": 0.3, "cupid_bow": 0.6, "lip_border": 0.4, "chin_width": -0.4})
+    return m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0, -1.6, 0.03])[0]
+
+
+@needs_body
+def test_the_skin_at_the_corners_of_the_mouth_does_not_fold(narrow):
+    m, figure = narrow
+    q, face = np.asarray(m.quads), expression.Face(m, figure)
+    normals = lambda v: np.cross(v[q[:, 2]] - v[q[:, 0]], v[q[:, 3]] - v[q[:, 1]])
+    middle = figure.vertices[q].mean(1)
+    near = (np.abs(middle[:, 0]) < 0.045) & (middle[:, 1] < figure.vertices[:, 1].min() + 0.06)
+    for name in ("relaxed", "blank"):
+        turned = (normals(face(name)) * normals(figure.vertices)).sum(1) < 0
+        assert not (turned & near).any(), name
+
+
+@needs_body
+def test_blank_and_bored_lids_are_heavy_by_themselves(body):
+    """Lids that cover 2.4 mm of the iris above and 1 mm below: less below and the eyes look rolled up, more and they squint."""
+    for face in body[1].values():
+        for name in ("blank", "bored"):
+            cover = np.array(list(eyes.lid_cover(dataclasses.replace(face.figure, vertices=face(name))).values()))
+            assert np.abs(cover - [2.4, 1.0]).max() < 0.25, (name, cover)
+
+
+@needs_body
+def test_tears_and_lid_edges_stay_where_eyes_stand_close():
+    """The edge of the other eye came into the measure of this one, and a red strip stood a centimeter out of the outer corner."""
+    if not os.path.exists(model.model_path()):
+        pytest.skip("no body model")
+    m = model.Model()
+    figure = surface.Figure.from_model(m, m.sample_identity(21))              # 57 mm between the eyes
+    at = eyes.globes(figure)
+    assert np.linalg.norm(at["left"].center - at["right"].center) < 0.058
+    between = np.mean([g.center for g in at.values()], axis=0)
+    for degrees in (-20, 20):
+        a = np.radians(degrees)
+        settled, _ = eyes.settle(figure, between + 1.7 * np.array([np.sin(a), -np.cos(a), 0.0]))
+        parts = eyes.parts(settled)
+        face = expression.Face(m, settled)
+        held, _ = face.hold(parts)(face("relaxed"))
+        for before, after in zip(parts.sheets, held.sheets):
+            if before.material == "lip_film":
+                continue
+            assert np.linalg.norm(after.vertices - before.vertices, axis=1).max() < 1.5 * MM, (before.name, degrees)
+            side = before.name.rsplit("_", 1)[1]
+            corner = np.nanmax([lid.root @ at[side].aside for lid in parts.lids if lid.side == side][0])
+            assert (after.vertices @ at[side].aside).max() < corner + 3 * MM, (before.name, degrees)

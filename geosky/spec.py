@@ -16,9 +16,14 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
          "area": {"center": [14, 6], "radius": 8}, "spacing": 3.5, "age_range": [12, 25]},
         {"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [40, 0]}
       ],
+      "plants": [{"species": "saguaro", "age": 130, "position": [-9, 4]}],   # neither trees nor grass; written like trees
       "grass": {"preset": "meadow"},
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "people": [                          # a person, and a group; see geosky/people/cast.py
+        {"look": "woman", "pose": "walk", "position": [3, -6], "look_at": "main"},
+        {"count": 12, "area": {"center": [20, 30], "radius": 15}}
+      ],
       "clouds": {"preset": "fair_weather"},
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
       "neighbors": {"distance": 6},         # shade as if the trees stood in a wood
@@ -54,7 +59,7 @@ import random
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
-PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
          "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence")
 
 
@@ -232,6 +237,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["grass"] = part(spec.get("grass"))
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
+    if spec.get("people"):
+        from .people import cast                     # needs no body file; the body is read when the scene is built
+        out["people"] = cast.entries(spec["people"], notes)
+    else:
+        out["people"] = []
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
     for ob in out["obstacles"]:
         if isinstance(ob["shape"], dict) and "file" in ob["shape"]:
@@ -240,6 +250,7 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["wind"] = part(spec.get("wind"))
     out["water"] = _water(as_list(spec.get("water")), notes)
     out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes, base_dir)
+    out["plants"] = expand_plants(as_list(spec.get("plants")), out["seed"], season, notes, base_dir)
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):
         cam.setdefault("name", "main" if i == 0 else f"view{i + 1}")
@@ -343,3 +354,25 @@ def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: s
         if placed < count:
             notes.append(f"trees[{n}]: only {placed} of {count} fit at spacing {spacing} m; enlarge the area or lower the spacing")
     return trees
+
+
+def expand_plants(entries: list, seed: int, season, notes: list, base_dir: str | None = None) -> list[dict]:
+    """One dict per plant, scattered and lined up as trees are. Plants know no season words, only the time of year, and their age may
+    have a fraction."""
+    word = SEASON_TIMES.get(season, season)
+    named = [{"species": e} if isinstance(e, str) else dict(e) for e in entries]
+    ages = [((e.get("lineup") or {}).get("ages") or [None], e.get("age_range")) for e in named]
+    said: list = []
+    plants = expand_trees([{**e, "entry": n} for n, e in enumerate(named)], seed, word, said, base_dir)
+    notes += [note.replace("trees[", "plants[") for note in said]
+    turn: dict = {}
+    for plant in plants:
+        n = plant.pop("entry")
+        turn[n] = turn.get(n, -1) + 1
+        lineup, between = ages[n]
+        if lineup[0] is not None:                       # a line of trees counts whole years
+            plant["age"] = float(lineup[turn[n] // max(len((named[n]["lineup"].get("seasons")) or [0]), 1)])
+        elif between:
+            low, high = float(between[0]), float(between[1])
+            plant["age"] = round(low + (high - low) * random.Random(plant["seed"]).random(), 1)
+    return plants

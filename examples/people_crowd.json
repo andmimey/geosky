@@ -1,0 +1,77 @@
+{
+  "name": "people_crowd",
+  "seed": 21,
+  "season": "summer",
+  "sky": {
+    "sun_elevation": 30,
+    "sun_azimuth": 238
+  },
+  "terrain": {
+    "preset": "meadow"
+  },
+  "trees": [
+    {
+      "species": "english_oak",
+      "age": 45,
+      "seed": 9,
+      "position": [
+        16,
+        48
+      ]
+    },
+    {
+      "species": "silver_birch",
+      "count": 4,
+      "age_range": [
+        18,
+        28
+      ],
+      "area": {
+        "center": [
+          -24,
+          62
+        ],
+        "radius": 12
+      }
+    }
+  ],
+  "grass": {
+    "preset": "park"
+  },
+  "people": [
+    {
+      "count": 200,
+      "area": {
+        "view": "far",
+        "near": 48,
+        "far": 230
+      },
+      "spacing": 1.8,
+      "who": "world"
+    }
+  ],
+  "cameras": [
+    {
+      "name": "far",
+      "location": [
+        0,
+        16,
+        9
+      ],
+      "look_at": [
+        0,
+        150,
+        0
+      ],
+      "lens": 50
+    }
+  ],
+  "render": {
+    "resolution": [
+      1600,
+      1000
+    ],
+    "quality": "final",
+    "exposure": 0.4
+  }
+}

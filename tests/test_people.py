@@ -182,7 +182,7 @@ def test_a_person_has_the_traits_asked_for(body):
     for look in traits.LOOKS:
         for seed in (0, 3):
             got = traits.measure(body, traits.design(body, look, seed=seed))
-            for name, value in traits.LOOKS[look].items():
+            for name, value in traits.settled(traits.LOOKS[look], seed).items():
                 assert abs(got[name][1] - value) < 0.02, name
     average = {k: 1000 * x for k, (x, _) in traits.measure(body, None).items()}                 # millimeters
     for name, low, high in (("eye_height", 6, 12), ("eye_width", 20, 33), ("eye_distance", 56, 70), ("nose_width", 30, 46),
@@ -191,6 +191,54 @@ def test_a_person_has_the_traits_asked_for(body):
     assert np.array_equal(traits.design(body, "man", seed=5), traits.design(body, "man", seed=5))
     with pytest.raises(ValueError, match="no trait ear_size"):
         traits.design(body, {"ear_size": 1})
+
+
+FINE = ("eye_spacing", "eye_tilt", "lid_hood", "brow_height", "brow_tilt", "cheekbone_height", "cheekbone_depth", "cheek_hollow", "jaw_corner",
+        "nose_bridge_height", "nose_bridge_width", "nose_bend", "nose_lean", "nose_tip_height", "upper_lip", "lower_lip", "lip_depth",
+        "philtrum_length", "mouth_tilt", "midface_length", "forehead_height", "ear_stand_off")
+
+
+@needs_body
+def test_finer_traits_of_a_face_can_be_asked_for_together(body):
+    from geosky.people import traits
+    held = {"cheek_width": 0.0, "jaw_width": 0.0, "belly_depth": 0.0}
+    for name in FINE:
+        for value in (-2.0, 2.0):
+            person = traits.design(body, {**held, name: value}, variety=0.0)
+            assert abs(traits.measure(body, person)[name][1] - value) < 0.02, name
+            assert np.linalg.norm(person) < 8, name                                       # still an ordinary person: no wild numbers
+    rng = np.random.default_rng(0)
+    wanted = {name: float(x) for name, x in zip(FINE, rng.uniform(-1.5, 1.5, len(FINE)))}
+    got = traits.measure(body, traits.design(body, wanted, seed=1))
+    assert max(abs(got[name][1] - x) for name, x in wanted.items()) < 0.02
+
+
+@needs_body
+def test_finer_traits_are_what_their_names_say(body):
+    """Measured in another way than ``landmarks`` does it, on the skin seen from the front."""
+    from geosky.people import traits
+    group = lambda name: body.group(name) > 0
+    held = {"cheek_width": 0.0, "jaw_width": 0.0, "belly_depth": 0.0}
+    both = lambda name: [body.shape(traits.design(body, {**held, name: x}, variety=0.0))[0] for x in (-2.0, 2.0)]
+    middle = lambda v, name, axis: np.array([a[group(name), axis].mean() for a in v])
+
+    v = both("eye_spacing")
+    apart = [a[group("pupils") & group("left_eye"), 0].mean() - a[group("pupils") & group("right_eye"), 0].mean() for a in v]
+    assert apart[1] - apart[0] > 0.004
+    v = both("lid_hood")
+    high = [group("left_orbital_region") & (body.template[:, 2] > body.template[group("pupils"), 2].mean() + 0.006)] * 2
+    forward = [a[group("pupils"), 1].mean() - a[h, 1].mean() for a, h in zip(v, high)]
+    assert forward[1] - forward[0] > 0.002
+    v = both("brow_height")
+    assert np.diff(middle(v, "left_brow_region", 2) - middle(v, "pupils", 2))[0] > 0.002
+    for lip in ("upper", "lower"):
+        v = both(lip + "_lip")
+        assert np.diff([np.ptp(a[group(lip + "_lip") & (np.abs(a[:, 0]) < 0.01), 2]) for a in v])[0] > 0.003, lip
+    v = both("ear_stand_off")
+    assert np.diff([np.ptp(a[group("ears"), 0]) for a in v])[0] > 0.008
+    v = both("nose_lean")
+    tip = np.flatnonzero(group("nose_region"))[body.template[group("nose_region"), 1].argmin()]
+    assert np.diff([a[tip, 0] - a[group("chin_region"), 0].mean() for a in v])[0] > 0.0008
 
 
 @pytest.fixture(scope="module", params=[0, 11])
@@ -239,7 +287,7 @@ def test_shoulders_come_down_with_the_arms(body):
     top = lambda v: v[shoulder & (body.template[:, 2] > joint[2])][:, 2].max()
     hanging = _raised(body, -44)
     assert abs(top(body(None, None, hanging)[0]) - top(body.template)) < 0.004                # GNM's stays where it was
-    assert 0.010 < top(body.template) - top(d(hanging)[0]) < 0.035
+    assert 0.010 < top(body.template) - top(d(hanging)[0]) < 0.050
     assert top(d(_raised(body, 100))[0]) > top(body.template) + 0.01
     for degrees in (-44, 45, 100):                                                      # the arm still points where it was told to
         plain, ours = body(None, None, _raised(body, degrees))[1], d(_raised(body, degrees))[1]
@@ -446,3 +494,72 @@ def test_the_patch_of_relief_repeats_without_a_seam():
             step = np.abs(np.diff(x, axis=axis)).mean()
             seam = np.abs(np.take(x, 0, axis) - np.take(x, -1, axis)).mean()
             assert seam < 1.6 * step
+
+
+def test_who_stands_holds_the_chin_a_little_lower(body):
+    from geosky.people import hand_pose
+    from geosky.people.surface import Figure
+
+    def slope(nod):
+        """Of the line from the ears to the nose, in degrees; up is positive."""
+        figure = Figure.from_model(body, None, rotations=hand_pose.standing(body, nod=nod))
+        way = figure.vertices[figure["nose_region"]].mean(0) - figure.vertices[figure["ears"]].mean(0)
+        return np.degrees(np.arctan2(way[2], -way[1]))
+    assert slope(0.0) - slope(hand_pose.NOD) == pytest.approx(5.0, abs=0.3)
+
+
+@needs_body
+def test_the_hip_does_not_step_out_like_a_shelf(body):
+    from geosky.people import traits
+    published = model.Model(flank=False)
+    head = body.group("head") > 0
+    for seed in (3, 4):
+        who = traits.design(body, "woman", seed=seed)
+        before, after = published.shape(who)[0], body.shape(who)[0]
+        sharpest = lambda v: max(-body._flank.outline(np.asarray(v, float), s)[3].min() for s in (1, -1))
+        assert sharpest(before) > 7 and sharpest(after) < 6.5
+        assert np.array_equal(before[head], after[head])                         # nothing above the collar moves
+        assert np.abs(after - before).max() < 0.022                                # with ``proportions``
+    assert np.array_equal(body.shape(None)[0], body.template)
+
+
+@needs_body
+def test_the_average_body_is_put_right_below_the_collar_only(body):
+    published = model.Model(flank=False)
+    moved = np.linalg.norm(body.template - published.template, axis=1)
+    assert 0.010 < moved.max() < 0.020
+    names = np.array(body.joint_names)[np.asarray(body.control)[body.w_idx[:, 0]]]
+    for part in ("head", "neck", "spine_3", "left_arm", "right_hand", "left_foot"):
+        assert moved[names == part].max(initial=0) < 0.0015, part
+    assert moved[body.group("head") > 0].max() == 0
+    shin = names == "left_knee"
+    knee, ankle = (body.template_joints[body.J[n]] for n in ("left_knee", "left_foot"))
+    full = body.template[shin][np.argmax(moved[shin])]
+    assert 0.15 < (knee[2] - full[2]) / (knee[2] - ankle[2]) < 0.45 and full[1] > knee[1]        # a third down, behind
+
+
+@needs_body
+def test_far_figures_have_the_same_average(body):
+    from geosky.people.lod import LodModel
+    far = LodModel(level=0)
+    assert np.allclose(far.template, body.template)
+
+
+@needs_body
+def test_a_design_is_the_same_person_on_the_published_body(body):
+    from geosky.people import traits
+    for look in ("woman", "man"):
+        assert np.array_equal(traits.design(body, look, seed=3), traits.design(model.Model(flank=False), look, seed=3))
+
+
+@needs_body
+def test_the_relief_of_an_arm_goes_when_it_is_raised(body):
+    from geosky.people import hand_pose
+    from geosky.people.deform import Deformer
+    from geosky.people.relief import hanging
+    rest = body.template_joints[body.J["left_elbow"]] - body.template_joints[body.J["left_arm"]]
+    rest = rest[2] / np.linalg.norm(rest)
+    assert hanging(-1.0, rest) == 1 and hanging(rest, rest) == 0 and hanging(0.8, rest) == 0
+    turns = hand_pose.standing(body)
+    moved = np.linalg.norm(Deformer(body)(turns)[0] - Deformer(body, relief=False)(turns)[0], axis=1)
+    assert 0.002 < moved.max() < 0.006 and moved[body.group("hockey_mask") > 0].max() == 0

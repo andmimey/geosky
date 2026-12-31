@@ -21,9 +21,10 @@ and 64 samples. `final` is 256 samples.
     geosky doctor                              is Blender found and new enough, is the compiled core in use
     geosky native                              build the compiled core (needs Rust; optional, same results, faster)
     geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
+    geosky plant saguaro --age 130             one cactus or succulent from four sides
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
-    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks
+    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks, plants
     geosky params [part]                       every parameter: default, range, meaning
     geosky skeletons out.png beech ash         growth previews in seconds, no Blender
     geosky reference                           rewrite docs/reference.md
@@ -64,6 +65,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   of shaded relief: use it when the camera stands within a few meters of the bark, and expect
   the render to take several times longer. For a camera that moves, add `trunk_relief_edge`
   (meters, for example 0.002) so the trunk is divided the same way in every picture.
+- `plants`: a list, written like `trees`, of plants that are neither trees nor grass: cacti and succulents. See "Plants
+  that are neither trees nor grass".
 - `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
   dead branches that came down. It needs the season as a time of year and turns a season word
   into one.
@@ -89,6 +92,20 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
   paints), `wet` lets it glisten and `lift` floats it. See "A small world".
+- `people` (experimental; needs `geosky people fetch` once): a list of persons and groups. A person: `{"look": "woman",
+  "pose": "walk", "position": [3, -6], "facing": 180, "look_at": "main"}`; `seed` makes it someone else, `age` is 20 to 85, and `skin`, `hair`, `eyes`,
+  `hands` and `suit` (a color) take a word, a number or parameters. A `count` makes it a group: `area` with a `center` and a
+  `radius` or `size`, or `{"view": "main", "near": 8, "far": 150}` for the ground a camera sees, or a `path` of points to walk along;
+  a `pose` list there lets every person draw one. Say who people are with `who`, a mix of weights: `{"sex": {"woman": 1, "man": 1}, "age":
+  [25, 60]}` or the name of one (`"large_city"`); left out, a group is a broad mix of the world. `look`, `skin`, `hair`, `age` beside it win. Poses: `stand`, `stand_even`, `walk` (`moment` 0 to
+  5), `look_up`, `hands_on_hips`, `sit` (`"on": "rocks.0"` or a height such as 0.45), `sit_ground`, `lean` (`"on": "trees.0"`). Feet
+  follow the ground; nobody stands in a trunk, a rock, low branches, water or someone else, and the notes say who was moved.
+  Each person is drawn as finely as the camera that shows them largest needs: from 300 pixels tall in full (half a minute and more
+  each, so mind groups close to a camera), below that at four cheaper levels. `parts.people` of the report gives level and place of each.
+  A camera can look at someone: `{"look_at": "people.0", "distance": 0.8}` is a portrait from the side they face, `"part": "figure"`
+  the whole body, `azimuth` and `elevation` go round them. `"people.1.4"` is the fifth of a group. Tall grass hides feet: use
+  `park` or `lawn` where they should show. See `examples/oak_walk.json`, `people_meadow.json` (30 people) and `people_crowd.json` (200).
+  One person outside a scene can wear sewn clothes: `geosky person woman --clothes` (1 to 6 minutes the first time, then kept; needs `geosky native`). With `--shoes` as well, the trousers are cut and draped over those shoes. People in scenes wear the suit, and shoes (`"shoes": "leather"`, or false for barefoot).
 - `water`: a pond, a lake or the sea, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
   `"sea"`. A list holds several. See "Water".
 - `water` with a `drop` instead of a preset: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
@@ -286,6 +303,8 @@ be filmed this way:
 | --- | --- |
 | `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace). A sheet drifts and its veils slide over each other (`drift`, `shear`, `renewal`) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
+| `plants.0.age` | years, with fractions: ribs are added, arms bud and turn up, pads grow on pads, an agave shoots up its mast |
+| `plants.0.season` | 0 to 1: pleats fill after rain, flowers open and wither, fruit ripens |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
 | `rocks.0.wear` | 0 to 1: the rock loses its corners, then its edges, until it is a ball |
 | `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
@@ -349,6 +368,57 @@ With 250 the skyline of someone standing on it is 28 m away, and from 500 m off 
 camera beside the ball at the height of its top sees whatever stands at the origin on the skyline. Trees and rocks
 are placed by `x` and `y` on the upper half, and trees stand upright, so keep them near the top. Clouds are not bent.
 
+## Plants that are neither trees nor grass
+
+`plants` holds cacti and rosette succulents. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
+`season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`.
+
+    {
+      "season": 0.39,
+      "plants": [
+        {"species": "saguaro", "age": 130},
+        {"species": "prickly_pear", "count": 6, "age_range": [6, 20], "area": {"center": [4, 5], "radius": 12}, "spacing": 4},
+        {"species": "saguaro", "lineup": {"ages": [10, 36, 78, 160], "spacing": 3}, "position": [0, 20]}]
+    }
+
+`geosky plant saguaro --age 75` shows one from four sides and `geosky presets plants` lists the species. Every species names its
+`form`, which is how it is built, and the `environments` it belongs to. `geosky params plants` explains the parameters, one
+list for each form:
+
+- `ribbed`: stems with ribs. Columns with or without arms, clusters of columns, barrels and globes.
+- `pads`: flat pads that grow on pads.
+- `rosette`: thick leaves in a spiral around a short stem.
+
+`age` is in years and may have a fraction. These plants are slow, and most of what you see is age: a saguaro is 3 cm
+high at 10 years, a meter at 30, and has its first arms after 60. To get a larger plant, raise `age` before you touch a
+parameter. The same seed at another age is the same plant, so an arm at 80 years is the bud that broke through at 70.
+
+`season` works as it does for trees, and does more than flowers. After winter and summer rain the pleats of a cactus fill
+and its stem swells; at 0.5, in the dry early summer, it is at its thinnest with the deepest grooves. `water` from 0 to 1 sets it by hand.
+Saguaros flower around 0.39, prickly pears at 0.37, a golden barrel at 0.42 and an aloe at 0.2. Fruit follows.
+
+How finely a plant is built follows from the cameras: a rib gets as many points as there are pixels to show them. Within a few
+meters every spine is there. Farther off, clusters are drawn with fewer and thicker spines, and where a spine would be
+far below a pixel only its color is left on the ribs. You set nothing for this, but a plant close to one camera is fine in all
+pictures of the build, so give a close view of a large scene a build of its own.
+
+| You see | Change |
+| --- | --- |
+| Too small or too large | `age` first, then `growth_rate` and `max_height`; `leaf_length` for a rosette |
+| Arms too few, too many or too low | `arms`, `arm_age` and `arm_every` (years), `arm_low` and `arm_high` (share of the height) |
+| Arms pressed to the stem, or too far out | `arm_out` (meters) |
+| All arms alike | `arm_spread`, `drooping` |
+| A single column should be a cluster from the ground | `arm_low` 0 and `arm_high` 0.04 |
+| Stem like a smooth green pipe | `rib_depth` up; `rib_round` near 1 for sharp ribs, 2 for round ones |
+| Ribs swerve on a barrel where new ones come in | lower `rib_height`, so that they come while it is small |
+| Too few spines to give the plant its color | shorter `areole_spacing`, more `radials`, wider `spine_width` |
+| Plant too green or like plastic | `wax`, then `blemish`; `cork_height` for a brown foot |
+| Pads in one long chain, or flat on the ground | more `trunks`, less `droop` |
+| Too many pads | lower `budding`; `height` and `reach` are where new ones stop |
+| Rosette like a star with an empty middle | more `spear` (rolled leaves in the middle) and `leaves`, lower `inner` |
+| Leaves too stiff and even | `unruly`, `recurve`, `folded` |
+| An agave that is only a dry stump | it has flowered: lower `age`, raise `flower_age`, or set `flowering` to `none` |
+
 ## Reading the report
 
 `report.json` in the output folder has everything: per-tree height, crown width, trunk
@@ -366,3 +436,7 @@ takes under a minute at `draft` quality and five to ten at `preview`. A stand of
 shyness takes 3 seconds to grow to 20 years, half a minute to 40, one minute to 60 and under three to
 100; the younger ages come up on the way. Trees over 60 years, and scatters of dozens of old trees, are slow: use
 `copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.
+
+A cactus or succulent grows in well under a second and is drawn in one to six. An old saguaro or organ pipe with the camera
+a meter away takes 5 to 20 seconds and up to 9 million triangles, before its spines, which are copies. At 100 m any of
+them costs less than 60,000.
