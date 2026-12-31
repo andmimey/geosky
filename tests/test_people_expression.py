@@ -342,3 +342,28 @@ def test_a_face_moves_the_same_on_a_body_that_leans(body):
         if weight:
             assert abs(face.off[0]) > 0.01                               # else this shows nothing
     assert np.abs(moved[1] - moved[0]).max() < 0.0003
+
+
+@needs_body
+def test_tears_and_lid_edges_stay_where_eyes_stand_close():
+    """The edge of the other eye came into the measure of this one, and a red strip stood a centimeter out of the outer corner."""
+    if not os.path.exists(model.model_path()):
+        pytest.skip("no body model")
+    m = model.Model()
+    figure = surface.Figure.from_model(m, m.sample_identity(21))              # 57 mm between the eyes
+    at = eyes.globes(figure)
+    assert np.linalg.norm(at["left"].center - at["right"].center) < 0.058
+    between = np.mean([g.center for g in at.values()], axis=0)
+    for degrees in (-20, 20):
+        a = np.radians(degrees)
+        settled, _ = eyes.settle(figure, between + 1.7 * np.array([np.sin(a), -np.cos(a), 0.0]))
+        parts = eyes.parts(settled)
+        face = expression.Face(m, settled)
+        held, _ = face.hold(parts)(face("relaxed"))
+        for before, after in zip(parts.sheets, held.sheets):
+            if before.material == "lip_film":
+                continue
+            assert np.linalg.norm(after.vertices - before.vertices, axis=1).max() < 1.5 * MM, (before.name, degrees)
+            side = before.name.rsplit("_", 1)[1]
+            corner = np.nanmax([lid.root @ at[side].aside for lid in parts.lids if lid.side == side][0])
+            assert (after.vertices @ at[side].aside).max() < corner + 3 * MM, (before.name, degrees)

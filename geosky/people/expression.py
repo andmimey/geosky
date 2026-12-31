@@ -880,7 +880,9 @@ class _Patch:
         pick = (np.linalg.norm(v - globe.center, axis=1) < reach)[figure.quads].all(1) & ~figure.faces("eye_interiors")
         self.used, quads = np.unique(figure.quads[pick], return_inverse=True)
         self.quads, self.levels, self.globe = quads.reshape(-1, 4), levels, globe
-        self.skin, self.clear = figure.faces("skin")[pick], figure.faces("eye_exteriors")[pick]
+        self.skin = figure.faces("skin")[pick]
+        # of this eye only: where eyes stand close, the edge of the other one is in reach, and threw tears and lid edges a centimeter off
+        self.clear = (figure.faces("eye_exteriors") & globe.mask[figure.quads].all(1))[pick]
         points, fine, parent = subdivide(v[self.used], self.quads, 2)
         s = globe.local(points[np.unique(fine[self.clear[parent]])])
         length = np.linalg.norm(s, axis=1)
