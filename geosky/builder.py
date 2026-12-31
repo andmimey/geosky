@@ -223,8 +223,24 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                     subjects.extend(res["objects"])
         report["parts"]["rocks"] = rock_reports
 
+    # ---- plants that are neither trees nor grass
+    standing = None
+    if spec["plants"]:
+        from .plants import build as plants
+        with timed("plants"):
+            standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"])
+            for entry, plant in zip(spec["plants"], standing.plants):
+                if entry.get("copies"):
+                    plant.report["copies"] = len(_copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed))
+        subjects.extend(standing.objects)
+        exclusions.extend(standing.feet)
+        report["parts"]["plants"] = standing.reports
+
     # ---- cameras first, so grass can be limited to what is seen
     cameras = _cameras(spec, subjects, ground_obj, height_at, report, river, stage, camera_pins)
+    if standing is not None:
+        with timed("plants_draw"):
+            standing.draw([c[0] for c in cameras], spec["render"].get("resolution", (1280, 960)))
 
     # ---- grass
     if spec["grass"] is not None:

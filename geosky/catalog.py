@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 
+from .plants.forms import FORMS
+
 #: part name -> (module, ParamSet class name or None, presets attribute)
 PARTS = {
     "trees": ("geosky.trees.params", "TreeParams", None),
@@ -15,6 +17,8 @@ PARTS = {
     "terrain": ("geosky.ground.terrain", "TerrainParams", "PRESETS"),
     "grass": ("geosky.ground.grass", "GrassParams", "PRESETS"),
     "rocks": ("geosky.ground.rocks", "RockParams", "PRESETS"),
+    "plants": ("geosky.plants.species", None, "SPECIES"),
+    **{f"plants.{form}": (module, params, None) for form, (module, params, _) in FORMS.items()},
     "skin": ("geosky.people.skin", "SkinParams", None),
     "eyes": ("geosky.people.eyes", "EyeParams", None),
     "hair": ("geosky.people.hair", "HairParams", None),

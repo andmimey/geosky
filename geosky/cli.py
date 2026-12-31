@@ -3,8 +3,9 @@
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky tree english_oak --age 45        one tree by itself, from four sides
+    geosky plant saguaro --age 130          one cactus, succulent or other plant by itself, from four sides
     geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
-    geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks)
+    geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks, plants)
     geosky params [part]                    list parameters with ranges and meanings
     geosky reference                        write docs/reference.md
     geosky skeletons out.png [species ...]  fast growth previews without Blender
@@ -87,6 +88,9 @@ def _brief(report: dict) -> dict:
     if trees:
         brief["trees"] = [{k: t.get(k) for k in ("species", "age_years", "height_m", "crown_width_m", "trunk_diameter_cm",
                                                   "wood_triangles", "twig_instances")} for t in trees]
+    plants = report["parts"].get("plants") or []
+    if plants:
+        brief["plants"] = [{k: v for k, v in p.items() if k not in ("position", "seconds", "notes")} for p in plants[:12]]
     brief["report"] = os.path.join(os.path.dirname(next(iter(brief["images"].values()), report.get("blend") or "")), "report.json")
     return brief
 
@@ -101,6 +105,27 @@ def cmd_tree(a) -> int:
         json.dump(spec, f)
     a.spec, a.no_render, a.no_blend, a.full, a.verbose = f.name, False, a.no_blend, False, False
     a.base = os.getcwd()  # a species file is named from where the command is run, not from the temporary spec
+    a.out = a.out or os.path.join("out", spec["name"])
+    try:
+        return cmd_build(a)
+    finally:
+        os.unlink(f.name)
+
+
+def cmd_plant(a) -> int:
+    from .plants.species import find, title
+    kind = find(a.species)
+    season = float(a.season) if a.season.replace(".", "", 1).isdigit() else a.season
+    spec = {"name": a.name or title(a.species), "seed": a.seed, "season": season, "scale_rod": a.rod,
+            "plants": [{"species": os.path.abspath(a.species) if a.species.endswith(".json") else a.species, "seed": a.seed,
+                        **({"age": a.age} if a.age is not None else {})}],
+            "cameras": [{"name": f"az{az}", "azimuth": az} for az in ((200, 290, 20, 110) if a.views == 4 else (200,))],
+            "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
+    if "desert" in kind["environments"]:
+        spec["ground"] = {"color": [0.33, 0.24, 0.16]}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(spec, f)
+    a.spec, a.no_render, a.full, a.verbose = f.name, False, False, False
     a.out = a.out or os.path.join("out", spec["name"])
     try:
         return cmd_build(a)
@@ -143,7 +168,7 @@ def cmd_presets(a) -> int:
 
 def cmd_params(a) -> int:
     cat = _catalog()
-    out = {k: v.get("params") for k, v in cat.items() if isinstance(v, dict) and v.get("params") and (not a.part or k == a.part)}
+    out = {k: v.get("params") for k, v in cat.items() if isinstance(v, dict) and v.get("params") and (not a.part or a.part in (k, k.split(".")[0]))}
     print(json.dumps(out or cat, indent=1))
     return 0
 
@@ -241,6 +266,18 @@ def main(argv=None) -> int:
     t.add_argument("--no-blend", action="store_true")
     t.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the tree, to read its size against")
     t.set_defaults(fn=cmd_tree)
+    pl = sub.add_parser("plant", help="one plant that is neither tree nor grass by itself: `geosky presets plants` lists them")
+    pl.add_argument("species")
+    pl.add_argument("--age", type=float, help="in years, with a fraction if you like")
+    pl.add_argument("--seed", type=int, default=1)
+    pl.add_argument("--season", default="summer", help="a season, or a time of year from 0 to 1")
+    pl.add_argument("--views", type=int, default=4, choices=[1, 4])
+    pl.add_argument("--quality", choices=["draft", "preview", "final"])
+    pl.add_argument("--name")
+    pl.add_argument("--out")
+    pl.add_argument("--no-blend", action="store_true")
+    pl.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the plant, to read its size against")
+    pl.set_defaults(fn=cmd_plant)
     f = sub.add_parser("film", help="trees growing through the seasons, as numbered pictures")
     f.add_argument("species", nargs="+", help="one or more species, filmed side by side as one stand")
     f.add_argument("--age", type=int, help="age at the end of the film (default: each species' own)")
