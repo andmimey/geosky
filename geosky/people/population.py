@@ -78,10 +78,11 @@ _PIGMENT = np.linalg.cholesky(np.array([[1.0, 0.35, 0.30], [0.35, 1.0, 0.45], [0
 #: iris colors in linear RGB from pale to dark: gray blue, blue, green, hazel, brown, dark brown
 _IRIS = np.array([[0.17, 0.20, 0.22], [0.12, 0.15, 0.17], [0.10, 0.13, 0.09], [0.115, 0.095, 0.048], [0.080, 0.045, 0.021], [0.042, 0.021, 0.010]])
 #: cuts for women and men with straight or wavy hair, and with coils. Which of them hair.py knows is asked there.
-_CUTS = {"smooth": ({"long": .30, "bob": .24, "ponytail": .17, "bun": .10, "crop": .09, "slick": .03, "buzz": .01},
+#: a crop is a men's cut as it is drawn now, so women rarely get it; names that hair.py does not have yet fall to ``_INSTEAD``
+_CUTS = {"smooth": ({"long": .29, "bob": .24, "tousled": .10, "pixie": .08, "ponytail": .16, "bun": .12, "crop": .02, "slick": .01, "buzz": .005},
                     {"crop": .68, "buzz": .15, "slick": .08, "long": .03, "bob": .03, "ponytail": .02, "bun": .01}),
-         "coils": ({"coily": .55, "bun": .20, "ponytail": .14, "buzz": .11}, {"buzz": .52, "coily": .45, "bun": .02, "ponytail": .01})}
-_INSTEAD = {"long": "bob", "ponytail": "bob", "bun": "bob", "slick": "crop", "coily": "buzz", "buzz": "crop"}
+         "coils": ({"coily": .86, "buzz": .14}, {"buzz": .53, "coily": .47})}
+_INSTEAD = {"tousled": "bob", "pixie": "bob", "long": "bob", "ponytail": "bob", "bun": "bob", "slick": "crop", "coily": "buzz", "buzz": "crop"}
 _norm = NormalDist()
 
 
@@ -470,7 +471,7 @@ def _one(plan, seed: int, k: int) -> Who:
              "brow_arch": float(np.clip(0.48 - 0.2 * styling + 0.13 * _near(extra), 0.05, 1)), "brow_lower": float(np.clip(1.3 + 1.2 * inside + 0.6 * _near(extra), 0, 4.5)),
              "brow_length": float(after["brow_length"] * (0.85 + 0.15 * inside)), "lash_length": float(np.clip(after["lash_length"] * (1.03 - 0.06 * styling) * (1 + 0.05 * _near(extra)), 5, 11)),
              "lash_density": float(after["lash_density"])}
-    hair |= _cut(mix.get("hair"), styling, texture, age, plan["cut"], cutting)
+    hair |= _cut(mix.get("hair"), styling, texture, age, plan["cut"], cutting, hair["bald"])
     aged = years.settings(age, "man" if inside >= 0.5 else "woman", seed_own)["skin"]
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))
     pale = float(np.clip(1.25 - 3.0 * melanin, 0, 1))
@@ -493,7 +494,7 @@ def _build_word(z: float) -> str:
     return "slim" if z < -0.8 else "heavy" if z > 0.9 else "average"
 
 
-def _cut(asked, styling: float, texture: float, age: float, u: float, rng) -> dict:
+def _cut(asked, styling: float, texture: float, age: float, u: float, rng, bald: float = 0.0) -> dict:
     """A haircut and its measures: weights by styling, texture and age, or what is asked for."""
     from .hair import HairParams
     there = {f.name: f.metadata for f in fields(HairParams)}
@@ -509,7 +510,9 @@ def _cut(asked, styling: float, texture: float, age: float, u: float, rng) -> di
         for kind, much in (("smooth", 1 - coils), ("coils", coils)):
             for table, share in zip(_CUTS[kind], (1 - styling, styling)):
                 for style, w in table.items():
-                    w *= {"long": 1 - 0.75 * k, "ponytail": 1 - 0.6 * k, "crop": 1 + (1 - styling) * 1.5 * k, "bob": 1 + 0.8 * k, "bun": 1 + 0.3 * k}.get(style, 1.0)
+                    w *= {"long": 1 - 0.75 * k, "ponytail": 1 - 0.6 * k, "crop": 1 + (1 - styling) * 0.5 * k, "bob": 1 + 0.8 * k, "pixie": 1 + 2 * k, "bun": 1 + 0.3 * k}.get(style, 1.0)
+                    if bald > 0.3 and style not in ("crop", "buzz", "coily"):       # combed or falling hair around a bald crown looks odd
+                        style = "crop"
                     while style not in styles:
                         style = _INSTEAD.get(style, "crop")
                     weights[style] = weights.get(style, 0.0) + much * share * w
@@ -526,7 +529,9 @@ def _cut(asked, styling: float, texture: float, age: float, u: float, rng) -> di
         out |= {"clip": 3 + 8 * a, "coil": coil, "afro": min(long, 9 * (1.55 * coil + 0.8))}       # hair.py draws some ten turns; longer ones stretch to spikes
     else:
         side = 1 if c < 0.6 else -1
-        out |= {"part": side * (3 + 27 * d), "fall": -22 + 55 * a, "layers": 0.5 + 1.3 * e, "bend": 0.4 + 1.0 * f, "long": 90 + 230 * a, "tie": 0.15 + 0.7 * g}
+        if style == "pixie":
+            out["fringe"] = 0.4 + 0.35 * e
+        out |= {"part": side * (3 + 27 * d), "fall": 24 * a if style == "pixie" else -22 + 55 * a, "layers": 0.5 + 1.3 * e, "bend": 0.4 + 1.0 * f, "long": 90 + 230 * a, "tie": 0.15 + 0.7 * g}
     out["sideburn"] = 0.6 + 0.6 * h
     if texture > 0.55 and not {"coily", "buzz"} & set(styles):                # no cut can draw coils: clipped close, where nobody sees them missing
         out |= {"style": given.get("style", "crop"), "length": 5 + 2 * a, "sides": 0.85, "nape": 0.7, "tufts": 0.0, "fringe": 1.0}
