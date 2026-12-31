@@ -1,22 +1,22 @@
 {
   "name": "climbers", "seed": 3, "season": 0.8,
   "sky": {"sun_elevation": 26, "sun_azimuth": 212},
+  "terrain": {"preset": "meadow"},
   "trees": [
-    {"species": "english_oak", "age": 60, "position": [0, 0]}],
+    {"species": "english_oak", "age": 60, "seed": 3,
+     "position": [0, 0], "trunk_relief": 4,
+     "params": {"clear_trunk": 4.5}}],
   "climbers": [
     {"species": "ivy", "on": "trees.0", "age": 22,
      "bearing": 190, "plants": 3},
     {"species": "virginia_creeper", "age": 8,
-     "plants": 2, "start": [-1.3, 1.6],
-     "on": {"type": "wall", "size": [5, 3.2],
-            "position": [7.5, 1.5], "bearing": 200,
-            "window": {"x": 0.8, "sill": 1,
-                       "width": 0.9, "height": 1.25}}}],
+     "plants": 2, "start": [-1.3, 1.1],
+     "on": {"type": "wall", "size": [4, 2.8],
+            "position": [4.4, 0.5], "bearing": 195,
+            "window": {"x": 0.6, "sill": 0.9,
+                       "width": 0.8, "height": 1.1}}}],
   "grass": {"preset": "park"},
-  "cameras": [
-    {"name": "both", "location": [1.5, -12.5],
-     "look_at": [3.6, 0, 2.2], "lens": 32},
-    {"name": "ivy", "location": [-1.6, -4.2],
-     "look_at": [0, 0, 1.7], "lens": 32}],
-  "render": {"resolution": [1440, 960], "exposure": 0.6}
+  "cameras": {"location": [1.2, -7.6], "lens": 27,
+              "look_at": [2.2, 0, 1.9]},
+  "render": {"resolution": [1440, 960], "exposure": 1.2}
 }

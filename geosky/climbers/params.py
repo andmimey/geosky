@@ -74,4 +74,4 @@ class ClimberParams(ParamSet):
     calendar: str = P("ivy", doc="When it grows, turns and sheds: ivy (evergreen, grows from late April to September), creeper (turns early and is bare by late November), wisteria (flowers in early May with the first leaves, turns late).", group="year", choices=("ivy", "creeper", "wisteria"))
 
     # ------------------------------------------------------------------------- cost
-    simplify: float = P(0.0, 0.0, 0.97, "For a climber seen from far off: share of the leaves left out, with the others drawn larger so that they cover as much. 0.5 at 15 m and 0.9 at 50 m go unnoticed. Growth does not change.", "cost")
+    simplify: float = P(0.0, 0.0, 0.97, "For a climber seen from far off: share of the leaves left out, with the others drawn larger so that they cover as much. At 0.8 a tree 40 m away looks the same but for a little more bark showing. Growth does not change.", "cost")
