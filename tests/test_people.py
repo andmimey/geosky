@@ -514,8 +514,10 @@ def test_the_hip_does_not_step_out_like_a_shelf(body):
     from geosky.people import traits
     published = model.Model(flank=False)
     head = body.group("head") > 0
+    curvy = {**traits.LOOKS["woman"], "waist_width": -1.3, "hip_width": 0.4, "chest_depth": 0.2}                # where the shelf showed most
+    del curvy["arm_depth"]
     for seed in (3, 4):
-        who = traits.design(body, "woman", seed=seed)
+        who = traits.design(body, curvy, seed=seed)
         before, after = published.shape(who)[0], body.shape(who)[0]
         sharpest = lambda v: max(-body._flank.outline(np.asarray(v, float), s)[3].min() for s in (1, -1))
         assert sharpest(before) > 7 and sharpest(after) < 6.5
@@ -530,13 +532,40 @@ def test_the_average_body_is_put_right_below_the_collar_only(body):
     moved = np.linalg.norm(body.template - published.template, axis=1)
     assert 0.010 < moved.max() < 0.020
     names = np.array(body.joint_names)[np.asarray(body.control)[body.w_idx[:, 0]]]
-    for part in ("head", "neck", "spine_3", "left_arm", "right_hand", "left_foot"):
+    for part in ("head", "neck", "spine_3", "right_hand", "left_foot"):
         assert moved[names == part].max(initial=0) < 0.0015, part
     assert moved[body.group("head") > 0].max() == 0
     shin = names == "left_knee"
     knee, ankle = (body.template_joints[body.J[n]] for n in ("left_knee", "left_foot"))
     full = body.template[shin][np.argmax(moved[shin])]
     assert 0.15 < (knee[2] - full[2]) / (knee[2] - ankle[2]) < 0.45 and full[1] > knee[1]        # a third down, behind
+
+
+@needs_body
+def test_an_arm_narrows_to_the_elbow(body):
+    names = np.array(body.joint_names)[np.asarray(body.control)[body.w_idx[:, 0]]]
+    for side in ("left", "right"):
+        shoulder, elbow = (body.template_joints[body.J[side + n]].astype(float) for n in ("_arm", "_elbow"))
+        length = np.linalg.norm(elbow - shoulder)
+        bone = (elbow - shoulder) / length
+        across = np.cross(bone, [0.0, 1.0, 0.0])
+        arm = np.isin(names, (side + "_arm", side + "_elbow")) & (body.group("skin_exterior") > 0)
+
+        def width(v, share):
+            r = v[arm].astype(float) - shoulder
+            return np.ptp((r @ across)[np.abs(r @ bone / length - share) < 0.03])
+
+        assert width(body.published, 1.0) > 0.93 * width(body.published, 0.5)
+        assert width(body.template, 1.0) < 0.90 * width(body.template, 0.5)
+        assert np.linalg.norm(body.template[arm] - body.published[arm], axis=1).max() < 0.008
+
+
+@needs_body
+def test_the_default_looks_have_their_own_girths(body):
+    from geosky.people import tape, traits
+    woman, man = (tape.measure(body, traits.design(body, look, seed=3)) for look in ("woman", "man"))
+    assert 900 < woman["chest_girth"] < 940
+    assert 285 < man["upper_arm_girth"] < 290
 
 
 @needs_body
@@ -564,3 +593,15 @@ def test_the_relief_of_an_arm_goes_when_it_is_raised(body):
     turns = hand_pose.standing(body)
     moved = np.linalg.norm(Deformer(body)(turns)[0] - Deformer(body, relief=False)(turns)[0], axis=1)
     assert 0.002 < moved.max() < 0.006 and moved[body.group("hockey_mask") > 0].max() == 0
+
+
+@needs_body
+def test_who_stands_has_ear_shoulder_and_hip_above_each_other(body):
+    from geosky.people import hand_pose, traits
+    from geosky.people.deform import Deformer
+    for look in ("woman", "man"):
+        who = traits.design(body, look, seed=3)
+        v, j = Deformer(body, who)(hand_pose.standing(body, who, weight="right"))
+        before = lambda name: -(j[body.J["left_" + name], 1] + j[body.J["right_" + name], 1]) / 2
+        assert abs(before("arm") - before("leg")) < 0.025
+        assert 0.015 < -v[body.group("ears") > 0, 1].mean() - before("arm") < 0.050

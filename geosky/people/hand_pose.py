@@ -204,6 +204,8 @@ def _legs_touch(model, vertices) -> float:
 
 #: degrees people hold the chin lower than the body has it at rest, where the line from the ear canal to the lower rim of the eye rises by about 9
 NOD = 5.0
+#: Bring the shoulders forward over the hips and the head back over the shoulders. The turns in degrees add to zero so the face keeps its slope.
+UPRIGHT = (("spine_1", 4.0), ("neck", -11.0), ("head", 7.0))
 
 
 def standing(model, identity=None, amount: float = 1.0, down: float = 44.0, elbow: float = 12.0, forward=(0.0, 0.0),
@@ -227,6 +229,8 @@ def standing(model, identity=None, amount: float = 1.0, down: float = 44.0, elbo
                 break
     for name in ("neck", "head"):
         stance[model.J[name], 0] += np.radians(nod) / 2
+    for name, degrees in UPRIGHT:
+        stance[model.J[name], 0] += np.radians(degrees)
     lower, thumbs = np.array([down, down], float), _thumbs(model, identity, amount)
     while True:
         turns = _hang(model, identity, amount, lower, elbow, forward, thumbs, stance)

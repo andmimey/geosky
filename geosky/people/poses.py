@@ -281,6 +281,9 @@ def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | No
     extra = (spec["lean"] * (0.6 if spec.get("stance") != "one" else 1.0) if upright else 0.0) + spec["bow"]
     for n in ("spine_1", "spine_2", "spine_3"):
         work.local[J[n]] = work.local[J[n]] @ _rz(1.4 * spec["twist"] / 3) @ _ry(spec["tilt"] / 3) @ _rx(extra / 3)
+    if upright:                                                                           # as in ``hand_pose.standing``
+        for n, degrees in hand_pose.UPRIGHT:
+            work.local[J[n]] = work.local[J[n]] @ _rx(degrees)
 
     # ---- where the feet go
     R, at = work.world()
@@ -400,7 +403,7 @@ def _head(work, body, spec, look, nod=0.0):
     yaw, pitch = spec["turn"], spec["gaze"]
     if look is not None:
         R, at = work.world()
-        way = R[J["spine_3"]].T @ (np.asarray(look, float) - at[J["head"]] - [0.0, 0.0, 0.08])
+        way = R[J["head"]].T @ (np.asarray(look, float) - at[J["head"]] - [0.0, 0.0, 0.08])
         yaw = float(np.clip(np.degrees(np.arctan2(way[0], -way[1])), -58, 58)) * 0.92
         pitch = float(np.clip(np.degrees(np.arctan2(way[2], np.hypot(way[0], way[1]))), -35, 40)) * 0.9
     for n, share in (("neck", 0.42), ("head", 0.58)):

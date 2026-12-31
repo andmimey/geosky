@@ -109,6 +109,10 @@ class Far:
                 foot.bend = float(np.arctan2(turned[2, 1], turned[1, 1]))
             to_person = lambda p: (np.c_[place(foot.bent(p)), np.ones(len(p))] @ stretch - was) @ turn.T + now
             v = to_person(shape)
+            # Stretching a shoe to a taller foot also thickens its sole. Keep the sole the requested distance below the foot.
+            up = turn @ foot.turn[:, 2]
+            lift = (posed[here] @ up).min() - shoes.height(params) - (v @ up).min()
+            v += lift * up
             t = faces if np.linalg.det(foot.turn) > 0 else faces[:, ::-1]
             points.append(v)
             triangles.append(t + at)
@@ -117,5 +121,5 @@ class Far:
             p = (self.rest[rows[mine]] - foot.move) @ np.linalg.inv(foot.turn).T
             p = np.c_[0.5 * p[:, 0], np.clip(p[:, 1], 0.12 * foot.length, 0.80 * foot.length), 0.012 + 0.6 * p[:, 2]]
             gone.append(mine)
-            tucked.append(to_person(p))
+            tucked.append(to_person(p) + lift * up)
         return np.concatenate(points), np.concatenate(triangles), np.tile(tint, (2, 1)), np.concatenate(gone), np.concatenate(tucked)

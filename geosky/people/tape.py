@@ -156,8 +156,15 @@ def _take(model) -> _Taker:
     k.widest("calf_girth", leg, [j["left_knee"] + s * shin for s in np.linspace(0.2, 0.5, 7)], shin)
     k.narrowest("ankle_girth", leg, [j["left_knee"] + s * shin for s in np.linspace(0.70, 0.92, 7)], shin)
     upper, fore = j["left_elbow"] - j["left_arm"], j["left_hand"] - j["left_elbow"]
-    k.widest("upper_arm_girth", arm, [j["left_arm"] + s * upper for s in np.linspace(0.5, 0.7, 4)], upper)
-    k.widest("forearm_girth", arm, [j["left_elbow"] + s * fore for s in np.linspace(0.08, 0.35, 6)], fore)
+    # Keep the survey fit on the same skin when the elbow narrows. Measure the new girths, but take their changes from the published arm.
+    published = _Taker(model)
+    published.v = np.asarray(model.published, float)
+    for name, start, bone, cuts in (("upper_arm_girth", j["left_arm"], upper, np.linspace(0.5, 0.7, 4)),
+                                    ("forearm_girth", j["left_elbow"], fore, np.linspace(0.08, 0.35, 6))):
+        points = [start + s * bone for s in cuts]
+        k.widest(name, arm, points, bone)
+        published.widest(name, arm, points, bone)
+        k.terms[name] = published.terms[name]
     k.narrowest("wrist_girth", arm, [j["left_elbow"] + s * fore for s in np.linspace(0.8, 1.0, 6)], fore)
 
     hand = np.flatnonzero(g("left_hand") & k.skin)

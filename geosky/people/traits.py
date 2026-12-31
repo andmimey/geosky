@@ -23,7 +23,8 @@ The finer traits of a face, and what more of each means (all but ``eye_spacing``
     mouth     upper_lip, lower_lip (height of the red), lip_depth (forward), mouth_tilt (corners up), philtrum_length
     face      midface_length (pupils to the base of the nose), midface_depth (that base lies forward of a line from the root of the nose to
               the chin: a full profile; below 0 the middle of the face is sunk in), forehead_height, ear_stand_off
-    body      head_height (chin to crown; low makes a tall figure look taller), neck_length, leg_length (against the height)
+    body      arm_depth (front to back near the middle of the upper arm)
+              head_height (chin to crown; low makes a tall figure look taller), neck_length, leg_length (against the height)
 
 A trait brings along what goes with it in people, above all size and weight: most are a little of both. Fix ``cheek_width``,
 ``jaw_width`` and ``belly_depth`` as well to change the shape alone, as the sets in ``LOOKS`` do.
@@ -37,7 +38,8 @@ import numpy as np
 
 F = np.float32
 
-#: starting points, to be changed at will. A pair is a middle and a spread: each seed gets its own value (``settled``). Brows are such a pair, as faces differ
+#: starting points, to be changed at will. These two are lean. ``population`` draws its own people from surveys.
+#: A pair is a middle and a spread: each seed gets its own value (``settled``). Brows are such a pair, as faces differ
 #: most there and the average of the body model has them lower over the eyes than people in photographs. So are cheeks and chin: with the chin well forward of
 #: the lips (0.3 and 0.8) and the length of the nose held, the middle of the face lay too far back, and all were of one width: flat plates with a nose.
 #: A height of the chin given for all (-0.3 and 0.6) made faces 5 to 7 mm longer than leaving it to the seed, and they were too long already.
@@ -46,11 +48,11 @@ LOOKS = {
     "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": (-1.5, 0.5), "cheek_width": (-1.2, 0.6), "chin_width": -1.0,
               "chin_depth": (-0.6, 0.6, -0.9), "midface_depth": (0.3, 0.35), "nose_width": (0.0, 0.7), "nose_bridge_height": (0.2, 0.6),
               "lip_height": (0.8, 0.8), "mouth_width": (0.0, 0.8), "brow_ridge": -0.6, "brow_height": (1.1, 1.3), "neck_width": -1.6, "shoulder_width": -1.2,
-              "waist_width": -1.3, "hip_width": 0.4, "chest_depth": 0.2, "belly_depth": -1.3, "height": -0.7},
+              "waist_width": -1.0, "hip_width": 0.0, "chest_depth": -0.8, "arm_depth": (-0.7, 0.2), "belly_depth": -1.3, "height": -0.7},
     "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": (-0.4, 0.5), "cheek_width": (-0.5, 0.6),
             "chin_depth": (-0.5, 0.6, -0.75), "midface_depth": (0.4, 0.35), "nose_width": (0.9, 0.7), "nose_depth": (0.6, 0.7), "lip_height": (0.1, 0.8),
-            "mouth_width": (0.2, 0.8), "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 0.9,
-            "waist_width": -0.9, "hip_width": -1.0, "belly_depth": -1.3, "height": 0.7},
+            "mouth_width": (0.2, 0.8), "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 1.7,
+            "waist_width": 0.1, "hip_width": -0.8, "chest_depth": -1.4, "arm_depth": (-0.15, 0.08), "belly_depth": -0.9, "height": 0.7},
 }
 
 
@@ -199,6 +201,15 @@ def landmarks(model) -> dict:
     out["neck_length"] = [(chin_tip, 2, 1), (front_of(float(j["neck"][2]) - 0.03), 2, -1)]
     legs = np.flatnonzero(g("skin_exterior") & np.isin(names, ["left_leg", "right_leg"]) & (np.abs(v[:, 2] - hips) < 0.015))
     out["leg_length"] = [(legs, 2, 1), ([int(np.argmin(v[:, 2]))], 2, -1), (top, 2, -0.5), ([int(np.argmin(v[:, 2]))], 2, 0.5)]
+    # front to back through the middle of both upper arms: 45 to 65% of the way from shoulder to elbow
+    parts = []
+    for side in ("left", "right"):
+        a, b = np.asarray(j[side + "_arm"], float), np.asarray(j[side + "_elbow"], float)
+        along = (v - a) @ (b - a) / ((b - a) @ (b - a))
+        near = np.flatnonzero((names == side + "_arm") & g("skin") & (np.abs(along - 0.55) < 0.10))
+        order = near[np.argsort(v[near, 1])]
+        parts += [(order[-6:], 1, 0.5), (order[:6], 1, -0.5)]
+    out["arm_depth"] = parts
     out["height"] = [([int(np.argmax(v[:, 2]))], 2, 1), ([int(np.argmin(v[:, 2]))], 2, -1)]
     return out
 

@@ -111,8 +111,9 @@ def test_a_beard_leaves_lips_and_cheeks_free(person):
     assert "beard" not in [s.name for s in hair.grow(person, params=hair.HairParams(style="buzz", density=0.05))]
     beard = next(s for s in hair.grow(person, params=hair.HairParams(style="buzz", density=0.3, beard=6)) if s.name == "beard")
     roots, lips = beard.points[:, 0], person.vertices[person["upper_lip"] | person["lower_lip"]]
-    eyes = person.vertices[person["pupils"], 2].mean()
-    assert len(beard) > 2000 and roots[:, 2].max() < eyes
+    pupils = person.vertices[person["pupils"]].mean(0)
+    up = person.turned()[2]                                                      # along the head, even when the chin is down
+    assert len(beard) > 2000 and (roots @ up).max() < pupils @ up
     nearest = np.array([np.linalg.norm(roots - v, axis=1).min() for v in lips[::5]])
     assert np.median(nearest) > 1.5 * MM
     length = np.linalg.norm(np.diff(beard.points, axis=1), axis=2).sum(1)
