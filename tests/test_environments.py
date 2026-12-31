@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from geosky import catalog, cli, environments
@@ -97,6 +98,19 @@ def test_water_comes_only_with_the_land_that_was_chosen():
     assert specs.normalize({"environment": "coast"})["water"]["body"] == [{"preset": "sea"}]
     assert "body" not in specs.normalize({"environment": "coast", "terrain": "dunes"})["water"]
     assert specs.normalize({"environment": "city", "island": "meadow"})["terrain"] is None
+
+
+def test_a_wetland_has_water():
+    choice = environments.CHOICES["wetland"]
+    x, y = np.meshgrid(*[np.arange(-60.0, 60.1, 2.0)] * 2)
+    for seed in range(1, 6):
+        land = terrain.generate(terrain.resolve(choice["terrain"]), seed)          # at the resolution of a scene, since the land differs with it
+        assert 0.2 < (land.sampler.height_at(x, y) < choice["water"]["level"]).mean() < 0.9
+
+
+def test_the_coast_says_where_the_sea_is():
+    assert "sea lies to the north" in specs.normalize({"environment": "coast"})["notes"][0]
+    assert "sea" not in specs.normalize({"environment": "coast", "terrain": "dunes"})["notes"][0]
 
 
 def test_without_an_environment_nothing_changes():

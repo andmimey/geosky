@@ -384,7 +384,7 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 | `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
 | `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
 | `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
-| `wetland` | `flat`, its low ground flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
+| `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
 | `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
 | `ocean` | none | none | none | `sea` (added) |
 | `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel` | `park_lake` |
@@ -397,6 +397,7 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 - The first of the `notes` in the report says what it chose. Copy that into the spec once you want to change it.
 - Trees, plants, rocks and ponds need a place, so they are never added. A sea, or the flooded ground of a wetland, comes only with the
   land that goes with it.
+- On the `coast` the sea lies to the north. A camera with `"azimuth": 200` looks over it; the default camera looks inland.
 - There is no paving and there are no walls for a city, and no snow cover for a winter tundra.
 
 ### Desert and tundra ground

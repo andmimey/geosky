@@ -27,13 +27,16 @@ CHOICES: dict[str, dict] = {
     "mountain": {"terrain": {"preset": "mountains"}, "sky": {"sun_elevation": 34.0, "sun_azimuth": 240.0, "altitude": 1800.0}, "grass": {"preset": "wild"}},
     "desert": {"terrain": {"preset": "stony_desert"}, "sky": {"sun_elevation": 26.0, "sun_azimuth": 245.0, "aerosol": 0.7}, "grass": {"preset": "desert_tufts"}},
     "tundra": {"terrain": {"preset": "tundra"}, "sky": {"sun_elevation": 20.0, "sun_azimuth": 225.0, "aerosol": 0.6}, "grass": {"preset": "tundra"}},
-    "wetland": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 28.0, "sun_azimuth": 220.0}, "grass": {"preset": "wild"},
+    "wetland": {"terrain": {"preset": "flat", "relief": 3.0, "feature_size": 60.0}, "sky": {"sun_elevation": 28.0, "sun_azimuth": 220.0}, "grass": {"preset": "wild"},
                 "water": {"preset": "bog_pool", "radius": 0, "level": -0.35}},
     "coast": {"terrain": {"preset": "coast"}, "sky": {"sun_elevation": 36.0, "sun_azimuth": 200.0}, "grass": {"preset": "wild"},
               "water": {"preset": "sea"}},
     "ocean": {"sky": {"sun_elevation": 30.0, "sun_azimuth": 215.0}, "water": {"preset": "sea"}},
     "city": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 40.0, "sun_azimuth": 140.0}, "grass": {"preset": "park"}},
 }
+
+#: Said in the notes as well when the land was chosen here.
+HINTS = {"coast": "the sea lies to the north, so give the camera an azimuth near 200 to look over it"}
 
 #: Keys of a preset that describe it and are no parameters.
 ABOUT = ("description", "environments")
@@ -74,8 +77,10 @@ def fill(spec: dict) -> dict:
         elif part in ("terrain", "grass") and (said is True or isinstance(said, dict) and "preset" not in said):
             out[part] = {**choice, **(said if isinstance(said, dict) else {})}
             chosen.append(f"{part} {_words(choice)} with the values given")
-    out["environment"] = {"name": name, "notes": [f"environment {name!r} chose {'; '.join(chosen)}" if chosen else
-                                                  f"environment {name!r} chose nothing: the spec has its own {', '.join(CHOICES[name])}"]}
+    note = f"environment {name!r} chose {'; '.join(chosen)}" if chosen else f"environment {name!r} chose nothing: the spec has its own {', '.join(CHOICES[name])}"
+    if name in HINTS and out.get("terrain") == CHOICES[name]["terrain"]:
+        note += f". Note that {HINTS[name]}"
+    out["environment"] = {"name": name, "notes": [note]}
     return out
 
 
