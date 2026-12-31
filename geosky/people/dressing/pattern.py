@@ -184,12 +184,20 @@ class Form:
 
 
 # ---------------------------------------------------------------- trousers
-def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0):
+def arched(a, b, up):
+    """From a to b, ``up`` higher in the middle, and level where it meets the seams."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = (b - a) / 4
+    return np.vstack([bezier(a, a + d, a + 1.1 * d + (0, up), a + 2 * d + (0, up)), bezier(a + 2 * d + (0, up), b - 1.1 * d + (0, up), b - d, b)[1:]])
+
+
+def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0):
     """Plain trousers: two fronts, two backs with a dart each, a waistband in two halves.
     ``leg_mid(z)`` is the x of the middle of the left leg in the sewing pose: the pieces lie along the legs.
     ``girth(z)`` measures the body at a level; ``drop`` is how far below the natural waist the band's top sits.
     ``under`` (height, dip, girth, y of the hip joint) is where the band rests under a full belly, lower in front than behind.
-    ``ground`` is the height of the ground: below zero for someone in shoes, by their soles."""
+    ``ground`` is the height of the ground: below zero for someone in shoes, by their soles. The hem is a little higher in front,
+    where it meets the instep; worn, the back ends 2 to 4 cm above the ground, as the leg takes up some length."""
     L = m["_levels"]
     given = drop
     fork = L["crotch"] - 0.022
@@ -200,7 +208,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205
         drop += 0.045 * float(np.clip((girth(L["waist"] - drop) / full - 0.84) / 0.10, 0, 1))    # a waist nearly as wide as the hips holds lower down
     top_z = L["waist"] - drop                                       # top of the band
     top = top_z - band - fork                                       # rise of the panels
-    hem_v = ground + 0.035 - fork                                            # the hem ends 35 mm above the ground
+    hem_v = ground + (0.002 if ground < 0 else 0.020) - fork         # at the sides; barefoot it stays off the ground
     hip = max(girth(z) for z in np.linspace(L["hips"] - 0.04, L["hips"] + 0.06, 6))
     hip_v = min(max(L["hips"] - fork, 0.08), top - 0.05 if under is None else top - 0.05 - 0.17 * under[1])
     waist = girth(top_z - 0.5 * band)
@@ -209,6 +217,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205
     waist += 0.006 - 0.022 * float(np.clip((waist / hip - 0.84) / 0.10, 0, 1))     # a waist as wide as the hips holds nothing up: worn with a belt drawn in
     quarter = (hip + ease) / 4
     y_front, y_back = form.reach(0.0, top_z + 0.05, 0.45)
+    y_back += 0.012 if ground < 0 else 0.0                          # behind the soles of the pointed feet
     tilt = {"front": 0.0, "back": 0.022}                            # how far the middle of front and back is above the side; the back rises to cover the seat
     if under is not None:
         y_belly, y_loin = form.reach(under[0] - 0.04, under[0] + 0.01, 0.12)
@@ -249,7 +258,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.235, hem=0.205
         w0, w1 = side[-1], np.array([lean, top + lift])             # waist from the side to the center
         rise = np.vstack([bezier(w1, (0.35 * lean, 0.5 * (min(top, w1[1]) + hip_v)), (0, max(hip_v * 0.8, 0.06))),
                           bezier((0, max(hip_v * 0.8, 0.06)), (0.0, 0.012), (-0.45 * fk, 0.0), (-fk, 0.0))[1:]])
-        pieces[which] = dict(side=side, inseam=inseam, rise=rise, w0=w0, w1=w1, dart=dart, deep=deep, hem=line(inseam[0], side[0]))
+        pieces[which] = dict(side=side, inseam=inseam, rise=rise, w0=w0, w1=w1, dart=dart, deep=deep, hem=arched(inseam[0], side[0], 0.055 if which == "front" else -0.005))
         seam_len[which] = (length(side), length(inseam))
     # the crotch seam has to reach from waist to waist round belly and seat (``way(z)``), or it pulls the band down as it closes
     if way is not None and longer == 0.0:

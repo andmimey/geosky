@@ -15,6 +15,7 @@ from .geometry import Points, hull
 from .body import Person, POSES
 from .measure import measure, check, loops, girth
 from .pattern import Form, trousers, tee
+from geosky.people.surface import step
 from .shod import Shells, height, worn_with
 from .solver import solve
 from .timeline import timeline
@@ -478,8 +479,9 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
     fold = folds(person, frames[2::4], near=room + 0.006) if through else np.zeros(len(frames[0]), bool)
     used, inv = np.unique(tri, return_inverse=True)
     data = dict(body=frames[:, used], body_tri=inv.reshape(tri.shape), times=times, body_fold=fold[used])
-    if shoes:                                                         # they grow while the cloth falls, and count as body from then on
-        shell, shell_tri = Shells(person, shoes).frames(frames, np.clip((times - sew - hold) / fall, 0, 1))
+    if shoes:                                                         # first the trousers, then the shoes: they grow when the feet are through and nearly flat
+        there = min(stops.values()) - settle
+        shell, shell_tri = Shells(person, shoes).frames(frames, step(times, there - 0.6, there))
         data["body_tri"] = np.concatenate([data["body_tri"], shell_tri + len(used)])
         data["body"] = np.concatenate([data["body"], shell], axis=1)
         data["body_fold"] = np.r_[data["body_fold"], np.zeros(shell.shape[1], bool)]

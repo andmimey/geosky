@@ -12,6 +12,7 @@ import numpy as np
 
 D = np.radians
 
+POINTED = 55
 # World-axis turns (degrees, rotation vectors) applied to joints of the rest pose (an A-pose, arms 45 degrees
 # down, feet apart). +y turn brings the left arm down; -x turn brings a thigh forward; +x turn folds a knee.
 POSES = {
@@ -19,7 +20,8 @@ POSES = {
     "hang": None,                                                            # geosky's own way to stand, see hang()
     # for sewing: arms 25 degrees below level (higher they lift the shirt, which then has to come down over the bust; lower they crowd the armpit)
     # and legs further apart, so that flat pieces in front and behind can close round them
-    "sew": {"left_arm": (0, -20, 0), "right_arm": (0, 20, 0), "left_leg": (0, -6, 0), "right_leg": (0, 6, 0)},
+    # while it is sewn round the legs the feet point down, as anyone's do who puts on trousers: a foot is longer than a trouser leg is wide
+    "sew": {"left_foot": (POINTED, 0, 0), "right_foot": (POINTED, 0, 0), "left_arm": (0, -20, 0), "right_arm": (0, 20, 0), "left_leg": (0, -6, 0), "right_leg": (0, 6, 0)},
     "stand": {"left_arm": (0, 33, 0), "right_arm": (0, -33, 0), "left_elbow": (-8, 0, 0), "right_elbow": (-8, 0, 0),
               "left_leg": (0, 3, 0), "right_leg": (0, -3, 0)},
     "arms_up": {"left_shoulder": (0, -18, 0), "right_shoulder": (0, 18, 0), "left_arm": (0, -80, 0), "right_arm": (0, 80, 0),
@@ -91,15 +93,17 @@ class Person:
             rot[self.J[name]] = self.m.orient[self.J[name]].T @ D(np.asarray(deg, float))
         return rot
 
-    def at(self, pose, floor=True):
-        """Vertices and joints for a pose dict (see POSES). The lowest point is put on z = 0."""
+    def at(self, pose, floor=True, flat=None):
+        """Vertices and joints for a pose dict (see POSES). The lowest point is put on z = 0, or that of ``flat``, the same pose with the feet flat."""
         rot = self.rotations(pose)
+        if flat is None and isinstance(pose, dict) and pose.get("left_foot", (0,))[0] == POINTED:
+            flat = self.rotations({k: turn for k, turn in pose.items() if not k.endswith("_foot")})
         v, j = self.m(self.identity, None, rot)
         if self.deformer is not None:
             v = self.deformer(rot)[0]
         v, j = np.array(v, np.float64), np.array(j, np.float64)
         if floor:
-            lift = v[:, 2].min()
+            lift = v[:, 2].min() if flat is None else np.asarray(self.m(self.identity, None, flat)[0])[:, 2].min()
             v[:, 2] -= lift
             j[:, 2] -= lift
         return v, j
@@ -132,10 +136,13 @@ class Person:
         out = []
         for a, b in zip(names[:-1], names[1:]):
             A, B = self.rotations(self.named(a)), self.rotations(self.named(b))
+            flat = A.copy()
+            if a == "sew":                                                   # the feet turn up under a body that stays where it is
+                flat[[self.J["left_foot"], self.J["right_foot"]]] = 0.0
             for k in range(steps + (b == names[-1])):
                 t = k / steps
                 t = t * t * (3 - 2 * t)
-                out.append(self.at((1 - t) * A + t * B)[0])
+                out.append(self.at((1 - t) * A + t * B, flat=(1 - t) * flat + t * B if a == "sew" else None)[0])
         return np.array(out, np.float32)
 
     def collider(self, v):

@@ -342,7 +342,16 @@ def test_shoes_make_another_garment_cut_to_the_ground_under_them(people):
     assert worn_with(None) == "" and worn_with(white) != worn_with(boot)
     person = people[0] if isinstance(people, (list, tuple)) else next(iter(people.values()))
     low = [min(p.uv[:, 1].min() for p in cut(person, ("trousers",), 0.03, ground=g)[1][0].pieces) for g in (0.0, -height(white))]
-    assert abs(low[0] - low[1] - height(white)) < 1e-6
+    assert abs(low[0] - low[1] - (height(white) + 0.018)) < 1e-6        # barefoot the hem stays 18 mm further off the ground
+
+
+def test_the_feet_point_down_while_trousers_are_sewn_and_the_body_stays_where_it_is(people):
+    person = people[0] if isinstance(people, (list, tuple)) else next(iter(people.values()))
+    hips, sole = person.J["hips"], lambda v: v[:, 2].min()
+    way = person.path(["sew", "stand"], steps=4)
+    flat = {k: a for k, a in person.poses["sew"].items() if not k.endswith("_foot")}
+    assert abs(person.pose("sew")[1][hips, 2] - person.at(flat)[1][hips, 2]) < 1e-6
+    assert sole(way[0]) < -0.08 and abs(sole(way[-1])) < 1e-4 and np.all(np.diff([sole(v) for v in way]) > 0)
 
 
 def test_the_solver_feels_a_closed_shell_around_each_foot(people):
