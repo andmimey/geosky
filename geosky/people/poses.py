@@ -29,6 +29,8 @@ import numpy as np
 
 from . import hand_pose
 
+#: degrees by which one person holds the chin higher or lower than another
+NOD_VARIES = 2.0
 LEG = dict(hip=0, knee=4, foot=0, toe=0, out=8, on="flat")
 #: a stride in six moments, the left foot on the ground: it lands, takes the weight, the other leg passes, reaches out, and the heel comes up
 _WALK = [
@@ -242,11 +244,13 @@ def _varied(pose: dict, rng, much: float) -> dict:
 
 
 def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | None = None, look=None, fingers=None, moment: int | None = None,
-          vary: float = 1.0, rounds: int = 3):
+          vary: float = 1.0, rounds: int = 3, nod: float = hand_pose.NOD):
     """Rotations (64, 3) and a shift (3,) for ``body``: the pose, varied by ``seed`` (``vary`` 0 is as written), on this ``ground``.
 
     ``seat`` is the height sat on, for a pose with a bench. ``look`` is a point the head turns to. ``fingers`` are the turns of
-    ``Body.hands``; None leaves the model's own hands. A pose with ``back`` leans against the plane y = 0 from the front."""
+    ``Body.hands``; None leaves the model's own hands. A pose with ``back`` leans against the plane y = 0 from the front.
+    ``nod`` is how many degrees whoever stands or walks holds the chin lower than the body does; ``gaze`` and ``look`` start from there.
+    It differs a little from person to person; 0 is 0 for all."""
     rng = np.random.default_rng([seed, 47])
     spec = _varied(pick(pose, seed, moment) if isinstance(pose, str) else pose, rng, vary)
     height = ground or (lambda x, y: np.zeros(np.shape(x)))
@@ -308,7 +312,9 @@ def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | No
             turns[s] = _between(np.array([0.0, 0.0, 1.0]), _normal(height, targets[s][0], targets[s][1])) @ turns[s]
 
     # ---- the head
-    _head(work, body, spec, look)
+    if upright and nod:                                                                   # drawn apart, so that nothing else of the pose changes
+        nod += NOD_VARIES * vary * float(np.random.default_rng([seed, 48]).uniform(-1, 1))
+    _head(work, body, spec, look, nod if upright else 0.0)
 
     # ---- round after round, the legs and arms are solved, and the body measured against the ground
     shift, elbows = np.zeros(3), {}
@@ -388,7 +394,7 @@ def _normal(height, x, y, d: float = 0.09):
     return unit(np.array([-gx * k, -gy * k, 1.0]))
 
 
-def _head(work, body, spec, look):
+def _head(work, body, spec, look, nod=0.0):
     """Turn neck and head to a point, as far as is comfortable (the eyes do the rest), or by the pose's own ``gaze``."""
     J = body.J
     yaw, pitch = spec["turn"], spec["gaze"]
@@ -398,7 +404,7 @@ def _head(work, body, spec, look):
         yaw = float(np.clip(np.degrees(np.arctan2(way[0], -way[1])), -58, 58)) * 0.92
         pitch = float(np.clip(np.degrees(np.arctan2(way[2], np.hypot(way[0], way[1]))), -35, 40)) * 0.9
     for n, share in (("neck", 0.42), ("head", 0.58)):
-        work.local[J[n]] = work.local[J[n]] @ _rz(share * yaw) @ _rx(-share * pitch)
+        work.local[J[n]] = work.local[J[n]] @ _rz(share * yaw) @ _rx(nod / 2 - share * pitch)
     if pitch > 15:                                                                        # who looks far up bends the back as well
         work.local[J["spine_3"]] = work.local[J["spine_3"]] @ _rx(-0.15 * pitch)
 

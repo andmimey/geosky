@@ -494,3 +494,15 @@ def test_the_patch_of_relief_repeats_without_a_seam():
             step = np.abs(np.diff(x, axis=axis)).mean()
             seam = np.abs(np.take(x, 0, axis) - np.take(x, -1, axis)).mean()
             assert seam < 1.6 * step
+
+
+def test_who_stands_holds_the_chin_a_little_lower(body):
+    from geosky.people import hand_pose
+    from geosky.people.surface import Figure
+
+    def slope(nod):
+        """Of the line from the ears to the nose, in degrees; up is positive."""
+        figure = Figure.from_model(body, None, rotations=hand_pose.standing(body, nod=nod))
+        way = figure.vertices[figure["nose_region"]].mean(0) - figure.vertices[figure["ears"]].mean(0)
+        return np.degrees(np.arctan2(way[2], -way[1]))
+    assert slope(0.0) - slope(hand_pose.NOD) == pytest.approx(5.0, abs=0.3)

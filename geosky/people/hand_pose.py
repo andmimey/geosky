@@ -202,13 +202,18 @@ def _legs_touch(model, vertices) -> float:
     return deep
 
 
+#: degrees people hold the chin lower than the body has it at rest, where the line from the ear canal to the lower rim of the eye rises by about 9
+NOD = 5.0
+
+
 def standing(model, identity=None, amount: float = 1.0, down: float = 44.0, elbow: float = 12.0, forward=(0.0, 0.0),
-             room: float = 0.006, weight: str | None = None) -> np.ndarray:
+             room: float = 0.006, weight: str | None = None, nod: float = NOD) -> np.ndarray:
     """Rotations for a person who stands with the arms down, thumbs forward and palms to the thighs. ``down`` is how many degrees
     the arms are lowered from the model's own pose; they stop ``room`` meters from the hips (more for thick clothes). ``elbow`` is how
     far the elbows are bent, and ``forward`` turns the left and right palm from the thigh to the front, in degrees: 90 shows it to
     someone standing there. ``weight`` "left" or "right" puts the weight on that leg, as people stand who wait: the other knee gives, hips
-    and shoulders lean against each other, and the feet come as close as the thighs let them. None is straight and even, feet apart."""
+    and shoulders lean against each other, and the feet come as close as the thighs let them. None is straight and even, feet apart.
+    ``nod`` lowers the chin by so many degrees, half in the neck and half in the head; 0 leaves the head as the body has it."""
     if weight not in (None, "left", "right"):
         raise ValueError(f'weight is "left", "right" or None, not {weight!r}')
     body = Deformer(model, identity, mush=0, contact=False)
@@ -220,6 +225,8 @@ def standing(model, identity=None, amount: float = 1.0, down: float = 44.0, elbo
             stance = _stance(model, joints, soles, weight, feet)
             if _legs_touch(model, body(np.einsum("jnm,jn->jm", model.orient, stance))[0]) < 0.001:
                 break
+    for name in ("neck", "head"):
+        stance[model.J[name], 0] += np.radians(nod) / 2
     lower, thumbs = np.array([down, down], float), _thumbs(model, identity, amount)
     while True:
         turns = _hang(model, identity, amount, lower, elbow, forward, thumbs, stance)

@@ -177,6 +177,7 @@ geosky person woman --expression laugh
 geosky person woman --hair coily
 geosky person man --age 70           # the same man, older: face, skin and hair
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
+geosky person man --sculpt '{"lean": 0.7, "nose_bump": 0.6}'      # hollow cheeks, a clear jaw, a bent nose
 geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
 geosky person man --views figure     # from head to foot, the weight on one leg
 ```
@@ -232,8 +233,8 @@ person serves for a close-up of an eye and for a figure far off. The face has 24
 names, such as `smile`, `blink_left` and `brow_lower`, and whole expressions made of them; lids slide over the eye, and
 lashes, brows and hair go along (`geosky/people/expression.py`). Hands have nails, tendons, veins and the folds of the palm;
 the body has no toes, so they are cut into its feet when a picture is made. `people.hand_pose.standing` lets the arms hang
-with the palms to the thighs, and `weight="right"` puts the weight on one leg. `geosky params skin`, `eyes`, `hair` and `hands` list what can be
-changed, and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
+with the palms to the thighs, and `weight="right"` puts the weight on one leg. `geosky params skin`, `eyes`, `hair`, `hands` and `sculpt` list what can be
+changed (`sculpt` is bones, lids, lips and nose: `"lean"` alone makes a face lean or full), and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
 
 People stand in scenes like trees and rocks, near by or far off, alone or as a crowd:
 

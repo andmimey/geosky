@@ -289,3 +289,14 @@ def test_no_globe_comes_through_a_lid(seed):
     assert globe_through_lids(person) > 0.3
     now, _ = eyes.settle(person, None, eyes.EyeParams())
     assert globe_through_lids(now) < 0.12
+
+
+@needs_body
+def test_the_brow_stays_when_the_lid_is_lifted(person):
+    """It was turned along with the lid as far as 2.4 radii of the eye, and broke into a crease there: 2.5 mm at 2 radii."""
+    between = np.mean([g.center for g in eyes.globes(person).values()], axis=0)
+    now, _ = eyes.settle(person, between + [0.0, -1.26, 0.2])
+    moved = np.linalg.norm(now.vertices - person.vertices, axis=1)
+    for globe in eyes.globes(person).values():
+        far = np.linalg.norm(person.vertices - globe.center, axis=1)
+        assert moved[(far > 2.0 * globe.radius) & (far < 3.0 * globe.radius)].max() < 0.0001

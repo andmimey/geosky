@@ -232,9 +232,10 @@ VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure")
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
-             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None, who: dict | str | None = None) -> dict:
+             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None, who: dict | str | None = None,
+             sculpt: dict | None = None) -> dict:
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
-    ``traits.design``; ``skin_params``, ``eyes``, ``hair`` and ``hands`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` as for ``build``, and
+    ``traits.design``; ``skin_params``, ``eyes``, ``hair``, ``hands`` and ``sculpt`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` as for ``build``, and
     ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open.
     ``who`` draws the person from a mix of ``population.py`` instead of ``look``; everything else given here still counts."""
     import os
@@ -263,10 +264,11 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
     with_age = years.settings(age, look, seed) if age is not None else {"skin": {}, "hair": {}}
     skin_params = SkinParams.from_dict({**with_age["skin"], "seed": seed, **(skin_params or {})})
-    eyes = EyeParams.from_dict({"skin": skin_params.melanin, **(eyes or {})})
+    sculpted = SculptParams.from_dict(sculpt or {})
+    eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **(eyes or {})})
     hair = HairParams.from_dict({**with_age["hair"], "style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
     hand_params = HandParams.from_dict(hands or {})
-    notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes
+    notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes + sculpted.notes
 
     scene.reset()
     scene.set_sky(sun_elevation=38, sun_azimuth=222, strength=1.0, sun_strength=0.55)
@@ -275,7 +277,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min()
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look)
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),

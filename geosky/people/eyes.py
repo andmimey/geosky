@@ -190,6 +190,7 @@ def _slide_lids(person: Figure, by: dict, raised: dict | None = None, middle: di
         is_lower = lift < (-8.0 if middle is None else np.degrees(np.arcsin(np.clip(middle[side] * MM / R, -0.8, 0.8))))
         lift = lift + (raised or {}).get(side, 0.0)
         share = np.clip(1 - ((p[:, 0] / R - 0.08) / 0.84) ** 2, 0, 1) ** 0.8 * step(p[:, 2], 0.0, 0.35 * R)       # nothing at the corners
+        share *= step(np.linalg.norm(p, axis=1), 1.95 * R, 1.25 * R)       # and the brow stays: turned along, it broke into a crease
         upper, lower = (x * MM / R for x in by[side])
         turn = share * np.where(is_lower, step(lift, -62.0, -24.0) * lower, -step(lift, 62.0, 14.0) * upper)
         y = p[:, 1] * np.cos(turn) + p[:, 2] * np.sin(turn)

@@ -1,12 +1,13 @@
 """Controls of the face, whole expressions, and what goes along with the skin. No Blender needed."""
 
+import dataclasses
 import os
 import time
 
 import numpy as np
 import pytest
 
-from geosky.people import expression, eyes, hair, hand_pose, model, surface, traits
+from geosky.people import expression, eyes, hair, hand_pose, model, sculpt, surface, traits
 
 needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
 MM = 0.001
@@ -316,7 +317,7 @@ def test_a_blank_face_is_not_the_bare_one(body):
     at = expression.places(m)
     for face in people.values():
         rest = face("rest")
-        for name, lid, corner in (("blank", 0.4, 0.2), ("bored", 0.9, 0.5)):
+        for name, lid, corner in (("blank", 0.4, 0.2), ("bored", 0.4, 0.5)):
             v = face(name)
             up = lambda place: 1000 * float((v[at[place]] - rest[at[place]]).mean(0)[2])
             assert all(up("upper_lid_" + s) < -lid for s in ("left", "right")), name
@@ -335,13 +336,45 @@ def test_a_face_moves_the_same_on_a_body_that_leans(body):
     m, _ = body
     identity = traits.design(m, "woman", seed=3)
     moved = []
-    for weight in (None, "left"):
-        figure = surface.Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity, weight=weight))
+    for weight, nod in ((None, 0.0), ("left", 0.0), ("left", hand_pose.NOD)):
+        figure = surface.Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity, weight=weight, nod=nod))
         face = expression.Face(m, figure)
         moved.append((face("laugh") - face("rest")) @ face.turn.T)
-        if weight:
+        if weight and not nod:
             assert abs(face.off[0]) > 0.01                               # else this shows nothing
-    assert np.abs(moved[1] - moved[0]).max() < 0.0003
+    assert max(np.abs(one - moved[0]).max() for one in moved[1:]) < 0.0003
+
+
+@pytest.fixture(scope="module")
+def narrow():
+    """A face with a very narrow jaw and chin, sculpted, which is where the corners of the mouth have the least room."""
+    if not os.path.exists(model.model_path()):
+        pytest.skip("no body model")
+    m = model.Model()
+    identity = traits.design(m, {"jaw_width": -1.6, "chin_width": -1.9, "cheekbone_height": 1.1, "upper_lip": 0.5, "lower_lip": 0.6}, seed=8, variety=0.5)
+    figure = sculpt.shape(m, surface.Figure.from_model(m, identity), {"lean": 0.3, "cupid_bow": 0.6, "lip_border": 0.4, "chin_width": -0.4})
+    return m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0, -1.6, 0.03])[0]
+
+
+@needs_body
+def test_the_skin_at_the_corners_of_the_mouth_does_not_fold(narrow):
+    m, figure = narrow
+    q, face = np.asarray(m.quads), expression.Face(m, figure)
+    normals = lambda v: np.cross(v[q[:, 2]] - v[q[:, 0]], v[q[:, 3]] - v[q[:, 1]])
+    middle = figure.vertices[q].mean(1)
+    near = (np.abs(middle[:, 0]) < 0.045) & (middle[:, 1] < figure.vertices[:, 1].min() + 0.06)
+    for name in ("relaxed", "blank"):
+        turned = (normals(face(name)) * normals(figure.vertices)).sum(1) < 0
+        assert not (turned & near).any(), name
+
+
+@needs_body
+def test_blank_and_bored_lids_are_heavy_by_themselves(body):
+    """Lids that cover 2.4 mm of the iris above and 1 mm below: less below and the eyes look rolled up, more and they squint."""
+    for face in body[1].values():
+        for name in ("blank", "bored"):
+            cover = np.array(list(eyes.lid_cover(dataclasses.replace(face.figure, vertices=face(name))).values()))
+            assert np.abs(cover - [2.4, 1.0]).max() < 0.25, (name, cover)
 
 
 @needs_body

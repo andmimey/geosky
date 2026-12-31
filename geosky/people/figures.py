@@ -20,11 +20,12 @@ from dataclasses import replace
 import bpy
 import numpy as np
 
-from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, skin, suit, traits
+from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, sculpt, skin, suit, traits
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
 from .model import Model
+from .sculpt import SculptParams
 from .skin import SkinParams
 from .surface import Figure, Nearest, step
 
@@ -356,9 +357,10 @@ class Stage:
         body, turns, shift = self.pose(p, "full")
         with_age = ages.settings(p.age, p.look, int(p.skin.get("seed", 0))) if p.age is not None else {"skin": {}, "hair": {}}
         skin_params = ages.fill(SkinParams, p.skin, with_age["skin"])
-        eyes = EyeParams.from_dict({"skin": skin_params.melanin, **p.eyes})
+        sculpted = SculptParams.from_dict(p.sculpt)
+        eyes = EyeParams.from_dict({"skin": skin_params.melanin, **sculpt.eyes(sculpted), **p.eyes})
         hair, hands = ages.fill(HairParams, p.hair, with_age["hair"]), HandParams.from_dict(p.hands)
-        for params in (skin_params, eyes, hair, hands):
+        for params in (skin_params, eyes, hair, hands, sculpted):
             self.notes += [f"{p.name}: {note}" for note in params.notes]
         look = self.local(p, p.look_at) if isinstance(p.look_at, (list, tuple)) else None
         if look is None:                                                                    # eyes follow the head
@@ -366,9 +368,9 @@ class Stage:
             v, _ = body(turns, shift, rough=True)
             head = body.part("head")
             front = np.asarray(v)[head][body.rest[head, 1].argmin()] - np.asarray(joints)[body.J["head"]]
-            look = np.asarray(joints)[body.J["head"]] + 40.0 * np.array([front[0], front[1], max(front[2] - 0.055, -0.03) if p.pose != "look_up" else front[2]])
+            look = np.asarray(joints)[body.J["head"]] + 40.0 * np.array([front[0], front[1], max(front[2] - 0.045, -0.03) if p.pose != "look_up" else front[2]])
         someone = person.build(self.model, body.identity, turns, look, skin_params, eyes, hair, name=p.name, expression=p.expression,
-                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look, shift=shift)
+                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look, shift=shift, sculpt=sculpted)
         self._stand(someone.body, p)
         for ob in (someone.body, *someone.body.children):
             for c in list(ob.users_collection):

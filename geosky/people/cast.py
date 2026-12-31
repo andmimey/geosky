@@ -43,6 +43,7 @@ class PeopleParams(ParamSet):
     skin: float = P(None, doc='How dark the skin is, 0 to 1, or the parameters of `geosky params skin`: {"melanin": 0.4, "age": 0.6}. Left out, it is drawn.', group="who")
     hair: str = P(None, doc='A cut, such as "crop" or "bob", or the parameters of `geosky params hair`. Left out, it goes with the look and the skin.', group="who")
     eyes: dict = P(None, doc="Parameters of `geosky params eyes`.", group="who")
+    sculpt: dict = P(None, doc='Bones, lids, lips and nose beyond the traits, the parameters of `geosky params sculpt`: {"lean": 0.5}. Seen on a person near a camera.', group="who")
     hands: dict = P(None, doc="Parameters of `geosky params hands`.", group="who")
     expression: str = P("relaxed", doc='A whole face ("laugh") or controls ({"smile": 0.6}); people/expression.py lists them. Seen on a person near a camera.', group="who")
     suit: str = P(None, doc='Color of the plain suit: "#4a5240", or linear RGB. Left out, a muted one is drawn; false leaves it off.', group="who")
@@ -120,6 +121,7 @@ class Person:
     skin: dict = field(default_factory=dict)
     hair: dict = field(default_factory=dict)
     eyes: dict = field(default_factory=dict)
+    sculpt: dict = field(default_factory=dict)
     hands: dict = field(default_factory=dict)
     expression: object = "relaxed"
     suit: object = None
@@ -297,7 +299,7 @@ def _somebody(entry: dict, n: int, k: int, seed: int, group: bool, who: dict) ->
         suit = tuple(float(v) for v in base * (np.exp(rng.normal(0.0, 0.16)) if group else 1.0) * (1 + (rng.normal(0.0, 0.05, 3) if group else 0)))
     elif suit is not False:
         suit = linear(suit)
-    return dict(entry=n, seed=own, **who, hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
+    return dict(entry=n, seed=own, **who, sculpt=dict(entry.get("sculpt") or {}), hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
                 expression=_one(entry.get("expression", "relaxed"), rng), look_at=entry.get("look_at"), detail=entry.get("detail", "auto"),
                 moment=entry.get("moment"))
 

@@ -189,3 +189,32 @@ def test_there_is_a_shell_for_every_haircut():
             assert faces.max() < len(v) and 100 < len(v) < 500 and 1.2 < v[:, 2].max() < 2.0
     assert hair_shell.key_of(hair.HairParams.from_dict({"style": "crop", "length": 30, "bald": 0.7})) == "crop_32_0.8"
     assert all(hair_shell.key_of(hair.HairParams.from_dict({"style": k.split("_")[0]})) in hair_shell.keys() for k in hair_shell.keys())
+
+
+def test_sculpted_people_come_through_a_scene():
+    notes = []
+    given = cast.entries([{"look": "man", "sculpt": {"lean": 0.7}}, {"count": 3, "sculpt": {"lean": -0.5}}], notes)
+    people = cast.draw(given, 1, cast.Site(), notes)
+    assert not notes and [p.sculpt["lean"] for p in people] == [0.7, -0.5, -0.5, -0.5]
+
+
+@needs_body
+def test_the_chin_is_lowered_by_as_much_as_asked_and_a_little_differently_for_each(body):
+    from geosky.people import hand_pose
+    poses, _, fingers, bodies = body
+    one = bodies[0]
+
+    def chin(name="stand", **more):
+        turns, shift = poses.solve(one, name, seed=more.pop("seed", 3), fingers=fingers, **more)
+        v, joints = one(turns, shift)
+        head = one.part("head")
+        face, back = one.rest[head][:, 1].argmin(), one.rest[head][:, 1].argmax()
+        way = v[head][face] - v[head][back]
+        return np.degrees(np.arctan2(-way[2], -way[1]))
+    for name in ("stand", "walk"):
+        zero = chin(name, vary=0.0, nod=0.0)
+        assert chin(name, vary=0.0) - zero == pytest.approx(hand_pose.NOD, abs=0.6)
+        assert chin(name, vary=0.0, look=(0.0, -9.0, 1.6)) > chin(name, vary=0.0, look=(0.0, -9.0, 1.6), nod=0.0) + 4.0
+    lower = [chin(seed=s) - chin(seed=s, nod=0.0) for s in range(1, 9)]
+    assert min(lower) > hand_pose.NOD - poses.NOD_VARIES - 0.6 and max(lower) < hand_pose.NOD + poses.NOD_VARIES + 0.6 and np.std(lower) > 0.4
+    assert np.allclose(poses.solve(one, "sit", seed=3, seat=0.45, fingers=fingers)[0], poses.solve(one, "sit", seed=3, seat=0.45, fingers=fingers, nod=0.0)[0])
