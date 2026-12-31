@@ -134,7 +134,7 @@ class Person:
     skin: dict = field(default_factory=dict)
     hair: dict = field(default_factory=dict)
     eyes: dict = field(default_factory=dict)
-    sculpt: dict = field(default_factory=dict)
+    sculpt: dict | None = None
     hands: dict = field(default_factory=dict)
     expression: object = "relaxed"
     suit: object = None
@@ -323,7 +323,8 @@ def _somebody(entry: dict, n: int, k: int, seed: int, group: bool, who: dict) ->
         shoes = {"model": model, **({"color": color} if color else {})}
     else:
         shoes = _one(shoes, np.random.default_rng([own, 6151]))
-    return dict(entry=n, seed=own, **who, shoes=shoes, sculpt=dict(entry.get("sculpt") or {}), hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
+    sculpt = dict(entry["sculpt"]) if entry.get("sculpt") is not None else None
+    return dict(entry=n, seed=own, **who, shoes=shoes, sculpt=sculpt, hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
                 expression=_one(entry.get("expression", "relaxed"), rng), look_at=entry.get("look_at"), detail=entry.get("detail", "auto"),
                 moment=entry.get("moment"))
 

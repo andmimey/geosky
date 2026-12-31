@@ -50,3 +50,14 @@ def test_a_low_brow_can_be_asked_for(body):
     assert gap(body, stern, {"brow_lower": 2.2}) < 8.5 < 10.5 < gap(body, traits.design(body, plain, seed=3))
     who = population.draw_group(None, {"traits": {"brow_height": -1.5}}, 1, 5)[0]
     assert abs(traits.measure(body, population.identity_of(body, who))["brow_height"][1] + 1.5) < 0.02
+
+
+def test_fuller_brows_keep_their_height(body):
+    from geosky.people import sculpt
+    identity = traits.design(body, "man", seed=5)
+    skin = hair._Skin(Figure.from_model(body, identity))
+    full = sculpt.brow_hair("man")
+    def count(params):
+        return len(hair._brows(np.random.default_rng(3), skin, hair.HairParams.from_dict(params)))
+    assert count(full) > 1.2 * count({})
+    assert abs(gap(body, identity, full) - gap(body, identity)) < 0.5

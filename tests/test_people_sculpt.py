@@ -117,3 +117,68 @@ def test_a_posed_body_gets_the_same_face(some):
     f = surface.Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity, weight="left"))
     moved = sculpt.shape(m, f, {"lean": 1.0})
     assert np.allclose((moved.vertices - f.vertices) @ f.turned().T, moved.rest - f.rest, atol=1e-9)
+
+
+def test_grown_faces_have_bones_by_default_and_what_is_asked_counts():
+    for look in ("woman", "man"):
+        lean = [sculpt.usual(look, seed)["lean"] for seed in range(60)]
+        assert 0.2 < np.mean(lean) < 0.6 and np.std(lean) > 0.08 and min(lean) >= 0
+        assert sculpt.usual(look, 3) == sculpt.usual(look, 3) != sculpt.usual(look, 4)
+        assert sculpt.usual(look, 3, age=25) == sculpt.usual(look, 3)
+        assert sculpt.usual(look, 3, age=40) == sculpt.usual(look, 3, age=85)
+        assert sculpt.usual(look, 3, age=20)["lean"] < 0.7 * sculpt.usual(look, 3, age=35)["lean"]
+        stout = sculpt.usual(look, 3, heavy=1.0)
+        assert stout["lean"] == stout["cheekbone"] == 0                      # no hollows in a full face
+        sculpt.SculptParams.from_dict(sculpt.usual(look, 3))
+    man, woman = sculpt.usual("man", 3), sculpt.usual("woman", 3)
+    assert man["jaw_corner"] > 0 and man["larynx"] > 0 and "jaw_corner" not in woman and "larynx" not in woman
+
+
+def test_a_shaved_beard_follows_seed_hair_and_age():
+    shade = lambda age=30, **hair: np.array([sculpt.beard_shadow(seed, "man", hair, age) for seed in range(80)])
+    dark = shade(pigment=0.85)
+    assert (dark < 0.03).any() and 0.3 < dark.mean() < 0.55 and dark.max() <= 0.9
+    assert shade(pigment=0.2).max() < 0.05 and shade(age=17.5, pigment=0.85).max() < 0.05
+    assert shade(pigment=0.85, gray=1.0).mean() < 0.5 * dark.mean() and not shade(pigment=0.85, beard=8).any()
+    assert not any(sculpt.beard_shadow(seed, "woman") for seed in range(20))
+
+
+@needs_body
+def test_heaviness_is_told_from_waist_and_belly():
+    from geosky.people import model, traits
+    m = model.Model()
+    heavy = lambda look, **more: sculpt.heaviness(m, traits.design(m, {**traits.LOOKS[look], **more}, seed=3))
+    for look in traits.LOOKS:
+        assert heavy(look) == 0 and heavy(look, waist_width=1.5, belly_depth=1.5) == 1
+
+
+def test_the_shadow_stays_below_the_cheek(some):
+    f = some[1]["man"]
+    v = f.rest
+    lip = f["upper_lip"] | f["lower_lip"]
+    mask = sculpt.beard_mask(v, lip, f["ears"], f["chin_region"], f["upper_lip_region"], 1.0)
+    cheek = f["left_zygomatic_region"] | f["right_zygomatic_region"]
+    assert mask[cheek].max() < 0.02
+    assert mask[f["chin_region"]].mean() > 0.55
+    assert mask[f["upper_lip_region"] & ~lip].max() > 0.9
+    for name in ("jaw", "jaw_corner"):
+        for rows, _ in sculpt._places(some[0])[name]:
+            assert mask[rows].mean() > 0.9
+
+
+def test_the_defaults_leave_designed_faces_alone(some):
+    from geosky.people import fashion
+    for name in fashion.MODELS:
+        who = fashion.person(name)
+        own = who["sculpt"], who["skin"], who["hair"]
+        assert sculpt.defaults(None, None, who["look"], who["seed"], who["age"], *own, {}) == own
+    m, _ = some
+    identity = traits.design(m, "man", seed=5)
+    def face(skin, hair, years):
+        return sculpt.defaults(m, identity, "man", 5, years, None, skin, hair, age.settings(years, "man", 5)["hair"])
+    assert sculpt.defaults(m, identity, "man", 5, 25, {}, {}, {}, {}) == ({}, {}, {})
+    bones, skin, hair = face({}, {}, 25)
+    assert bones == sculpt.usual("man", 5) and hair["brow_dense"] > 1
+    assert 0 < face({"melanin": 0.8}, {}, 25)[1]["beard"] < skin["beard"]
+    assert face({}, {}, 85)[1]["beard"] < skin["beard"] / 2
+    assert face({"beard": 0}, {"brow_dense": 0.7}, 25)[1:] == ({"beard": 0}, {"brow_dense": 0.7})

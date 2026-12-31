@@ -277,7 +277,7 @@ def cmd_person(a) -> int:
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
-            "sculpt": given(a.sculpt),
+            "sculpt": given(a.sculpt) if a.sculpt else None,
             "shoes": (json.loads(a.shoes) if a.shoes.startswith("{") else a.shoes) if a.shoes else None,
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
             "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}

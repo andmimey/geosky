@@ -211,7 +211,7 @@ def _with_lips(skin: dict, look: str) -> dict:
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
           suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
-          sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None) -> Person:
+          sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None, shaved: bool = False) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
@@ -219,6 +219,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     color in linear RGB; False or None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
     be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently.
     ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground.
+    ``shaved`` uses the low edge of a shaved beard for the skin shadow.
     ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
     ``clothes`` is a garment file of ``dressing.wear`` for this very identity (with ``age``, what ``age.older`` makes of it) and these rotations: the body is shown as the cloth pressed it, and
     the suit is left off; ``clothes_colors`` as ``dressing.garments.add`` takes them.
@@ -262,6 +263,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     figure = faces.settle_teeth(figure, skin_params.seed)
     parts = eye_shapes.parts(figure, eyes)
     data = arrays(model, figure, identity)
+    data["shaved"] = shaved
     body = bpy.data.objects.new(name, _mesh(model, data, name))
     bpy.context.scene.collection.objects.link(body)
 
@@ -316,6 +318,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
     ``traits.design``; ``skin_params``, ``eyes``, ``hair``, ``hands`` and ``sculpt`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` and ``shoes`` as for ``build``, and
     ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open.
+    An explicit sculpt, even {}, keeps the face as given, without the usual bones, brow hair and shadow.
     ``who`` draws the person from a mix of ``population.py`` instead of ``look``; everything else given here still counts. ``clothes`` is a garment file, as for ``build``."""
     import os
     import time
@@ -344,6 +347,9 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     if clothes is not None:
         turns = np.load(clothes)["rotations"]                                # the arms may have been held a little further out for the cloth
     with_age = years.settings(age, look, seed) if age is not None else {"skin": {}, "hair": {}}
+    ordinary = who is None and sculpt is None
+    if who is None:
+        sculpt, skin_params, hair = shapes.defaults(model, identity, look, seed, age, sculpt, skin_params or {}, hair or {}, with_age["hair"])
     skin_params = SkinParams.from_dict(_with_lips({**with_age["skin"], "seed": seed, **(skin_params or {})}, look))
     sculpted = SculptParams.from_dict(sculpt or {})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **(eyes or {})})
@@ -363,7 +369,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
     someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted, clothes=clothes,
-                    shoes=shoes)
+                    shoes=shoes, shaved=ordinary)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),

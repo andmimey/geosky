@@ -12,6 +12,7 @@ with the face (the distance between its eyes). ``person.build(sculpt=...)`` does
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from zlib import crc32
 
 import numpy as np
 
@@ -259,3 +260,77 @@ def lip_tone(melanin: float, seed: int = 0, look: str = "woman") -> float:
     """How red somebody's bare lips are (``SkinParams.lips``), where nobody asks: men's are paler, dark skin has the browner, deeper ones, and people differ."""
     middle = 0.51 if look == "man" else 0.73
     return float(np.clip(middle + 0.35 * melanin + np.random.default_rng([seed, 41]).normal(0, 0.07), 0.4, 1.05))
+
+
+#: what ``usual`` gives grown women and men nobody has sculpted: a middle and a spread, as in ``traits.LOOKS``
+USUAL = {
+    "woman": {"lean": (0.3, 0.15), "cheekbone": (0.3, 0.2)},
+    "man": {"lean": (0.45, 0.15), "cheekbone": (0.4, 0.2), "jaw_line": (0.6, 0.2), "jaw_corner": (0.8, 0.3), "neck_cords": (0.2, 0.2), "larynx": (0.7, 0.25)},
+}
+
+
+def usual(look: str = "woman", seed: int = 0, age: float | None = None, heavy: float = 0.0) -> dict:
+    """An ordinary face, softer when young or stout. Later changes belong to age.sag."""
+    years = 25.0 if age is None else age
+    grown = 0.55 + 0.45 * step(years, 18.0, 27.0) + 0.05 * step(years, 25.0, 40.0)
+    lean = float(grown * (1.0 - np.clip(heavy, 0.0, 1.0)))
+    scale = {"larynx": 1.0, "jaw_corner": 0.5 + 0.5 * lean}
+    out = {}
+    for name, (middle, spread) in USUAL[look].items():
+        luck = np.clip(np.random.default_rng([seed, 43, crc32(name.encode())]).standard_normal(), -1.8, 1.8)
+        value = max(middle + spread * luck, 0.0)
+        out[name] = round(float(value * scale.get(name, lean)), 3)
+    return out
+
+
+def heaviness(model, identity) -> float:
+    """For ``usual``: 0 up to the average waist and belly, 1 from 1.2 standard deviations more."""
+    from . import traits
+    size = traits.measure(model, identity)
+    return float(np.clip(0.5 * (size["waist_width"][1] + size["belly_depth"][1]) / 1.2, 0.0, 1.0))
+
+
+def beard_shadow(seed: int = 0, look: str = "woman", hair: dict | None = None, age: float | None = None, melanin: float = 0.2) -> float:
+    """A day at most. Pale hairs or dark skin leave little contrast. In renders 0.3 hardly shows and 0.6 is a mild shadow, so the draws reach 0.9."""
+    hair = hair or {}
+    if look != "man" or hair.get("beard", 0) >= 2:
+        return 0.0
+    growth = np.random.default_rng([seed, 47]).uniform(-0.14, 0.90)
+    dark = float(step(hair.get("pigment", 0.66), 0.22, 0.70)) * (1.0 - 0.9 * hair.get("gray", 0.0))
+    contrast = 1.0 - 0.55 * step(melanin, 0.12, 0.90)
+    adult = step(25.0 if age is None else age, 18.0, 24.0)
+    return round(max(float(growth * dark * adult * contrast), 0.0), 3)
+
+
+def brow_hair(look: str = "woman") -> dict:
+    """Add hairs without widening the brow toward the eye."""
+    return {"brow_dense": 1.32} if look == "man" else {}
+
+
+def beard_mask(v, lips, ears, chin, upper, scale):
+    """Shaved skin before smoothing. Follow the cheek back toward the ear as well as out to the side."""
+    x, y, z = v.T
+    x = np.abs(x)
+    mouth = v[lips].mean(0)
+    corner = v[lips & (x > 0.9 * x[lips].max())].mean(0)
+    side = v[ears]
+    back = side[:, 1].min()
+    along = 0.35 * (x - x[lips].max()) / (np.abs(side[:, 0]).mean() - x[lips].max()) + 0.65 * (y - corner[1]) / (back - corner[1])
+    line = corner[2] + 0.002 * scale + (np.percentile(side[:, 2], 30) - corner[2]) * np.clip(along, 0, 1) ** 1.5
+    below = (line - z) / scale
+    jaw = step(below, 0, 0.010) * (0.48 + 0.52 * step(below, 0.006, 0.024))
+    jaw *= step((z - z[chin].min()) / scale, -0.013, 0.009) * step((back - y) / scale, -0.010, 0.006)
+    mustache = upper * (1 - 0.55 * np.exp(-(x / (0.004 * scale)) ** 2)) * (z > mouth[2])
+    return np.maximum(jaw, mustache)
+
+
+def defaults(model, identity, look, seed, age, given, skin, hair, aged):
+    """Fill an ordinary portrait or near figure. A designed face keeps its own settings."""
+    if given is not None:
+        return given, skin, hair
+    bones = usual(look, seed, age, heaviness(model, identity))
+    hair = {**brow_hair(look), **hair}
+    if look == "man" and "beard" not in skin:
+        shade = beard_shadow(seed, look, {**aged, **hair}, age, skin.get("melanin", 0.2))
+        skin = {**skin, "beard": shade}
+    return bones, skin, hair

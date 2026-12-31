@@ -27,7 +27,7 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from ..scene import use_nodes
-from . import skin_flat, skin_tile
+from . import sculpt, skin_flat, skin_tile
 
 MM = 0.001
 UM = 1e-6
@@ -347,16 +347,20 @@ def skin_fields(data):
     f["blood"] = np.clip(f["blood"] + 0.55 * palm - 0.8 * knuckles * palm, -0.4, 3.0)
     f["palm"] = palm
     # where a beard grows: below a line from the sideburn to the corner of the mouth, the upper lip, and the top of the neck
-    x = np.abs(v[:, 0]); mw = np.abs(v[g("upper_lip") | g("lower_lip")][:, 0]).max(); ear = v[g("ears")]
-    ex, ez = np.abs(ear[:, 0]).min(), np.percentile(ear[:, 2], 55)
-    line = mouth[2] + 0.001 * fs + (ez - mouth[2]) * np.clip((x - mw) / (ex - mw), 0, 1) ** 1.6
-    chin_z = v[g("chin_region")][:, 2].min()
-    jaw = np.clip((line - v[:, 2]) / (0.010 * fs), 0, 1) * np.clip((v[:, 2] - chin_z + 0.040 * fs) / (0.030 * fs), 0, 1)
-    ear_y = ear[:, 1].min()
-    jaw *= np.clip((ear_y + 0.012 * fs - v[:, 1]) / (0.012 * fs), 0, 1)
-    philtrum = 1 - 0.55 * np.exp(-(v[:, 0] / (0.004 * fs)) ** 2)
     front = head | (seg == J["neck"])
-    f["beard"] = S(np.clip(jaw + S(g("upper_lip_region"), 2) * philtrum * (v[:, 2] > mouth[2]), 0, 1) * front, 3) * (1 - lips) * (1 - S(g("ears"), 1))
+    if data.get("shaved", True):
+        mask = sculpt.beard_mask(v, g("upper_lip") | g("lower_lip"), g("ears"), g("chin_region"), S(g("upper_lip_region"), 2), fs)
+        f["beard"] = S(mask * front, 2) * (1 - lips) * (1 - S(g("ears"), 1))
+    else:                                                                   # keep the painted beards of designed faces
+        x = np.abs(v[:, 0]); mw = np.abs(v[g("upper_lip") | g("lower_lip")][:, 0]).max(); ear = v[g("ears")]
+        ex, ez = np.abs(ear[:, 0]).min(), np.percentile(ear[:, 2], 55)
+        line = mouth[2] + 0.001 * fs + (ez - mouth[2]) * np.clip((x - mw) / (ex - mw), 0, 1) ** 1.6
+        chin_z = v[g("chin_region")][:, 2].min()
+        jaw = np.clip((line - v[:, 2]) / (0.010 * fs), 0, 1) * np.clip((v[:, 2] - chin_z + 0.040 * fs) / (0.030 * fs), 0, 1)
+        ear_y = ear[:, 1].min()
+        jaw *= np.clip((ear_y + 0.012 * fs - v[:, 1]) / (0.012 * fs), 0, 1)
+        philtrum = 1 - 0.55 * np.exp(-(v[:, 0] / (0.004 * fs)) ** 2)
+        f["beard"] = S(np.clip(jaw + S(g("upper_lip_region"), 2) * philtrum * (v[:, 2] > mouth[2]), 0, 1) * front, 3) * (1 - lips) * (1 - S(g("ears"), 1))
 
     f["thin"] = np.clip(lids + 0.6 * under + 0.5 * temples + 0.3 * neck, 0, 1)
     f["mel"] = 1.0 + 0.22 * under + 0.12 * lids + 0.10 * perioral + 0.08 * knuckles - 0.1 * lips
