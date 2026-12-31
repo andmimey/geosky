@@ -277,7 +277,7 @@ class Climber:
         # loose shoots are counted against the ones that hang there already
         out = unit(0.9 * n.normal[old] + 0.35 * side + 0.25 * n.heading[old])
         hanging = np.maximum(self._space(n.pos[old] + 0.08 * out), self._space(n.pos[old] + 0.2 * out))
-        chance = np.where(loose, p.branching / ROUNDS * np.clip(1.0 - 4.0 * hanging, 0.0, 1.0), chance)
+        chance = np.where(loose, p.branching / ROUNDS * np.clip(1.0 - (4.0 if p.hold == "cling" else 2.0) * hanging, 0.0, 1.0), chance)
         go = np.nonzero(rng.random(len(old)) < chance)[0]
         go = go[self._apart(n.pos[old[go]], 2.0 * p.spacing, rng)]
         if not len(go):

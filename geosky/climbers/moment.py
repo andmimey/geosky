@@ -220,8 +220,12 @@ def _flowers(plant, stems: Stems, where: np.ndarray, age: float, season: float) 
     out = np.where(aloft[:, None], np.cos(turn)[:, None] * normal + np.sin(turn)[:, None] * np.cross(heading, normal), unit(normal + 0.5 * np.cos(turn)[:, None] * np.cross(heading, normal)))
     base = stems.pos[node] + (stems.radius[node] + 0.02 + 0.05 * unit_hash(rows, plant.seed + 64) * ~aloft)[:, None] * out
     way = unit(-UP + 0.28 * out + 0.1 * (unit_hash(rows, plant.seed + 65)[:, None] - 0.5) * heading)
-    size = ready * (0.72 + 0.5 * unit_hash(rows, plant.seed + 66)) * _ramp(stage, -0.02, 0.10)
-    return SimpleNamespace(base=base, way=way, size=size, stage=stage, key=rows, light=stems.light[node])
+    size = 0.72 + 0.5 * unit_hash(rows, plant.seed + 66)
+    # none where it would lie on the ground
+    size = size * _ramp((base[:, 2] - plant.support.ground(base)) / (p.flower_length * size), 1.0, 1.3)
+    size = size * ready * _ramp(stage, -0.02, 0.10)
+    keep = size > 1e-3
+    return SimpleNamespace(base=base[keep], way=way[keep], size=size[keep], stage=stage[keep], key=rows[keep], light=stems.light[node][keep])
 
 
 # ------------------------------------------------------------------------ holdfasts
@@ -238,11 +242,15 @@ def _holdfasts(plant, stems: Stems) -> SimpleNamespace:
     row = np.nonzero(held)[0]
     size = _ramp(stems.age[row], 0.02, 0.3) * (0.7 + 0.6 * unit_hash(stems.key[row], plant.seed + 72))
     if p.holdfast == "rootlets":
-        size = size * (0.6 + 0.6 * np.clip(stems.radius[row] / 0.006, 0.0, 1.5))
+        size = size * (0.6 + 0.6 * np.clip(stems.radius[row] / 0.006, 0.0, 2.5))
     normal, heading = stems.normal[row], stems.heading[row]
     heading = unit(heading - (heading * normal).sum(axis=1, keepdims=True) * normal)
     side = np.where(plant.side[stems.key[row]] > 0, -1.0, 1.0)
     foot = stems.pos[row] - normal * (stems.radius[row] * 0.75)[:, None]
+    if p.holdfast == "rootlets":
+        # under a thick stem they show as a fringe along one edge or the other
+        edge = np.where(unit_hash(stems.key[row], plant.seed + 73) < 0.5, -1.0, 1.0) * np.clip((stems.radius[row] - 0.002) / 0.004, 0.0, 1.0)
+        foot = foot + (0.95 * edge * stems.radius[row])[:, None] * np.cross(heading, normal)
     keep = size > 0.05
     return SimpleNamespace(base=foot[keep], normal=normal[keep], heading=heading[keep], side=side[keep], size=size[keep], radius=stems.radius[row][keep],
                            key=stems.key[row][keep], light=stems.light[row][keep], age=stems.age[row][keep])

@@ -100,6 +100,7 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |
+| Climbers | ivy, Virginia creeper and wisteria, which grow over a tree, a rock, a wall or the ground | `geosky/climbers/` |
 | Water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
 
 `geosky presets` lists them, `geosky params <part>` explains every parameter, and
@@ -152,6 +153,7 @@ Each part can be built at one moment and filmed through many.
 | Clouds | `time`, in minutes of the cloud's life: turrets rise, roll over, fray and are replaced; high sheets drift and slide over themselves |
 | Grass | `wind_time`, in seconds: a gust crosses the field and the grass springs back |
 | Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss. `wear` goes on from there until the rock is a ball, and `greenery` covers it |
+| Climbers | `age`, in years: ivy, Virginia creeper or wisteria finds its way over a tree, a rock, a wall or the ground, holds on in its own way and thickens. `season` as for trees |
 | Terrain | `age` of a `river_valley`: the river cuts its valley, worked out by erosion |
 
 A `sequence` in the scene file names the values that move, and geosky builds one picture for each
@@ -271,6 +273,7 @@ than silently drawn.
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
+| `geosky/climbers/` | Ivy, Virginia creeper and wisteria: growth over a support given as arrays, leaves, flowers, stems |
 | `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
