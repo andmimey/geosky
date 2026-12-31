@@ -39,13 +39,17 @@ class Plant:
         self.root.empty_display_size = 0.2
         collection.objects.link(self.root)
         self.objects: list = []
+        self.copies: list = []                                            # Blender's instances of it, where a spec asks for copies
         self.report = {"species": self.kind, "form": found["form"], "age_years": round(self.moment.age, 2), "position": [round(float(v), 2) for v in place.origin],
                        **self.body.facts(), "notes": self.notes}
 
     def draw(self, eyes: Eyes | None = None) -> None:
         """Make the meshes, as fine as ``eyes`` see them. Objects stay the same ones when a plant is drawn again."""
         start = time.perf_counter()
-        eyes = Eyes.filling(*self.body.bounds(), pixels=250.0) if eyes is None else eyes.seen_from(self.place.origin)
+        if eyes is None:
+            eyes = Eyes.filling(*self.body.bounds(), pixels=250.0)
+        else:
+            eyes = eyes.seen_from_copies([(c.location, c.rotation_euler[2], c.scale[0]) for c in self.copies], self.place.origin)
         parts = self.body.parts(eyes)
         old = {o["geosky_part"]: o for o in self.objects}
         for part in parts:
@@ -67,7 +71,7 @@ class Plant:
                     (before.modifiers.get(modifier.name) or before.modifiers.new(modifier.name, "NODES")).node_group = modifier.node_group
                 bpy.data.objects.remove(made)
                 bpy.data.meshes.remove(stale)
-        for part_name, obj in old.items():  # nothing of it is to be seen from there
+        for obj in old.values():  # nothing of it is to be seen from there
             stale, obj.data = obj.data, bpy.data.meshes.new(obj.name)
             bpy.data.meshes.remove(stale)
         self.report["triangles"] = sum(p.triangles for p in parts if isinstance(p, Surface))
@@ -140,7 +144,7 @@ def stand(entries: list[dict], collection, ground_at=None, wood=(), stones=(), o
     for entry in entries:
         spot = [float(v) for v in entry["position"]]
         z = spot[2] if len(spot) > 2 else (float(np.ravel(ground_at(spot[0], spot[1]))[0]) if ground_at else 0.0)
-        place = Place(np.array([spot[0], spot[1], z]), ground_at, list(wood), list(stones), list(obstacles))
+        place = Place(np.array([spot[0], spot[1], z]), ground_at, list(wood), list(stones), list(obstacles), bool(entry.get("copies")))
         plant = Plant(entry, place, collection)
         plant.draw()
         plants.append(plant)

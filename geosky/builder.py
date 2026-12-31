@@ -231,7 +231,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"])
             for entry, plant in zip(spec["plants"], standing.plants):
                 if entry.get("copies"):
-                    plant.report["copies"] = len(_copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed))
+                    plant.copies = _copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed)
+                    plant.report["copies"] = len(plant.copies)
         subjects.extend(standing.objects)
         exclusions.extend(standing.feet)
         report["parts"]["plants"] = standing.reports

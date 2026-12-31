@@ -50,6 +50,22 @@ class Eyes:
         """The same cameras in the meters of a plant that stands at ``origin``."""
         return Eyes(self.points - np.asarray(origin, float), self.pixel)
 
+    def seen_from_copies(self, places: list, origin=(0.0, 0.0, 0.0), nearest: int = 12) -> "Eyes":
+        """The same cameras for a plant that stands at ``origin`` and is repeated elsewhere: ``places`` holds a position, a turn about the upright in radians and a
+        scale for each copy. Only the copies nearest to each camera count, since they need the finest mesh."""
+        own = self.seen_from(origin)
+        if not places:
+            return own
+        seen = []
+        for at, turn, scale in places:
+            away = (self.points - np.asarray(at, float)) / scale
+            c, s = np.cos(turn), np.sin(turn)
+            seen.append(np.stack([c * away[:, 0] + s * away[:, 1], c * away[:, 1] - s * away[:, 0], away[:, 2]], -1))
+        seen = np.stack(seen)                                             # copies, cameras, 3
+        near = np.argsort(np.linalg.norm(seen, axis=2), axis=0)[:nearest]
+        k = np.arange(len(self.points))
+        return Eyes(np.concatenate([own.points, seen[near, k[None]].reshape(-1, 3)]), np.concatenate([own.pixel, np.broadcast_to(self.pixel, near.shape).reshape(-1)]))
+
     def grain(self, points: np.ndarray, radius=0.0) -> np.ndarray:
         """Width in meters of one pixel at each point, for the camera that sees it finest. ``radius`` is how far the surface stands
         out from the point toward the camera."""

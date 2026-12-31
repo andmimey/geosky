@@ -162,6 +162,10 @@ class Stem:
         if not arm:                                                       # a seedling is a small globe, never a disk
             wide = (wide ** -4.0 + (0.58 * self.length) ** -4.0) ** -0.25
         self.half = wide * (1.0 + p.swelling * (plant.water - 0.5))
+        self.sunk = 0.0
+        if not arm:                                                       # a low globe sits in the soil, a column stands on it
+            self.sunk = 0.16 * self.half * min(1.0, 2.0 * self.half / max(self.length, 1e-9))
+            self.start = start - self.sunk * UP
         self._profile(p, seed)
         self._ribs(p, seed)
 
@@ -253,7 +257,7 @@ class Stem:
         least = max(self.half * 0.02, 0.0002)
         bumps = p.tubercles > 0.0
         gap = np.clip(2.4 * grain, np.maximum(self._spacing(self.s) / 6.0, least), np.maximum(np.maximum(0.30 * self.half, np.minimum(1.2 * grain, 3.0 * self.half)), least))
-        gap = np.where((self.s > self.length - self.dome) | (self.s < 0.7 * self.half), np.minimum(gap, 0.12 * self.half + 0.25 * np.minimum(grain, self.half) + 1e-6), gap)
+        gap = np.where((self.s > self.length - self.dome) | (self.s < 0.7 * self.half), np.minimum(gap, 0.07 * self.half + 0.4 * np.minimum(grain, self.half) + 1e-6), gap)
         holes = self._holes()
         for hole in holes:
             near = np.abs(self.s - hole["s"]) < 1.6 * hole["radius"]
@@ -266,11 +270,15 @@ class Stem:
         s[-1], rho[-1], rise[-1] = self.length, 0.0, self.rise[-1]
         skin = self.skin(s)
         w, depth, cork = skin["weight"], skin["depth"], skin["cork"]
+        wool = np.exp(-(np.maximum(rho / max(self.half, 1e-9) - 0.9 * p.wool, 0.0) / 0.10) ** 2) * (s > self.length - self.dome) if p.wool > 0.0 else np.zeros(len(s))
+        depth = depth * (1.0 - 0.8 * wool)                                # felt fills the grooves of the crown
         rings, ribs = w.shape
         width = 2.0 * np.pi * self.half / self.count
         m = int(np.clip(2 * np.ceil(0.5 * width / (2.4 * grain.min())), 2, 14))
         i = np.arange(m) / m
         x = np.abs(2.0 * i - 1.0)
+        if width < 0.5 * grain.min():                                     # ribs too fine to see: a round stem of their mean height
+            m, i, x = 1, np.zeros(1), np.full(1, 0.55)
         left, share, wander = self.bearings(s, w)
         theta = left[..., None] + share[..., None] * i
         full = w * (1.0 + 0.10 * (chance(self.rib_id, 31, seed) - 0.5))[None]
@@ -294,7 +302,7 @@ class Stem:
         center, frame = self.at(rise)
         local = np.stack([reach * np.cos(theta), reach * np.sin(theta), np.zeros_like(reach)], -1)
         if not self.arm:                                                  # so that the plant stands on a slope as well
-            center = center - np.where(np.arange(rings) == 0, 1.2 * self.half, 0.0)[:, None] * UP
+            center = center - np.where(np.arange(rings) == 0, self._buried(), 0.0)[:, None] * UP
         points = center[:, None, None] + np.einsum("rij,rknj->rkni", frame, local)
         index = np.arange(rings * ribs * m).reshape(rings, ribs, m)
         # ribs that have not begun take up no room: their points are those of the next groove
@@ -309,15 +317,20 @@ class Stem:
         ref = 0.5 * p.girth * (p.arm_girth if self.arm else 1.0)
         fuzz = spines.veil(eyes.grain(center, rho), p.spine_width)
         tip = np.interp(sigma, self.sigma, self.sigma[-1] - self.sigma)
-        wool = np.exp(-(np.maximum(rho / max(self.half, 1e-9) - 0.9 * p.wool, 0.0) / 0.10) ** 2) * (s > self.length - self.dome) if p.wool > 0.0 else np.zeros(rings)
         if p.wool > 0.0:
-            puff = 0.045 * self.half * wool[:, None] * (1.0 + 0.6 * np.sin(5.0 * theta.reshape(rings, -1) + 9.0 * rho[:, None] / self.half))
+            puff = 0.035 * self.half * wool[:, None] * (1.0 + 0.25 * np.sin(5.0 * theta.reshape(rings, -1) + 9.0 * rho[:, None] / self.half))
             points = points + (puff[..., None] * frame[:, None, :, 2]).reshape(points.shape)
         each = lambda v: np.broadcast_to(np.asarray(v)[:, None, None], (rings, ribs, m)).reshape(-1)
         return Surface.of(f"stem_{self.number}", "skin", points.reshape(-1, 3), faces.reshape(-1, 4), {
             "gs_rest": (np.stack([ref * np.cos(theta), ref * np.sin(theta), np.broadcast_to(s[:, None, None], theta.shape)], -1) + spot).reshape(-1, 3),
             "gs_rib": np.broadcast_to(np.where(w[..., None] > 0.0, x, 1.0), theta.shape).reshape(-1), "gs_tip": each(tip), "gs_years": each(skin["years"]),
             "gs_cork": each(cork), "gs_fuzz": each(fuzz), "gs_wool": each(wool), "gs_scar": scar.reshape(-1)})
+
+    def _buried(self) -> float:
+        """How far the foot has to go on below its lowest ring to meet the ground all around."""
+        a = np.linspace(0.0, 2.0 * np.pi, 12, endpoint=False)
+        low = float(np.min(self.plant.place.floor(self.half * np.cos(a), self.half * np.sin(a))))
+        return (0.75 if self.plant.place.copied else 0.05) * self.half + max(-low - self.sunk, 0.0)
 
     def _holes(self) -> list[dict]:
         """Nest holes: where, how wide and how far they are open yet."""

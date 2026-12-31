@@ -192,7 +192,7 @@ class Rosette:
         """Points of every leaf at places ``q`` along and ``c`` across it (-1 to 1), on its upper face where ``layer`` is 1 and its lower one where
         it is -1. Returns them with the way out of the leaf there."""
         p = self.p
-        middle, along, across, up = self._middle(head, q)
+        middle, _, across, up = self._middle(head, q)
         lean = 0.82 + 0.36 * self.water
         w = self._smooth_outline(q)
         half = 0.5 * p.leaf_width * head.length[:, None] * w[None] * (1.0 - 0.45 * head.dead[:, None])
@@ -231,7 +231,7 @@ class Rosette:
             made.append(Surface.of("leaves", "leaf", points.reshape(-1, 3), sheet_faces(rows, cols, n, closed=True), {
                 "gs_rest": (np.stack([0.5 * p.leaf_width * head.length[:, None, None] * wide[None, :, None] * cc, 0.01 * ll, meters], -1)
                             + 20.0 * np.stack([chance(head.ids, 530 + k, self.seed) for k in range(3)], -1)[:, None, None]).reshape(-1, 3),
-                "gs_along": qq.reshape(-1), "gs_side": cc.reshape(-1), "gs_upper": ll.reshape(-1), "gs_meters": meters.reshape(-1),
+                "gs_along": qq.reshape(-1), "gs_side": cc.reshape(-1), "gs_meters": meters.reshape(-1),
                 "gs_dead": each(head.dead), "gs_young": each(1.0 - ramp(head.past, 4.0, 0.5 * head.keep)), "gs_rand": each(chance(head.ids, 534, self.seed))}))
             if p.tip_spine > 0.0:
                 horns.append(self._tips(head))
@@ -428,7 +428,7 @@ def _bells(at, way, size, opened, wilt, bud, petal, brown, wide: float, fine: bo
     t = np.array([0.0, 0.10, 0.35, 0.70, 0.88, 1.0]) if fine else np.array([0.0, 0.3, 0.8, 1.0])
     closed = np.interp(t, [0.0, 0.1, 0.4, 0.8, 1.0], [0.25, 0.62, 0.85, 0.72, 0.05])
     spread_ = np.interp(t, [0.0, 0.1, 0.4, 0.8, 1.0], [0.25, 0.62, 0.80, 0.95, 1.65])
-    r = 0.5 * wide * size[:, None] * (closed + (spread_ - closed) * opened[:, None] * 1.0) * (1.0 - 0.6 * wilt[:, None])
+    r = 0.5 * wide * size[:, None] * (closed + (spread_ - closed) * opened[:, None]) * (1.0 - 0.6 * wilt[:, None])
     a = 2.0 * np.pi * np.arange(sides) / sides
     lobe = 1.0 - 0.35 * (np.arange(sides) % 2) * (1.0 if fine else 0.0)
     f = frames(way, np.cross(way, [0.3, 0.2, 0.9]))

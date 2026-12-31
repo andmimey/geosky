@@ -382,3 +382,7 @@ takes under a minute at `draft` quality and five to ten at `preview`. A stand of
 shyness takes 3 seconds to grow to 20 years, half a minute to 40, one minute to 60 and under three to
 100; the younger ages come up on the way. Trees over 60 years, and scatters of dozens of old trees, are slow: use
 `copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.
+
+A cactus or succulent grows in well under a second and is drawn in one to six. An old saguaro or organ pipe with the camera
+a meter away takes 5 to 20 seconds and up to 9 million triangles, before its spines, which are copies. At 100 m any of
+them costs less than 60,000.

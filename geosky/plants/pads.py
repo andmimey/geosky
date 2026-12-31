@@ -103,6 +103,7 @@ class Pads:
         p, seed = self.p, self.seed
         c = lambda pad, k: float(chance(np.array([pad]), 400 + k, seed)[0])
         born, parent, rim, size = [0.0], [-1], [0.0], [self._size_at(0.0)]
+
         def upright(k: int) -> tuple[np.ndarray, np.ndarray]:
             """Foot and frame of a pad that comes from the ground."""
             a, spin = k * 2.39996 + c(k, 1), np.pi * c(k, 8)

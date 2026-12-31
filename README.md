@@ -246,7 +246,7 @@ geosky is written from the published work on how trees grow and how to compute i
 - F. E. Putz, G. G. Parker and R. M. Archibald, "Mechanical abrasion and intercrown spacing", American
   Midland Naturalist 112, 1984. Why neighboring crowns keep apart.
 
-The cloud, terrain, grass and rock modules name their sources in their own files.
+The cloud, terrain, grass, rock and plant modules name their sources in their own files.
 
 ## For agents
 

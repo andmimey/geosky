@@ -51,14 +51,15 @@ def _skin(g: Graph, p) -> None:
     """The skin of a cactus stem: young green at the tip, waxy and duller below, cork at the foot of an old plant."""
     rest, rib, tip = _vector(g, "gs_rest"), g.attribute("gs_rib"), g.attribute("gs_tip")
     cork, fuzz, wool, scar = (g.attribute(f"gs_{k}") for k in ("cork", "fuzz", "wool", "scar"))
-    x, y, z = g.split(rest)
     broad = g.noise(rest, 3.0, 4.0, 0.6)
     patch = g.noise(rest, 14.0, 5.0, 0.65)
     fine = g.noise(rest, 160.0, 4.0, 0.7)
     pores = g.voronoi(rest, 900.0)
     old, young = hex_rgb(p.color), hex_rgb(p.color_young)
     color = g.mix(g.step(tip, 0.02, 1.6 * max(p.girth, 0.05), 1.0, 0.0), old, young)
-    color = g.scale_color(color, g.add(0.80, g.mul(0.22, broad), g.mul(0.20, patch)))
+    mottle = g.noise(rest, 55.0, 5.0, 0.7)
+    crease = g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 7.0)), 22.0, 4.0, 0.65)       # the skin wrinkles across the stem
+    color = g.scale_color(color, g.add(0.62, g.mul(0.22, broad), g.mul(0.24, patch), g.mul(0.30, mottle)))
     # yellower where the sun has burnt the ribs
     color = g.mix(g.mul(g.step(broad, 0.50, 0.70), g.step(rib, 0.7, 0.1), 0.30), color, g.vector("MULTIPLY", color, (1.45, 1.18, 0.72)))
     # wax lies on the flanks and is rubbed off along the ridge; it is whitest where one looks along the skin
@@ -71,6 +72,8 @@ def _skin(g: Graph, p) -> None:
         spots = g.mul(g.step(speck, 0.20, 0.10), g.step(g.noise(rest, 7.0, 3.0), 0.66 - 0.16 * p.blemish, 0.74 - 0.16 * p.blemish))
         frost = g.mul(g.step(g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.45)), 5.2, 6.0, 0.72), 0.70 - 0.10 * p.blemish, 0.76 - 0.10 * p.blemish), g.step(rib, 0.75, 0.2), 0.8)
         color = g.mix(g.math("MAXIMUM", spots, g.mul(frost, p.blemish)), color, SCAB)
+        nicks = g.step(g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.35)), 95.0, 3.0, 0.6), 0.74 - 0.05 * p.blemish, 0.80 - 0.05 * p.blemish)
+        color = g.mix(g.mul(nicks, 0.7), color, g.scale_color(SCAB, 1.25))
     # cork: gray-brown, split lengthwise into plates
     plates = g.voronoi(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.28)), 55.0, feature="DISTANCE_TO_EDGE")
     bark = g.mix(g.step(plates, 0.0, 0.14), CORK_DARK, g.scale_color(CORK, g.add(0.65, g.mul(0.8, patch))))
@@ -82,9 +85,10 @@ def _skin(g: Graph, p) -> None:
     # from far off the spines are a veil over the ridges
     row = g.mul(fuzz, g.step(rib, 0.60, 0.05), g.invert(g.mul(cork, 0.8)))
     veil = g.mix(g.step(tip, 0.01, 0.35 * max(p.girth, 0.05), 1.0, 0.0), hex_rgb(p.spine_color), hex_rgb(p.spine_young))
-    color = g.mix(g.mul(row, 0.52), color, veil)
+    # half of them stand in the shade of the others
+    color = g.mix(g.mul(row, 0.46), color, g.scale_color(veil, 0.70))
     rough = g.mix_value(ragged, g.step(patch, 0.3, 0.7, 0.42, 0.58), 0.92)
-    relief = g.add(g.mul(fine, 0.0006), g.mul(pores, 0.00012), g.mul(patch, 0.0012), g.mul(ragged, g.step(plates, 0.0, 0.12), 0.0045))
+    relief = g.add(g.mul(fine, 0.0006), g.mul(pores, 0.00012), g.mul(patch, 0.0012), g.mul(crease, 0.0022), g.mul(mottle, 0.0010), g.mul(ragged, g.step(plates, 0.0, 0.12), 0.0045))
     if p.wool > 0.0:
         curls = g.noise(rest, 420.0, 5.0, 0.75, 1.5)
         color = g.mix(wool, color, g.scale_color(hex_rgb(p.wool_color), g.step(curls, 0.25, 0.75, 0.70, 1.15)))
@@ -157,7 +161,7 @@ def _pad(g: Graph, p) -> None:
 def _leaf(g: Graph, p) -> None:
     """A thick leaf: bloom of wax, the prints of its neighbor's teeth, a horny edge, a dry tip, and straw when it is dead."""
     rest = _vector(g, "gs_rest")
-    along, side, upper, meters, dead, young, own = (g.attribute(f"gs_{k}") for k in ("along", "side", "upper", "meters", "dead", "young", "rand"))
+    along, side, meters, dead, young, own = (g.attribute(f"gs_{k}") for k in ("along", "side", "meters", "dead", "young", "rand"))
     aside = g.math("ABSOLUTE", side)
     fibre = g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.03)), 420.0, 3.0, 0.6)
     broad = g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.35)), 9.0, 4.0, 0.6)

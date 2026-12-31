@@ -1,7 +1,7 @@
 {
   "name": "desert", "seed": 4, "season": 0.39,
   "sky": {"sun_elevation": 24, "sun_azimuth": 245, "high_clouds": 0.25},
-  "terrain": {"preset": "flat", "relief": 5, "feature_size": 120, "dryness": 0.9, "bare_soil": 0.85,
+  "terrain": {"preset": "flat", "relief": 5, "feature_size": 120, "dryness": 0.9, "bare_soil": 0.85, "sand": 0.45,
               "micro_relief": 0.06, "horizon_relief": 140, "visibility": 40},
   "plants": [
     {"species": "saguaro", "age": 140, "seed": 3, "position": [0, 0]},

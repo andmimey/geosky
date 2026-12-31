@@ -58,13 +58,15 @@ class Moment:
 @dataclass
 class Place:
     """Where a plant grows. ``ground_at(x, y)`` gives heights in the world and is None for a level plane at 0. ``wood`` holds
-    the skeletons of the scene's trees, ``stones`` its rocks as Blender objects and ``obstacles`` the solids of the spec."""
+    the skeletons of the scene's trees, ``stones`` its rocks as Blender objects and ``obstacles`` the solids of the spec. ``copied`` says that the plant is repeated on ground it
+    knows nothing about."""
 
     origin: np.ndarray = field(default_factory=lambda: np.zeros(3))
     ground_at: object = None
     wood: list = field(default_factory=list)
     stones: list = field(default_factory=list)
     obstacles: list = field(default_factory=list)
+    copied: bool = False
 
     def floor(self, x, y) -> np.ndarray:
         """Height of the ground at ``x``, ``y``, all three counted from the origin."""

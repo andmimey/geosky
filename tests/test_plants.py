@@ -192,6 +192,24 @@ def test_a_far_plant_costs_little():
         assert far < 60_000, name
 
 
+def test_a_copy_near_the_camera_is_drawn_finely():
+    """The original stands 60 m away, a copy of it at half size, turned a quarter, 2 m from the camera."""
+    view = Eyes(np.array([[0.0, 0.0, 1.5]]), np.array([0.7 / 960]))
+    alone = view.seen_from_copies([], (0.0, 60.0, 0.0))
+    copied = view.seen_from_copies([((0.0, 2.0, 0.0), np.pi / 2, 0.5)], (0.0, 60.0, 0.0))
+    assert np.allclose(alone.points, [[0.0, -60.0, 1.5]])
+    assert np.allclose(copied.points[1], [-4.0, 0.0, 3.0])               # in the meters of the plant, before it is halved and turned
+    plant = grow("golden_barrel")
+    assert triangles(plant, copied) > 5 * triangles(plant, alone)
+
+
+def test_a_plant_on_a_slope_shows_no_gap_under_its_foot():
+    kind = species.resolve({"species": "saguaro"})
+    slope = Place(np.array([0.0, 0.0, 0.0]), lambda x, y: 0.4 * np.asarray(x))
+    plant = kind["module"].grow(kind["params"], Moment(100, 0.4), 3, slope)
+    assert body(plant, eyes(plant))[:, 2].min() < -0.4 * 0.9 * plant.stems[0].half
+
+
 def test_spines_stand_in_rows_on_the_ribs():
     plant = grow("golden_barrel", age=45)
     spines = next(p for p in plant.parts(eyes(plant, 1.5)) if isinstance(p, Scatter) and p.name == "spines")
