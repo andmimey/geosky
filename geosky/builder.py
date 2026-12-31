@@ -107,6 +107,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     ground_obj = None
     river, stage = None, (0.0, 0.0)
     wood, stones = [], []             # what a drop of water can land on
+    grown: list = []
 
     def timed(label):
         class _T:
@@ -222,6 +223,14 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 if subject:
                     subjects.extend(res["objects"])
         report["parts"]["rocks"] = rock_reports
+
+    # ---- climbers, on the trees and rocks that stand by now
+    if spec.get("climbers"):
+        from .climbers.entries import build_all
+        with timed("climbers"):
+            res = build_all(spec["climbers"], grown, wood, stones, height_at, [t["seed"] for t in spec["trees"]], scene.collection("climbers"))
+        report["parts"]["climbers"] = res["reports"]
+        subjects.extend(res["subjects"])
 
     # ---- cameras first, so grass can be limited to what is seen
     cameras = _cameras(spec, subjects, ground_obj, height_at, report, river, stage, camera_pins)

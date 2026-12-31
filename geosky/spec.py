@@ -19,6 +19,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "grass": {"preset": "meadow"},
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "climbers": [{"species": "ivy", "on": "trees.0", "age": 25}],   # or on a rock, the ground or a wall
       "clouds": {"preset": "fair_weather"},
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
       "neighbors": {"distance": 6},         # shade as if the trees stood in a wood
@@ -53,7 +54,7 @@ import random
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
-PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "water", "climbers", "cameras",
          "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence")
 
 
@@ -240,6 +241,9 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     for key in water:
         notes.append(f"water.{key} ignored (known: drop)")
     out["trees"] = expand_trees(as_list(spec.get("trees")), out["seed"], season, notes, base_dir)
+    if spec.get("climbers"):
+        from .climbers.entries import normalize as climbing
+        out["climbers"] = climbing(as_list(spec["climbers"]), out["seed"], season, notes)
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):
         cam.setdefault("name", "main" if i == 0 else f"view{i + 1}")
