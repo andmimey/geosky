@@ -12,7 +12,7 @@
   "trees": [
     {
       "species": "english_oak",
-      "age": 70,
+      "age": 45,
       "seed": 9,
       "position": [
         16,
@@ -21,10 +21,10 @@
     },
     {
       "species": "silver_birch",
-      "count": 5,
+      "count": 4,
       "age_range": [
-        25,
-        40
+        18,
+        28
       ],
       "area": {
         "center": [
@@ -41,16 +41,13 @@
   "people": [
     {
       "count": 30,
+      "who": "world",
       "area": {
         "view": "meadow",
         "near": 8,
         "far": 150
       },
-      "spacing": 2,
-      "age_range": [
-        20,
-        75
-      ]
+      "spacing": 2
     }
   ],
   "cameras": [

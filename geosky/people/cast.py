@@ -29,12 +29,12 @@ ROOM, HEADROOM = 0.32, 2.0
 #: steepest ground anyone is put on, in degrees
 STEEP = 30.0
 #: what the people of a group do, unless it says
-HABITS = {"area": (("stand", 0.42), ("hands_on_hips", 0.08), ("walk", 0.30), ("sit_ground", 0.14), ("look_up", 0.06)), "path": (("walk", 1.0),)}
+HABITS = {"area": (("stand", 0.36), ("hands_on_hips", 0.07), ("walk", 0.27), ("sit_ground", 0.26), ("look_up", 0.04)), "path": (("walk", 1.0),)}
 
 
 @dataclass
 class PeopleParams(ParamSet):
-    who: dict = P(None, doc="Kept for a mix of people given as weights, for one person or a group. Not used yet.", group="who")
+    who: dict = P(None, doc='A mix of weights to draw people from: {"sex": {"woman": 1, "man": 1}, "ancestry": {...}, "age": [25, 60], "build": {...}}, or the name of one, such as "large_city". `geosky params population` lists the fields. What else is given here (look, age, skin, hair, eyes, traits) wins over it. Left out, a group is a broad mix of the world.', group="who")
     look: str = P("", doc="woman or man, the traits to start from. Left out, the seed decides.", group="who")
     seed: int = P(None, 0, None, "Who it is: another number is another person of the same look.", "who")
     variety: float = P(0.6, 0.0, 1.2, "How far people of one look differ. 0 is the ordinary one, above 1 are rare shapes.", "who")
@@ -57,10 +57,10 @@ class PeopleParams(ParamSet):
     path: list = P(None, doc="Points [[x, y], ...] a group walks along, both ways.", group="group")
     path_width: float = P(1.6, 0.0, 50.0, "How wide that path is, in meters.", "group")
     spacing: float = P(1.6, 0.5, 100.0, "Least distance between people who do not belong together, in meters.", "group")
-    together: float = P(0.45, 0.0, 1.0, "Share of a group in twos and threes who face each other or walk side by side.", "group")
+    together: float = P(0.6, 0.0, 1.0, "Share of a group in twos and threes who face each other or walk side by side.", "group")
     skin_range: list = P([0.05, 0.85], doc="Lightest and darkest skin drawn in a group.", group="group")
     subject: bool = P(None, doc="true: cameras without a place of their own frame this person or group. In a scene of nothing but people they do anyway.", group="detail")
-    age_range: list = P(None, doc="Youngest and oldest of a group, such as [20, 75]. Left out, all are young adults, a few of them gray.", group="group")
+    age_range: list = P(None, doc="Youngest and oldest of a group, such as [20, 75]. Left out, as common as they are.", group="group")
     detail: str = P("auto", doc='"auto" draws each person as finely as the cameras need. "full", or 1 to 4 (400 points), says it yourself.', group="detail")
 
 
@@ -86,8 +86,11 @@ def entries(value, notes: list) -> list[dict]:
             wrong = [str(v) for v in (asked if isinstance(asked, (list, tuple)) else [asked]) if v not in choices]
             if wrong:
                 raise ValueError(f"people[{n}].{key}: {', '.join(wrong)} is not known; there are {', '.join(choices)}")
-        if entry.pop("who", None) is not None:
-            notes.append(f"people[{n}].who is kept for mixes of people and does nothing yet; look, age, skin and hair say who it is")
+        if entry.get("who") is not None:
+            if _population() is None:
+                notes.append(f"people[{n}].who needs geosky/people/population.py, which is not here; look, age, skin and hair say who it is")
+            else:
+                _population().read({"preset": entry["who"]} if isinstance(entry["who"], str) else entry["who"])            # what is wrong is said now
         if "path" in entry and (not isinstance(entry["path"], (list, tuple)) or len(entry["path"]) < 2):
             raise ValueError(f"people[{n}].path needs two or more points [x, y]")
         if entry.get("detail", "auto") not in ("auto", "full", 1, 2, 3, 4):
@@ -112,7 +115,7 @@ class Person:
     moment: int | None = None
     variety: float = 0.6
     age: float | None = None
-    identity: object = None
+    identity: object = None                                                  # numbers, or a ``Who`` of population.py
     traits: dict = field(default_factory=dict)
     skin: dict = field(default_factory=dict)
     hair: dict = field(default_factory=dict)
@@ -201,10 +204,56 @@ def linear(color) -> tuple:
     return tuple(float(v) for v in color)
 
 
-def draw_who(entry: dict, seed: int, group: bool) -> dict:
-    """WHO somebody is, and nothing else: look, variety, traits, age, skin, hair, eyes and, if it is known already, the ``identity`` numbers.
-    What the entry gives stays; the rest is drawn. Where people stand and what they do does not come in here, so another way of drawing
-    people can take this one's place (``who`` in an entry is kept for a mix of weights)."""
+def draw_who(entry: dict, seeds: list, group: bool) -> list[dict]:
+    """WHO people are, and nothing else, a dict for each seed: look, variety, traits, age, skin, hair, eyes and ``identity``. Where people stand and
+    what they do does not come in here.
+
+    With ``population.py`` a group, and one person with a ``who``, are drawn from that mix of weights ("world" if none is given); what else the
+    entry says wins over it. Without that module, and for one person without ``who``, the short way of ``_plain_who`` does."""
+    people = _population() if group or entry.get("who") is not None else None
+    if people is None:
+        return [_plain_who(entry, seed, group) for seed in seeds]
+    mix = entry.get("who") or {}
+    mix = {"preset": mix} if isinstance(mix, str) else dict(mix)
+    weights = lambda v: {str(one): v.count(one) for one in v} if isinstance(v, (list, tuple)) else v
+    if entry.get("look"):
+        mix["sex"] = weights(entry["look"])
+    if entry.get("age_range") and group:
+        mix["age"] = list(entry["age_range"])
+    if entry.get("variety") is not None:
+        mix["variety"] = entry["variety"]
+    for key in ("skin", "hair", "eyes", "traits", "age"):
+        if entry.get(key) is not None and not isinstance(entry[key], (list, tuple)):
+            mix[key] = entry[key]
+    drawn = people.draw_group(None, mix, len(seeds), seeds[0]) if group else [people.draw(None, mix, seeds[0])]
+    out = []
+    for one, seed in zip(drawn, seeds):
+        rng = np.random.default_rng([seed, 2203])
+        skin, hair, age = dict(one.skin), dict(one.hair), one.age
+        if isinstance(entry.get("skin"), (list, tuple)):                      # a list: everybody draws one
+            asked = _one(entry["skin"], rng)
+            skin.update(asked if isinstance(asked, dict) else {"melanin": float(asked)})
+        elif group and "skin_range" in entry and entry.get("skin") is None:
+            skin["melanin"] = float(np.clip(skin.get("melanin", 0.3), *sorted(entry["skin_range"])))
+        if isinstance(entry.get("hair"), (list, tuple)):
+            asked = _one(entry["hair"], rng)
+            hair.update(asked if isinstance(asked, dict) else {"style": asked})
+        if isinstance(entry.get("age"), (list, tuple)):
+            age = float(_one(entry["age"], rng))
+        out.append(dict(look=one.look, variety=0.0, traits={}, age=age, skin=skin, hair=hair, eyes=dict(one.eyes), identity=one))
+    return out
+
+
+def _population():
+    try:
+        from . import population
+    except ImportError:
+        return None
+    return population
+
+
+def _plain_who(entry: dict, seed: int, group: bool) -> dict:
+    """Someone drawn from the entry alone: a look, a skin and a haircut that go together."""
     rng = np.random.default_rng([seed, 2203])
     look = _one(entry.get("look") or list(LOOKS), rng)
     skin = _one(entry.get("skin"), rng)
@@ -232,9 +281,13 @@ def draw_who(entry: dict, seed: int, group: bool) -> dict:
     return dict(look=look, variety=float(entry.get("variety", 0.6)), traits=dict(entry.get("traits") or {}), age=age, skin=skin, hair=hair, eyes=eyes)
 
 
-def _somebody(entry: dict, n: int, k: int, seed: int, group: bool) -> dict:
+def _seed(entry: dict, n: int, k: int, seed: int) -> int:
+    return int(entry["seed"]) + k if entry.get("seed") is not None else seed * 1000 + 131 * n + k
+
+
+def _somebody(entry: dict, n: int, k: int, seed: int, group: bool, who: dict) -> dict:
     """Everything about a person but where: who it is, and what they wear and do."""
-    own = int(entry["seed"]) + k if entry.get("seed") is not None else seed * 1000 + 131 * n + k
+    own = _seed(entry, n, k, seed)
     rng = np.random.default_rng([own, 4409])
     suit = entry.get("suit")
     if isinstance(suit, (list, tuple)) and suit and not isinstance(suit[0], (int, float)):
@@ -244,7 +297,7 @@ def _somebody(entry: dict, n: int, k: int, seed: int, group: bool) -> dict:
         suit = tuple(float(v) for v in base * (np.exp(rng.normal(0.0, 0.16)) if group else 1.0) * (1 + (rng.normal(0.0, 0.05, 3) if group else 0)))
     elif suit is not False:
         suit = linear(suit)
-    return dict(entry=n, seed=own, **draw_who(entry, own, group), hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
+    return dict(entry=n, seed=own, **who, hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
                 expression=_one(entry.get("expression", "relaxed"), rng), look_at=entry.get("look_at"), detail=entry.get("detail", "auto"),
                 moment=entry.get("moment"))
 
@@ -263,7 +316,7 @@ def draw(given: list[dict], seed: int, site: Site, notes: list, views: dict | No
         if "count" in entry:
             out += _group(entry, n, seed, site, notes, views or {})
             continue
-        who = _somebody(entry, n, 0, seed, False)
+        who = _somebody(entry, n, 0, seed, False, draw_who(entry, [_seed(entry, n, 0, seed)], False)[0])
         rng = np.random.default_rng([who["seed"], 71])
         pose = entry.get("pose") or "stand"
         pose = _one(pose, rng)
@@ -290,6 +343,7 @@ def _group(entry, n, seed, site, notes, views) -> list[Person]:
     poses = entry.get("pose")
     poses = (poses,) if isinstance(poses, str) and poses else poses
     out, tries = [], 0
+    who = draw_who(entry, [_seed(entry, n, k, seed) for k in range(count)], True)
 
     def spot():
         if path is not None:
@@ -314,7 +368,7 @@ def _group(entry, n, seed, site, notes, views) -> list[Person]:
 
     def add(x, y, facing, pose):
         k = len(out)
-        out.append(Person(name=f"person_{n + 1}_{k + 1}", position=[float(x), float(y)], facing=float(facing) % 360.0, pose=pose, **_somebody(entry, n, k, seed, True)))
+        out.append(Person(name=f"person_{n + 1}_{k + 1}", position=[float(x), float(y)], facing=float(facing) % 360.0, pose=pose, **_somebody(entry, n, k, seed, True, who[k])))
 
     while len(out) < count and tries < count * 120:
         tries += 1
@@ -323,8 +377,8 @@ def _group(entry, n, seed, site, notes, views) -> list[Person]:
             continue
         pose = str(_one(poses, rng)) if poses else habits[int(rng.choice(len(habits), p=[h[1] for h in habits]))][0]
         size = 1
-        if rng.random() < float(entry.get("together", 0.45)) * 0.62:                          # as many people as groups of 2 and 3 have
-            size = min(2 + int(rng.random() < 0.3), count - len(out))
+        if rng.random() < float(entry.get("together", 0.6)) * 0.62:                          # as many people as groups of 2 and 3 have
+            size = min(2 + int(rng.random() < 0.4), count - len(out))
         if size == 1:
             add(x, y, facing, pose)
             site.take(x, y, spacing)
@@ -345,7 +399,7 @@ def _group(entry, n, seed, site, notes, views) -> list[Person]:
         if any(site.problem(mx, my, spacing=min(spacing, 1.0)) for mx, my, _ in members):
             continue
         for mx, my, turned in members:
-            add(mx, my, turned, pose)
+            add(mx, my, turned, "hands_on_hips" if pose == "stand" and not poses and rng.random() < 0.15 else pose)
         for mx, my, _ in members:
             site.take(mx, my, spacing)
     if len(out) < count:

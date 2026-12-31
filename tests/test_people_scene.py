@@ -76,14 +76,32 @@ def test_people_of_a_group_differ_and_no_suit_looks_like_skin():
 
 def test_who_somebody_is_does_not_depend_on_where_they_are_or_what_they_do(monkeypatch):
     given = cast.entries([{"count": 5}], [])
-    monkeypatch.setattr(cast, "draw_who", lambda entry, seed, group: dict(look="man", variety=0.0, traits={}, age=40, skin={"melanin": 0.5}, hair={}, eyes={}, identity=[seed]))
+    monkeypatch.setattr(cast, "draw_who", lambda entry, seeds, group: [dict(look="man", variety=0.0, traits={}, age=40, skin={"melanin": 0.5}, hair={}, eyes={}, identity=[seed]) for seed in seeds])
     swapped = cast.draw(given, 2, cast.Site(), [])
     monkeypatch.undo()
     plain = cast.draw(given, 2, cast.Site(), [])
     assert [(p.position, p.pose, p.suit) for p in swapped] == [(p.position, p.pose, p.suit) for p in plain]
     assert all(p.look == "man" and p.identity == [p.seed] for p in swapped)
+
+
+def test_without_population_a_mix_only_makes_a_note(monkeypatch):
+    monkeypatch.setattr(cast, "_population", lambda: None)
     notes = []
-    assert "who" not in cast.entries([{"who": {"sex": {"woman": 1}}}], notes)[0] and len(notes) == 1
+    given = cast.entries([{"count": 12, "who": {"sex": {"woman": 1}}}], notes)
+    assert len(notes) == 1 and "population" in notes[0]
+    assert len(cast.draw(given, 1, cast.Site(), notes)) == 12
+
+
+def test_a_mix_of_people_is_drawn_and_what_is_given_wins():
+    pytest.importorskip("geosky.people.population")
+    draw = lambda entry: cast.draw(cast.entries([entry], []), 1, cast.Site(), [])
+    people = draw({"count": 20, "who": {"sex": {"woman": 3, "man": 1}, "age": [30, 60]}})
+    assert sum(p.look == "woman" for p in people) in (14, 15, 16) and all(30 <= p.age <= 60 for p in people)
+    assert all(hasattr(p.identity, "settings") for p in people)
+    given = draw({"count": 10, "who": "large_city", "look": "man", "skin": 0.5, "hair": {"style": "crop"}, "age": 44})
+    assert all(p.look == "man" and p.skin["melanin"] == pytest.approx(0.5) and p.hair["style"] == "crop" and p.age == 44 for p in given)
+    alone = draw({"who": {"age": "old"}, "seed": 3})[0]
+    assert alone.age >= 60 and alone.look in cast.LOOKS and draw({"look": "woman", "seed": 3})[0].identity is None
 
 
 def test_walkers_follow_their_path():
@@ -159,3 +177,15 @@ def test_two_people_never_stand_quite_alike(body):
     poses, _, fingers, bodies = body
     a, b = [poses.solve(bodies[0], "stand", seed=s, fingers=fingers)[0] for s in (1, 2)]
     assert np.abs(a - b).max() > 0.03
+
+
+def test_there_is_a_shell_for_every_haircut():
+    from geosky.people import hair, hair_shell
+    with np.load(hair_shell.FILE) as kept:
+        missing = [key for key in hair_shell.keys() if f"{key}/v" not in kept]
+        assert not missing, "run tools/hair_shells.py"
+        for key in hair_shell.keys():
+            v, faces = kept[f"{key}/v"] / 1e4, kept[f"{key}/faces"]
+            assert faces.max() < len(v) and 100 < len(v) < 500 and 1.2 < v[:, 2].max() < 2.0
+    assert hair_shell.key_of(hair.HairParams.from_dict({"style": "crop", "length": 30, "bald": 0.7})) == "crop_32_0.8"
+    assert all(hair_shell.key_of(hair.HairParams.from_dict({"style": k.split("_")[0]})) in hair_shell.keys() for k in hair_shell.keys())

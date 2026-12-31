@@ -23,10 +23,11 @@ To add a pose, add an entry. Its keys:
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from . import hand_pose
-from .surface import unit
 
 LEG = dict(hip=0, knee=4, foot=0, toe=0, out=8, on="flat")
 #: a stride in six moments, the left foot on the ground: it lands, takes the weight, the other leg passes, reaches out, and the heel comes up
@@ -39,6 +40,26 @@ _WALK = [
     ((-7, 4, 0, 0, "flat"), (30, 34, 0, 0, None), (12, 20), (-12, 12)),
     ((-14, 7, -13, 13, "toe"), (30, 9, 12, 0, None), (19, 25), (-21, 10)),
 ]
+
+
+def _cross(a, b):
+    """Of two single vectors; many times faster than NumPy's, which is made for arrays of them."""
+    a0, a1, a2 = a
+    b0, b1, b2 = b
+    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0], float)
+
+
+def unit(v):
+    x, y, z = v
+    return np.asarray(v, float) / max(math.sqrt(x * x + y * y + z * z), 1e-12)
+
+
+def _turn(axis, a):
+    """The matrix of a turn by ``a`` about a unit ``axis``."""
+    x, y, z = map(float, axis)
+    s, c = math.sin(a), 1.0 - math.cos(a)
+    return np.array([[1 - c * (y * y + z * z), c * x * y - s * z, c * x * z + s * y], [c * x * y + s * z, 1 - c * (x * x + z * z), c * y * z - s * x],
+                     [c * x * z - s * y, c * y * z + s * x, 1 - c * (x * x + y * y)]])
 
 
 def _stride(carry, other, arm, far) -> dict:
@@ -71,28 +92,28 @@ SEAT_SINK = 0.012
 
 
 def _rx(a):
-    return hand_pose._matrix([1.0, 0.0, 0.0], np.radians(a))
+    return _turn([1.0, 0.0, 0.0], np.radians(a))
 
 
 def _ry(a):
-    return hand_pose._matrix([0.0, 1.0, 0.0], np.radians(a))
+    return _turn([0.0, 1.0, 0.0], np.radians(a))
 
 
 def _rz(a):
-    return hand_pose._matrix([0.0, 0.0, 1.0], np.radians(a))
+    return _turn([0.0, 0.0, 1.0], np.radians(a))
 
 
 def _between(a, b):
     """The smallest turn that takes direction a to direction b."""
-    axis = np.cross(a, b)
+    axis = _cross(a, b)
     size = np.linalg.norm(axis)
-    return np.eye(3) if size < 1e-9 else hand_pose._matrix(axis / size, np.arctan2(size, a @ b))
+    return np.eye(3) if size < 1e-9 else _turn(axis / size, np.arctan2(size, a @ b))
 
 
 def _frame(along, across):
     along = unit(along)
     across = unit(across - along * (across @ along))
-    return np.stack([along, across, np.cross(along, across)], 1)
+    return np.stack([along, across, _cross(along, across)], 1)
 
 
 class Body:
@@ -174,19 +195,19 @@ class _Work:
         way = target - at[a]
         far = np.linalg.norm(way)
         reach = np.clip(far, abs(long - short) * 1.05 + 1e-4, 0.9995 * (long + short))
-        hinge = np.cross(unit(way), front)
+        hinge = _cross(unit(way), front)
         if np.linalg.norm(hinge) < 0.05:
-            hinge = np.cross(unit(way), front + np.array([0.0, 0.0, 0.3]))
+            hinge = _cross(unit(way), front + np.array([0.0, 0.0, 0.3]))
         hinge = unit(hinge)
         bend = np.arccos(np.clip((long ** 2 + reach ** 2 - short ** 2) / (2 * long * reach), -1, 1))
-        upper = hand_pose._matrix(hinge, bend) @ unit(way)
+        upper = _turn(hinge, bend) @ unit(way)
         self.bones(R, names, upper, unit(reach * unit(way) - long * upper), -hinge if arm else hinge, end)
         return max(far - reach, 0.0)
 
     def bones(self, R, names, upper, lower, hinge, end=None):
         J, rest = self.body.J, self.body.joints
         a, b, c = (J[n] for n in names)
-        own = np.cross(rest[b] - rest[a], [0.0, -1.0, 0.0])
+        own = _cross(rest[b] - rest[a], [0.0, -1.0, 0.0])
         up = _frame(upper, hinge) @ _frame(rest[b] - rest[a], own).T
         low = _frame(lower, hinge) @ _frame(rest[c] - rest[b], own).T
         self.local[a], self.local[b] = R[self.body.parents[a]].T @ up, up.T @ low
@@ -241,7 +262,7 @@ def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | No
         easy = 1.0 + 0.3 * float(rng.uniform(-1, 1)) * vary
         w = _contrapposto(body, soles, weight, easy, rng.uniform(0.0, 0.03) * vary)
         for n in ("hips", "spine_1", "spine_2", "spine_3", "neck", "head", "left_leg", "left_knee", "left_foot", "right_leg", "right_knee", "right_foot"):
-            work.set(n, hand_pose._matrix(unit(w[J[n]] + 1e-12), np.linalg.norm(w[J[n]])))
+            work.set(n, _turn(unit(w[J[n]] + 1e-12), np.linalg.norm(w[J[n]])))
         carries = sides.index(weight)
     else:
         carries = next((k for k, leg in enumerate(legs) if leg["on"] == "flat"), next((k for k, leg in enumerate(legs) if leg["on"]), 0))
@@ -404,20 +425,20 @@ def _arm(work, body, R, at, side, arm, out_by, height, miss):
         turn = _rz(np.degrees(np.arctan2(chest[1, 0], chest[0, 0])))
         out = arm.get("out", out_by)
         upper = turn @ _rx(-arm["swing"]) @ np.array([s * np.sin(np.radians(out)), 0.0, -np.cos(np.radians(out))])
-        hinge = unit(np.cross(upper, turn @ [-0.25 * s, -1.0, 0.0]))
-        lower = hand_pose._matrix(hinge, np.radians(arm["elbow"])) @ upper
+        hinge = unit(_cross(upper, turn @ [-0.25 * s, -1.0, 0.0]))
+        lower = _turn(hinge, np.radians(arm["elbow"])) @ upper
         low = work.bones(R, names, upper, lower, hinge)
         along = unit(low @ (rest[J[names[2]]] - rest[J[names[1]]]))
         palm = low @ own_palm
         want = turn @ np.array([-s, 0.28, 0.0])
         palm, want = unit(palm - along * (palm @ along)), unit(want - along * (want @ along))
-        angle = np.arctan2(np.cross(palm, want) @ along, palm @ want)
-        work.set(names[2], hand_pose._matrix(unit(rest[J[names[2]]] - rest[J[names[1]]]), np.clip(angle, -1.4, 1.4)))
+        angle = np.arctan2(_cross(palm, want) @ along, palm @ want)
+        work.set(names[2], _turn(unit(rest[J[names[2]]] - rest[J[names[1]]]), np.clip(angle, -1.4, 1.4)))
         return
     hip, knee, foot = (at[J[f"{side}_{n}"]] for n in ("leg", "knee", "foot"))
     shoulder = at[J[names[0]]]
     if arm["rest"] == "thigh":
-        up = unit(np.cross(np.cross(knee - hip, [0.0, 0.0, 1.0]), knee - hip))
+        up = unit(_cross(_cross(knee - hip, [0.0, 0.0, 1.0]), knee - hip))
         goal = hip + 0.66 * (knee - hip) + 0.105 * up + [s * 0.012, 0.0, 0.0]
         along, palm, pole = unit(knee - hip + [-0.10 * s, 0.0, 0.0]), -up, np.array([1.0 * s, 0.7, -0.4])
     elif arm["rest"] == "knee":                                                           # the forearm lies over the knee and the hand hangs

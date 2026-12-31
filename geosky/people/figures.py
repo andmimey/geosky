@@ -20,7 +20,7 @@ from dataclasses import replace
 import bpy
 import numpy as np
 
-from . import age as ages, cast, face, hair as hair_shapes, hand_pose, lod, person, poses, skin, suit, traits
+from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, skin, suit, traits
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
@@ -29,12 +29,14 @@ from .skin import SkinParams
 from .surface import Figure, Nearest, step
 
 F = np.float32
-#: heads of hair grown for each cut; everyone at a distance wears one of them
-HEADS = 2
-#: share of the hairs of a whole head that are grown for strands at level 1, and to find the shape of a shell
-STRAND_SHARE, SHELL_SHARE = 0.30, 0.05
-#: cut and shape of a hairstyle: what a head of hair is grown again for. The color is each person's own
-COLOR_KEYS = ("pigment", "red", "gray", "bleach", "vary", "seed")
+#: most heads of hair grown for each style as strands; everyone at level 1 wears the one most like their own
+HEADS = 4
+#: what tells two heads of hair apart there, and how much of it is a clear difference
+STRANDS_LIKE = {"bald": 0.4, "recession": 0.8, "density": 0.5, "wave": 1.5, "volume": 0.7, "length": 25.0, "part": 40.0, "long": 150.0, "afro": 30.0, "tie": 0.6}
+#: solved poses for each pose and look, for everyone too small in the picture to stand on their own feet
+POSES_FAR = 14
+#: share of the hairs of a whole head that are grown for strands at level 1
+STRAND_SHARE = 0.30
 #: quads for the skin of everyone near by together, in one picture: the trees and the grass have to fit as well
 MOST_QUADS = 7e6
 
@@ -78,7 +80,8 @@ def hair_color(pigment, red=0.30, gray=0.0) -> np.ndarray:
     p = -np.log(max(1.0 - float(pigment), 1e-4))
     dark = p * ((1 - red) * np.array([0.506, 0.841, 1.653]) + red * np.array([0.343, 0.733, 1.924]))
     each = np.exp(-HAIR_DEPTH * np.sqrt(dark))
-    return 0.003 + (1 - gray) * HAIR_LIGHT * each + gray * np.array([0.26, 0.25, 0.24])
+    white = gray ** 1.7                                                        # few white hairs among dark ones hardly show
+    return 0.002 + (1 - white) * HAIR_LIGHT * each + white * np.array([0.30, 0.28, 0.245])
 
 
 HAIR_DEPTH, HAIR_LIGHT = 3.8, 0.55
@@ -92,25 +95,32 @@ class Heads:
         self.head = np.flatnonzero(baked.figure["head"])
 
     def of(self, params: HairParams, shell: bool):
-        """A cut as a shell, or as strands: no more of them than are drawn at level 1."""
-        head = 0 if shell else params.seed % HEADS
-        if shell:                                                               # what does not change its shape is no reason for another
-            plain = HairParams()
-            params = replace(params, **{k: getattr(plain, k) for k in params.to_dict() if k.startswith(("brow", "lash", "baby")) or k == "density"})
-        key = (shell, head, *((k, str(v)) for k, v in sorted(params.to_dict().items()) if k not in COLOR_KEYS))
-        if key not in self.grown:
-            share = SHELL_SHARE if shell else STRAND_SHARE
-            plain = replace(params, seed=head, gray=0.0, pigment=HairParams().pigment, density=params.density * share, baby=0.0)
-            near = Nearest(self.figure.rest[self.head])
-            strands = [s for s in hair_shapes.grow(self.figure, (), plain) if s.name in ("scalp", "brows")]
-            for s in strands:
-                s.whole, s.middle = len(s) / (share if s.name == "scalp" else 1.0), plain.pigment
-                s.root = near(s.points[:, 0], 4)
-            if not shell:                                                       # where hairs stand close enough to darken the skin
-                far, _ = Nearest(strands[0].points[:, 0])(self.figure.rest, 5, within=0.012)
-                self.under[id(strands)] = step(-far[:, -1], -0.007, -0.003)
-            self.grown[key] = _shell(strands[0].points, near) if shell else strands
-        return self.grown[key]
+        """A cut as a shell, or as strands: no more of them than are drawn at level 1. Growing one takes seconds, so there are only a few of
+        each style, and people get the one most like theirs."""
+        if shell:
+            key = hair_shell.key_of(params)
+            if key not in self.grown:
+                self.grown[key] = hair_shell.load(key, self.figure)
+            return self.grown[key]
+        own = np.array([getattr(params, k, 0.0) / size for k, size in STRANDS_LIKE.items()])
+        pool = self.grown.setdefault(params.style, [])
+        away = [float(np.abs(own - other).sum()) for other, _ in pool]
+        if pool and (min(away) < 0.35 or len(pool) >= HEADS):
+            return pool[int(np.argmin(away))][1]
+        strands, near = self._grow(params, STRAND_SHARE)
+        far, _ = Nearest(strands[0].points[:, 0])(self.figure.rest, 5, within=0.012)            # where hairs are close enough to darken the skin
+        self.under[id(strands)] = step(-far[:, -1], -0.007, -0.003)
+        pool.append((own, strands))
+        return strands
+
+    def _grow(self, params, share):
+        plain = replace(params, gray=0.0, pigment=HairParams().pigment, density=params.density * share, baby=0.0)
+        near = Nearest(self.figure.rest[self.head])
+        strands = [s for s in hair_shapes.grow(self.figure, (), plain) if s.name in ("scalp", "brows")]
+        for s in strands:
+            s.whole, s.middle = len(s) / (share if s.name == "scalp" else 1.0), plain.pigment
+            s.root = near(s.points[:, 0], 4)
+        return strands, near
 
     def carry(self, points, bound, moved, turn, center, to):
         """Points of the ordinary head to a head whose points are ``moved`` by so much, turned about ``center`` and brought ``to``."""
@@ -120,46 +130,6 @@ class Heads:
         by = (moved[index] * w[..., None]).sum(1)
         shape = (len(points),) + (1,) * (points.ndim - 2) + (3,)
         return ((points + by.reshape(shape) - center) @ turn.T + to).astype(F)
-
-
-def _shell(points, near, across: int = 26, up: int = 15):
-    """A closed skin around strands: how far they reach from the middle of the head in every direction, open where none are."""
-    p = points[:, ::2].reshape(-1, 3)
-    roots = points[:, 0]
-    middle = np.array([0.0, 0.5 * (roots[:, 1].min() + roots[:, 1].max()), np.quantile(roots[:, 2], 0.35)])
-    d = p - middle
-    r = np.linalg.norm(d, axis=1)
-    lon = np.arctan2(d[:, 0], -d[:, 1])
-    lat = np.arcsin(np.clip(d[:, 2] / np.maximum(r, 1e-9), -1, 1))
-    low = max(float(np.quantile(lat, 0.004)), -1.35)
-    i = np.clip(((lon + np.pi) / (2 * np.pi) * across).astype(int), 0, across - 1)
-    k = np.clip(((lat - low) / (np.pi / 2 - low) * up).astype(int), 0, up - 1)
-    cell = i * up + k
-    order = np.lexsort((r, cell))
-    start = np.searchsorted(cell[order], np.arange(across * up))
-    count = np.searchsorted(cell[order], np.arange(across * up), side="right") - start
-    size = np.array([math.cos(low + (kk + 0.5) * (np.pi / 2 - low) / up) for kk in range(up)])          # cells near the pole are small
-    full = count.reshape(across, up) / np.maximum(size, 0.06) > 0.10 * np.median((count.reshape(across, up) / np.maximum(size, 0.06))[count.reshape(across, up) > 0])
-    reach = np.where(count > 0, r[order][np.minimum(start + (count * 0.90).astype(int), len(r) - 1)], 0.0).reshape(across, up)
-    # corners take the mean of the full cells around them
-    height, some = np.zeros((across, up + 1)), np.zeros((across, up + 1))
-    for di in (0, -1):
-        for dk in (0, -1):
-            c, f = np.roll(reach, -di, 0), np.roll(full, -di, 0)
-            rows = np.arange(up + 1) + dk
-            ok = (rows >= 0) & (rows < up)
-            height[:, ok] += (c * f)[:, rows[ok]]
-            some[:, ok] += f[:, rows[ok]]
-    height[:, up], some[:, up] = height[:, up].sum(), max(some[:, up].sum(), 1)
-    height /= np.maximum(some, 1)
-    a, b = np.meshgrid(-np.pi + np.arange(across) * 2 * np.pi / across, low + np.arange(up + 1) * (np.pi / 2 - low) / up, indexing="ij")
-    v = middle + height[..., None] * np.stack([np.cos(b) * np.sin(a), -np.cos(b) * np.cos(a), np.sin(b)], -1)
-    n = lambda ii, kk: (ii % across) * (up + 1) + kk
-    faces = np.array([[n(ii, kk), n(ii, kk + 1), n(ii + 1, kk + 1), n(ii + 1, kk)] for ii in range(across) for kk in range(up) if full[ii, kk]], int)
-    used, faces = np.unique(faces, return_inverse=True)
-    v = v.reshape(-1, 3)[used]
-    faces = faces.reshape(-1, 4)
-    return v, np.concatenate([faces[:, [0, 1, 2]], faces[:, [0, 2, 3]]]), near(v, 4)
 
 
 def _rigid(a, b):
@@ -193,7 +163,7 @@ class Stage:
     def __init__(self, entries, seed, site: cast.Site, notes, seat=None, trunk=None):
         self.entries, self.seed, self.site, self.notes, self.seat, self.trunk = entries, seed, site, notes, seat, trunk
         self.people, self.seats, self.near, self.levels, self.lods = [], {}, [], {}, {}
-        self.made, self.posed, self.report, self.free = {}, {}, [], set()
+        self.made, self.posed, self.report, self.free, self.shared = {}, {}, [], set(), {}
         self.model = self.baked = self.heads = self.fingers = None
         self.began = time.time()
 
@@ -271,6 +241,9 @@ class Stage:
 
     def identity(self, p):
         if p.identity is not None:
+            if hasattr(p.identity, "settings"):                                             # a Who of population.py, drawn before there was a body
+                from . import population
+                p.identity = population.identity_of(self.model, p.identity)
             return p.identity
         return traits.design(self.model, {**traits.LOOKS[p.look], **p.traits}, seed=p.seed, variety=p.variety)
 
@@ -301,9 +274,20 @@ class Stage:
         fingers = body.hands() if level == "full" else self.fingers
         seat = self.seats.get(p.name)
         look = self.local(p, p.look_at) if isinstance(p.look_at, (list, tuple)) else None
+        if level == 4 and look is None and seat is None and p.pose != "lean":
+            return body, *self._shared_pose(p, body)
         turns, shift = poses.solve(body, p.pose, seed=p.seed, ground=self.site.around(p), look=look, fingers=fingers, moment=p.moment,
                                    seat=None if seat is None else seat - float(self.site.height(*p.position[:2])), rounds=3 if level == "full" else 2)
         return body, turns, shift
+
+    def _shared_pose(self, p, body):
+        """One of a few solved poses, set on the ground this person stands on."""
+        key = p.pose, p.look, p.moment, p.seed % POSES_FAR
+        if key not in self.shared:
+            self.shared[key] = poses.solve(body, p.pose, seed=p.seed, fingers=self.fingers, moment=p.moment, rounds=2)
+        turns, shift = self.shared[key]
+        v, _ = body(turns, shift)
+        return turns, np.asarray(shift, float) - [0.0, 0.0, float((v[:, 2] - self.site.around(p)(v[:, 0], v[:, 1])).min())]
 
     def point(self, p, part="face"):
         """Where the face or the middle of a person is, in the scene."""
@@ -404,9 +388,8 @@ class Stage:
         rows = small.vertex_indices
         young = {"skin": {}, "hair": {}}
         own = ages.settings(p.age, p.look, int(p.skin.get("seed", 0))) if p.age is not None else young
-        near_age = self._like(own["hair"], p.look) if p.age is not None else young
-        skin_params = SkinParams.from_dict({**own["skin"], **p.skin})                       # one of a few heads of hair, not one for each
-        hair = HairParams.from_dict({**near_age["hair"], **({"gray": own["hair"]["gray"]} if p.age is not None else {}), **p.hair})
+        skin_params = SkinParams.from_dict({**own["skin"], **p.skin})                     
+        hair = HairParams.from_dict({**own["hair"], **p.hair})
         iris = p.eyes.get("iris", EyeParams().iris)
         tint = self.baked.colors(skin_params.melanin, skin_params, iris, hair.pigment, hair.red, hair.gray, rows)
         locks = hair_color(hair.pigment, hair.red, hair.gray)
@@ -420,15 +403,18 @@ class Stage:
         identity_head = self._head_moves(body, small, rows)
         on_head = body.part("head")
         turn, center, to = _rigid(body.rest[on_head], v[on_head].astype(float))
+        if getattr(hair, "beard", 0.0) > 0:
+            tint = tint + (locks - tint) * (min(hair.beard / 3.0, 1.0) * 0.8 * self._beard()[rows])[:, None]
         faces, hairy = small.triangles, np.zeros(len(v))
         if level >= 2:
-            sv, sf, bound = locks_shape
+            sv, sf, bound, shade, edge = locks_shape
             shell = self.heads.carry(sv, bound, identity_head, turn, center, to)
             if level == 2:
                 tint = tint + (locks - tint) * (0.75 * self._brows(rows))[:, None]
             faces = np.concatenate([faces, sf + len(v)])
             v = np.concatenate([v, shell])
-            tint = np.concatenate([tint, np.repeat(locks[None], len(shell), 0)])
+            bare = skin.lab_to_linear(skin.tone_lab(np.array([skin_params.melanin])))[0]
+            tint = np.concatenate([tint, np.where(edge[:, None], 0.5 * (locks + bare), locks * shade[:, None])])
             inside, hairy = np.concatenate([inside, np.full(len(shell), -1.0)]), np.concatenate([hairy, np.ones(len(shell))])
         else:
             under = self.heads.under[id(locks_shape)][rows][:, None]
@@ -458,7 +444,7 @@ class Stage:
                 n = max(int(s.whole * share), 1)
                 points = self.heads.carry(s.points[:n], (s.root[0][:n], s.root[1][:n]), identity_head, turn, center, to)
                 gray = np.random.default_rng([p.seed, 5]).random(n) < hair.gray
-                pigment = np.where(gray, 0.04, np.clip(s.pigment[:n] + hair.pigment - s.middle, 0.02, 0.98))
+                pigment = np.where(gray, 0.013, np.clip(s.pigment[:n] + hair.pigment - s.middle, 0.02, 0.98))
                 drawn.append(replace(s, points=points, radius=s.radius[:n] / share, pigment=pigment, red=hair.red, bleach=hair.bleach if hair.style != "crop" else 0.0))
             for one in face.add_hair(ob, drawn):
                 person._own(one, p.name)
@@ -466,12 +452,6 @@ class Stage:
                     c.objects.unlink(one)
                 collection.objects.link(one)
         return {"ground": self._feet(p, body, v, joints) if level < 3 else [], "height_m": round(float(np.ptp(body.rest[:, 2])), 2)}
-
-    def _like(self, hair, look):
-        """Of a few people of three ages, whoever has lost about as much hair."""
-        if look not in self.made:
-            self.made[look] = [ages.settings(y, look, seed) for y in (30, 55, 75) for seed in ((1, 3) if look == "man" else (1,))]    # 1 keeps most of it, 3 loses it
-        return min(self.made[look], key=lambda one: sum(abs(one["hair"][k] - hair[k]) / size for k, size in (("bald", 1.0), ("recession", 0.65), ("density", 0.3))))
 
     def _plain_cut(self, level):
         """Far off, where the suit ends is worked out once, on the ordinary body."""
@@ -483,6 +463,15 @@ class Stage:
             cut.arm_share = cut.arm_share[rows]
             self.made[key] = cut
         return self.made[key]
+
+    def _beard(self):
+        """Where a beard darkens the face, for whoever is too far off to have hairs in it."""
+        if "beard" not in self.made:
+            f = self.baked.figure
+            hairs = [s for s in hair_shapes.grow(f, (), HairParams.from_dict({"style": "crop", "beard": 6.0, "baby": 0.0, "density": 0.2})) if s.name == "beard"]
+            d, _ = Nearest(hairs[0].points[:, 0])(f.rest, 4, within=0.012) if hairs else (np.full((len(f.rest), 1), np.inf), None)
+            self.made["beard"] = step(-d[:, -1], -0.007, -0.003)
+        return self.made["beard"]
 
     def _brows(self, rows):
         if "brows" not in self.made:
