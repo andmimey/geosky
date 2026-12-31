@@ -135,6 +135,15 @@ class Support:
         """Places on the surface as growth saw it, moved to where the surface is now."""
         return points, normals
 
+    @property
+    def shown(self) -> "Support":
+        """The surface where it is now, which is what places that were carried lie on."""
+        return self
+
+    def crust(self, points: np.ndarray) -> np.ndarray:
+        """How far what is drawn stands out from the surface at places on it, such as the ridges of deep bark."""
+        return np.zeros(len(points))
+
     def start(self, where, count: int, rng) -> np.ndarray:
         raise NotImplementedError
 
@@ -228,11 +237,15 @@ class Wood(Triangles):
 
     kind = "tree"
 
-    def __init__(self, sk, mesh=None, seed: int = 0, ground_at=None, thinnest: float = 0.012, now=None, reach: float = 0.09):
+    def __init__(self, sk, mesh=None, seed: int = 0, ground_at=None, thinnest: float = 0.012, now=None, reach: float = 0.09, bark=None,
+                 relief: float = 0.0):
         points, faces = wood_surface(sk, mesh, seed, thinnest)
         super().__init__(points, faces, ground_at, reach)
         self.sk, self.mesh, self.seed, self.thinnest = sk, mesh, seed, thinnest
         self.now = now if now is not None and now is not sk else None
+        # bark with real depth (``trunk_relief`` of the tree) is moved outward from this surface up to that height
+        self.relief, self.bark = float(relief), bark
+        self._shown = None
         child = np.nonzero((sk.parent >= 0) & (sk.radius >= thinnest))[0]
         self._piece = np.concatenate([[0], child]) if not len(child) else child
         a, b, r = self._ends(sk, self._piece)
@@ -272,6 +285,16 @@ class Wood(Triangles):
     def _middle(self, at: np.ndarray) -> np.ndarray:
         return self.sk.pos[0, :2]
 
+    def crust(self, points: np.ndarray) -> np.ndarray:
+        if not self.relief or self.bark is None or self.bark.crust == "none":
+            return np.zeros(len(points))
+        near = self.near(points)
+        piece = self._of[self.faces[np.maximum(near.face, 0), 0]]
+        # stems lie on the ridges and cross the furrows between them
+        depth = np.minimum((self.sk.radius[piece] / 0.25) ** self.bark.girth_scaling, 1.6) * self.bark.furrow_depth * self.bark.relief
+        low = np.clip((self.relief - (points[:, 2] - self.sk.pos[0, 2])) / 0.15, 0.0, 1.0)
+        return np.where((near.face >= 0) & (self.sk.order[piece] == 0), 0.85 * depth * low, 0.0)
+
     def carry(self, points: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if self.now is None or not len(points):
             return points, normals
@@ -296,6 +319,14 @@ class Wood(Triangles):
         turned = np.where(there[:, None], np.einsum("nij,nj->ni", turn, normals), normals)
         return self._put_back(moved, near.face >= 0), turned
 
+    @property
+    def shown(self) -> Support:
+        if self.now is None:
+            return self
+        if self._shown is None:
+            self._shown = Triangles(*wood_surface(self.now, self.mesh, self.seed, 0.8 * self.thinnest), self.ground_at, self.reach)
+        return self._shown
+
     def _closest_piece(self, points: np.ndarray) -> np.ndarray:
         """The wood that a shoot in the air hangs from, roughly: the piece whose end is closest."""
         out, ends = np.empty(len(points), np.int64), self.sk.pos[self._piece]
@@ -306,9 +337,7 @@ class Wood(Triangles):
 
     def _put_back(self, points: np.ndarray, held: np.ndarray) -> np.ndarray:
         """What was on the bark goes onto the bark as it is now."""
-        if not hasattr(self, "_shown"):
-            self._shown = Triangles(*wood_surface(self.now, self.mesh, self.seed, 0.8 * self.thinnest), self.ground_at, self.reach)
-        near = self._shown.near(points)
+        near = self.shown.near(points)
         return np.where((np.isfinite(near.gap) & (held | (near.gap < 0.0)))[:, None], near.foot, points)
 
 

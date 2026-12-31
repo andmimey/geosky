@@ -25,7 +25,7 @@ CALENDARS: dict[str, Calendar] = {
                     shoots=(0.30, 0.72), second_flush=None, leaf_out=(0.30, 0.45), unfold=0.08, turn=None, leaf_fall=(0.38, 0.60),
                     wood=(0.30, 0.74), branch_fall=(0.0, 0.2)),
     "creeper": Calendar("In leaf by early May, scarlet from the end of September, bare by late November.",
-                        shoots=(0.29, 0.66), second_flush=None, leaf_out=(0.29, 0.38), unfold=0.07, turn=(0.69, 0.82), leaf_fall=(0.79, 0.91),
+                        shoots=(0.29, 0.66), second_flush=None, leaf_out=(0.29, 0.38), unfold=0.07, turn=(0.69, 0.86), leaf_fall=(0.79, 0.92),
                         wood=(0.30, 0.72), branch_fall=(0.0, 0.2)),
     "wisteria": Calendar("In flower in the first half of May, as the leaves unfold; yellow in late October.",
                          shoots=(0.32, 0.68), second_flush=None, leaf_out=(0.325, 0.40), unfold=0.08, turn=(0.78, 0.88), leaf_fall=(0.81, 0.92),
@@ -122,11 +122,11 @@ def _stems(plant, now: float, age: float) -> tuple[Stems, np.ndarray]:
             middle = 0.5 * (pos[np.maximum(before, 0)] + pos[np.maximum(after, 0)])
             pos = pos + give[:, None] * (middle - pos)
         moved = np.nonzero(held & (give > 0.02))[0]
-        near = plant.support.near(pos[moved])
+        near = plant.support.shown.near(pos[moved])
         on = np.isfinite(near.gap)
         pos[moved[on]], normal[moved[on]] = near.foot[on], near.normal[on]
     rise = np.where(held, 1.0 - 0.8 * p.fuse * np.clip(radius / 0.01, 0.0, 1.0), 0.0)
-    pos = pos + (rise * radius)[:, None] * normal
+    pos = pos + (rise * radius + np.where(held, plant.support.crust(pos), 0.0))[:, None] * normal
     heading = pos - pos[np.maximum(before, 0)]
     far = np.linalg.norm(heading, axis=1)
     heading = np.where((far > 1e-5)[:, None], heading / np.maximum(far, 1e-9)[:, None], n.heading[rows])

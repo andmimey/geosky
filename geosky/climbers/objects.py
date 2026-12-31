@@ -209,7 +209,7 @@ def _masonry(name: str, face: str, seed: int):
         one, joint = g.node("ShaderNodeSeparateColor"), brick.outputs["Fac"]
         g.set(one.inputs[0], brick.outputs["Color"])
         tone = one.outputs[0]
-        clay = g.ramp(tone, [hex_rgb(c) for c in ("#6b4034", "#8a5241", "#7d4a3a", "#9a6650", "#83503f")])
+        clay = g.ramp(tone, [hex_rgb(c) for c in ("#6a4c40", "#8a6352", "#7a5748", "#96755f", "#846152")])
         clay = g.scale_color(clay, g.add(0.62, g.add(g.mul(fine, 0.45), g.mul(noise(14.0, 4.0, 23.0), 0.32))))
         lime = g.scale_color(hex_rgb("#a59a85"), g.add(0.7, g.mul(fine, 0.6)))
         color = g.mix(joint, clay, lime)

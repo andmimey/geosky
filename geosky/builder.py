@@ -228,7 +228,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if spec.get("climbers"):
         from .climbers.entries import build_all
         with timed("climbers"):
-            res = build_all(spec["climbers"], grown, wood, stones, height_at, [t["seed"] for t in spec["trees"]], scene.collection("climbers"))
+            res = build_all(spec["climbers"], grown, wood, stones, height_at, spec["trees"], scene.collection("climbers"))
         report["parts"]["climbers"] = res["reports"]
         subjects.extend(res["subjects"])
 

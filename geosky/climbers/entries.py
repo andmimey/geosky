@@ -91,11 +91,11 @@ def _triangles(obj):
     return points.reshape(-1, 3).astype(np.float64) @ matrix[:3, :3].T + matrix[:3, 3], fan(corners, start, total)
 
 
-def build_all(entries: list, trees: list, wood: list, stones: list, height_at=None, seeds=(), collection=None) -> dict:
+def build_all(entries: list, trees: list, wood: list, stones: list, height_at=None, planted=(), collection=None) -> dict:
     """Grow and build every climber of a scene.
 
-    ``trees`` are the scene's grown trees as (tree, resolved spec), ``wood`` their skeletons as they are shown, ``seeds`` their
-    seeds, ``stones`` the rock objects. Returns ``reports`` and ``subjects``, the objects that cameras frame.
+    ``trees`` are the scene's grown trees as (tree, resolved spec), ``wood`` their skeletons as they are shown, ``planted`` their
+    entries in the spec, ``stones`` the rock objects. Returns ``reports`` and ``subjects``, the objects that cameras frame.
     """
     from . import objects, support
     from .grow import Light, grow
@@ -126,8 +126,10 @@ def build_all(entries: list, trees: list, wood: list, stones: list, height_at=No
             elif part == "rocks":
                 held = support.Triangles(*_triangles(stones[int(index)]), height_at)
             else:
-                t, res = trees[int(index)]
-                held = support.Wood(t.skeleton(), res["mesh"], int(seeds[int(index)]), height_at, thinnest=thin, now=wood[int(index)])
+                from ..trees.bark import resolve
+                (t, res), own = trees[int(index)], planted[int(index)]
+                held = support.Wood(t.skeleton(), res["mesh"], int(own["seed"]), height_at, thinnest=thin, now=wood[int(index)],
+                                    bark=resolve(res["bark"]), relief=float(own.get("trunk_relief") or 0.0))
             made[on, thin] = held
         supports.append(held)
         spec["start"] = where

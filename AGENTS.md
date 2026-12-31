@@ -89,6 +89,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
   paints), `wet` lets it glisten and `lift` floats it. See "A small world".
+- `climbers`: plants that grow over something else: `ivy`, `virginia_creeper`, `wisteria`. Each entry
+  has a `species`, an `age` in years (6.5 is fine) and `on`, what it grows over: `trees.0`, `rocks.0`,
+  `ground`, or a wall written out. See "Steering a climber".
 - `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
   branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`
@@ -262,6 +265,55 @@ before you pay for all. Every picture is built from nothing with the same seed, 
 vary changes; a sequence costs its number of pictures times one build. The cameras stay where the
 first picture put them, so a subject that changes size does not shift the view; to move a camera,
 vary it.
+
+### Steering a climber
+
+A climber starts in the ground at the foot of its support and grows over it year by year. Shoots follow the surface,
+head up, turn to the light, keep apart from each other and branch where there is room; where the support ends they hang.
+Leaves fill the gaps between leaves. The support is the real one: the wood of the tree as it is drawn, the mesh of the
+rock, the land.
+
+    "climbers": [
+      {"species": "ivy", "on": "trees.0", "age": 25, "bearing": 200, "plants": 3},
+      {"species": "virginia_creeper", "age": 8, "start": [-1, 1.5], "plants": 2,
+       "on": {"type": "wall", "size": [6, 3.2], "position": [8, 0], "bearing": 180,
+              "window": {"x": 1, "sill": 1, "width": 0.9, "height": 1.3}}},
+      {"species": "wisteria", "on": "trees.1", "age": 14, "season": 0.345},
+      {"species": "ivy", "on": "ground", "position": [3, -2], "age": 5}]
+
+- `plants` is how many come up together. On a tree or rock `bearing` is the side they stand on (none: all around); on a wall
+  `start` is the place of each along its foot, in meters to the right of the middle as you face it; on the ground
+  `position` is where they stand.
+- A wall is drawn for you: `face` is `brick` or `plaster`, `position` is the middle of the foot of its front, `bearing` the way
+  the front looks. For a second climber on the same wall write `"on": "climbers.1"`.
+- How a species holds on decides what it can climb. Ivy and Virginia creeper stick to anything. Wisteria winds, so it needs
+  a stem that it can reach round: up to 17 cm in radius unless you change `grasp`. On a wall or an old trunk it stands up knee-high
+  and falls over, as a real one does. Give it a tree of 15 to 25 years.
+- `age` and `season` can be filmed: `"vary": {"climbers.0.age": [2, 12]}`. The support has to stay the same for that. A tree that gets
+  older in the same film gives the climber other ground each time, and it jumps.
+- Ivy keeps its leaves. Virginia creeper is red around 0.8 and bare at 0.92. Wisteria flowers from 0.30 to 0.42, fullest
+  at 0.345, just before its leaves.
+
+| You see | Change |
+| --- | --- |
+| Too little of the support is covered | a higher `age`, more `plants`, then `branching`; `spacing` lower if gaps stay between the shoots |
+| It has not got far enough up | `shoot_length` (meters a year), `max_height`; under a dense crown `shade_tolerance` |
+| Straight ropes side by side | raise `wander`, lower `climb` |
+| The outline is too flat, like wallpaper | `loose` 0.1 to 0.3 and `loose_length`; `stand` 0.3 lifts the leaves; for old ivy `bush` |
+| Too shaggy, threads hanging everywhere | lower `loose`, `loose_length` |
+| Leaves lie in rows or look combed | `disorder` 0.5, lower `hang` |
+| Bark or brick shows through the leaves | raise `spurs` and `spur_leaves`, then lower `spacing` |
+| Old stems look like string | raise `girth` |
+| It runs out along every branch of the crown | raise `thinnest` |
+| Wisteria lies on the ground | its support is too thick: a younger tree, or a higher `grasp` |
+| No flowers | `flowers_from` (years), and a season near 0.345 |
+| Slow or heavy | see below |
+
+Close and far: the leaves are a few dozen models drawn many times, so a tree with 150,000 ivy leaves is fine in memory. The stems and
+leaf stalks are one mesh each and cost more. Within two meters of the camera set `"foliage": {"detail": "high"}`; for a wall across a street
+`"low"`, which leaves out stalks, rootlets and pads. Farther still add `"params": {"simplify": 0.7}`: seven leaves in ten are
+left out and the others are drawn larger. None of this changes how the plant grows. On a tree with deep bark seen from close by, give the
+tree `trunk_relief` as usual: the stems lie on its ridges.
 
 ### A small world
 

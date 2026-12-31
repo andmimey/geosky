@@ -19,6 +19,11 @@ def wall(**more):
     return climbers.Wall((3.0, 2.4), (0.0, 0.0), 180.0, **more)
 
 
+class Skeleton(SimpleNamespace):
+    def __len__(self):
+        return len(self.pos)
+
+
 def tree(height=5.0, thick=0.09, limb=True):
     """A trunk with one limb, in the form that a grown tree's skeleton has."""
     trunk = np.linspace(0.0, height, 41)
@@ -31,20 +36,13 @@ def tree(height=5.0, thick=0.09, limb=True):
         radius = np.concatenate([radius, np.linspace(0.5 * thick, 0.2 * thick, 14)])
     n = len(pos)
     head = np.where(np.arange(n) < 41, 0, 41)
-    return SimpleNamespace(pos=pos, parent=parent, radius=radius, head=head, index=np.where(np.arange(n) < 41, np.arange(n), np.arange(n) - 41), is_main=(np.arange(n) != 0) & (np.arange(n) != 41),
+    return Skeleton(pos=pos, parent=parent, radius=radius, head=head, index=np.where(np.arange(n) < 41, np.arange(n), np.arange(n) - 41), is_main=(np.arange(n) != 0) & (np.arange(n) != 41),
                            order=(head > 0).astype(int), uid=np.arange(n), origin=np.zeros(3), birth=np.zeros(n, int), year=10, light=np.ones(n),
-                           heading=np.tile([0.0, 0.0, 1.0], (n, 1)), tip=np.zeros(n, int), __len__=lambda: n)
+                           heading=np.tile([0.0, 0.0, 1.0], (n, 1)), tip=np.zeros(n, int))
 
 
-class Skeleton(SimpleNamespace):
-    def __len__(self):
-        return len(self.pos)
-
-
-def wood(**more):
-    s = tree(**more)
-    del s.__dict__["__len__"]
-    return support.Wood(Skeleton(**s.__dict__), None, 1, thinnest=0.008)
+def wood(now=None, **more):
+    return support.Wood(tree(**more), None, 1, thinnest=0.008, now=now)
 
 
 def held(plant):
@@ -227,6 +225,29 @@ def test_a_day_later_is_a_little_different(name):
     # the last day of one year is the first of the next
     d = change(plant, (5, 1.0), (6, 0.0))
     assert d.stems == 0.0 and d.moved < 1e-9 and d.leaves < 1e-6
+
+
+def test_a_climber_goes_with_its_tree_through_the_season():
+    now = tree()
+    # in spring the trunk is thinner and stands straighter, and the limb hangs lower
+    now.pos = now.pos * [0.4, 1.0, 1.0] - np.where(now.head == 0, 0.0, 0.1 * now.index)[:, None] * [0.0, 0.0, 1.0]
+    now.radius = 0.9 * now.radius
+    plant = climbers.grow({"species": "ivy", "age": 6, "seed": 2}, wood(now=now))
+    assert np.array_equal(plant.pos, climbers.grow({"species": "ivy", "age": 6, "seed": 2}, wood()).pos)     # growth takes no notice
+    stems = climbers.at(plant, 6, 0.4).stems
+    on = np.isin(stems.kind, HOLD)
+    gap = support.Triangles(*support.wood_surface(now, None, 1, 0.006)).near(stems.pos[on]).gap
+    assert np.abs(gap).max() < 0.02 and np.percentile(gap, 1) > -0.001
+
+
+def test_deep_bark_lifts_the_stems():
+    ridges = SimpleNamespace(crust="furrowed", girth_scaling=0.0, furrow_depth=0.02, relief=1.0)
+    plain, deep = (climbers.at(climbers.grow({"species": "ivy", "age": 5, "seed": 2}, support.Wood(tree(limb=False), None, 1, thinnest=0.008, bark=ridges, relief=high)), 5, 0.54).stems
+                   for high in (0.0, 1.0))
+    out = np.linalg.norm(deep.pos - plain.pos, axis=1)
+    on = np.isin(plain.kind, HOLD)
+    assert np.allclose(out[on & (plain.pos[:, 2] < 0.8)], 0.017, atol=1e-3)
+    assert out[plain.pos[:, 2] > 1.1].max() < 1e-9
 
 
 def test_the_year_of_each_species():

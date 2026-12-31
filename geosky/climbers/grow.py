@@ -168,7 +168,7 @@ class Climber:
         line = SHARE[(AROUND[:, 0] == 0) & (AROUND[:, 1] == 0)].sum() * self.crowd.cell / self.step
         self.one = float(line)
         #: the same for shoots that hold on to nothing, which stand farther apart
-        self.aloft = Crowd(max(0.07, 1.2 * params.spacing))
+        self.aloft = Crowd(max(0.12, 1.2 * params.spacing))
         self.one_aloft = float(line * self.aloft.cell / self.crowd.cell)
         self.year = 0
         self.foot = 0.0
@@ -223,8 +223,8 @@ class Climber:
         self.living = self.ends > self.year + 1e-9
         s = self.shoots
         s.alive[~self.living[s.tip]] = False
-        old = np.clip((self.year - n.until) / (1.25 * self.p.leaf_life if self.p.evergreen else self.p.spur_life), 0.0, 1.0)
-        weight, air = np.where(self.living, 1.0 - 0.5 * old, 0.0), np.isin(n.kind, AIR)
+        old = np.clip((self.year - n.until) / (1.5 * self.p.spur_life), 0.0, 1.0)
+        weight, air = np.where(self.living, 1.0 - 0.3 * old, 0.0), np.isin(n.kind, AIR)
         self.crowd.clear()
         self.crowd.add(n.pos, weight)
         self.aloft.clear()
@@ -265,7 +265,7 @@ class Climber:
         living = np.append(self.living, np.ones(len(n) - len(self.living), bool))
         old = np.nonzero(n.leaf & ~n.budded & living & (n.kind != BUSH) & (n.until < now - 0.3))[0]
         # what hangs branches less, and in ivy hardly at all
-        old = old[(n.kind[old] != FREE) | (rng.random(len(old)) < (0.15 if p.hold == "twine" else 0.03))]
+        old = old[(n.kind[old] != FREE) | (rng.random(len(old)) < (0.15 if p.hold == "twine" else 0.02))]
         if not len(old):
             return
         side = np.cross(n.normal[old], n.heading[old]) * n.side[old, None]
@@ -335,7 +335,7 @@ class Climber:
         if p.bush <= 0.0:
             return np.zeros(len(at))
         old = np.clip((when - p.bush_from) / 4.0 + 0.4, 0.0, 1.0)
-        lit = np.clip((n.light[at] - 0.12) / 0.22, 0.0, 1.0)
+        lit = np.clip((n.light[at] - 0.06) / 0.16, 0.0, 1.0)
         far = np.clip((n.away[at] - 1.6) / 2.4, 0.0, 1.0)
         return old * lit * far
 

@@ -11,7 +11,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..trees.foliage import FoliageParams
-from ..trees.leaf_outline import palmate_leaf, simple_leaf
+from ..trees.leaf_outline import FlatLeaf, simple_leaf
 from ..trees.leaf_parts import LEAF, PART, PETAL, X, Y, Z, Path, TwigMesh, blade, curved_path, petal, spindle, square_to, tube, unit
 from ..trees.leaf_twigs import Stage, TwigBuilder, outlines
 
@@ -31,14 +31,11 @@ def leaf_models(p: FoliageParams, plain: dict | None, count: int, seed: int) -> 
         q = p
         if plain and ripe >= 1.0:
             q = replace(p, **plain)
-        elif ripe > 0.0:
-            # shallower lobes and a longer middle one, before they are gone
-            q = replace(p, sinus=p.sinus + (0.84 - p.sinus) * ripe, basal_length=p.basal_length * (1.0 - 0.15 * ripe), lobe_width=p.lobe_width * (1.0 + 0.35 * ripe))
-        out.append([_leaf(q, rng) for _ in range(count)])
+        out.append([_leaf(q, rng, ripe) for _ in range(count)])
     return out
 
 
-def _leaf(p: FoliageParams, rng) -> TwigMesh:
+def _leaf(p: FoliageParams, rng, ripe: float = 0.0) -> TwigMesh:
     m, build = TwigMesh(), TwigBuilder(p, Stage(), rng)
     rand = rng.random()
     if p.leaf_type == "pinnate":
@@ -46,15 +43,64 @@ def _leaf(p: FoliageParams, rng) -> TwigMesh:
     elif p.leaf_type == "fan":
         _hand(m, p, build, rng, rand)
     else:
-        if p.leaf_type == "palmate":
-            # no two leaves have the same lobes: some have five, the smaller ones three
-            five = rng.random() < 0.65
-            shape = palmate_leaf(5 if five else 3, p.lobe_spread * rng.uniform(0.9, 1.08) * (1.0 if five else 0.62), p.basal_length * rng.uniform(0.85, 1.12) * (1.0 if five else 1.12),
-                                 p.sinus * rng.uniform(0.92, 1.08), p.lobe_width * rng.uniform(0.92, 1.1) * (1.0 if five else 1.15), 0, 0.0, p.tip_point, 0, 0.0, p.detail, rng)
-        else:
-            shape = outlines(p, rng, 1)[0]
+        shape = ivy_leaf(p, ripe, rng) if p.leaf_type == "palmate" else outlines(p, rng, 1)[0]
         blade(m, shape, np.zeros(3), Z, X, p.leaf_length, rand, **build._relief())
     return m
+
+
+def ivy_leaf(p: FoliageParams, ripe: float, rng) -> FlatLeaf:
+    """The blade of a climbing ivy: three to five pointed lobes with straight sides, a rounded bay between each two, and a
+    heart-shaped base. The lobes fade as the plant matures (``ripe``). ``sinus`` is how far out the bays reach and
+    ``basal_length`` the length of the lowest lobes, both against the middle lobe."""
+    # angle from the middle lobe and length of the lobe beside it, and of the lowest one
+    side, low = np.radians(rng.uniform(46.0, 54.0)), np.radians(0.5 * p.lobe_spread * rng.uniform(0.96, 1.06))
+    long, short = (0.80 - 0.22 * ripe) * rng.uniform(0.92, 1.08), p.basal_length * (1.0 - 0.30 * ripe) * rng.uniform(0.82, 1.12)
+    deep = p.sinus + (0.96 - p.sinus) * ripe
+    outline = [(np.pi * 0.985, 0.03)]                                       # angles and distances from the stalk, on one side
+    lobes, edges = [low, side, 0.0], []
+    outline += [(low + 0.62 * (np.pi - low), 0.46 * short), (low, short)]
+    edges.append(0.5 * (low + side))
+    outline.append((0.52 * low + 0.48 * side, deep * (0.62 * short + 0.38 * long) * rng.uniform(0.95, 1.05)))
+    outline.append((side, long))
+    edges.append(0.5 * side)
+    outline += [(0.54 * side, deep * (0.45 + 0.35 * long) * rng.uniform(0.95, 1.05)), (0.0, 1.0)]
+    steps = {"low": 1, "medium": 3, "high": 7}[p.detail]
+    rings = {"low": (1.0,), "medium": (0.4, 0.75, 1.0), "high": (0.18, 0.36, 0.52, 0.68, 0.84, 1.0)}[p.detail]
+    # pointed at the tips, round in the bays and at the base
+    power = 1.0 + 0.55 * p.tip_point
+    angles, reach = [outline[0][0]], [outline[0][1]]
+    for k in range(1, len(outline)):
+        (a0, r0), (a1, r1) = outline[k - 1], outline[k]
+        tip = k in (2, 4, 6)
+        for s in (np.arange(steps) + 1.0) / steps:
+            t = s ** power if tip else (1.0 - (1.0 - s) ** power if k > 2 else np.sin(0.5 * np.pi * s))
+            angles.append(a0 + (a1 - a0) * s)
+            reach.append(r0 + (r1 - r0) * t)
+    half = np.array(angles)
+    angle = np.concatenate([-half, half[-2::-1]])
+    # the two sides are not quite alike
+    lean = 1.0 + rng.normal(0.0, 0.05) * np.sign(angle) * np.minimum(np.abs(angle), 1.0)
+    r = np.concatenate([reach, reach[-2::-1]]) * lean
+    n, way = len(angle), np.stack([np.sin(angle), np.cos(angle)], axis=1)
+    xy = np.concatenate([[[0.0, 0.0]], *[(f * r)[:, None] * way for f in rings]])
+    k = np.arange(n - 1)
+    tris = [np.stack([np.zeros(n - 1, int), 1 + k + 1, 1 + k], axis=1)]
+    for j in range(len(rings) - 1):
+        a, b = 1 + j * n + k, 1 + (j + 1) * n + k
+        tris += [np.stack([a, a + 1, b + 1], axis=1), np.stack([a, b + 1, b], axis=1)]
+    tris = np.concatenate(tris)
+    # every triangle takes its veins from the lobe it is in
+    middle = np.tile(0.5 * (angle[1:] + angle[:-1]), 1 + 2 * (len(rings) - 1))
+    axes, bounds = np.array([-low, -side, 0.0, side, low]), np.array([-edges[0], -edges[1], edges[1], edges[0]])
+    axis = axes[np.searchsorted(bounds, middle)][:, None]
+    x, y = xy[tris][..., 0], xy[tris][..., 1]
+    uv = np.stack([x * np.cos(axis) - y * np.sin(axis), x * np.sin(axis) + y * np.cos(axis)], axis=2)
+    ray = np.concatenate([[0.0], np.tile(np.abs(np.sin(angle - axes[np.searchsorted(bounds, angle)])), len(rings))])
+    edge = np.concatenate([[0.0], np.repeat(np.array(rings) ** 1.5, n)])
+    size = np.linalg.norm(xy, axis=1)
+    a, b, c = xy[tris[:, 0]], xy[tris[:, 1]], xy[tris[:, 2]]
+    area = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])).sum()
+    return FlatLeaf(xy=xy, tris=tris, uv=uv, edge=edge, vein=size * ray, area=float(area))
 
 
 def _hand(m: TwigMesh, p: FoliageParams, build: TwigBuilder, rng, rand: float) -> None:
