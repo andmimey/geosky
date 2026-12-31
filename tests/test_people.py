@@ -517,7 +517,7 @@ def test_the_hip_does_not_step_out_like_a_shelf(body):
         who = traits.design(body, "woman", seed=seed)
         before, after = published.shape(who)[0], body.shape(who)[0]
         sharpest = lambda v: max(-body._flank.outline(np.asarray(v, float), s)[3].min() for s in (1, -1))
-        assert sharpest(before) > 8 and sharpest(after) < 6.5
+        assert sharpest(before) > 7 and sharpest(after) < 6.5
         assert np.array_equal(before[head], after[head])                         # nothing above the collar moves
         assert np.abs(after - before).max() < 0.022                                # with ``proportions``
     assert np.array_equal(body.shape(None)[0], body.template)

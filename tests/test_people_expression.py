@@ -281,9 +281,11 @@ def test_front_teeth_touch_but_do_not_overlap(body):
 @needs_body
 def test_raised_brows_do_not_open_the_outer_corner_of_closed_eyes(body):
     m = body[0]
-    figure = surface.Figure.from_model(m, traits.design(m, "man", seed=1))                       # the widest open of twenty before each face looked at its own corner
-    worst = expression.Face(m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0.4, -1.6, 0.0])[0])
-    for face in (*body[1].values(), worst):
+    others = []
+    for look, seed in (("man", 1), ("woman", 8)):                                               # open before each face looked at its own corner
+        figure = surface.Figure.from_model(m, traits.design(m, look, seed=seed))
+        others.append(expression.Face(m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0.4, -1.6, 0.0])[0]))
+    for face in (*body[1].values(), *others):
         upright = dataclasses.replace(face.figure, vertices=face.upright(face.figure.vertices))
         for side, lids in face.lids.items():
             patch, top = expression._Patch(upright, lids.globe), np.zeros(len(face.rows))

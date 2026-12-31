@@ -15,7 +15,11 @@ STYLES = [s for s in hair.STYLES if s not in ("crop", "bob")]            # those
 @pytest.fixture(scope="module")
 def person():
     m = model.Model()
-    identity = traits.design(m, "woman", seed=3)
+    # one head for good, whatever becomes of the looks: the numbers below were measured on it
+    face = {"jaw_width": -1.5, "cheek_width": -0.2, "chin_height": -0.3, "chin_depth": 0.3, "nose_width": -1.2, "nose_length": -0.3, "lip_height": 1.0, "mouth_width": 0.0,
+            "brow_height": 1.6350835682503044}
+    looks = {k: v for k, v in traits.LOOKS["woman"].items() if k not in ("midface_depth", "nose_bridge_height")}
+    identity = traits.design(m, {**looks, **face}, seed=3)
     return Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity))
 
 

@@ -21,7 +21,8 @@ The finer traits of a face, and what more of each means (all but ``eye_spacing``
     nose      nose_bridge_height (forward between the eyes), nose_bridge_width, nose_bend (a hump; below 0 scooped),
               nose_lean (the tip to the person's left; for a nose that is not straight), nose_tip_height (long nostrils, a high tip)
     mouth     upper_lip, lower_lip (height of the red), lip_depth (forward), mouth_tilt (corners up), philtrum_length
-    face      midface_length (pupils to the base of the nose), forehead_height, ear_stand_off
+    face      midface_length (pupils to the base of the nose), midface_depth (that base lies forward of a line from the root of the nose to
+              the chin: a full profile; below 0 the middle of the face is sunk in), forehead_height, ear_stand_off
     body      head_height (chin to crown; low makes a tall figure look taller), neck_length, leg_length (against the height)
 
 A trait brings along what goes with it in people, above all size and weight: most are a little of both. Fix ``cheek_width``,
@@ -30,21 +31,26 @@ A trait brings along what goes with it in people, above all size and weight: mos
 Traits not asked for stay as drawn, and may move along with the others as they do in people: a wider jaw brings a
 wider face. ``LOOKS`` holds a few whole sets to start from.
 """
+from zlib import crc32
+
 import numpy as np
 
 F = np.float32
 
 #: starting points, to be changed at will. A pair is a middle and a spread: each seed gets its own value (``settled``). Brows are such a pair, as faces differ
-#: most there and the average of the body model has them lower over the eyes than people in photographs.
+#: most there and the average of the body model has them lower over the eyes than people in photographs. So are cheeks and chin: with the chin well forward of
+#: the lips (0.3 and 0.8) and the length of the nose held, the middle of the face lay too far back, and all were of one width: flat plates with a nose.
+#: A height of the chin given for all (-0.3 and 0.6) made faces 5 to 7 mm longer than leaving it to the seed, and they were too long already.
+#: The depths now come near those of the 1988 survey of the US Army (Gordon et al. 1989, NATICK/TR-89/044): see tests/test_people_profile.py.
 LOOKS = {
-    "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": -1.5, "cheek_width": -0.2, "chin_width": -1.0,
-              "chin_height": -0.3, "chin_depth": 0.3, "nose_width": -1.2, "nose_length": -0.3, "lip_height": 1.0, "mouth_width": 0.0,
-              "brow_ridge": -0.6, "brow_height": (1.1, 1.3), "neck_width": -1.6, "shoulder_width": -1.2, "waist_width": -1.3, "hip_width": 0.4,
-              "chest_depth": 0.2, "belly_depth": -1.3, "height": -0.7},
-    "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": -0.4, "cheek_width": -0.3, "chin_height": 0.6,
-            "chin_depth": 0.8, "nose_width": -0.4, "nose_length": 0.2, "nose_depth": 0.8, "lip_height": 0.1, "mouth_width": 0.2,
-            "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 0.9, "waist_width": -0.9, "hip_width": -1.0,
-            "belly_depth": -1.3, "height": 0.7},
+    "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": (-1.5, 0.5), "cheek_width": (-1.2, 0.6), "chin_width": -1.0,
+              "chin_depth": (-0.6, 0.6, -0.9), "midface_depth": (0.3, 0.35), "nose_width": (0.0, 0.7), "nose_bridge_height": (0.2, 0.6),
+              "lip_height": (0.8, 0.8), "mouth_width": (0.0, 0.8), "brow_ridge": -0.6, "brow_height": (1.1, 1.3), "neck_width": -1.6, "shoulder_width": -1.2,
+              "waist_width": -1.3, "hip_width": 0.4, "chest_depth": 0.2, "belly_depth": -1.3, "height": -0.7},
+    "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": (-0.4, 0.5), "cheek_width": (-0.5, 0.6),
+            "chin_depth": (-0.5, 0.6, -0.75), "midface_depth": (0.4, 0.35), "nose_width": (0.9, 0.7), "nose_depth": (0.6, 0.7), "lip_height": (0.1, 0.8),
+            "mouth_width": (0.2, 0.8), "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 0.9,
+            "waist_width": -0.9, "hip_width": -1.0, "belly_depth": -1.3, "height": 0.7},
 }
 
 
@@ -159,6 +165,7 @@ def landmarks(model) -> dict:
     lip_x = np.where(lips, v[:, 0], 0.0)
     out["mouth_tilt"] = [([int(np.argmax(lip_x))], 2, 0.5), ([int(np.argmin(lip_x))], 2, 0.5), (seam(up, np.argmin), 2, -1)]
     out["midface_length"] = pupils(2, 1) + [(base, 2, -1)]
+    out["midface_depth"] = [(base, 1, -1), (line(-2.7), 1, 0.5), (front(g("chin_region") & mid), 1, 0.5)]
     out["forehead_height"] = [(line(56, 3.0), 2, 1), (np.flatnonzero(g("middle_brow_region") & mid), 2, -1)]
     ear = {s: np.flatnonzero(g("ears") & skin_all & (v[:, 0] * s > 0)) for s in (1, -1)}
     out["ear_stand_off"] = [part for s, e in ear.items() for part in
@@ -239,9 +246,10 @@ def measure(model, identity) -> dict:
 
 
 def settled(wanted: dict, seed: int = 0, variety: float = 0.5) -> dict:
-    """The traits with every pair (middle, spread) turned into the one number this seed has. The spread is that of the usual ``variety`` of 0.5."""
-    luck = np.random.default_rng([seed, 30871])
-    return {n: float(v[0] + v[1] * 2 * variety * np.clip(luck.standard_normal(), -1.8, 1.8)) if isinstance(v, (tuple, list)) else v for n, v in wanted.items()}
+    """The traits with every pair (middle, spread) turned into the one number this seed has; a third number is the lowest it may get. The spread is that
+    of the usual ``variety`` of 0.5."""
+    luck = lambda n: float(np.clip(np.random.default_rng([seed, 30871, crc32(n.encode())]).standard_normal(), -1.8, 1.8))      # its own: asking for one trait leaves the others
+    return {n: float(max(v[0] + v[1] * 2 * variety * luck(n), *v[2:], -9.0)) if isinstance(v, (tuple, list)) else v for n, v in wanted.items()}
 
 
 def design(model, wanted: dict | str, seed: int = 0, variety: float = 0.5) -> np.ndarray:

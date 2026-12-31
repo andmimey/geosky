@@ -599,12 +599,13 @@ class Face:
             lids.overlap = (np.radians(reach[side][1] + 1.8) * shape[side] + ends[side]).astype(F)
         # that is enough for most; where a corner still opens under raised brows, it closes by what is missing
         full = np.array([1.0 if name.startswith(("blink", "brow_inner_up", "brow_outer_up")) else 0.0 for name in self.names])
-        for _ in range(4):
+        wide = {side: step(lids.grid[-1] - lids.grid, 0.0075, 0.0045) * step(lids.grid[-1] - lids.grid, 0.0, 0.0008) for side, lids in self.lids.items()}
+        for _ in range(6):
             v = self.upright(self.figure.vertices)
             v[self.rows] = self._moved(full)
             lack = {side: patch.gap(v, self.rows, top, corner=True) + 0.1 for side, (patch, top) in close.items()}
             for side, lids in self.lids.items():
-                lids.overlap = (lids.overlap + max(lack[side], 0.0) * MM / lids.R * ends[side] / ends[side].max()).astype(F)
+                lids.overlap = (lids.overlap + 1.5 * max(lack[side], 0.0) * MM / lids.R * wide[side]).astype(F)
             if max(lack.values()) <= 0.03:
                 break
         self._keep_in()
