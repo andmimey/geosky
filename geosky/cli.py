@@ -210,7 +210,7 @@ def cmd_person(a) -> int:
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
-            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples}
+            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
@@ -282,6 +282,7 @@ def main(argv=None) -> int:
     po.add_argument("--seed", type=int, default=3, help="another person with the same traits")
     po.add_argument("--traits", help='changes, in standard deviations: \'{"jaw_width": 1}\' (geosky/people/traits.py lists them)')
     po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")
+    po.add_argument("--age", type=float, help="years, 20 to 85: changes the face, and the skin and hair where nothing else is asked for")
     po.add_argument("--skin", type=float, help="0 very pale to 1 very dark")
     po.add_argument("--hair", choices=["crop", "bob"])
     po.add_argument("--skin-params", help="JSON; `geosky params skin` lists them")

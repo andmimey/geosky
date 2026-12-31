@@ -1,0 +1,251 @@
+"""What the years do to a person, from one number: the shape of the face, the skin and the hair. NumPy only.
+
+    identity = age.older(model, identity, 65)        # the part that people's faces differ in anyway
+    figure = age.sag(figure, 65)                      # the part they do not: jowls, bags, hoods, a loose neck
+    settings = age.settings(65, "man", seed=3)        # {"skin": {...}, "hair": {...}, "eyes": {...}} for what is not given
+
+``person.build(age=65)`` does all three. A person is made as someone of 25; everything here is a change from that, so the same
+identity stays the same person. ``older`` moves a few places of the face (``MOVES``) by the most ordinary change of GNM's
+identity numbers that does it, and holds the eyes, the skull and the body where they are. ``sag`` presses and pulls soft spots.
+
+The amounts are set by eye to agree with what is usually described for aging faces; they are not measurements.
+Adults only: 20 to 85. Not done: teeth, a bent back, weight, and how differently people age.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+
+from .surface import MM, Figure, vertex_normals
+
+F = np.float32
+YOUNGEST, OLDEST = 20, 85
+
+
+def _check(years) -> float:
+    if not YOUNGEST <= years <= OLDEST:
+        raise ValueError(f"age is {years}; people here are adults from {YOUNGEST} to {OLDEST}")
+    return float(years)
+
+
+def loose(years) -> float:
+    """How far the face has sunk: 0 at 25, 1 at 85, faster after 45."""
+    return float(np.interp(_check(years), [20, 25, 35, 45, 55, 65, 75, 85], [-0.03, 0.0, 0.09, 0.26, 0.45, 0.66, 0.85, 1.0]))
+
+
+# ---------------------------------------------------------------- what the body's own numbers can do
+#: place: millimeters (outward, back, up) it moves by 85. Both sides alike.
+MOVES = {
+    "corner": (-0.5, 1.0, -2.5), "upper_lip_top": (0, 1.6, -3.4), "lower_lip_low": (0, 1.2, 1.8),
+    "upper_lip_low": (0, 1.2, -1.0), "lower_lip_top": (0, 1.2, -0.9), "nose_tip": (0, -0.8, -3.2),
+    "nostril": (1.2, 0, -1.2), "lobe": (0.5, 0, -5.0), "cheek": (-0.5, 1.8, -2.6), "hollow": (-1.6, 0.6, -1.0), "temple": (-1.5, 0, 0),
+    "jowl": (1.8, 0, -3.2), "brow_outer": (0, 0.4, -2.6), "brow_inner": (0, 0.0, -0.8), "chin_tip": (0, -0.6, -0.4),
+}
+
+
+#: how much the solve minds stretching the corners of the mouth
+EVEN = 400.0
+
+
+def places(model) -> dict:
+    """Vertices of the places in ``MOVES`` as {name: (left, right)}, found on the average head; one in the middle is given twice."""
+    v = model.template
+    g = lambda name: model.group(name) > 0
+    x, y, z = v.T
+    skin = g("skin_exterior") & g("head")
+    eye = v[g("pupils") & (x > 0)].mean(0)
+    lips = g("upper_lip") | g("lower_lip")
+    mouth, wide = v[lips, 2].mean(), x[lips].max()
+    chin = g("chin_region")
+    low, front = z[chin].min(), y[chin].min()
+    nose = g("nose_region")
+    tip = np.flatnonzero(nose)[y[nose].argmin()]
+    middle = np.abs(x) < 0.0035
+
+    def near(side, across, height, radius=0.005):
+        """The skin of the face, seen from outside, about a place in the front view."""
+        d = np.hypot(x * side - across, z - height) + 10 * (~skin | (y > eye[1] + 0.075) | g("ears"))
+        return np.flatnonzero(d < max(radius, d.min() + 0.001))
+
+    out = {}
+    for name, (across, height, radius) in {
+            "cheek": (eye[0] + 0.010, eye[2] - 0.028, .007), "hollow": (eye[0] + 0.020, mouth + 0.012, .007), "temple": (eye[0] + 0.031, eye[2] + 0.022, .008),
+            "jowl": (wide + 0.008, low + 0.012, .006)}.items():
+        out[name] = tuple(near(s, across, height, radius) for s in (1, -1))
+    both = lambda pick: (pick, pick)
+    for s in (1, -1):
+        here = x * s > 0
+        for name, pick in {
+                "corner": lips & (x * s > wide - 0.0015), "nostril": nose & (z < z[nose].min() + 0.016) & (x * s > x[nose & (z < z[nose].min() + 0.016)].max() - 0.003),
+                "lobe": g("ears") & here & (z < z[g("ears")].min() + 0.006),
+                "brow_outer": (g("left_brow_region") | g("right_brow_region")) & (x * s > eye[0] + 0.008),
+                "brow_inner": (g("left_brow_region") | g("right_brow_region")) & here & (x * s < eye[0] - 0.008)}.items():
+            out.setdefault(name, []).append(np.flatnonzero(pick))
+    up, down = g("upper_lip") & middle, g("lower_lip") & middle
+    out["upper_lip_top"], out["lower_lip_low"] = both(np.flatnonzero(up & (z > z[up].max() - 0.002))), both(np.flatnonzero(down & (z < z[down].min() + 0.002)))
+    # where the lips meet, seen from the front
+    wider, front_of = np.abs(x) < 0.010, lambda pick: pick & (y < y[pick].min() + 0.006)
+    up, down = front_of(g("upper_lip") & wider), front_of(g("lower_lip") & wider)
+    out["upper_lip_low"], out["lower_lip_top"] = both(np.flatnonzero(up & (z < z[up].min() + 0.0012))), both(np.flatnonzero(down & (z > z[down].max() - 0.0012)))
+    out["nose_tip"], out["chin_tip"] = both(np.array([tip])), both(np.flatnonzero(chin & (np.abs(x) < 0.008) & (y < front + 0.003)))
+    return out
+
+
+def _direction(model) -> np.ndarray:
+    """The change of the identity numbers from 25 to 85."""
+    if getattr(model, "_older", None) is None:
+        n = model.identity_dim
+        face = np.array([str(name).startswith("face_") for name in model.identity_names])
+
+        def basis_at(rows):
+            out = np.zeros((n, len(rows), 3))
+            for cols, moved, b in model.id_blocks:
+                moved = np.arange(model.nv)[moved]
+                _, here, there = np.intersect1d(rows, moved, return_indices=True)
+                out[np.ix_(np.arange(n)[cols], here)] = np.asarray(b).reshape(-1, len(moved), 3)[:, there]
+            return out[face]
+
+        def basis_at_all(rows):
+            once, back = np.unique(rows, return_inverse=True)
+            return basis_at(once)[:, back]
+
+        held = np.zeros(model.nv, bool)                                  # the eyes, the teeth, the skull and the neck stay
+        for name in ("eyes", "eye_sockets", "teeth", "forehead_region"):
+            held |= model.group(name) > 0
+        held |= (model.group("head") > 0) & (model.template[:, 1] > model.template[model.group("ears") > 0, 1].max())
+        held = np.flatnonzero(held)[::3]
+        still = basis_at(held).reshape(face.sum(), -1) / MM
+        H = np.eye(face.sum()) + 1.5 * still @ still.T / len(held)
+        # the thin skin at the corners of the mouth moves as one piece, or it would crumple
+        v, lips = model.template, (model.group("upper_lip") > 0) | (model.group("lower_lip") > 0)
+        about = np.min([np.linalg.norm(v - v[np.unique(pick)].mean(0), axis=1) for pick in places(model)["corner"]], axis=0) < 0.012
+        about &= lips | (model.group("skin_exterior") > 0)
+        q = model.quads[about[model.quads].all(1)]
+        a, b = np.unique(np.sort(np.stack([q, np.roll(q, 1, 1)], -1).reshape(-1, 2), 1), axis=0).T
+        length = np.maximum(np.linalg.norm(v[a] - v[b], axis=1), 0.0004)
+        uneven = ((basis_at_all(a) - basis_at_all(b)) / length[None, :, None]).reshape(face.sum(), -1)
+        H += EVEN * uneven @ uneven.T / len(a)
+        A, t = [], []
+        for name, sides in places(model).items():
+            for k, pick in enumerate(sides):
+                move = basis_at(np.unique(pick)).mean(1) / MM
+                for axis, amount in enumerate(MOVES[name]):
+                    if name in ("upper_lip_top", "lower_lip_low", "upper_lip_low", "lower_lip_top", "nose_tip", "chin_tip") and (k or axis == 0):
+                        continue
+                    A.append(move[:, axis])
+                    t.append(amount * (1 - 2 * k if axis == 0 else 1))
+        A, t = np.array(A), np.array(t)
+        K = np.linalg.solve(H, A.T)
+        z = K @ np.linalg.solve(A @ K + 0.03 * np.eye(len(t)), t)        # nearly what is asked, by the most ordinary change
+        model._older = np.zeros(n)
+        model._older[face] = z
+        model._older_got = A @ z, t
+    return model._older
+
+
+def older(model, identity, years) -> np.ndarray:
+    """The identity numbers of the same person at ``years``."""
+    identity = np.zeros(model.identity_dim) if identity is None else np.asarray(identity, float)
+    return (identity + loose(years) * _direction(model)).astype(F)
+
+
+# ---------------------------------------------------------------- what they cannot do
+def sag(figure: Figure, years, amount: float = 1.0) -> Figure:
+    """The same person with the soft parts sunk. Use it before ``eyes.settle``, which fits the lids to the eyes again."""
+    k = loose(years) * amount
+    if abs(k) < 1e-6:
+        return figure
+    v = figure.rest.astype(float)
+    x, y, z = v.T
+    soft = np.zeros(len(v), bool)
+    soft[np.unique(figure.quads[figure.faces("skin")])] = True
+    soft |= figure["upper_lip"] | figure["lower_lip"]
+    n = vertex_normals(v, figure.quads)
+    lips = figure["upper_lip"] | figure["lower_lip"]
+    chin, nose, ears = figure["chin_region"], figure["nose_region"], figure["ears"]
+    low, mouth, base = z[chin].min(), z[lips].mean(), z[nose].min()
+    outside = figure["skin_exterior"] & ~ears
+    move = np.zeros_like(v)
+
+    def on(side, across, height, back=0.09):
+        """The point of the skin in front of a place in the front view."""
+        d = np.hypot(x * side - across, z - height) + 10 * ~(outside & (y < y[nose].min() + back))
+        near = np.argsort(d)[:4]
+        return v[near[y[near].argmin()]]
+
+    def press(line, radius, out=0.0, shift=(0, 0, 0), side=1, where=None):
+        """Move the skin about a line of points: ``out`` along its normal and ``shift`` (outward, back, up), in millimeters."""
+        line = np.atleast_2d(np.asarray(line, float))
+        far = np.linalg.norm(v - line[0], axis=1)
+        for a, b in zip(line, line[1:]):
+            t = np.clip((v - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+            far = np.minimum(far, np.linalg.norm(v - a - t[:, None] * (b - a), axis=1))
+        w = np.exp(-(far / radius) ** 2) * soft * (1 if where is None else where)
+        move[:] += w[:, None] * (n * out + np.array([shift[0] * side, shift[1], shift[2]])) * MM
+
+    for s in (1, -1):
+        here = x * s > 0
+        eye = v[figure["pupils"] & here].mean(0)
+        ex, ez = eye[0] * s, eye[2]
+        wide = (x * s)[lips].max()
+        corner = v[lips & (x * s > wide - 0.0015)].mean(0)
+        # the cheek slides down over the jaw beside the chin, and leaves a dent before it
+        press(on(s, wide + .010, low + .012), .013, 1.8, (0.8, 0, -4.0), s)
+        press(on(s, wide - .003, low + .009), .006, -1.8, (0, 0, 0.8), s)
+        # the fold from nose to mouth: full above, and on below the corner of the mouth
+        press([on(s, wide - .002, base + .004), on(s, wide + .009, mouth + .006)], .0085, 1.9, (0, 0, -1.4), s)
+        press([corner + [.002 * s, 0, -.003], on(s, wide + .002, mouth - .017)], .0060, -1.0, (0, 0, 0), s)
+        press(on(s, ex + .021, mouth + .010), .016, -1.0, (0, 0, 0), s)
+        # under the eye: a bag, and the rim of the bone below it
+        press([on(s, ex - .007, ez - .0125), on(s, ex + .007, ez - .0125)], .0050, 1.7, (0, 0, -0.8), s)
+        press([on(s, ex - .012, ez - .0175), on(s, ex - .001, ez - .0215), on(s, ex + .011, ez - .0200)], .0050, -1.6, (0, 0, 0), s)
+        # above it: hollow toward the nose, a hood toward the temple
+        press(on(s, ex - .008, ez + .012), .0060, -2.2, (0, 0, 0), s)
+        press([on(s, ex + .005, ez + .0125), on(s, ex + .015, ez + .0070)], .0060, 0.8, (0, 0, -2.6), s)
+        press(on(s, ex + .034, ez + .024), .020, -0.7, (0, 0, 0), s)
+        lobe = ears & here
+        press(v[lobe & (z < z[lobe].min() + .004)].mean(0), .010, 0, (0.3, 0, -3.5), s)
+        # two cords in the neck
+        neck = [on(s, .011, low - d, .16) for d in (.022, .040, .062)]
+        press(neck, .0050, 2.4, (0, 0, 0), s)
+    press(on(1, 0, base + .010), .009, 0.4, (0, -0.4, -1.8), where=nose)
+    under = v[np.flatnonzero(outside)[np.argmin(np.linalg.norm(v[outside] - [0, y[chin].min() + .034, low - .004], axis=1))]]
+    press(under, .020, 0.0, (0, -2.0, -5.0))                             # the throat fills the angle under the chin
+    # the lips go along evenly, or their thin corners would tear
+    near = np.exp(-(np.min([np.linalg.norm(v - v[lips & (x * s > (x * s)[lips].max() - .0015)].mean(0), axis=1) for s in (1, -1)], axis=0) / .009) ** 2)
+    near = np.maximum(near, lips) * soft
+    rows = np.flatnonzero(near > .02)
+    calm = move.copy()
+    a, b = np.unique(np.sort(np.stack([figure.quads, np.roll(figure.quads, 1, 1)], -1).reshape(-1, 2), 1), axis=0).T
+    ours = (near[a] > .02) | (near[b] > .02)
+    a, b = a[ours], b[ours]
+    count = np.maximum(np.bincount(np.r_[a, b], minlength=len(v)), 1)[:, None]
+    for _ in range(40):
+        total = np.column_stack([np.bincount(np.r_[a, b], calm[np.r_[b, a], i], len(v)) for i in range(3)]) / count
+        calm[rows] += .6 * near[rows, None] * (total - calm)[rows]
+    move = calm
+    return replace(figure, vertices=figure.vertices + k * move @ figure.turned(), rest=figure.rest + k * move)
+
+
+# ---------------------------------------------------------------- skin, hair, eyes
+def settings(years, look: str = "woman", seed: int = 0) -> dict:
+    """Skin, hair and eye parameters that go with an age, as {"skin": {...}, "hair": {...}, "eyes": {...}}. ``seed`` makes people differ:
+    in how early they go gray and, men, in how much hair they lose."""
+    years, k = _check(years), loose(years)
+    rng = np.random.default_rng([seed, 85])
+    early, luck = rng.normal(0, 4), rng.uniform(0.25, 1.0)
+    man = look == "man"
+    gray = float(np.interp(years + np.clip(early, -7, 7) + 2 * man, [28, 38, 48, 58, 68, 78, 88], [0, .03, .18, .45, .72, .90, .97]))
+    lost = float(np.clip((years - 28) / 50, 0, 1)) * luck if man else 0.0
+    hair = {"gray": gray, "density": 1.0 - (.22 if man else .32) * k, "recession": .35 + .65 * min(1.0, 1.3 * lost), "raised": 3.0 + 12.0 * lost + 3 * k,
+            "bald": float(np.clip(1.25 * lost - .2, 0, 1)), "bleach": .15 * (1 - k), "brow_full": 1.0 + (.15 if man else -.22) * k, "brow_length": 8.2 + (3.0 if man else -.6) * k,
+            "lash_length": 8.8 - 1.8 * k, "lash_density": 1.0 - .35 * k}
+    skin = {"age": years / 100, "freckles": float(np.clip(.5 + .35 * k, 0, 1)), "moles": 1.0 + .8 * k, "rough": .05 * k, "veins": 1.0 + .5 * k}
+    return {"skin": skin, "hair": hair, "eyes": {}}
+
+
+def fill(params, given, defaults):
+    """A set of ``params``: ``given`` as a dict (or None) is filled up with ``defaults``; a ready set stays as it is."""
+    return params.from_dict({**defaults, **(given or {})}) if given is None or isinstance(given, dict) else given

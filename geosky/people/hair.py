@@ -43,6 +43,7 @@ class HairParams(ParamSet):
     bleach: float = P(0.15, 0.0, 0.8, "How much lighter the tips are than the roots. Long hair has seen more sun.", "color")
     gray: float = P(0.0, 0.0, 1.0, "Share of hairs without pigment.", "color")
     recession: float = P(0.35, 0.0, 1.0, "How far the hairline goes back at the temples.", "hairline")
+    bald: float = P(0.0, 0.0, 1.0, "How far the top of the head has gone bald, from the crown and the forehead on. The sides and the nape stay.", "hairline")
     raised: float = P(3.0, -10.0, 30.0, "Millimeters the hairline over the forehead sits above an ordinary one.", "hairline")
     ragged: float = P(1.0, 0.0, 3.0, "Unevenness of the hairline.", "hairline")
     fade: float = P(13.0, 2.0, 30.0, "Millimeters over which the hair gets dense behind its front line. Below 6 it looks like a wig.", "hairline")
@@ -388,6 +389,13 @@ def _scalp(rng, skin, line, params, bare):
     inside, front, burning, nape = line(p)
     ramp = front * params.fade * MM + (1 - front) * .011 + (.020 * burning + .016 * nape if not bob else 0)
     chance = np.maximum(step(inside, -.0015, ramp) ** 1.25, .010 * (inside > -.006))             # strays in front of the line
+    if params.bald > 0:                                                  # first the crown, then the forehead, then what is between them
+        back = (p[:, 1] - line.ear_y) / line.size
+        down = (line.crown[2] - p[:, 2]) / line.size + .010 * Noise(rng, 3, .02)(p)
+        spot = np.hypot(p[:, 0] - line.crown[0], (back - .035) * line.size)
+        reach = np.maximum(step(spot, .015 + .075 * params.bald, .075 * params.bald - .010) * step(down, .080, .055),
+                           step(down, .020 + .060 * params.bald, .060 * params.bald - .015) * step(back, .06, -.01 - .05 * (1 - params.bald)))
+        chance = chance * (1 - np.clip(1.5 * params.bald, 0, .985) * reach)
     keep = rng.random(len(p)) < chance
     root, normal, p, inside, front, nape = (a[keep] for a in (root, normal, p, inside, front, nape))
     points = _bob(rng, skin, line, part, params, root, normal, p) if bob else _crop(rng, skin, line, params, root, normal, p, inside, front, nape)
@@ -446,7 +454,7 @@ def _brows(rng, skin, params):
     length = params.brow_length * MM * size * rng.uniform(.55, 1.12, n) * np.where(rng.random(n) < .2, .6, 1)
     points = _comb(rng, skin, root, normal, way, length, .30 + rng.normal(0, .07, n) + .25 * stray, .75, 8, wobble=.07, spread=np.where(stray, .36, .11)[:, None])
     points = _gather(points, root, rng, 5, .40, reach=.0016)
-    return Strands("brows", points, .000044 * rng.uniform(.6, 1.2, n), np.clip(_shades(rng, p, params, .7) * 1.18, 0, .97), _width(8, .02, .55), params.red)
+    return Strands("brows", points, .000044 * rng.uniform(.6, 1.2, n), np.clip(_shades(rng, p, replace(params, gray=.65 * params.gray), .7) * 1.18, 0, .97), _width(8, .02, .55), params.red)
 
 
 def _lashes(rng, lids, params):

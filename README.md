@@ -174,6 +174,7 @@ nails and toes. No clothes yet: until then they wear a plain dark suit (`--bare`
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
 geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
 geosky person woman --expression laugh
+geosky person man --age 70           # the same man, older: face, skin and hair
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
 geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
 geosky person man --views figure     # from head to foot, the weight on one leg

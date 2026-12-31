@@ -18,6 +18,7 @@ import bpy
 import numpy as np
 
 from . import ears, face, hand_pose, hands, skin
+from . import age as years
 from . import suit as suits
 from . import expression as faces
 from . import eyes as eye_shapes
@@ -165,17 +166,24 @@ def _own(ob, name):
             m.name = f"{m.name}.{name}"
 
 
-def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | None = None, eyes: EyeParams | None = None,
-          hair: HairParams | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
-          suit: bool | None = True) -> Person:
+def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
+          hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
+          suit: bool | None = True, age: float | None = None, look: str = "woman") -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
     body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes; False or
-    None leaves the bare body."""
-    skin_params, hair, name = skin_params or SkinParams(), hair or HairParams(), name or f"person_{next(_number)}"
+    None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
+    be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently."""
+    with_age = years.settings(age, look, getattr(skin_params, "seed", 0)) if age is not None else {"skin": {}, "hair": {}}
+    skin_params, hair = years.fill(SkinParams, skin_params, with_age["skin"]), years.fill(HairParams, hair, with_age["hair"])
+    if age is not None:
+        identity = years.older(model, identity, age)
+    name = name or f"person_{next(_number)}"
     eyes = eyes or EyeParams(skin=skin_params.melanin)
     figure = Figure.from_model(model, identity, rotations=rotations)
+    if age is not None:
+        figure = years.sag(figure, age)
     figure.vertices[:, 2] -= figure.vertices[:, 2].min()
     figure = ears.fold(figure)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
@@ -217,10 +225,10 @@ VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure")
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
-             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right") -> dict:
+             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None) -> dict:
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
     ``traits.design``; ``skin_params``, ``eyes``, ``hair`` and ``hands`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` as for ``build``, and
-    ``weight`` the leg the person stands on (``hand_pose.standing``), None for both."""
+    ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open."""
     import os
     import time
 
@@ -236,9 +244,10 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     wanted = {**people_traits.LOOKS[look], **(traits or {})}
     identity = people_traits.design(model, wanted, seed=seed, variety=variety)
     turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
-    skin_params = SkinParams.from_dict({"seed": seed, **(skin_params or {})})
+    with_age = years.settings(age, look, seed) if age is not None else {"skin": {}, "hair": {}}
+    skin_params = SkinParams.from_dict({**with_age["skin"], "seed": seed, **(skin_params or {})})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **(eyes or {})})
-    hair = HairParams.from_dict({"style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
+    hair = HairParams.from_dict({**with_age["hair"], "style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
     hand_params = HandParams.from_dict(hands or {})
     notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes
 
@@ -249,7 +258,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min()
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit)
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),

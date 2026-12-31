@@ -481,7 +481,7 @@ def _folds(g, P, age, come, come_big):
             (a[1], a_at[1], a_in[1], 0.24, 5.0 * MM, g.mul(pz, 38.0), 0.090, 2.0 * MM, 110, 520, 190),     # between the brows
             (a[2], a_at[2], a_in[2], 0.10, 2.4 * MM, g.mul(px, 45.0), 0.100, 1.3 * MM, 85, 360, 250),      # beside the eyes
             (b[0], b_at[0], b_in[0], 0.24, 2.8 * MM, g.mul(px, 40.0), 0.090, 1.2 * MM, 70, 260, 50),       # bridge of the nose
-            (b[2], b_at[2], b_in[2], 0.35, 2.6 * MM, g.mul(pz, 55.0), 0.100, 1.0 * MM, 90, 260, 110)):     # around the lips
+            (b[2], b_at[2], b_in[2], 0.35, 2.6 * MM, g.mul(pz, 55.0), 0.100, 1.0 * MM, 90, 260, 210)):     # around the lips
         act = g.ramp(amount, 0.015, full)
         depth = g.add(g.mul(act, young + more * age), g.mul(area, rest * old))
         total = g.add(total, g.mul(lines(at, spacing, along, half, wobble), depth, g.math("MULTIPLY", come, come_big), -UM))
@@ -573,6 +573,13 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     wr_h = g.add(wr_h, g.mul(wr_eye, eye_l, come, -(25 + 110 * age) * UM))
     lip_h = g.mul(lips, g.add(g.mul(lip_l, -95 * UM), g.mul(lip_soft, 260 * UM)))
     fold_h, fold_red = _folds(g, P, age, come, come_big)
+    worn = float(np.clip((age - 0.42) / 0.40, 0.0, 1.0))                          # after forty the skin gets slack: a net of fine creases
+    if worn > 0:
+        net = []
+        for a, b, wide, long in ((0.82, 0.57, 3.4 * MM, 15 * MM), (-0.64, 0.77, 4.6 * MM, 18 * MM)):
+            across, along = g.add(g.mul(px, a), g.mul(pz, b), g.mul(g.sub(g.noise(P, 60.0, 1.0), 0.5), 5 * MM)), g.sub(g.mul(pz, a), g.mul(px, b))
+            net.append(lines(g.combine(g.mul(across, 1.0 / wide), g.mul(along, 1.0 / long), g.mul(py, 30.0)), 0.10, 1.5))
+        fold_h = g.add(fold_h, g.mul(g.add(g.mul(net[0], come), g.mul(net[1], come_big, 0.8)), not_lips, -(115 * worn) * UM))
     # moles: few, most of them 1 to 3 mm across, uneven in outline, a little raised, none near the middle of the face
     mole_at = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 900.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=1.1 * MM))
     mole_v = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": mole_at, "Scale": 1.0 / (26 * MM)})
@@ -594,6 +601,13 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     fr_on = g.ramp(g.sub(fr_c[0], g.math("MINIMUM", dens, 0.9)), -0.03, 0.03, 1.0, 0.0)
     fr_rad = g.add(0.10, g.mul(fr_c[1], g.mul(fr_c[1], 0.22)))               # 0.26 to 0.8 mm, most of them small
     freckle = g.mul(g.ramp(g.math("DIVIDE", fr.outputs["Distance"], fr_rad), 0.15, 1.15, 1.0, 0.0), fr_on, g.add(0.35, g.mul(fr_c[2], 0.65)))
+    if worn > 0:                                                                  # age spots: flat, pale brown, 2 to 8 mm, where the sun comes
+        far = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 260.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=5 * MM))
+        sp = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": far, "Scale": 1.0 / (15 * MM)})
+        sp_c = g.xyz(sp.outputs["Color"])
+        spot = g.mul(g.ramp(g.math("DIVIDE", sp.outputs["Distance"], g.add(0.09, g.mul(sp_c[1], sp_c[1], 0.22))), 0.55, 1.05, 1.0, 0.0),
+                     g.ramp(sp_c[0], 0.50 * worn, 0.50 * worn - 0.03), g.add(0.3, g.mul(sp_c[2], 0.7)), g.math("MINIMUM", g.mul(freckle_r, 1.6), 1.0))
+        freckle = g.math("MAXIMUM", freckle, g.mul(spot, 0.75))
     blot_big = g.sub(g.noise(P, 28.0, 3.0), 0.5)
     blot_mid = g.sub(g.noise(P, 170.0, 3.0), 0.5)                                 # 2 to 6 mm
     blot_fine = g.sub(g.noise(P, 620.0, 3.0), 0.5)                                # 0.5 to 1.6 mm
@@ -615,7 +629,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin
     vn = g.noise(g.vec("ADD", P, g.vec("SCALE", g.noise(P, 30.0, 2.0, "Color"), scale=0.02)), 85.0, 1.0)
-    vein = g.mul(g.ramp(g.math("ABSOLUTE", g.sub(vn, 0.5)), 0.0, 0.035, 1.0, 0.0), g.ramp(g.noise(P, 40.0, 1.0), 0.45, 0.62), thin,
+    vein = g.mul(g.ramp(g.math("ABSOLUTE", g.sub(vn, 0.5)), 0.0, 0.035, 1.0, 0.0), g.ramp(g.noise(P, 40.0, 1.0), 0.45, 0.62), thin, not_lips,
                  0.55 * spec.get("veins", 1.0) * (1.0 - 0.6 * m))
 
     absorb = g.vec("SCALE", tuple(A_OXY), scale=blood)

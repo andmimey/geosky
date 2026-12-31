@@ -282,7 +282,7 @@ EXPRESSIONS = {
     "rest": {},
     "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": 0.05},
     "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08},
-    "laugh": {"smile": 0.85, "cheek_raise": 0.85, "squint": 0.18, "jaw_open": 0.32, "upper_lip_up": 0.42, "nose_wrinkle": 0.10},
+    "laugh": {"smile": 0.85, "cheek_raise": 0.85, "squint": 0.18, "jaw_open": 0.30, "upper_lip_up": 1.0, "nose_wrinkle": 0.10},
     "sad": {"brow_inner_up": 0.75, "frown": 0.38, "chin_raise": 0.30, "blink": 0.20},
     "angry": {"brow_lower": 0.95, "wide_eyes": 0.20, "nose_wrinkle": 0.30, "lip_press": 0.60, "frown": 0.15},
     "surprised": {"brow_inner_up": 0.65, "brow_outer_up": 0.65, "wide_eyes": 0.65, "jaw_open": 0.38},
@@ -293,9 +293,13 @@ EXPRESSIONS = {
 
 
 # ---------------------------------------------------------------- teeth
+#: how much shorter than the ones in the middle the teeth are, from the middle to the back, in millimeters: above and below
+ARC = ((0, 0.45, 0.30, 0.75, 1.0, 1.2, 1.4, 1.5), (0, 0.0, 0.0, 0.3, 0.5, 0.6, 0.7, 0.8))
+
+
 def settle_teeth(figure: Figure, seed: int = 0) -> Figure:
     """Teeth that touch their neighbors. The body has each tooth as a small box; made smooth, boxes shrink and stand apart, and
-    the corner teeth end in points. No two are quite alike: ``seed`` varies their length, turn and tone. Do this once for the
+    the corner teeth end in points; here their edges follow one arc. ``seed`` varies length, turn and tone a very little. Do this once for the
     figure at rest, before ``Face``. ``marks["tooth"]`` keeps three values per vertex for the material: the tone of the tooth
     (0 to 1), how near its neck (0 at the edge, 1 at the gum) and how far back in the mouth (0 to 1)."""
     rng = np.random.default_rng([seed, 5])
@@ -345,17 +349,19 @@ def settle_teeth(figure: Figure, seed: int = 0) -> Figure:
                 mine, theirs = ends[k][(side + 1) // 2], ends[other][(1 - side) // 2]
                 reach = side * ((mine + theirs) / 2 - c) @ t
                 wide = np.array([np.max(side * u[np.abs(h - x) < 0.0008], initial=0.0005) for x in levels])
-                share = np.minimum(wide / wide.max(), 1) ** np.interp(levels, [0, 0.001, 0.0025], [1.7, 0.8, 0.35])     # fuller toward the edge, corners round
+                share = np.minimum(wide / wide.max(), 1) ** np.interp(levels, [0, 0.001, 0.0025], [0.8, 0.5, 0.35])     # fuller toward the edge
                 factor = np.clip(reach * share / wide, 1.0, 1.25)
                 mask = side * q > 0
                 grow[mask] = np.interp(own_h[mask], levels, factor)
             p[used] += ((grow - 1) * q)[:, None] * t
-            over = p[used, 2] * toward - edge - 0.0002
-            p[used, 2] -= toward * 0.85 * np.maximum(over, 0) * (np.abs(c[0]) < 0.024)
-            beside = min(abs(k - len(teeth) // 2), abs(k - len(teeth) // 2 + 1)) == 1        # next to the two in the middle: shorter above
-            shorter = rng.uniform(-0.00015, 0.0002) + (0.0002 if beside and not lower else 0.0)
-            p[used, 2] -= toward * shorter * step(own_h, 0.007, 0.0)
-            turned, d = rng.normal(0, np.radians(2.0)), p[used, :2] - c[:2]
+            # the edges follow one smooth arc, the two in the middle longest; the corner teeth lose their points
+            place = min(abs(k - len(teeth) // 2), abs(k - len(teeth) // 2 + 1))
+            arc = np.interp(place, np.arange(8), ARC[lower]) * MM + rng.normal(0, 0.00005)
+            low = step(own_h, 0.0035, 0.0010) * (0.6 if place == 2 else 0.3 if place in (1, 3) else 0.0)
+            p[used, 2] += toward * low * np.minimum(own_h, 0.0025)
+            now = (subdivide(p[used], np.searchsorted(used, quads[owner == label[used[0]]]), 2)[0][:, 2] * toward).max()
+            p[used, 2] += toward * (edge - arc - now) * step(own_h, 0.0075, 0.0005)
+            turned, d = rng.normal(0, np.radians(0.7)), p[used, :2] - c[:2]
             p[used, :2] = c[:2] + d @ np.array([[np.cos(turned), np.sin(turned)], [-np.sin(turned), np.cos(turned)]])
             mark[used] = np.column_stack([np.full(len(used), rng.random()), step(own_h, 0.003, 0.0095),
                                           np.full(len(used), step(c[1] - centers[front, 1].min(), 0.004, 0.030))])
