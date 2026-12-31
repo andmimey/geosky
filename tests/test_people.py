@@ -193,6 +193,54 @@ def test_a_person_has_the_traits_asked_for(body):
         traits.design(body, {"ear_size": 1})
 
 
+FINE = ("eye_spacing", "eye_tilt", "lid_hood", "brow_height", "brow_tilt", "cheekbone_height", "cheekbone_depth", "cheek_hollow", "jaw_corner",
+        "nose_bridge_height", "nose_bridge_width", "nose_bend", "nose_lean", "nose_tip_height", "upper_lip", "lower_lip", "lip_depth",
+        "philtrum_length", "mouth_tilt", "midface_length", "forehead_height", "ear_stand_off")
+
+
+@needs_body
+def test_finer_traits_of_a_face_can_be_asked_for_together(body):
+    from geosky.people import traits
+    held = {"cheek_width": 0.0, "jaw_width": 0.0, "belly_depth": 0.0}
+    for name in FINE:
+        for value in (-2.0, 2.0):
+            person = traits.design(body, {**held, name: value}, variety=0.0)
+            assert abs(traits.measure(body, person)[name][1] - value) < 0.02, name
+            assert np.linalg.norm(person) < 8, name                                       # still an ordinary person: no wild numbers
+    rng = np.random.default_rng(0)
+    wanted = {name: float(x) for name, x in zip(FINE, rng.uniform(-1.5, 1.5, len(FINE)))}
+    got = traits.measure(body, traits.design(body, wanted, seed=1))
+    assert max(abs(got[name][1] - x) for name, x in wanted.items()) < 0.02
+
+
+@needs_body
+def test_finer_traits_are_what_their_names_say(body):
+    """Measured in another way than ``landmarks`` does it, on the skin seen from the front."""
+    from geosky.people import traits
+    group = lambda name: body.group(name) > 0
+    held = {"cheek_width": 0.0, "jaw_width": 0.0, "belly_depth": 0.0}
+    both = lambda name: [body.shape(traits.design(body, {**held, name: x}, variety=0.0))[0] for x in (-2.0, 2.0)]
+    middle = lambda v, name, axis: np.array([a[group(name), axis].mean() for a in v])
+
+    v = both("eye_spacing")
+    apart = [a[group("pupils") & group("left_eye"), 0].mean() - a[group("pupils") & group("right_eye"), 0].mean() for a in v]
+    assert apart[1] - apart[0] > 0.004
+    v = both("lid_hood")
+    high = [group("left_orbital_region") & (body.template[:, 2] > body.template[group("pupils"), 2].mean() + 0.006)] * 2
+    forward = [a[group("pupils"), 1].mean() - a[h, 1].mean() for a, h in zip(v, high)]
+    assert forward[1] - forward[0] > 0.002
+    v = both("brow_height")
+    assert np.diff(middle(v, "left_brow_region", 2) - middle(v, "pupils", 2))[0] > 0.002
+    for lip in ("upper", "lower"):
+        v = both(lip + "_lip")
+        assert np.diff([np.ptp(a[group(lip + "_lip") & (np.abs(a[:, 0]) < 0.01), 2]) for a in v])[0] > 0.003, lip
+    v = both("ear_stand_off")
+    assert np.diff([np.ptp(a[group("ears"), 0]) for a in v])[0] > 0.008
+    v = both("nose_lean")
+    tip = np.flatnonzero(group("nose_region"))[body.template[group("nose_region"), 1].argmin()]
+    assert np.diff([a[tip, 0] - a[group("chin_region"), 0].mean() for a in v])[0] > 0.0008
+
+
 @pytest.fixture(scope="module", params=[0, 11])
 def standing(body, request):
     """The average person and a random one, with the arms down: who they are, the arrays for the skin, and the hands and feet."""

@@ -10,6 +10,22 @@ standard deviations of the people GNM was learned from: 0 is average, +1 larger 
 ``design`` finds the most ordinary person who has all the asked traits exactly. ``seed`` and ``variety`` first draw
 a random person, who then keeps whatever the traits do not speak of.
 
+The finer traits of a face, and what more of each means (all but ``eye_spacing`` in meters on the body):
+
+    eyes      eye_spacing     pupils further apart than a face of this width has them; eye_distance alone makes the whole head larger
+              eye_tilt        outer corners higher than the inner ones
+              lid_hood        the skin under the brow lies lower and further forward, over the lid
+    brows     brow_height     from the pupils up;  brow_tilt: outer ends higher than the inner ones;  brow_ridge: bone before the eyes
+    cheeks    cheekbone_height, cheekbone_depth (forward);  cheek_hollow: how far the cheek sinks in between cheekbone and jaw
+    jaw       jaw_corner      its angle stands out and low against the chin and the cheek: square. Ask for jaw_width with it
+    nose      nose_bridge_height (forward between the eyes), nose_bridge_width, nose_bend (a hump; below 0 scooped),
+              nose_lean (the tip to the person's left; for a nose that is not straight), nose_tip_height (long nostrils, a high tip)
+    mouth     upper_lip, lower_lip (height of the red), lip_depth (forward), mouth_tilt (corners up), philtrum_length
+    face      midface_length (pupils to the base of the nose), forehead_height, ear_stand_off
+
+A trait brings along what goes with it in people, above all size and weight: most are a little of both. Fix ``cheek_width``,
+``jaw_width`` and ``belly_depth`` as well to change the shape alone, as the sets in ``LOOKS`` do.
+
 Traits not asked for stay as drawn, and may move along with the others as they do in people: a wider jaw brings a
 wider face. ``LOOKS`` holds a few whole sets to start from.
 """
@@ -58,7 +74,8 @@ def landmarks(model) -> dict:
     width("mouth_width", lips, mouth, 0.02)
 
     # the lid edges above and below each pupil: the largest gap in height between skin vertices there
-    skin = g("skin_exterior") & face
+    skin_all = g("skin_exterior")
+    skin = skin_all & face
     eye_h, eye_w = [], []
     for side in (1, -1):
         ball = g("eye_exteriors") & (v[:, 0] * side > 0)
@@ -91,6 +108,59 @@ def landmarks(model) -> dict:
     brow = g("left_brow_region") | g("right_brow_region")
     out["brow_ridge"] = [(np.r_[left, right], 1, 1), (np.flatnonzero(brow & (np.abs(np.abs(v[:, 0]) - 0.025) < 0.012)), 1, -1)]
     out["face_length"] = [(np.r_[left, right], 2, 1), (bottom_of(g("chin_region") & mid), 2, -1)]
+
+    # finer things about a face. Places are given in millimeters from the middle between the pupils of the average head: out to
+    # either side, up; each is the few vertices of skin around the front-most point there.
+    middle_of_eyes = v[np.r_[left, right]].mean(0)
+    flat = (v - middle_of_eyes) / 0.001
+    outside = skin & ~g("mouth_sock") & ~g("eye_sockets")
+
+    def spot(aside, up, side, reach=4.0):
+        """Skin at that place of the front view, on one side of the face."""
+        d = np.hypot(flat[:, 0] - side * aside, flat[:, 2] - up)
+        near = np.flatnonzero(outside & (d < reach) & (flat[:, 1] < 75))
+        while not len(near):
+            reach *= 1.3
+            near = np.flatnonzero(outside & (d < reach) & (flat[:, 1] < 75))
+        first = flat[near, 1].min()
+        return near[flat[near, 1] < first + 6]
+
+    def both(aside, up, *marks, reach=4.0):
+        """The same place left and right: ``marks`` are (axis, sign), axis 0 counted outward."""
+        return [(spot(aside, up, s, reach), a, 0.5 * k * (s if a == 0 else 1)) for s in (1, -1) for a, k in marks]
+
+    turned = lambda parts, k: [(p, a, k * s) for p, a, s in parts]
+    pupils = lambda axis, sign: [(np.r_[left, right], axis, sign)]
+    size = lambda parts: sum(k * v[np.ravel(p).astype(int), a].mean() for p, a, k in parts)
+    out["eye_spacing"] = out["eye_distance"] + turned(out["cheek_width"], -float(size(out["eye_distance"]) / size(out["cheek_width"])))
+    corners = {s: np.flatnonzero(g("eye_sockets") & (v[:, 0] * s > 0)) for s in (1, -1)}
+    out["eye_tilt"] = [part for s, c in corners.items() for part in (([c[np.argmax(v[c, 0] * s)]], 2, 0.5), ([c[np.argmin(v[c, 0] * s)]], 2, -0.5))]
+    out["lid_hood"] = both(35, 8.5, (1, -1), (2, -1), reach=3.0) + pupils(1, 1) + pupils(2, 1)
+    out["brow_height"] = both(33, 15, (2, 1)) + pupils(2, -1)
+    out["brow_tilt"] = both(50, 14, (2, 1)) + both(14, 13, (2, -1))
+    out["cheekbone_height"] = both(56, -24, (2, 1), reach=6.0) + pupils(2, -1)
+    out["cheekbone_depth"] = both(44, -28, (1, -1), reach=6.0) + pupils(1, 1)
+    slant = ((0, 0.8), (1, -0.6))
+    out["cheek_hollow"] = turned(both(57, -28, *slant, reach=5.0) + both(46, -92, *slant, reach=5.0), 0.5) + turned(both(53, -64, *slant, reach=6.0), -1)
+    out["jaw_corner"] = both(59, -80, (0, 1), (2, -1), reach=5.0) + turned(both(30, -108, (0, 1), (2, -1)) + both(66, -45, (0, 1), (2, -1), reach=5.0), -0.5)
+    line = lambda up, reach=1.8: np.flatnonzero(outside & (np.abs(flat[:, 0]) < 1.0) & (np.abs(flat[:, 2] - up) < reach))
+    out["nose_bridge_height"] = [(line(-6), 1, -1)] + pupils(1, 1)
+    out["nose_bridge_width"] = [(spot(8.5, -14, s, 2.2), 0, s) for s in (1, -1)]
+    out["nose_bend"] = [(line(-15), 1, -1), (line(-2.7), 1, 0.45), (line(-30), 1, 0.55)]
+    out["nose_lean"] = [(tip, 0, 1), (line(-2.7), 0, -0.5), (line(-58), 0, -0.5)]
+    out["nose_tip_height"] = [(tip, 2, 1), (base, 2, -1)]
+    seam = lambda lip, pick: [np.flatnonzero(lip)[pick(v[lip, 2])]]
+    out["upper_lip"] = [(top_of(up), 2, 1), (seam(up, np.argmin), 2, -1)]
+    out["lower_lip"] = [(seam(low, np.argmax), 2, 1), (bottom_of(low), 2, -1)]
+    out["lip_depth"] = [(front(up), 1, -0.5), (front(low), 1, -0.5), (line(-52), 1, 0.5), (line(-90), 1, 0.5)]
+    out["philtrum_length"] = [(base, 2, 1), (top_of(up), 2, -1)]
+    lip_x = np.where(lips, v[:, 0], 0.0)
+    out["mouth_tilt"] = [([int(np.argmax(lip_x))], 2, 0.5), ([int(np.argmin(lip_x))], 2, 0.5), (seam(up, np.argmin), 2, -1)]
+    out["midface_length"] = pupils(2, 1) + [(base, 2, -1)]
+    out["forehead_height"] = [(line(56, 3.0), 2, 1), (np.flatnonzero(g("middle_brow_region") & mid), 2, -1)]
+    ear = {s: np.flatnonzero(g("ears") & skin_all & (v[:, 0] * s > 0)) for s in (1, -1)}
+    out["ear_stand_off"] = [part for s, e in ear.items() for part in
+                            ((e[v[e, 0] * s > np.percentile(v[e, 0] * s, 97)], 0, 0.5 * s), (e[v[e, 0] * s < np.percentile(v[e, 0] * s, 10)], 0, -0.5 * s))]
 
     # the body, away from arms and hands
     j = dict(zip(model.joint_names, model.template_joints))

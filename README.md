@@ -200,7 +200,7 @@ of it. A thigh meets the belly in the same way, and the shoulder blade takes its
 the arms hang.
 
 `geosky/people/traits.py` finds a person by what they look like, in place of 352 unnamed numbers:
-`traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 22 traits, measured
+`traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 44 traits, from height to the bend of the nose, measured
 on the body and counted in standard deviations from the average, and `"woman"` and `"man"` are two sets to start from.
 
 Everything on the body is worked out, with no photographs. The skin is pores with furrows between them, laid over the body
