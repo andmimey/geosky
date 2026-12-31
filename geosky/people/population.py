@@ -567,6 +567,8 @@ def _note(who: Who, bias: float = 1.0) -> str:
 # ---------------------------------------------------------------- the body model
 #: how much higher the brows sit than the body model has them, in its standard deviations, and how much of what the rest brings is kept (the lids differ too)
 BROWS = (0.8, 0.7)
+#: the same for the middle of the face, which lay too far back: a flat plate with a nose on it (tests/test_people_profile.py has the survey)
+MIDFACE = (0.7, 0.7)
 
 
 class _Solver:
@@ -649,10 +651,11 @@ class _Solver:
         want = (np.array([who.measures[n] for n in self.names]) - self.zero) / self.size
         z += self.back @ (want - self.A @ z)
         z += self.belly_step * (who.measures["belly"] - self.belly_mean - self.belly @ z)
-        if "brow_height" not in who.traits:                                  # no survey has it; portraits do: see tests/test_people_brows.py
-            row = self.how[self.traits.index("brow_height")]
-            row = row / np.linalg.norm(row)
-            z += row * (BROWS[0] + (BROWS[1] - 1) * (row @ z))
+        for name, (higher, kept) in (("brow_height", BROWS), ("midface_depth", MIDFACE)):       # no survey of ours has them apart
+            if name not in who.traits:
+                row = self.how[self.traits.index(name)]
+                row = row / np.linalg.norm(row)
+                z += row * (higher + (kept - 1) * (row @ z))
         if who.traits:
             unknown = sorted(set(who.traits) - set(self.traits))
             if unknown:
