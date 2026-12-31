@@ -18,6 +18,7 @@ import bpy
 import numpy as np
 
 from . import ears, face, hand_pose, hands, skin
+from . import suit as suits
 from . import expression as faces
 from . import eyes as eye_shapes
 from . import hair as hair_shapes
@@ -83,6 +84,7 @@ class Person:
         self.model, self.body, self.figure, self.parts, self.strands, self.hair = model, body, figure, parts, strands, hair
         self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
         self.at_rest = parts, strands
+        self.covered = None                                                 # vertices under the suit, if there is one
         self.frames = frames                                                # of hands and feet, for a camera: middle, along, palm or sole, thumb or big toe
 
     def show(self, values="relaxed", strength: float = 1.0):
@@ -136,7 +138,7 @@ class Person:
         if old:
             self.body.modifiers.remove(old)                                                      # hair stands on the plain mesh
         drawn = hair_shapes.thin(self.strands, distance)
-        if distance < 0.5:
+        if distance < 0.5 and not (self.covered is not None and self.covered[gap.argmin()]):
             down = hair_shapes.down(self.figure, self.figure.vertices[gap.argmin()], 0.05, self.at_rest[0].lids, self.hair)
             drawn += hair_shapes.thin(self.held.also([down], self.vertices) if self.held else [down], distance)
         for ob in face.add_hair(self.body, drawn):
@@ -164,11 +166,13 @@ def _own(ob, name):
 
 
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | None = None, eyes: EyeParams | None = None,
-          hair: HairParams | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None) -> Person:
+          hair: HairParams | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
+          suit: bool | None = True) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
-    body's own, which looks a little blank."""
+    body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes; False or
+    None leaves the bare body."""
     skin_params, hair, name = skin_params or SkinParams(), hair or HairParams(), name or f"person_{next(_number)}"
     eyes = eyes or EyeParams(skin=skin_params.melanin)
     figure = Figure.from_model(model, identity, rotations=rotations)
@@ -192,25 +196,31 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     materials["hands"], materials["nails"] = bpy.data.materials.new("skin_hands"), bpy.data.materials.new("nail")
     hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
     _own(hands.add(body, made, materials["hands"], materials["nails"]), name)
+    if suit:
+        materials["suit"] = suits.wear(body, data, materials)
     sheets = face.add_parts(body, parts, eyes)
     for ob in sheets:
         _own(ob, name)
     skin.tint_mouth(skin_params.melanin, materials["teeth_gums"], materials["tongue"])           # add_parts filled them again
     _own(body, name)
     someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets, made["frames"])
+    if suit:
+        cut = suits.Cut(data)
+        someone.covered = cut(data["rest"], cut.arm_share) > 0
     if expression is not None:
         someone.show(expression)
     return someone
 
 
-VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot")
+VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure")
 
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
-             hands: dict | None = None) -> dict:
-    """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm or a foot. ``look`` and ``traits`` say who, as in
-    ``traits.design``; ``skin_params``, ``eyes``, ``hair`` and ``hands`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls."""
+             hands: dict | None = None, suit: bool | None = True, weight: str | None = "right") -> dict:
+    """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
+    ``traits.design``; ``skin_params``, ``eyes``, ``hair`` and ``hands`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` as for ``build``, and
+    ``weight`` the leg the person stands on (``hand_pose.standing``), None for both."""
     import os
     import time
 
@@ -225,7 +235,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     model = Model()
     wanted = {**people_traits.LOOKS[look], **(traits or {})}
     identity = people_traits.design(model, wanted, seed=seed, variety=variety)
-    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0))      # the thighs hide a palm that hangs
+    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
     skin_params = SkinParams.from_dict({"seed": seed, **(skin_params or {})})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **(eyes or {})})
     hair = HairParams.from_dict({"style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
@@ -239,7 +249,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min()
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params)
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
     cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),
@@ -252,6 +262,9 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     cameras["palm"] = (at + 0.40 * unit(palm + 0.10 * along), at, 62, (1200, 1200), 0.55)
     at, along, _, inner = someone.frames["left_foot"]
     cameras["foot"] = (at + 0.36 * unit(0.55 * along - 0.15 * inner + [0, 0, 0.75]), at - 0.02 * along, 75, (1200, 1200), 0.55)
+    tall = someone.vertices[:, 2].max()
+    across = 0.5 * (someone.vertices[:, 0].min() + someone.vertices[:, 0].max())
+    cameras["figure"] = (np.array([across + 1.5, -6.4, 0.72 * tall]), np.array([across, 0.0, 0.50 * tall]), 112, (1000, 1500), 0.55)
     os.makedirs(out, exist_ok=True)
     report = {"look": look, "seed": seed, "notes": notes, "traits": {k: round(v[1], 2) for k, v in people_traits.measure(model, identity).items()},
               "built_seconds": round(time.time() - started, 1), "images": {}}

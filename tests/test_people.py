@@ -223,6 +223,106 @@ def test_arms_that_hang_do_not_touch_the_hips(body, standing):
     assert hand_pose._room(body, body(standing[0], None, through)[0]) < 0
 
 
+def _raised(body, degrees):
+    """Both arms turned up (or down, below 0) from the model's own pose, in the plane of the chest."""
+    turns = np.zeros((body.nj, 3))
+    for side, s in (("left", -1), ("right", 1)):
+        turns[body.J[side + "_arm"]] = [0, s * np.radians(degrees), 0]
+    return np.einsum("jnm,jn->jm", body.orient, turns)
+
+
+@needs_body
+def test_shoulders_come_down_with_the_arms(body):
+    d = deform.Deformer(body)
+    joint = body.template_joints[body.J["left_arm"]]
+    shoulder = np.linalg.norm((body.template - joint)[:, :2], axis=1) < 0.02
+    top = lambda v: v[shoulder & (body.template[:, 2] > joint[2])][:, 2].max()
+    hanging = _raised(body, -44)
+    assert abs(top(body(None, None, hanging)[0]) - top(body.template)) < 0.004                # GNM's stays where it was
+    assert 0.010 < top(body.template) - top(d(hanging)[0]) < 0.035
+    assert top(d(_raised(body, 100))[0]) > top(body.template) + 0.01
+    for degrees in (-44, 45, 100):                                                      # the arm still points where it was told to
+        plain, ours = body(None, None, _raised(body, degrees))[1], d(_raised(body, degrees))[1]
+        bone = lambda joints: joints[body.J["left_elbow"]] - joints[body.J["left_arm"]]
+        assert np.abs(bone(plain) - bone(ours)).max() < 1e-4
+
+
+@needs_body
+def test_a_thigh_does_not_go_through_the_belly(body):
+    d = deform.Deformer(body)
+    turns = np.zeros((body.nj, 3))
+    for side in ("left", "right"):
+        turns[body.J[side + "_leg"]] = [-np.radians(90), 0, 0]
+    turns = np.einsum("jnm,jn->jm", body.orient, turns)
+    plain, ours = d.measure(*body(None, None, turns), "left_hip"), d.measure(*d(turns), "left_hip")
+    assert plain["inside_other"] > 30 and ours["inside_other"] < 0.5 * plain["inside_other"]
+
+
+@needs_body
+@needs_levels
+def test_shoulders_are_the_same_at_every_level(body):
+    from geosky.people import lod
+    ours = deform.Deformer(body, mush=0, contact=False)
+    poses = [_raised(body, -44), _raised(body, 100)]
+    for level, limit in enumerate((1e-5, 0.005, 0.005)):
+        m = lod.LodModel(level=level, carriers=True)
+        for pose in poses:
+            v, joints = m(None, None, pose)
+            full, wanted = ours(pose)
+            assert np.linalg.norm(v - full[m.vertex_indices], axis=1).max() < limit
+            assert np.allclose(joints, wanted, atol=1e-5)
+        crowd = m.batch([np.zeros(body.identity_dim)] * 2, poses, np.zeros((2, 3)))
+        assert np.allclose(crowd[1], m(None, None, poses[1])[0], atol=1e-5)
+
+
+@needs_body
+@pytest.mark.parametrize("seed", [0, 7, 11])
+@pytest.mark.parametrize("weight", ["left", "right"])
+def test_weight_on_one_leg_leaves_both_feet_flat(body, seed, weight):
+    from geosky.people import hand_pose
+    identity = body.sample_identity(seed) if seed else None
+    turns = hand_pose.standing(body, identity, weight=weight)
+    v, joints = deform.Deformer(body, identity)(turns)
+    segment, rest = body.control[body.w_idx[:, 0]], body(identity)[0]
+    for side in ("left", "right"):
+        foot = np.isin(segment, [body.J[side + "_foot"], body.J[side + "_toe_base"]])
+        y = rest[foot, 1]
+        for end in (y > np.quantile(y, 0.85), y < np.quantile(y, 0.15)):                          # heel, toes
+            assert v[foot][end, 2].min() - v[:, 2].min() < 0.005
+    other = {"left": "right", "right": "left"}[weight]
+    assert joints[body.J[weight + "_leg"], 2] > joints[body.J[other + "_leg"], 2] + 0.008          # the hip over the standing leg is up
+    wide = lambda j: abs(j[body.J["left_foot"], 0] - j[body.J["right_foot"], 0])
+    assert wide(joints) < 0.85 * wide(body(identity)[1])
+    assert hand_pose._legs_touch(body, v) < 0.004 and hand_pose._room(body, v) > 0.004
+    with pytest.raises(ValueError, match="weight"):
+        hand_pose.standing(body, weight="both")
+
+
+@needs_body
+@pytest.mark.parametrize("seed", [0, 3, 7])
+def test_a_thumb_lies_beside_the_fingers_and_not_in_them(body, seed):
+    from geosky.people import hand_pose
+    identity = body.sample_identity(seed) if seed else None
+    v = body(identity, None, hand_pose.relaxed(body, identity))[0]
+    for side in ("left", "right"):
+        assert 0.001 < hand_pose._thumb_room(body, v, side) < 0.008
+
+
+@needs_body
+def test_the_suit_ends_at_neck_arm_and_ankle(body, standing):
+    from geosky.people import suit
+    data = standing[2]
+    cut = suit.Cut(data)
+    covered = cut(data["rest"], cut.arm_share) > 0
+    at = lambda *names: np.isin(data["segment"], [body.J[n] for n in names])
+    assert not covered[body.group("ears") | body.group("nose_region")].any() and not covered[at("head")].any()
+    for side in ("left", "right"):
+        assert not covered[at(*[n for n in body.J if n.startswith(side + "_hand")])].any() and not covered[at(side + "_toe_base")].any()
+        assert covered[at(side + "_leg")].all()
+        assert 0.3 < covered[at(side + "_arm")].mean() < 0.95                                     # short sleeves
+    assert covered[at("hips", "spine_1", "spine_2")].all()
+
+
 @needs_body
 def test_a_turned_hand_does_not_pinch_the_wrist(body):
     from geosky.people import hand_pose

@@ -68,8 +68,12 @@ class Figure:
 
     @classmethod
     def from_model(cls, model, identity=None, expression=None, rotations=None, translation=None):
-        """A person of ``geosky.people.Model``."""
-        vertices, _ = model(identity, expression, rotations, translation)
+        """A person of ``geosky.people.Model``. A pose bends as flesh does (``deform.Deformer``)."""
+        from .deform import Deformer
+        if rotations is None:
+            vertices, _ = model(identity, expression, None, translation)
+        else:
+            vertices, _ = Deformer(model, identity)(rotations, expression, translation)
         return cls(np.array(vertices, float), np.array(model.shape(identity)[0], float), np.asarray(model.quads),
                    {name: np.asarray(model.group(name)) > 0 for name in model._groups})
 

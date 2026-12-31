@@ -1,7 +1,11 @@
 """What skinning alone gets wrong where a limb folds, put right without anything learned from scans.
 
 GNM's body is skinned linearly and has no pose correctives. Bend its knee to 150 degrees and the back of the thigh
-and the calf pass 5 cm through each other; the leg reads as one lump. Three steps, each a rule about flesh:
+and the calf pass 5 cm through each other; the leg reads as one lump. Let its arms down and the shoulders stay up.
+Four steps, each a rule about bones or flesh:
+
+0. **Carriers.** The shoulder blade takes a third of an arm's turn, and shoulders and hips get a joint between trunk
+   and limb that turns half as far (``Carriers``).
 
 1. **Mush.** The skinned mesh is smoothed, and the detail the unposed body had over its own smoothing is put back
    in the frame of the surface (delta mush). It acts around joints, where more than one bone has a say, and a few
@@ -17,8 +21,11 @@ and the calf pass 5 cm through each other; the leg reads as one lump. Three step
 On the average body with a knee at 150 degrees, 390 vertices of thigh or calf lie inside the other; here 35 do.
 That count is taken by rays and does not use the plane of step 2. Past that plane GNM's skinning goes 53 mm, and
 this under 1 mm. The limb holds 96% of its volume (skinning alone 98%, contact without step 3 78%). ``measure``
-gives these numbers for any pose. Not done: the kneecap pinches a little at the deepest bends, a limb bent backward
-is treated like one bent forward, and thigh against belly or arm against chest is not handled at all.
+gives these numbers for any pose. A thigh and the belly meet in the same way when someone sits, but the belly gives way
+inside, so nothing is brought back there. The shoulder keeps its volume within 4% from hanging to overhead, where
+skinning alone swings from 110% to 87%; with the arms forward or across it is up to 17% too full, as it was.
+Not done: the kneecap pinches a little at the deepest bends, a limb bent backward is treated like one bent forward, a
+small pinch stays at the outer end of the fold of the hip, and arm against chest is not handled at all.
 """
 
 from __future__ import annotations
@@ -37,7 +44,12 @@ HINGES = {
     "elbow": ("{s}_arm", "{s}_elbow", "{s}_hand",
               ["{s}_arm", "{s}_arm_twist_1", "{s}_arm_twist_2", "{s}_arm_twist_3"],
               ["{s}_elbow", "{s}_elbow_twist_1", "{s}_elbow_twist_2", "{s}_elbow_twist_3", "{s}_hand"]),
+    "hip": ("spine_2", "{s}_leg", "{s}_knee",
+            ["hips", "spine_1", "spine_2", "spine_3"],
+            ["{s}_leg", "{s}_leg_twist_1", "{s}_leg_twist_2", "{s}_leg_twist_3", "{s}_knee"]),
 }
+#: where the upper bone starts, if not at the hinge: the trunk stands on the hips and beside its legs
+ROOT = {"hip": "hips"}
 
 
 # ---------------------------------------------------------------- the mesh as a graph
@@ -128,6 +140,128 @@ def _area(v, quads, faces, nv):
     return out
 
 
+# ---------------------------------------------------------------- joints that carry a limb
+def _product(a, b):
+    """Quaternions (..., 4), real part first: the turn ``b`` and then ``a``."""
+    aw, av, bw, bv = a[..., :1], a[..., 1:], b[..., :1], b[..., 1:]
+    return np.concatenate([aw * bw - (av * bv).sum(-1, keepdims=True), aw * bv + bw * av + np.cross(av, bv)], -1)
+
+
+def _quaternion(turn):
+    """Of an axis-angle vector (..., 3)."""
+    half = 0.5 * np.linalg.norm(turn, axis=-1, keepdims=True)
+    return np.concatenate([np.cos(half), 0.5 * np.sinc(half / np.pi) * turn], -1)
+
+
+def _turn(q):
+    """The axis-angle vector of a quaternion, at most half a turn."""
+    q = np.where(q[..., :1] < 0, -q, q)
+    size = np.linalg.norm(q[..., 1:], axis=-1, keepdims=True)
+    return q[..., 1:] * np.where(size > 1e-9, 2.0 * np.arctan2(size, q[..., :1]) / np.maximum(size, 1e-12), 2.0)
+
+
+def _apply(q, v):
+    t = 2.0 * np.cross(q[..., 1:], v)
+    return v + q[..., :1] * t + np.cross(q[..., 1:], t)
+
+
+#: The shoulder blade's share of raising an arm: for small turns from the unposed arm, and how fast that wears off per radian.
+LIFT, LIFT_EASES = 0.33, 0.077
+#: Its turn to the front, in radians, when the arm goes from straight out to straight ahead.
+REACH = 0.22
+
+
+class Carriers:
+    """Shoulders and hips: the joints that hang a limb on the trunk. For a full body or any of ``lod``'s levels.
+
+    **The shoulder blade goes along.** An arm is raised by the blade as well as by its own joint, about one part in
+    three (scapulohumeral rhythm; Inman, 1944). A body file is unposed with its arms half raised, so an arm that is let down
+    must let its shoulder down too: turned about the shoulder joint alone it keeps the shoulder up, like a coat with
+    pads. ``share`` gives the collarbone its part, by where the arm points, and the arm the rest: which way arm, forearm and
+    hand point stays as it was asked for.
+
+    **A joint between.** Flesh that belongs half to the trunk and half to the limb lands, skinned linearly, on the straight
+    line between the two places, inside the joint: at 90 degrees it loses three tenths of its distance from it. So there is one
+    more joint, turned half as far, and a vertex is shared between its two nearest of the three. What is lost shrinks to a quarter
+    of that. ``weights`` rewrites a body's weights once, ``between`` places the joints for a pose."""
+
+    LIMBS = (("arm", ("spine_1", "spine_2", "spine_3", "neck", "{s}_shoulder"), "{s}_shoulder"), ("leg", ("hips", "spine_1", "spine_2"), "hips"))
+
+    def __init__(self, joint_names, rig_names, orient, template_joints):
+        J = {str(n): i for i, n in enumerate(joint_names)}
+        rig = {str(n): i for i, n in enumerate(rig_names)}
+        self.count, self.orient = len(rig), np.asarray(orient, float)
+        self.at = at = np.asarray(template_joints, float)
+        self.arms = []
+        for s, out in (("left", 1.0), ("right", -1.0)):
+            shoulder, arm = J[s + "_shoulder"], J[s + "_arm"]
+            along = at[J[s + "_elbow"]] - at[arm]
+            self.arms.append((shoulder, arm, out, along / np.linalg.norm(along)))
+        self.pairs = []                                            # control joint, and among the deforming ones: near, far, all near, all far
+        for kind, near, at_root in self.LIMBS:
+            for s in ("left", "right"):
+                limb = f"{s}_{kind}"
+                far = [i for n, i in rig.items() if n == limb or n.startswith(limb + "_twist")]
+                self.pairs.append((J[limb], rig[at_root.format(s=s)], rig[limb], [rig[n.format(s=s)] for n in near if n.format(s=s) in rig], far))
+
+    def share(self, rotations):
+        """The same pose (..., 64, 3), with the shoulder blades taking their part of what the arms do."""
+        rotations = np.array(rotations, float)
+        for shoulder, arm, out, along in self.arms:
+            local = lambda i: _quaternion(np.einsum("mn,...n->...m", self.orient[i], rotations[..., i, :]))
+            held = local(shoulder)
+            whole = _product(held, local(arm))
+            points = _apply(whole, along)
+            # 0 for an arm straight down; round there, so that an arm swinging past the hip does not jerk its shoulder
+            raised = lambda z: np.sqrt(np.arccos(np.clip(-z, -1.0, 1.0)) ** 2 + 0.07)
+            more = raised(points[..., 2]) - raised(along[2])
+            lift = LIFT * more - LIFT_EASES * more * more
+            ahead = REACH * (along[1] - points[..., 1])
+            zero = np.zeros_like(lift)
+            blade = _product(_quaternion(np.stack([zero, -out * lift, zero], -1)), _quaternion(np.stack([zero, zero, -out * ahead], -1)))
+            held = _product(blade, held)
+            back = held * [1.0, -1.0, -1.0, -1.0]
+            for i, q in ((shoulder, held), (arm, _product(back, whole))):
+                rotations[..., i, :] = np.einsum("mn,...m->...n", self.orient[i], _turn(q))
+        return rotations
+
+    def weights(self, w_idx, w_val, template):
+        """Joints and weights (V, K) with the joints between, which are numbered after all others. ``template``
+        are the unposed vertices of the average body. The skin of the armpit takes the short way when the arm goes up, so it keeps
+        the straight line; so the joint between acts on the shoulder's upper side only."""
+        w_idx, w_val = np.array(w_idx), np.array(w_val, F)
+        full = np.zeros((len(w_idx), self.count + len(self.pairs)), F)
+        np.add.at(full, (np.arange(len(w_idx))[:, None], w_idx), w_val)
+        for k, (limb, _, _, near, far) in enumerate(self.pairs):
+            a, b = full[:, far].sum(1), full[:, near].sum(1)
+            both = (a > 0) & (b > 0)
+            use = np.ones(len(full))
+            if k < 2:                                              # an arm: 0 in the armpit, 1 over the joint
+                out = self.arms[k][2]
+                use = np.clip((template - self.at[limb]) @ [0.7 * out, 0.0, 0.7] / 0.03 + 0.5, 0.0, 1.0)
+            x = np.where(both, a / np.maximum(a + b, 1e-12), 0.0)
+            mid = 2.0 * np.minimum(x, 1.0 - x) * (a + b)
+            keep_far = np.where(both, np.maximum(2.0 * x - 1.0, 0.0) * (a + b) / np.maximum(a, 1e-12), 1.0)
+            keep_near = np.where(both, np.maximum(1.0 - 2.0 * x, 0.0) * (a + b) / np.maximum(b, 1e-12), 1.0)
+            full[:, far] *= (1.0 + use * (keep_far - 1.0))[:, None]
+            full[:, near] *= (1.0 + use * (keep_near - 1.0))[:, None]
+            full[:, self.count + k] = np.where(both, use * mid, 0.0)
+        return full
+
+    def between(self, turns, posed, joints):
+        """The rotations (..., 4, 3, 3) and offsets of the joints between, from those of all deforming joints, the posed control
+        joints and the unposed ones."""
+        limb = [p[0] for p in self.pairs]
+        near, far = turns[..., [p[1] for p in self.pairs], :, :], turns[..., [p[2] for p in self.pairs], :, :]
+        rest = np.swapaxes(near, -1, -2) @ far
+        w = 0.5 * np.sqrt(np.maximum(1.0 + np.trace(rest, axis1=-2, axis2=-1), 1e-6))
+        v = np.stack([rest[..., 2, 1] - rest[..., 1, 2], rest[..., 0, 2] - rest[..., 2, 0], rest[..., 1, 0] - rest[..., 0, 1]], -1) / (4.0 * w)[..., None]
+        q = np.concatenate([(w + 1.0)[..., None], v], -1)
+        q /= np.linalg.norm(q, axis=-1, keepdims=True)
+        half = near @ np.stack([_apply(q, e) for e in np.eye(3)], -1)
+        return half, posed[..., limb, :] - np.einsum("...ij,...j->...i", half, joints[..., limb, :])
+
+
 # ---------------------------------------------------------------- the deformer
 class Deformer:
     """A person, ready to be posed with joints that fold as flesh does. Build once per identity.
@@ -136,7 +270,7 @@ class Deformer:
     2 and 3, and ``hinges`` names the joints that get them (``knee`` and ``elbow``, both sides)."""
 
     def __init__(self, model, identity=None, mush: int = 12, contact: bool = True, keep_volume: bool = True,
-                 hinges=("knee", "elbow"), margin: float = 0.0005):
+                 hinges=("knee", "elbow", "hip"), margin: float = 0.0005, carriers: bool = True):
         self.model, self.identity = model, identity
         self.steps, self.use_contact, self.keep_volume, self.margin = int(mush), contact, keep_volume, margin
         m = model
@@ -151,6 +285,11 @@ class Deformer:
         if self.steps:
             s = smooth(bind, self.table, self.steps, self.active)
             self.local = np.einsum("vji,vj->vi", frames(s, self.table, m.quads, self.active), (bind - s)[self.active])
+        self.carriers = Carriers(m.joint_names, m.rig_names, m.orient, m.template_joints) if carriers else None
+        if carriers:
+            full = self.carriers.weights(m.w_idx, m.w_val, m.template)
+            row, joint = np.nonzero(full)
+            self.rows = full[row, joint], joint.astype(np.int64), np.searchsorted(row, np.arange(m.nv)).astype(np.int64)
         rig = {n: i for i, n in enumerate(m.rig_names)}
         self.hinges = []
         for kind in hinges:
@@ -162,14 +301,17 @@ class Deformer:
                 below = [rig[x.format(s=s)] for x in lower] + [i for i, n in enumerate(m.rig_names)
                                                               if n.startswith(f"{s}_hand_") and kind == "elbow"]
                 wl = np.where(np.isin(m.w_idx, below), m.w_val, 0).sum(axis=1)
-                bone = min(np.linalg.norm(joints[ju] - joints[jh]), np.linalg.norm(joints[jl] - joints[jh]))
+                jr = m.J[ROOT.get(kind, hinge).format(s=s)]
+                if kind == "hip":                                  # each thigh meets the groin above it; between them nothing does
+                    wu = wu * np.clip(bind[:, 0] * (1 if s == "left" else -1) / 0.05 - 0.6, 0.0, 1.0)
+                bone = min(np.linalg.norm(joints[ju] - joints[jr]), np.linalg.norm(joints[jl] - joints[jh]))
                 dist = np.linalg.norm(bind - joints[jh], axis=1)
                 side = np.where(dist < 1.05 * bone, wu - wl, 0.0).astype(F)
                 piece = (np.abs(wu - wl) > 0) & (dist < 0.75 * bone)
                 faces = np.flatnonzero(piece[m.quads].all(axis=1))
                 own = np.zeros(m.nv, F)
                 own[np.unique(m.quads[faces])] = 1.0
-                self.hinges.append({"name": f"{s}_{kind}", "joints": (ju, jh, jl), "side": side, "own": own,
+                self.hinges.append({"name": f"{s}_{kind}", "joints": (ju, jh, jl), "root": jr, "aside": 0.0 if kind == "hip" else 0.35, "side": side, "own": own,
                                     "near": np.flatnonzero(side != 0), "faces": faces,
                                     "volume": volume(bind, m.quads, faces)})
 
@@ -186,7 +328,7 @@ class Deformer:
     def _contact(self, v, joints, h):
         ju, jh, jl = h["joints"]
         k = joints[jh].astype(np.float64)
-        a = joints[ju] - k
+        a = (joints[ju] - joints[h["root"]]).astype(np.float64)
         b = joints[jl] - k
         a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
         fold = a + b                                              # points into the fold; short while the limb is straight
@@ -208,7 +350,7 @@ class Deformer:
             return v, None
         along = p @ axis
         width = max(float(np.abs(along).max()), 1e-6)
-        out = 0.35 * np.abs(push) * np.sign(along) * np.clip(np.abs(along) / width * 2.0, 0, 1)
+        out = h["aside"] * np.abs(push) * np.sign(along) * np.clip(np.abs(along) / width * 2.0, 0, 1)
         v = v.copy()
         v[near] += (push[:, None] * n + out[:, None] * axis).astype(F)
         pressed = np.zeros(len(v), F)
@@ -218,7 +360,12 @@ class Deformer:
     # ---- step 3
     def _fold(self, v, joints, h, rounds=4):
         v, pressed = self._contact(v, joints, h)
-        if pressed is None or not self.keep_volume:
+        if pressed is None:
+            return v
+        if h["name"].endswith("hip"):                             # a belly has room to give way inside: no volume to keep,
+            hit = np.flatnonzero(pressed > 0)                     # but it gives way over some width
+            return smooth(v, self.table, 3, np.unique(self.table[np.unique(self.table[hit])]))
+        if not self.keep_volume:
             return v
         m = self.model
         ring = np.flatnonzero(h["own"] > 0)                       # the flesh comes out on this limb and nowhere else
@@ -236,8 +383,13 @@ class Deformer:
     def __call__(self, rotations=None, expression=None, translation=None):
         m = self.model
         bind, joints = m.shape(self.identity, expression)
-        Rd, t, posed = m.transforms(joints, rotations, translation)
-        v = m.skin(bind, Rd, t)
+        if self.carriers and rotations is not None:
+            Rd, t, posed = m.transforms(joints, self.carriers.share(rotations), translation)
+            R2, t2 = self.carriers.between(Rd, posed, joints.astype(float))
+            v = m.skin(bind, np.concatenate([Rd, R2]), np.concatenate([t, t2]), self.rows)
+        else:
+            Rd, t, posed = m.transforms(joints, rotations, translation)
+            v = m.skin(bind, Rd, t)
         if self.steps:
             v = self._mush(v)
         if self.use_contact:
@@ -289,7 +441,7 @@ class Deformer:
         m = self.model
         ju, jh, jl = h["joints"]
         k = joints[jh].astype(np.float64)
-        a, b = joints[ju] - k, joints[jl] - k
+        a, b = joints[ju] - joints[h["root"]], joints[jl] - k
         a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
         out = {"volume_share": round(volume(v, m.quads, h["faces"]) / h["volume"], 4), "through": 0, "deepest_mm": 0.0}
         if np.linalg.norm(a + b) > 0.5:

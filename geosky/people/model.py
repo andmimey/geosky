@@ -247,12 +247,14 @@ class Model:
             Rd[has] = Rd[has] @ rodrigues(axes * angle[:, None])
         return Rd, at - np.einsum("dij,dj->di", Rd, j[c]), tw
 
-    def skin(self, v, Rd, t):
-        """Linear blend skinning over the joints that move each vertex."""
+    def skin(self, v, Rd, t, rows=None):
+        """Linear blend skinning over the joints that move each vertex. ``rows`` are other weights than the body's own: all of
+        them one after the other, the joint of each, and where those of each vertex begin."""
+        weight, joint, start = rows or (self.flat_w, self.flat_j64, self.flat_start64)
         M = np.concatenate([Rd, t[:, :, None]], axis=2).astype(F).reshape(-1, 12)
         if native.core:
-            return native.core.skin(np.ascontiguousarray(v, F), M, self.flat_w, self.flat_j64, self.flat_start64)
-        A = np.add.reduceat(self.flat_w[:, None] * M[self.flat_j], self.flat_start, axis=0)
+            return native.core.skin(np.ascontiguousarray(v, F), M, weight, joint, start)
+        A = np.add.reduceat(weight[:, None] * M[joint], start, axis=0)
         out = A[:, 3::4].copy()
         for i in range(3):
             out[:, i] += A[:, 4 * i] * v[:, 0] + A[:, 4 * i + 1] * v[:, 1] + A[:, 4 * i + 2] * v[:, 2]

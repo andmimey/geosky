@@ -92,7 +92,8 @@ def _blocks(z, tag, vertices):
 class LodModel:
     """Keep the shape rows needed at this level. All levels accept 64 controls."""
 
-    def __init__(self, model_file=None, levels_file=None, level=0):
+    def __init__(self, model_file=None, levels_file=None, level=0, carriers=False):
+        """``carriers`` lets shoulders and hips move as in ``deform.Carriers``, at every level; without it they do as GNM's."""
         model_file = model_file or model_path()
         if levels_file is None and level != 0:
             levels_file = levels_path(model_file)
@@ -129,6 +130,12 @@ class LodModel:
                 val = np.take_along_axis(weights, idx, axis=1)
                 val /= val.sum(1, keepdims=True)
             self.w_idx, self.w_val = idx, val
+            self.carriers = None
+            if carriers:
+                from .deform import Carriers
+                self.carriers = Carriers(z['joint_names'], self.joint_names, z['orient'], self.template_joints)
+                val = self.carriers.weights(idx, val, self.template)
+                idx = np.broadcast_to(np.arange(val.shape[1]), val.shape)
             used = val > 0
             self._joint, self._weight = idx[used], val[used]
             self._start = np.r_[0, used.sum(1).cumsum()[:-1]]
@@ -142,6 +149,8 @@ class LodModel:
                     v[:, rows] += (coefficients[:, cols] @ basis).reshape(n, len(rows), 3)
         j = self.template_joints + (identities @ self.joint_basis).reshape(n, -1, 3)
         j = j.astype(float)
+        if self.carriers:
+            rotations = self.carriers.share(rotations)
         axes = np.einsum('jik,njk->nji', self.frames, rotations)
         world = _rotations(axes)
         pos = np.empty_like(j)
@@ -161,6 +170,9 @@ class LodModel:
         angle *= self.fraction[twist] - (followed == driver)
         rd[:, twist] = rd[:, twist] @ _rotations(direction * angle[..., None])
         offset = pos[:, c] - (rd @ j[:, c, :, None])[..., 0]
+        if self.carriers:
+            half, at = self.carriers.between(rd, pos, j)
+            rd, offset = np.concatenate((rd, half), axis=1), np.concatenate((offset, at), axis=1)
         affine = np.concatenate((rd, offset[..., None]), axis=-1).astype(np.float32)
         blended = np.add.reduceat(affine[:, self._joint] * self._weight[:, None, None],
                                   self._start, axis=1)

@@ -168,7 +168,7 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 ## People (experimental)
 
 A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes, hair,
-nails and toes. No clothes yet, so for now it is good for heads, hands and feet.
+nails and toes. No clothes yet: until then they wear a plain dark suit (`--bare` leaves it off).
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
@@ -176,6 +176,7 @@ geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw
 geosky person woman --expression laugh
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
 geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
+geosky person man --views figure     # from head to foot, the weight on one leg
 ```
 
 ```python
@@ -194,7 +195,8 @@ The code is geosky's own. `geosky/people/model.py` gives the same vertices as GN
 and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
 correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
 and what is pressed flat comes out beside it: nine in ten of the vertices that were inside the other limb are out
-of it. Knees and elbows so far.
+of it. A thigh meets the belly in the same way, and the shoulder blade takes its third of an arm's turn, so shoulders slope when
+the arms hang.
 
 `geosky/people/traits.py` finds a person by what they look like, in place of 352 unnamed numbers:
 `traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 22 traits, measured
@@ -208,7 +210,7 @@ person serves for a close-up of an eye and for a figure far off. The face has 24
 names, such as `smile`, `blink_left` and `brow_lower`, and whole expressions made of them; lids slide over the eye, and
 lashes, brows and hair go along (`geosky/people/expression.py`). Hands have nails, tendons, veins and the folds of the palm;
 the body has no toes, so they are cut into its feet when a picture is made. `people.hand_pose.standing` lets the arms hang
-with the palms to the thighs. `geosky params skin`, `eyes`, `hair` and `hands` list what can be
+with the palms to the thighs, and `weight="right"` puts the weight on one leg. `geosky params skin`, `eyes`, `hair` and `hands` list what can be
 changed, and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
 
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
