@@ -280,7 +280,7 @@ class Seasons:
             if twig_cache is not None:
                 twig_cache[key] = self.twigs
         placement = {**(self.twigs.placement if self.twigs else {}), "phyllotaxis": res["params"].phyllotaxis,
-                     "shed": res["mesh"].shed, "shed_wood": res["mesh"].shed_wood}
+                     "shed": res["mesh"].shed, "shed_wood": res["mesh"].shed_wood, "wither": res["mesh"].wither}
         for year in years:
             self.crowns.append(Crown(year, placement, evergreen=bool(self.twigs and self.twigs.p.evergreen),
                                      previous=self.crowns[-1] if self.crowns else earlier, seed=seed))

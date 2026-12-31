@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .topology import Topology, unit_hash
+from .topology import Topology, draw_in, unit_hash
 
 
 @dataclass(frozen=True)
@@ -147,6 +147,15 @@ def leaf_fall_time(cal: Calendar, rand):
 def branch_fall_time(cal: Calendar, rand):
     """When a dead branch breaks off."""
     return _spells(rand, cal.branch_fall[0], cal.branch_fall[1], 3)
+
+
+def withered(time: float, gone_at, wither: float) -> np.ndarray:
+    """How much is left at ``time`` of dead wood that comes off at ``gone_at``, from 1 to 0. With ``wither`` it shrinks away over
+    that share of the year before, or from the first of January on if it has less time than that; without, it is gone at once."""
+    gone_at = np.asarray(gone_at, dtype=np.float64)
+    if wither <= 0.0:
+        return (time < gone_at).astype(np.float64)
+    return 1.0 - _ramp((time - np.maximum(gone_at - wither, 0.0)) / wither, 0.0, 1.0)
 
 
 def leaf_state(cal: Calendar, time: float, evergreen: bool) -> dict:
@@ -277,10 +286,10 @@ class Year:
         self.fall_height = np.where(self.lost, np.maximum(root[:, 2] - self.ground, 0.0), 0.0)
 
     # ------------------------------------------------------------- the moment
-    def at(self, time: float):
+    def at(self, time: float, wither: float = 0.0):
         """The standing tree at ``time`` (0 to 1) as a skeleton: old wood part way between its two
         states, new shoots as long as they have grown, dead branches still on if they have not
-        fallen yet."""
+        fallen yet. With ``wither`` they shrink away over that share of the year instead of falling (see :func:`withered`)."""
         from .sim import Skeleton
 
         b, a, cal = self.before, self.after, self.cal
@@ -313,7 +322,8 @@ class Year:
         tip_a = np.where(self.new & (part < 1.0), 1, tip_a)
 
         # dead branches that are still on
-        keep_b = self.lost & (self.falls_at > time)
+        left_b = withered(time, self.falls_at, wither)
+        keep_b = self.lost & (left_b > 0.0)
         ia, ib = np.nonzero(show_a)[0], np.nonzero(keep_b)[0]
         new_a = np.full(len(a), -1, np.int64)
         new_a[ia] = np.arange(len(ia))
@@ -332,8 +342,11 @@ class Year:
         parent = np.concatenate([map_a(a.parent[ia]), map_b(b.parent[ib])])
         main = np.concatenate([map_a(a.main[ia]), map_b(b.main[ib])])
         pos = np.concatenate([pos_a[ia], b.pos[ib]])
+        radius = np.concatenate([rad_a[ia], b.radius[ib]])
+        if wither > 0.0 and len(ib):
+            pos, radius = draw_in(parent, pos, radius, np.concatenate([np.ones(len(ia)), left_b[ib]]))
         fields = {
-            "radius": np.concatenate([rad_a[ia], b.radius[ib]]),
+            "radius": radius,
             "birth": np.concatenate([a.birth[ia], b.birth[ib]]),
             "tip": np.concatenate([tip_a[ia], np.full(len(ib), 2, a.tip.dtype)]),
             "light": np.concatenate([a.light[ia], b.light[ib]]),

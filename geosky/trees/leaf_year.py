@@ -22,8 +22,8 @@ import numpy as np
 
 from .leaf_parts import FLOWER, FOLIAGE, FRUIT, SIDE_BUD
 from .mesh import UP, TwigPoints, bare_twigs, carries_short_shoot
-from .phenology import _ramp, branch_fall_time, leaf_fall_time, leaf_out_time, settle
-from .topology import Topology, unit_hash
+from .phenology import _ramp, branch_fall_time, leaf_fall_time, leaf_out_time, settle, withered
+from .topology import Topology, draw_in, unit_hash
 
 END, SIDE, SLEEVE = 0, 1, 2
 NEVER = 9.0
@@ -100,7 +100,8 @@ class Crown:
     ``placement`` is what ``foliage.make_twigs`` or ``foliage.YearTwigs`` says about placing its
     twigs (side_density, short_shoots, short_shoot_wood, side_angle, level, scale, sleeve), with ``shed`` and ``shed_wood`` of
     the tree's mesh. Bare twigs are picked as they stand when the year begins and stay away in the years after it, so none of
-    them comes back or goes in the middle of a season. Pass the Crown of the year before as
+    them comes back or goes in the middle of a season. With ``wither`` of the mesh, twigs and branches that go shrink away
+    over that share of the year, also those picked at the turn of the year. Pass the Crown of the year before as
     ``previous`` when a sequence crosses the new year, or what :func:`follow` keeps of it, so that twigs keep their identity.
     ``at(time)`` gives the tree, its twigs and the state of their leaves at one moment.
     """
@@ -131,12 +132,17 @@ class Crown:
             self.levels[:n] = np.where(known, previous.levels[:n], self.levels[:n])
         #: by the lasting number of a node: true where a twig is too bare to be drawn; None if all are drawn
         self.shed = getattr(previous, "shed", None)
+        #: the same for those that were still drawn in the year before and shrink away in the first weeks of this one
+        self.sheds, self.wither = None, float(placement.get("wither", 0.0))
         if placement.get("shed", 0.0) > 0.0:
             gone = np.zeros(self.top, bool)
             if self.shed is not None:
                 gone[:min(len(self.shed), self.top)] = self.shed[:self.top]
+            known = gone.copy()
             gone[b.uid[bare_twigs(b, placement["shed"], placement["shed_wood"])]] = True
             self.shed = gone
+            if self.wither > 0.0 and previous is not None:
+                self.sheds = gone & ~known
         rows = [self._end_rows(previous)]
         if placement.get("sleeve") is not None:
             rows.append(self._wood_rows(SLEEVE, 1.0))
@@ -309,9 +315,20 @@ class Crown:
         this crown they are, and the state of their leaves (see :meth:`leaves`)."""
         y, b, a = self.year, self.year.before, self.year.after
         time = float(np.clip(time, 0.0, 1.0))
-        sk = y.at(time)
+        sk = y.at(time, self.wither)
+        #: by the lasting number of a node: how much is left of the wood it is on
+        left = np.ones(self.top)
+        if self.wither > 0.0:
+            left[b.uid[y.lost]] = withered(time, y.falls_at[y.lost], self.wither)
         if self.shed is not None:
-            sk = sk.part(~Topology(sk.parent, sk.main).descendants_of(self.shed[sk.uid]))
+            gone, topo = self.shed[sk.uid], Topology(sk.parent, sk.main)
+            stays = float(withered(time, 0.0, self.wither)) if self.sheds is not None else 0.0
+            if stays > 0.0:
+                going = topo.descendants_of(self.sheds[sk.uid])
+                sk.pos, sk.radius = draw_in(sk.parent, sk.pos, sk.radius, np.where(going, stays, 1.0))
+                left[sk.uid[going]] *= stays
+                gone = gone & ~self.sheds[sk.uid]
+            sk = sk.part(~topo.descendants_of(gone))
         w = float(settle(self.cal, time))
         ia, was = self.in_after[sk.uid], np.maximum(y.was, 0)
         old = ~y.new
@@ -334,8 +351,10 @@ class Crown:
         tip_of[self.end_keys[sk.uid[tips]]] = tips
         riding = self.anchor < 0
         node[riding] = tip_of[self.key[riding]]
-        size = _ramp(time - self.born, 0.0, 0.05)
-        shown = (node >= 0) & (time < self.drop) & (size > 0.02)
+        size, stays = _ramp(time - self.born, 0.0, 0.05), withered(time, self.drop, self.wither)
+        shown = (node >= 0) & (stays > 0.0) & (size > 0.02)
+        if self.wither > 0.0:
+            size = size * stays * np.where(node >= 0, left[sk.uid[node]], 0.0)
         rows = np.nonzero(shown)[0]
         points = self._points(sk, rows, node[rows], size[rows], w)
         state = {k: v[rows] for k, v in self.leaves(time).items()}

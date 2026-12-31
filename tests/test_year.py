@@ -72,6 +72,32 @@ def test_shed_twigs_stay_away_and_short_shoots_stay():
         before = key
 
 
+def test_dead_twigs_can_shrink_away_instead_of_vanishing():
+    """With ``wither`` nothing that is thick enough to be seen goes from one moment to the next, also at the turn of the year, and
+    without it the tree is the one it always was."""
+    more = {"shed": 1.5, "shed_wood": 0.012, "short_shoots": 0.6, "short_shoot_wood": 0.012}
+    plain, soft = (seasons("english_oak", age=32, wither=w, **more) for w in (0.0, 0.12))
+    for time in (0.05, 0.3, 0.55, 1.0):
+        a, b = (s.crowns[0].at(time) for s in (seasons("english_oak", age=32, **more), plain))
+        assert np.array_equal(a[0].pos, b[0].pos) and np.array_equal(a[1].scale, b[1].scale)
+
+    def longest_loss(s):
+        """The most wood in meters, and the largest twig, that goes in one step of a hundredth of a year."""
+        worst, before = [0.0, 0.0], None
+        for time in np.arange(0.90, 1.45, 0.01):
+            key, points, _, sk = shown(s, time)
+            step = np.linalg.norm(sk.pos - sk.pos[np.maximum(sk.parent, 0)], axis=1)
+            now = dict(zip(sk.uid.tolist(), step.tolist())), dict(zip(key.tolist(), points.scale.tolist()))
+            for k in range(2 if before else 0):
+                worst[k] = max(worst[k], max((v - now[k].get(i, 0.0) for i, v in before[k].items()), default=0.0))
+            before = now
+        return worst
+
+    (wood, twig), (wood_soft, twig_soft) = longest_loss(plain), longest_loss(soft)
+    assert wood > 0.08 and twig > 0.9
+    assert wood_soft < 0.35 * wood and twig_soft < 0.25 * twig
+
+
 def test_leaves_only_fall_once_and_all_come_down(oak):
     fallen = [shown(oak, t)[2]["fallen"].mean() for t in np.linspace(0.6, 0.99, 30)]
     assert fallen[0] == 0.0 and fallen[-1] > 0.99

@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 
 from ..paramset import P as _P, ParamSet
 from .bark_presets import PRESETS
@@ -94,6 +95,8 @@ class BarkParams(ParamSet):
     grain: float = P(0.0016, 0.0, 0.01, "Height of the fine roughness of old bark, in meters.")
     plate_contrast: float = P(0.35, 0.0, 1.0, "How much neighboring plates differ in tone.")
 
+    age: float | None = P(None, 1.0, 140.0, "Years the trunk had stood when its bark looked like this. It shows the bark of an old trunk as it was earlier, and in pictures that follow each other the bark grows old with every ridge in its place: smooth skin at 10, the first cracks at 15 to 25, furrows that open and deepen, lichen, and moss last. Leave empty for the bark as the other numbers describe it, which is that of a trunk of 140 years. The trunk keeps its thickness, and thin wood on the same tree gets a younger bark too.", "form")
+
     # ------------------------------------------------------------------- form
     girth_scaling: float = P(0.6, 0.0, 1.0, "How ridge and patch widths follow thickness. 0 keeps them the same size everywhere; 1 scales them with the branch, so thin limbs carry thin ridges.", "form")
     twist: float = P(0.0, -3.0, 3.0, "Spiral grain in radians per meter of height. 0.3 is a slight twist (horse chestnut), 1 a strong one (old olive).", "form")
@@ -125,6 +128,39 @@ def resolve(spec: dict | str | None) -> BarkParams:
     return BarkParams.from_dict({**base, **spec})
 
 
+#: years of the trunk that the numbers of a preset describe
+GROWN = 140.0
+#: years for which a trunk in the open adds rings of about one width; from then on it adds about the same area of wood each
+#: year, in ever narrower rings (J. White, Estimating the age of large and veteran trees in Britain, Forestry Commission 1998)
+WIDE_RINGS = 80.0
+
+
+def girth_at(age: float) -> float:
+    """The thickness of a trunk at ``age`` as a share of its thickness at GROWN years."""
+    grown = lambda years: years / WIDE_RINGS if years <= WIDE_RINGS else math.sqrt(2.0 * years / WIDE_RINGS - 1.0)
+    return grown(age) / grown(GROWN)
+
+
+def aged(p: BarkParams) -> BarkParams:
+    """``p`` with its ``age`` worked into the other numbers.
+
+    Bark cracks because the wood under it grows, so a spot looked at an earlier age as thinner wood looks now: the radii at which
+    crust starts and is full go up as the trunk was thinner. Lichen and moss need time and not girth, and arrive one after another.
+    """
+    if p.age is None:
+        return p
+    girth = girth_at(p.age)
+
+    def arrived(first: float) -> float:
+        t = min(max((p.age - first) / (GROWN - first), 0.0), 1.0)
+        return max(t * t * (3.0 - 2.0 * t), 1e-6)     # never 0, which would leave a layer out and move the patterns of those after it
+
+    return replace(p, crust_start=p.crust_start / girth, crust_full=p.crust_full / girth, open_furrows=p.open_furrows * girth,
+                   cross_cracks=p.cross_cracks * girth, flakes=p.flakes * girth, irregular=1.0 - (1.0 - p.irregular) * girth,
+                   plate_contrast=p.plate_contrast * girth, algae=p.algae * arrived(5.0), lichen=p.lichen * arrived(10.0),
+                   lichen_coat=p.lichen_coat * arrived(25.0), moss=p.moss * arrived(40.0))
+
+
 def make_material(spec: dict | str | None = None, seed: int = 0):
     """The bark material for ``spec``, built on first use and reused after that.
 
@@ -145,7 +181,7 @@ def make_material(spec: dict | str | None = None, seed: int = 0):
     mat["geosky_bark"] = key
     mat["geosky_bark_spec"] = json.dumps({"preset": name, **params.to_dict()})
     mat["geosky_bark_seed"] = int(seed)
-    bark_layers.build_nodes(mat, params, seed=int(seed))
+    bark_layers.build_nodes(mat, aged(params), seed=int(seed))
     return mat
 
 

@@ -38,6 +38,14 @@ def unit_hash(uid: np.ndarray, salt: int = 0) -> np.ndarray:
     return (h & np.uint64(0xFFFFFF)).astype(np.float64) / float(0x1000000)
 
 
+def draw_in(parent: np.ndarray, pos: np.ndarray, radius: np.ndarray, left: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Places and radii of the nodes once every branch has shrunk to the share ``left`` of its size, toward the place where it
+    grows from the rest of the tree. ``left`` is 1 for wood that stays as it is and one number for all of a branch that shrinks."""
+    shrinks = (left < 1.0) & (parent >= 0)
+    from_foot = path_sum(parent, np.where(shrinks[:, None], pos - pos[np.maximum(parent, 0)], 0.0))
+    return pos - (1.0 - left)[:, None] * from_foot, radius * left
+
+
 class Topology:
     """Derived structure of a node tree for one moment in time.
 

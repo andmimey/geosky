@@ -166,6 +166,8 @@ tuning: it draws the wood in seconds.
 | Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
 | Thin twigs look like bent wire when the camera is a few meters away | under `"mesh"` `bends` 4 to 6 and `twig_sides` 6; in `foliage` `detail` high |
 | Bare thin whips with a few leaves at the end, seen from under an old crown | under `"mesh"` `shed` 1 to 1.5 leaves out the barest twigs; in `foliage` `short_shoots` 0.3 to 0.6 puts leaves along the wood behind the tips. Both act when the tree is drawn, so its trunk and limbs stay as they are |
+| Dead twigs and branches vanish from one picture to the next, seen up close through a year | under `"mesh"` `wither` 0.1 to 0.3: they shrink away over that share of the year |
+| Bark too old for the trunk, or it should grow old in front of the camera | under `"bark"` `age` in years, 15 to 140: smooth skin first, then furrows, lichen and moss |
 | Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |
 | Twigs in pairs or in flat sprays | `phyllotaxis` (opposite, distichous), `lateral_planar` |
 | Regular tiers (pine, fir) | `phyllotaxis: whorled`, `acrotony: 1`, `twig_vigor` |
@@ -251,6 +253,7 @@ be filmed this way:
 | `rocks.0.wear` | 0 to 1: the rock loses its corners, then its edges, until it is a ball |
 | `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
+| `trees.0.bark.age` | 15 to 140: the bark of a trunk through its life, every ridge in its place |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
 | `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
