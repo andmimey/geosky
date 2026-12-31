@@ -93,7 +93,7 @@ def test_material_matches_clay():
     x = np.linspace(-10, 25, 250)
     lips = np.linspace(0, .45, len(x))
     fields = {name: np.column_stack((x, np.ones_like(x), np.ones_like(x)))
-              for name in creases.MOUTH}
+              for name in creases.FOLDS}
 
     fields["nasolabial"][:, 2] = np.linspace(.45, 1.2, len(x))
 
@@ -149,3 +149,33 @@ def test_taper_and_fullness():
     for full, lean in zip(cheeks(55, -.5), cheeks(55, 1)):
         assert full[0, :, 2].max() < lean[0, :, 2].max()
         assert z[full[0, :, 1] > 0].min() > z[lean[0, :, 1] > 0].min()
+
+
+def test_sharp_cut_leaves_the_cheek_alone():
+    x = np.linspace(-4, 25, 2901)
+    widths = []
+    for turn in (.55, .885, 1.22):
+        a = np.column_stack((x, np.ones_like(x), np.full_like(x, turn)))
+        h = creases.height({"nasolabial": a}, np.zeros_like(x)) / surface.MM
+        widths.append(np.ptp(x[h < .5*h.min()]))
+        if len(widths) == 1:
+            cheek = h[x > 2]
+        assert np.array_equal(h[x > 2], cheek)
+    assert widths[0] > widths[1] > widths[2] and .15 < widths[2] < .35
+
+
+@pytest.mark.skipif(not os.path.exists(model.model_path()), reason="needs the body model")
+def test_expression_deepens_local_folds():
+    m = model.Model()
+    f = surface.Figure.from_model(m)
+    params = creases.CreaseParams(depth=1, age=70)
+    def folds(**controls):
+        return creases.fields(f, f.vertices, expression.places(m), controls, params)
+
+    rest = folds()
+    assert set(rest) == set(creases.FOLDS)
+    for a in rest.values():
+        assert np.isfinite(a).all() and a[abs(a[:, 0]) < 3, 1].max() > 0
+    for key, control in (("crow_1", "smile_left"), ("crow_2", "squint"), ("lid", "cheek_raise"),
+                         ("brow", "brow_lower"), ("forehead_1", "brow_inner_up"), ("lip_1", "pucker")):
+        assert folds(**{control: 1})[key][:, 1].sum() > rest[key][:, 1].sum()

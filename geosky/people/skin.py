@@ -120,7 +120,9 @@ class SkinParams(ParamSet):
     rough: float = P(0.0, -0.3, 0.4, "Added roughness. Below 0 the skin shines, above it is powdered.", "surface")
     scatter: float = P(0.0036, 0.0, 0.02, "How far light travels inside the skin, in meters. More looks like wax.", "surface")
     seed: int = P(0, 0, None, "Moves freckles, moles and blotches.")
-    creases: float = P(0., 0., 2., "Folds beside the mouth on a full person. Zero keeps the original skin.", "surface")
+    aging: float = P(1., 0., 1.5, "How quickly the eyes, mouth and folds age after 25. Try 0.7 or 1.3. Zero keeps the earlier portrait style.", "surface")
+    sharpness: float | None = P(None, 0., 1., "Width of the cut in a fold. 0 soft, 1 sharp. Omit for age, leanness and seed to decide.", "surface")
+    creases: float = P(0., 0., 2., "Depth of face and neck folds on a full person. Age supplies it when omitted. Zero keeps the original skin.", "surface")
 
 
 def cache_dir(cache=None):
@@ -129,8 +131,8 @@ def cache_dir(cache=None):
 
 # ------------------------------------------------------------------ node helpers
 class G:
-    def __init__(self, mat, mouth_folds=False):
-        self.mouth_folds = mouth_folds
+    def __init__(self, mat, folds=False):
+        self.folds = folds
         use_nodes(mat)
         self.t = mat.node_tree
         self.n = self.t.nodes
@@ -504,16 +506,19 @@ def _folds(g, P, age, come, come_big):
         return g.add(g.mul(g.ramp(n, 0.0, half, 1.0, 0.0), 0.6), g.mul(g.ramp(n, 0.0, 2.6 * half, 1.0, 0.0), 0.4))      # a line in a soft trough
     total, red = 0.0, 0.0
     #       amount, coordinate, area, full at, spacing, along, width, wobble, depth when young, more with age, at rest when old (micrometers)
-    for amount, at, area, full, spacing, along, half, wobble, young, more, rest in (
+    regions = (
             (a[0], a_at[0], a_in[0], 0.17, 5.6 * MM, g.mul(px, 24.0), 0.085, 2.4 * MM, 70, 420, 210),      # forehead
             (a[1], a_at[1], a_in[1], 0.24, 5.0 * MM, g.mul(pz, 38.0), 0.090, 2.0 * MM, 110, 520, 190),     # between the brows
             (a[2], a_at[2], a_in[2], 0.10, 2.4 * MM, g.mul(px, 45.0), 0.100, 1.3 * MM, 85, 360, 250),      # beside the eyes
             (b[0], b_at[0], b_in[0], 0.24, 2.8 * MM, g.mul(px, 40.0), 0.090, 1.2 * MM, 70, 260, 50),       # bridge of the nose
-            (b[2], b_at[2], b_in[2], 0.35, 2.6 * MM, g.mul(pz, 55.0), 0.100, 1.0 * MM, 90, 260, 210)):     # around the lips
+            (b[2], b_at[2], b_in[2], 0.35, 2.6 * MM, g.mul(pz, 55.0), 0.100, 1.0 * MM, 90, 260, 210))      # around the lips
+    if g.folds:
+        regions = regions[3:4]  # only the bridge of the nose
+    for amount, at, area, full, spacing, along, half, wobble, young, more, rest in regions:
         act = g.ramp(amount, 0.015, full)
         depth = g.add(g.mul(act, young + more * age), g.mul(area, rest * old))
         total = g.add(total, g.mul(lines(at, spacing, along, half, wobble), depth, g.math("MULTIPLY", come, come_big), -UM))
-    if g.mouth_folds:
+    if g.folds:
         return total, 0.0
     # one fold from the wing of the nose past the corner of the mouth, and the cheek that hangs over it
     act = g.ramp(b[1], 0.02, 0.17)
@@ -529,10 +534,11 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     """The material. ``mat`` is filled if given, or a new one is made."""
     spec = (params or SkinParams()).to_dict()
     mat = mat or bpy.data.materials.new("skin")
-    g = G(mat, mouth_folds=spec["creases"] > 0)
+    g = G(mat, folds=spec["creases"] > 0)
     m = float(spec["melanin"])
     zones = spec.get("zones", 1.0)
     age = spec.get("age", 0.25)
+    wear = float(np.clip((age - .25) / .60 * spec["aging"], 0, 1))
     P, shift = g.attr("rest", "Vector"), np.zeros(3)
     if spec.get("seed", 0):
         shift = np.random.default_rng(int(spec["seed"])).random(3) * 0.8
@@ -608,6 +614,8 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     brow_fine = lines(g.combine(g.mul(px, 60.0), g.mul(py, 60.0), g.mul(bent, 1.0 / (2.1 * MM))), 0.12)
     wr_h = g.mul(wr_brow, g.add(g.mul(brow_l, g.add(0.35 * older, g.mul(broken, 1.0 - 0.35 * older)), -(9 + 150 * older) * UM), g.mul(brow_fine, short, see4, -(3 + 16 * older) * UM)))
     wr_h = g.add(wr_h, g.mul(wr_eye, eye_l, come, -(25 + 110 * age) * UM))
+    if g.folds:
+        wr_h = g.mul(wr_h, .18)
     lip_h = g.mul(lips, g.add(g.mul(lip_l, -95 * UM), g.mul(lip_soft, 260 * UM)))
     fold_h, fold_red = _folds(g, P, age, come, come_big)
     lid = g.xyz(g.attr("lid_fold", "Vector"))                                     # the fold of the upper lid: finer than the body's own faces can show
@@ -620,7 +628,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         for a, b, wide, long in ((0.82, 0.57, 3.4 * MM, 15 * MM), (-0.64, 0.77, 4.6 * MM, 18 * MM)):
             across, along = g.add(g.mul(px, a), g.mul(pz, b), g.mul(g.sub(g.noise(P, 60.0, 1.0), 0.5), 5 * MM)), g.sub(g.mul(pz, a), g.mul(px, b))
             net.append(lines(g.combine(g.mul(across, 1.0 / wide), g.mul(along, 1.0 / long), g.mul(py, 30.0)), 0.10, 1.5))
-        fold_h = g.add(fold_h, g.mul(g.add(g.mul(net[0], come), g.mul(net[1], come_big, 0.8)), not_lips, -(115 * worn) * UM))
+        fold_h = g.add(fold_h, g.mul(g.add(g.mul(net[0], come), g.mul(net[1], come_big, 0.8)), not_lips, -((36 if g.folds else 115) * worn) * UM))
     # moles: few, most of them 1 to 3 mm across, uneven in outline, a little raised, none near the middle of the face
     mole_at = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 900.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=1.1 * MM))
     mole_v = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": mole_at, "Scale": 1.0 / (26 * MM)})
@@ -631,9 +639,9 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
                  g.ramp(mole_c[0], 0.80 - 0.10 * spec.get("moles", 1.0), 0.82 - 0.10 * spec.get("moles", 1.0)), not_lips, g.ramp(mel_r, 0.70, 0.95))
     h = g.add(micro_h, lump, wr_h, lip_h, fold_h, g.mul(mole, g.add(40 * UM, g.mul(mole_c[2], 260 * UM))))
     h = g.mul(h, spec.get("relief", 1.0) * 1.1)
-    if g.mouth_folds:
+    if g.folds:
         # Distances follow the cage. Take heights only on the divided skin.
-        h = g.add(h, creases.shader(g, creases.MOUTH, g.attr("fold_lips")))
+        h = g.add(h, g.mul(seen(3*MM), creases.shader(g, creases.FOLDS, g.attr("fold_lips"))))
     disp = g.node("ShaderNodeDisplacement", ins={"Height": h, "Midlevel": 0.0, "Scale": 1.0}).outputs[0]
 
     # ---- melanin
@@ -655,7 +663,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     blot_big = g.sub(g.noise(P, 28.0, 3.0), 0.5)
     blot_mid = g.sub(g.noise(P, 170.0, 3.0), 0.5)                                 # 2 to 6 mm
     blot_fine = g.sub(g.noise(P, 620.0, 3.0), 0.5)                                # 0.5 to 1.6 mm
-    uneven = g.add(g.mul(blot_big, 0.10 * zones), g.mul(blot_mid, 0.13 * zones), g.mul(blot_fine, 0.17 * zones))
+    uneven = g.add(g.mul(blot_big, (0.10 + .07*wear) * zones), g.mul(blot_mid, 0.13 * zones), g.mul(blot_fine, 0.17 * zones))
     region = g.sub(mel_r, 1.0)                                                  # darker places are less so on dark skin; palms stay light
     region = g.add(g.math("MINIMUM", region, 0.0), g.mul(g.math("MAXIMUM", region, 0.0), 1.0 - 0.65 * m))
     mel = g.add(g.mul(g.add(region, 1.0), m), g.mul(uneven, 0.35 + 0.65 * min(m * 1.6, 1.0)))
@@ -668,7 +676,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0), g.add(1.0, g.mul(mott, 0.35))))
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .27*wear), g.add(1.0, g.mul(mott, 0.35))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin

@@ -1,8 +1,4 @@
-"""Interpolate distances on the face before turning them into skin relief.
-
-Person.show writes MOUTH to the skin. The CPU preview can also draw lines
-beside the eyes and between the brows, which the material already supplies.
-"""
+"""Distances on the expressed face. Turn them into relief only after subdivision."""
 from dataclasses import dataclass
 from functools import reduce
 from operator import mul
@@ -13,12 +9,14 @@ from ..paramset import P, ParamSet
 from .surface import MM, step
 
 MOUTH = ("nasolabial", "marionette", "chin")
+FOLDS = MOUTH + ("crow_0", "crow_1", "crow_2", "lid", "trough", "brow", "forehead_0", "forehead_1",
+                 "forehead_2", "lip_0", "lip_1", "lip_2", "lip_3", "neck_0", "neck_1")
 
 
 @dataclass
 class CreaseParams(ParamSet):
     depth: float = P(0., 0., 2., "Strength of the folds, including those made by a smile.")
-    sharpness: float = P(1., 0.5, 1.5, "How tightly the skin turns at the bottom of a fold.")
+    sharpness: float | None = P(None, 0., 1., "How tightly the skin turns at the bottom of a fold.")
     sex: str = P("woman", None, None, "Woman or man.", choices=("woman", "man"))
     age: float = P(25., 20., 85., "Age in years.")
     lean: float = P(0., -1., 1.5, "Leanness, as in SculptParams.")
@@ -32,7 +30,9 @@ def depths(age, lean, seed, sex):
     amount = .09 + .16 * lean + .04 * (sex == "man") + .42 * early**6
     amount += old * (.68 + .12 * wear) * step(early, .01, .08)
     rest = float(np.clip(amount, .04, 1.1))
-    return {"nasolabial": 1.72 * rest, "marionette": 1.85 * rest * (.46 + .54 * old),
+    # Ease in even on people whose cheeks already have a deep fold at 25.
+    strength = np.interp(age, [25, 35, 45, 60, 80], [0., .32, .61, .9, 1.08])
+    return {"strength": float(strength), "nasolabial": 1.72 * rest, "marionette": 1.85 * rest * (.46 + .54 * old),
             "chin": .47 * rest, "brow": .38 * rest, "crow": .16 * rest}
 
 
@@ -69,13 +69,14 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
     p = params
     if not p.depth:
         return {}
+    controls = {key: max(0., value) for key, value in controls.items()}
     v = upright / MM
     lips = figure["upper_lip"] | figure["lower_lip"]
     base = depths(p.age, p.lean, p.seed, p.sex)
     result = {key: np.zeros_like(v) for key in ("nasolabial", "marionette")}
     lower = v[places["lower_lip"]]
     center = lower.mean(0)
-    near = figure["skin_exterior"] & (np.linalg.norm(v - center, axis=1) < 115)
+    near = figure["skin_exterior"] & (np.linalg.norm(v - center, axis=1) < 210)
     rows = np.flatnonzero(near)
     x, y, z = (v[rows] - center).T
     free = (~lips[rows]) * step(y, 60, 39)
@@ -83,13 +84,24 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
     lean = p.lean
     old = step(p.age, 57, 81)
     bend = rng.uniform(3.4, 4.8)
-    tight = p.sharpness * (1 + .22 * lean)
+    sharp = p.sharpness
+    if sharp is None:
+        luck = np.random.default_rng([p.seed, 14]).uniform(-.15, .15)
+        sharp = np.clip(.2 + .59 * step(p.age, 28, 83) + .19 * lean + luck, 0, 1)
+    tight = .55 + .67 * sharp
+    fine = np.random.default_rng([p.seed, 37])
+    if not mouth_only:
+        brow = np.mean([v[places["brow_inner_" + name]].mean(0) for name in ("left", "right")], axis=0) - center
+        top_lip = v[places["upper_lip"], 2].max() - center[2]
+        low_lip = lower[:, 2].min() - center[2]
+        wear = .52 * base["nasolabial"] + .18 * old
+
     for name, sign in (("left", 1), ("right", -1)):
         def mark(part):
             return v[places[part + "_" + name]].mean(0) - center
 
         def add(key, points, line, amounts, width, mask):
-            a = _curve(points[side], line, amounts, width, p.sharpness)
+            a = _curve(points[side], line, amounts, width, tight)
             a[:, 1] *= p.depth * mask[side] * step(abs(a[:, 0]), 24, 18)
             if key not in result:
                 result[key] = np.zeros_like(v)
@@ -98,7 +110,7 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         side = x >= 0 if sign == 1 else x < 0
         smile = controls.get("smile_" + name, 0.)
         lift = .72 * smile + .38 * controls.get("cheek_raise", 0.)
-        wing, _, top = mark("nostril")
+        wing, back, top = mark("nostril")
         corner, _, end = mark("corner")
         # The nostril mark lies at the widest part of the wing.
         wing, corner = sign * wing - 8., sign * corner
@@ -123,6 +135,7 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         spread = step(d, 0, 15)
         tail = .91 + .38*old + .07*lean + .06*length + .16*step(-lean, .45, 1.)
         along = step(t, -.05 - .40*spread, .22) * step(t, tail, .30)
+        along *= step(y - back, -6, 1)  # the front of the nose stays smooth
         strength = (base["nasolabial"] + .54 * lift + .14 * frown) * (1 + .09*depth)
         turn = tight * (1 - .56*step(t, .25, .91)) * (1 - .18*lift)
         result["nasolabial"][rows[side]] = np.column_stack(
@@ -143,23 +156,48 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
             (d, pouch * along * p.depth * clear, turn))[side]
         if mouth_only:
             continue
-        # At the temple use both sideways and backward distance.
+        # The skin wraps round the temple. Measure back as well as across.
         rim = v[places["rim_" + name]] - center
         eye = rim[(sign * rim[:, 0]).argmax()]
-        out = .75 * sign * (x - eye[0]) + .66 * (y - eye[1])
-        temple = np.column_stack((out, z - eye[2]))
+        across = .75 * sign * (x - eye[0]) + .66 * (y - eye[1])
+        temple = np.column_stack((across, z - eye[2]))
         squint = controls.get("squint", 0.)
-        for k, slope in enumerate((-.39, -.08, .23)):
-            reach = (22, 26, 19)[k]
-            add("crow_" + str(k), temple, [(4, slope), (9, slope*4),
-                (15, slope*11), (reach, slope*reach)],
-                np.array([0, .13, .16, .07, 0]) * (base["crow"] / .16 + lift + .5*squint), .29,
-                free * step(sign*x, 35, 46))
+        for k, slope in enumerate((-.49, -.13, .26)):
+            slope += fine.uniform(-.06, .06)
+            reach = (24, 28, 21)[k] + fine.uniform(-3, 3)
+            add("crow_" + str(k), temple, [(2, slope*3), (9, slope*6),
+                (15, slope*11 - 1), (reach, slope*reach)],
+                np.array([0, .85, 1, .46, 0]) * (base["crow"] + .20*lift + .14*squint),
+                .84, free * step(out, abs(eye[0])-2, abs(eye[0])+3))
+
+        # Follow the lower lid when it rises. The lower edge of the bag
+        # stays closer to the bone and runs down from the inner corner.
+        lx, _, lz = mark("lower_lid")
+        local = np.column_stack((out - abs(lx), z - lz))
+        add("lid", local, [(-12, 1), (-5, -6), (7, -6), (17, 2)],
+            np.array([0, .8, 1, .6, 0]) * (.18*wear + .11*lift + .12*squint), 1., free)
+        add("trough", local, [(-14, -1), (-9, -14), (3, -18), (20, -9)],
+            np.array([0, 1, .87, .38, 0]) * (.29*wear + .08*lift), 1.65, free)
+        front = np.column_stack((out, z - brow[2]))
+        add("brow", front, [(6+shift, 18), (2, 9), (4+shift, 1), (3, -8)],
+            np.array([0, .54, 1, .5, 0]) * (base["brow"] + .34*controls.get("brow_lower", 0.) + .12*frown),
+            1.15, free * step(out, 0, 2))
+
+        # Short lines pointing away from the red, staggered on each side.
+        for i in range(4):
+            upper = i < 2
+            start = (.28, .58, .38, .69)[i] * corner + fine.uniform(-1.3, 1.3)
+            edge = top_lip if upper else low_lip
+            edge += (end - edge) * (start / corner)**2
+            length = fine.uniform(8, 13) * (1 if upper else -1)
+            path = [(start + t * (2.5 + shift), edge + length*t) for t in (-.22, .3, .55, 1)]
+            add("lip_" + str(i), np.column_stack((out, z)), path,
+                np.array([0, 1, .72, 0]) * fine.uniform(.09, .17) * (wear + controls.get("pucker", 0.)), .74, free)
     # Run from right to left so the round side is the chin.
     bottom = lower[:, 2].min() - center[2] - 8
     front = np.column_stack((x, z))
     chin = _curve(front, [(20, bottom-2), (9, bottom+1), (-9, bottom+1), (-20, bottom-2)],
-                  np.array([0, .28, .47, .28, 0]) * (base["chin"] / .47), .95, p.sharpness)
+                  np.array([0, .28, .47, .28, 0]) * (base["chin"] / .47), .95, tight)
 
     def store(key, a):
         a[:, 1] *= p.depth * free * step(abs(a[:, 0]), 24, 18)
@@ -169,31 +207,51 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
     store("chin", chin)
     if mouth_only:
         return result
-    brow = np.mean([v[places["brow_inner_" + name]].mean(0) for name in ("left", "right")], axis=0) - center
-    bx, _, bz = brow
-    line = _curve(front, [(bx-1, bz+16), (bx+1, bz+7), (bx, bz), (bx, bz-10)],
-                  np.array([0, .22, .38, .2, 0]) * (base["brow"] / .38 + controls.get("brow_lower", 0.)), .48, p.sharpness)
-    store("brow", line)
+    # Keep the signed distance continuous across the middle of the face.
+    # The brows lift independently, so only the strength varies by side.
+    raised = controls.get("brow_inner_up", 0.) + np.where(x > 0, controls.get("brow_outer_up_left", 0.),
+                                                          controls.get("brow_outer_up_right", 0.))
+    for i, high in enumerate((13, 21, 30)):
+        wave = fine.uniform(-1.4, 1.4) + fine.uniform(.6, 1.6)*np.cos(x/7 + fine.uniform(-1, 1))
+        d = z - brow[2] - high + .002*x*x + wave
+        amount = (.24*wear + .22*raised) * step(abs(x), 50-i*4, 18)
+        amount *= .72 + .28*np.sin(.13*x + fine.uniform(0, 6))
+        store("forehead_" + str(i), np.column_stack((d, amount, np.full_like(d, tight))))
+
+    chin_z = v[places["chin"], 2].min() - center[2]
+    for i, drop in enumerate((31, 55)):
+        d = z - chin_z + drop - .16*(y-55) + 1.7*np.cos(.09*x+i)
+        amount = .32 * wear * step(abs(x), 63, 31) * step(y, 130, 83) * step(y, 18, 39)
+        ring = np.column_stack((d/1.55, amount*p.depth, np.full_like(d, tight)))
+        result["neck_" + str(i)] = np.zeros_like(v)
+        result["neck_" + str(i)][rows] = ring
     return result
 
 
 def _profile(name, d, depth, shape, ramp, multiply, add):
-    """One short dip on the lip side and a longer rise into the cheek."""
+    """A broad roll and a narrow cut. Only the cut tightens as the skin dries."""
+    hard = ramp(shape, .55, 1.22)
+    t = multiply(d, add(1., multiply(5., hard, hard)))
+    cut = multiply(ramp(t, -1.65, 0.), ramp(t, 1.65, 0.))
     if name in ("nasolabial", "marionette"):
         lower = name == "marionette"
-        t = multiply(d, shape)
-        rise = add(multiply(.42, ramp(t, -.4, 5.)),
+        rise = add(multiply(.42, ramp(d, -.4, 5.)),
                    multiply(.72, ramp(d, -1., 11. if lower else 13.)))
         mound = multiply(rise, ramp(d, 24. if lower else 30., 7.))
-        cut = multiply(.21 if lower else .10, shape, shape)
-        groove = multiply(-1., cut, ramp(t, -2.7, 0.), ramp(t, 4., 0.))
+        if lower:
+            # A shallow hollow still reads at a distance where the cut is lost.
+            hollow = multiply(ramp(d, -2.1, 0.), ramp(d, 2.6, 0.))
+            groove = multiply(-.19, shape, add(multiply(.54, hollow), multiply(.46, cut)))
+        else:
+            groove = multiply(-.09, shape, cut)
         return multiply(depth, MM, add(mound, groove))
-    t = multiply(d, shape)
-    roll = multiply(ramp(d, -.45, 6.), ramp(d, 18., 6.))
-    hollow = multiply(ramp(d, -8., 0.), ramp(d, 3., 0.))
-    valley = multiply(ramp(t, -2.8, 0.), ramp(t, 1.25, 0.))
-    broad = add(multiply(1.14, roll), multiply(-.29, hollow), multiply(-.19, valley))
-    return multiply(depth, MM, broad)
+    if name == "chin":
+        roll = multiply(ramp(d, -.45, 6.), ramp(d, 18., 6.))
+        hollow = multiply(ramp(d, -8., 0.), ramp(d, 3., 0.))
+        return multiply(depth, MM, add(roll, multiply(-.34, hollow), multiply(-.32, cut)))
+    shoulder = multiply(ramp(d, -2., 1.), ramp(d, 5., 1.))
+    hollow = multiply(ramp(d, -3., 0.), ramp(d, 2., 0.))
+    return multiply(depth, MM, add(multiply(.37, shoulder), multiply(-.42, hollow), multiply(-.62, cut)))
 
 
 def height(fields, lips):

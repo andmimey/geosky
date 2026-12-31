@@ -174,7 +174,11 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     c = g.mix(g.math("MULTIPLY", g.ramp(fine, 0.5, 0.75), 0.35), c, tuple(np.clip(iris * 1.9, 0, 1)))
     crypt = g.math("MULTIPLY", g.ramp(g.noise(polar, 2.6, 2.0), 0.52, 0.70), g.ramp(r, 0.50, 0.62))
     c = g.mix(g.math("MULTIPLY", crypt, 0.55), c, tuple(iris * 0.25))
-    c = g.mix(g.math("MULTIPLY", g.ramp(r, 0.74, 1.0), 0.85), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
+    dull = params.dullness
+    if dull:
+        grey = tuple(.82 * iris + .18 * iris.mean())
+        c = g.mix(.36*dull, c, grey)
+    c = g.mix(g.math("MULTIPLY", g.ramp(r, 0.74 - .09*dull, 1.0), 0.85 - .46*dull), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
     pd = params.pupil / 1.13                                            # the cornea magnifies the pupil by about 13%
     pr = g.math("DIVIDE", g.math("ADD", pd * MM / 2, g.math("MULTIPLY", side, -0.15 * MM / 4)), Ri)
     pr = g.math("MULTIPLY", pr, g.math("ADD", 1.0, g.math("MULTIPLY", wob, 0.10)))   # never a perfect circle
@@ -190,6 +194,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     far = g.ramp(r, 1.5, 2.6)
     white = g.mix(g.math("MULTIPLY", far, 0.55), (0.56, 0.53, 0.50, 1.0), (0.56, 0.43, 0.33, 1.0))      # yellower away from the iris
     white = g.mix(g.math("MULTIPLY", g.noise(P, 240.0, 3.0), 0.25), white, (0.46, 0.45, 0.47, 1.0))     # faint grey-blue patches
+    if dull:
+        white = g.vmath("MULTIPLY", white, (1-.12*dull, 1-.16*dull, 1-.29*dull))
     white = g.mix(g.math("MULTIPLY", near_med, 0.80), white, (0.56, 0.25, 0.20, 1.0))                   # pink conjunctiva at the inner corner
     white = g.mix(g.math("MULTIPLY", near_lat, 0.65), white, (0.56, 0.30, 0.24, 1.0))
     lnr = g.math("MULTIPLY", g.math("LOGARITHM", g.math("MAXIMUM", r, 0.5), 2.718), 3.2)
@@ -210,10 +216,13 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     white = g.mix(g.math("MULTIPLY", vein, 0.75 * veins_amount, clamp=True), white, (0.45, 0.10, 0.08, 1.0))
     # ---- limbus: iris and white run into each other over about a millimetre, unevenly
     edge = g.math("ADD", r, g.math("MULTIPLY", wob, 0.05))
-    is_white = g.ramp(edge, 0.90, 1.10)
+    is_white = g.ramp(edge, 0.90 - .055*dull, 1.10 + .04*dull)
     white = g.mix(g.ramp(edge, 1.22, 0.98), white, (0.36, 0.37, 0.40, 1.0))          # grey-blue haze where the white thins over the cornea edge
     white = g.vmath("MULTIPLY", white, toward((1, 1, 1), (0.62, 0.57, 0.49)))     # pigment in the white, too
     c = g.mix(is_white, c, white)
+    if params.arcus:
+        ring = g.math("MULTIPLY", g.ramp(edge, .79, .94), g.ramp(edge, 1.08, .96))
+        c = g.mix(g.math("MULTIPLY", ring, .56*params.arcus), c, (.42, .43, .41, 1.))
     bump = g.node("ShaderNodeBump", ins={"Strength": 0.35, "Distance": 0.00006, "Height": g.math("MULTIPLY", iris_h, g.math("SUBTRACT", 1.0, is_white))})
     bsdf = g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": c, "Roughness": g.math("ADD", 0.45, g.math("MULTIPLY", pupil, 0.5)),
                                                    "Subsurface Weight": g.math("MULTIPLY", is_white, 0.7), "Subsurface Radius": (1.0, 0.55, 0.42),
@@ -296,7 +305,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g = _Nodes(mat)
     sd = g.attr("lip_border"); seam = g.attr("lip_meet"); R = g.attr("rest", "Vector")
     wav = g.math("MULTIPLY", g.math("SUBTRACT", g.noise(R, 500.0, 2.0), 0.5), 0.0005)
-    verm = g.ramp(g.math("ADD", sd, wav), -0.00035, 0.00035)                          # the border, 0.7 mm wide
+    border = (.35 + .56*dull) * MM
+    verm = g.ramp(g.math("ADD", sd, wav), -border, border)
     inner = g.ramp(seam, 0.0045, 0.0008, 0.0, 1.0)                                    # wet part toward the mouth
     var = g.noise(R, 160.0, 3.0)
     tint = g.mix(var, (0.86, 0.66, 0.66, 1.0), (0.93, 0.74, 0.72, 1.0))               # outer lip: a little deeper than the skin gives
@@ -308,7 +318,7 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     gloss = g.node("ShaderNodeBsdfGlossy", ins={"Color": (1, 1, 1, 1), "Roughness": g.ramp(inner, 0.0, 1.0, 0.40, 0.17)})
     fres = g.node("ShaderNodeFresnel", ins={"IOR": 1.36}).outputs[0]
     wetness = g.math("MULTIPLY", verm, g.ramp(inner, 0.0, 1.0, 0.12 * (1 - 0.6 * dark), 0.9 * (1 - 0.35 * dark)))
-    wetness = g.math("ADD", g.math("MULTIPLY", wetness, params.lip_wet), g.math("MULTIPLY", roll, 0.25 * (1 - dark)))
+    wetness = g.math("ADD", g.math("MULTIPLY", wetness, params.lip_wet), g.math("MULTIPLY", roll, 0.25 * (1 - dark) * (1 - .58*dull)))
     m = g.node("ShaderNodeMixShader")
     g.link(g.math("MULTIPLY", fres, wetness, clamp=True), m.inputs[0])
     g.link(through.outputs[0], m.inputs[1])

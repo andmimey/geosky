@@ -362,14 +362,14 @@ class Stage:
 
     def _full(self, p, collection) -> dict:
         body, turns, shift = self.pose(p, "full")
-        with_age = ages.settings(p.age, p.look, int(p.skin.get("seed", 0))) if p.age is not None else {"skin": {}, "hair": {}}
+        with_age = ages.defaults(p.age, p.look, p.skin, int(p.skin.get("seed", 0)))
         bones, tone, strands = p.sculpt, p.skin, p.hair
         ordinary = p.identity is None and bones is None
         if p.identity is None:
             bones, tone, strands = sculpt.defaults(self.model, body.identity, p.look, p.seed, p.age, bones, tone, strands, with_age["hair"])
         skin_params = ages.fill(SkinParams, tone, with_age["skin"])
         sculpted = SculptParams.from_dict(bones or {})
-        eyes = EyeParams.from_dict({"skin": skin_params.melanin, **sculpt.eyes(sculpted), **p.eyes})
+        eyes = EyeParams.from_dict({"skin": skin_params.melanin, **sculpt.eyes(sculpted), **with_age["eyes"], **p.eyes})
         hair, hands = ages.fill(HairParams, strands, with_age["hair"]), HandParams.from_dict(p.hands)
         for params in (skin_params, eyes, hair, hands, sculpted):
             self.notes += [f"{p.name}: {note}" for note in params.notes]

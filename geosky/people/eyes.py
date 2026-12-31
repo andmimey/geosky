@@ -40,6 +40,8 @@ class EyeParams(ParamSet):
     iris_depth: float = P(0.3, 0.0, 1.0, "Millimeters the iris is hollowed toward the pupil.", "globe")
     pupil: float = P(4.0, 1.5, 8.0, "Width of the pupil as seen through the cornea, in millimeters. 3 in sun, 4 in shade, 6 at dusk.", "globe")
     veins: float = P(1.0, 0.0, 3.0, "Strength of the veins in the white. 2 is a tired eye.", "globe")
+    dullness: float = P(0., 0., 1., "A yellower white, less vivid iris and softer dark rim.", "globe")
+    arcus: float = P(0., 0., 1., "Pale ring around the iris in some older eyes.", "globe")
     glare: float = P(0.20, 0.0, 0.5, "How much the tear film blurs what the cornea mirrors. At 0 a horizon cuts the pupil with a ruler.", "globe")
     tears: float = P(0.36, 0.0, 1.0, "Height of the strip of tears along the lower lid, in millimeters. 0 leaves it out.", "wet")
     lid_red: float = P(0.42, 0.0, 1.0, "How red the wet edge of the lids is.", "wet")

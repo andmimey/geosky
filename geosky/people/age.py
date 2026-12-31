@@ -18,7 +18,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from .surface import MM, Figure, vertex_normals
+from . import creases
+from .surface import MM, Figure, step, vertex_normals
 
 F = np.float32
 YOUNGEST, OLDEST = 20, 85
@@ -152,11 +153,12 @@ def older(model, identity, years) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- what they cannot do
-def sag(figure: Figure, years, amount: float = 1.0) -> Figure:
+def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0) -> Figure:
     """The same person with the soft parts sunk. Use it before ``eyes.settle``, which fits the lids to the eyes again."""
     k = loose(years) * amount
     if abs(k) < 1e-6:
         return figure
+    extra = min(aging, 1. / loose(years)) if years > 25 else 0.
     v = figure.rest.astype(float)
     x, y, z = v.T
     soft = np.zeros(len(v), bool)
@@ -205,6 +207,17 @@ def sag(figure: Figure, years, amount: float = 1.0) -> Figure:
         press(on(s, ex - .008, ez + .012), .0060, -2.2, (0, 0, 0), s)
         press([on(s, ex + .005, ez + .0125), on(s, ex + .015, ez + .0070)], .0060, 0.8, (0, 0, -2.6), s)
         press(on(s, ex + .034, ez + .024), .020, -0.7, (0, 0, 0), s)
+        if extra:
+            # Pull both edges together at the outer corner, away from the pupil.
+            rim = figure["eye_sockets"] & here
+            tip = v[rim][(x[rim]*s).argmax()]
+            near = np.linalg.norm(v - tip, axis=1)
+            move[:, 2] -= 1.55 * MM * extra * np.exp(-(near/.009)**2) * (soft | rim)
+            press(on(s, ex + .011, ez + .010), .008, .65*extra, (0, 0, -1.15*extra))
+            press(on(s, ex, ez - .011), .008, .62*extra, (0, 0, -.45*extra))
+            press(on(s, ex + .034, ez + .024), .018, -.85*extra)
+            press(on(s, ex + .020, mouth + .008), .018, -1.25*extra)
+            press(on(s, wide + .012, low + .014), .015, .85*extra, (0, 0, -1.5*extra))
         lobe = ears & here
         press(v[lobe & (z < z[lobe].min() + .004)].mean(0), .010, 0, (0.3, 0, -3.5), s)
         # two cords in the neck
@@ -226,11 +239,33 @@ def sag(figure: Figure, years, amount: float = 1.0) -> Figure:
         total = np.column_stack([np.bincount(np.r_[a, b], calm[np.r_[b, a], i], len(v)) for i in range(3)]) / count
         calm[rows] += .6 * near[rows, None] * (total - calm)[rows]
     move = calm
+    if extra:
+        # Move the lining too. At a given x the two lips turn down together.
+        skin = soft | figure["mouth_sock"]
+        for s in (1, -1):
+            wide = (x * s)[lips].max()
+            corner = v[lips & (x * s > wide - .0015)].mean(0)
+            dx, dy, dz = (v - corner).T / MM
+            w = np.exp(-((dx/12)**2 + (dz/15)**2 + (dy/16)**2))
+            move[:, 2] -= MM * extra * 2.9 * w * skin
+            pit = np.exp(-(((dx - s*1.8)/3.7)**2 + (dz/3.1)**2 + (dy/6)**2))
+            move[:, 1] += MM * extra * 1.55 * pit * skin
+        # Roll the exposed red inward. Compression about a common height
+        # preserves the order of the two lips, even on a thin mouth.
+        front = y[lips].min()
+        w = step(abs(x), .027, .011) * step(y-front, .019, .005) * step(abs(z-mouth), .021, .009) * skin
+        move[:, 2] -= extra * w * (.15*(z-mouth) + .0011)
+        move[:, 1] += extra * w * MM * (.42 + .83*step(years, 60, 85))
     return replace(figure, vertices=figure.vertices + k * move @ figure.turned(), rest=figure.rest + k * move)
 
 
 # ---------------------------------------------------------------- skin, hair, eyes
-def settings(years, look: str = "woman", seed: int = 0) -> dict:
+def face_age(years, aging):
+    """How old the eyes and folds look. Zero keeps the earlier portrait style."""
+    return min(85., 25 + max(0., years - 25) * aging)
+
+
+def settings(years, look: str = "woman", seed: int = 0, aging: float = 1.) -> dict:
     """Skin, hair and eye parameters that go with an age, as {"skin": {...}, "hair": {...}, "eyes": {...}}. ``seed`` makes people differ:
     in how early they go gray and, men, in how much hair they lose."""
     years, k = _check(years), loose(years)
@@ -243,7 +278,36 @@ def settings(years, look: str = "woman", seed: int = 0) -> dict:
             "bald": float(np.clip(1.25 * lost - .2, 0, 1)), "bleach": .15 * (1 - k), "brow_full": 1.0 + (.15 if man else -.22) * k, "brow_length": 8.2 + (3.0 if man else -.6) * k,
             "lash_length": 8.8 - 1.8 * k, "lash_density": 1.0 - .35 * k}
     skin = {"age": years / 100, "freckles": float(np.clip(.5 + .35 * k, 0, 1)), "moles": 1.0 + .8 * k, "rough": .05 * k, "veins": 1.0 + .5 * k}
-    return {"skin": skin, "hair": hair, "eyes": {}}
+    eyes = {}
+    seen = face_age(years, aging)
+    if aging != 1.:
+        skin["aging"] = aging
+    if seen > 25:
+        strength = creases.depths(seen, 0., seed, look)["strength"]
+        skin["creases"] = strength
+        wear = loose(seen)
+        hair["lash_gray"] = .42 * gray * step(seen, 45, 85)
+        # A lowered upper lid takes more of the iris than the lower one lets go.
+        eyes = dict(upper_cover=1.7 + 1.35*wear, lower_cover=.4 - .44*wear,
+                    fold_height=3.2 - 1.12*wear, fold=1. - .24*wear,
+                    lip_color=.42 - .17*wear, lip_wet=1. - .23*wear,
+                    pupil=4. - 1.23*wear, veins=1. + .72*wear, dullness=wear,
+                    arcus=float(step(seen, 57, 85) * step(rng.random(), .32, .88)))
+    return {"skin": skin, "hair": hair, "eyes": eyes}
+
+
+def defaults(years, look, skin, seed=0):
+    """Read the pace and seed before filling the parameters left out of a portrait."""
+    if years is None:
+        return {"skin": {}, "hair": {}, "eyes": {}}
+    values = skin or {}
+    if not isinstance(values, dict):
+        values = vars(values)
+    pace = float(np.clip(values.get("aging", 1.), 0., 1.5))
+    # Preserve each caller's original hair draw on the unchanged portraits.
+    if years > 25 and pace:
+        seed = int(values.get("seed", seed))
+    return settings(years, look, seed, pace)
 
 
 def fill(params, given, defaults):

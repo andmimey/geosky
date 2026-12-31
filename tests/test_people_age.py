@@ -82,6 +82,10 @@ def test_an_old_face_still_moves(body):
         x = np.linspace(low[0, 0] + 0.003, low[-1, 0] - 0.003, 15)
         assert (np.interp(x, up[:, 0], up[:, 1]) - np.interp(x, low[:, 0], low[:, 1])).max() < 0.5 * MM
     assert np.isfinite(face("laugh")).all()
+    for control in ({}, {"smile": 1}, {"frown": 1}, {"lip_press": 1}, {"pucker": 1}):
+        v = face.upright(face(control))[face.rows]
+        up, low = (np.interp(face.x[5:-5], v[row, 0], v[row, 2]) for row in face.seam)
+        assert (up > low).all()
 
 
 @needs_body
@@ -126,3 +130,22 @@ def test_women_thin_but_never_go_bald():
         old = age.settings(85, "woman", seed)["hair"]
         assert old["bald"] == 0 and 0.6 < old["density"] < 0.85
     assert max(age.settings(75, "man", seed)["hair"]["bald"] for seed in range(40)) > 0.5
+
+
+def test_the_years_fill_in_eyes_lashes_and_folds():
+    young = age.settings(25)
+    assert young["eyes"] == {} and not young["skin"].get("creases")
+    assert age.settings(70, aging=0)["eyes"] == {}
+    seen = [age.settings(y) for y in (35, 45, 60, 85)]
+    depths = [s["skin"]["creases"] for s in seen]
+    assert 0 < depths[0] < depths[1] < depths[2] < depths[3]
+    assert age.settings(60, aging=.7)["skin"]["creases"] < depths[2] < age.settings(60, aging=1.3)["skin"]["creases"]
+    old = seen[-1]
+    eye = eyes.EyeParams.from_dict(old["eyes"])
+    assert not eye.notes and eye.upper_cover + eye.lower_cover > 2.9 and eye.lower_cover < .4
+    assert eye.pupil < 3 and eye.veins > 1 and eye.dullness > 0
+    assert old["hair"]["lash_gray"] > 0
+    for key in ("lash_length", "lash_density"):
+        assert old["hair"][key] < young["hair"][key]
+    rings = [age.settings(85, seed=i)["eyes"]["arcus"] for i in range(24)]
+    assert min(rings) == 0 and max(rings) > .8

@@ -5,7 +5,7 @@ import os
 import numpy as np
 import pytest
 
-from geosky.people import expression, fashion, model
+from geosky.people import age, expression, fashion, model
 from geosky.people.eyes import EyeParams
 from geosky.people.hair import HairParams
 from geosky.people.sculpt import SculptParams
@@ -18,6 +18,8 @@ def test_everybody_in_the_cast_is_a_grown_up_with_known_parameters():
     for name in fashion.MODELS:
         who = fashion.person(name)
         assert 19 <= who["age"] <= 40, name
+        settings = age.defaults(who["age"], who["look"], who["skin"])
+        assert not settings["eyes"] and not settings["skin"].get("creases")
         expression.settle_values(who["expression"])                 # refuses names it does not know
         assert all(abs(who["expression"].get(k, 0) - v) <= 0.21 for k, v in expression.EXPRESSIONS["blank"].items()), name
         for part, given in ((HairParams, who["hair"]), (EyeParams, who["eyes"]), (SculptParams, who["sculpt"])):

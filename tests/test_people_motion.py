@@ -5,7 +5,7 @@ import os
 import numpy as np
 import pytest
 
-from geosky.people import expression, eyes, hand_pose, model, motion, surface, traits
+from geosky.people import age, expression, eyes, hand_pose, model, motion, surface, traits
 
 needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
 MM = 0.001
@@ -264,10 +264,13 @@ def in_sight(face, vertices, side, below):
 
 @needs_body
 @pytest.mark.parametrize("look, seed", [("woman", 3), ("man", 2)])
-def test_a_blink_shuts_wherever_the_eye_looks(look, seed):
+@pytest.mark.parametrize("years", [25, 85])
+def test_a_blink_shuts_wherever_the_eye_looks(look, seed, years):
     m = model.Model()
-    figure = surface.Figure.from_model(m, traits.design(m, look, seed=seed))
-    face = expression.Face(m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0.4, -1.6, 0.0])[0])
+    identity = traits.design(m, look, seed=seed)
+    figure = age.sag(surface.Figure.from_model(m, age.older(m, identity, years)), years)
+    params = eyes.EyeParams.from_dict(age.settings(years, look, seed)["eyes"])
+    face = expression.Face(m, eyes.settle(figure, figure.vertices[figure["nose_region"]].mean(0) + [0.4, -1.6, 0.0], params)[0])
     for side, lids in face.lids.items():
         assert in_sight(face, face("relaxed"), side, 0) > 300             # it does see an open eye
         patch = expression._Patch(face.figure, lids.globe)

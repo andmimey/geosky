@@ -97,7 +97,7 @@ class Person:
 
     def _folds(self, upright, weights):
         controls = dict(zip(faces.names(), weights))
-        fields = creases.fields(self.figure, upright, faces.places(self.model), controls, self.folds, mouth_only=True)
+        fields = creases.fields(self.figure, upright, faces.places(self.model), controls, self.folds)
         for name, values in fields.items():
             face._put(self.body.data, "fold_" + name, values)
 
@@ -219,7 +219,7 @@ def _with_lips(skin: dict, look: str) -> dict:
     return {"lips": shapes.lip_tone(skin.get("melanin", SkinParams().melanin), int(skin.get("seed", 0)), look), **skin}
 
 
-def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
+def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | dict | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
           suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
           sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None, shaved: bool = False) -> Person:
@@ -229,7 +229,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes, or its
     color in linear RGB; False or None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
     be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently.
-    Set ``skin_params={"creases": 1}`` for folds that follow the corners of the mouth.
+    Age gives folds automatically. Set ``skin_params={"creases": 1, "sharpness": 1}`` for a sharp cut.
     ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground.
     ``shaved`` uses the low edge of a shaved beard for the skin shadow.
     ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
@@ -237,14 +237,14 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     the suit is left off; ``clothes_colors`` as ``dressing.garments.add`` takes them.
     ``shoes`` is "sneaker", "leather", ``shoes.ShoeParams`` or a dict of some of them; the body then stands higher by their soles. None is barefoot."""
     shoes = footwear.chosen(shoes)
-    with_age = years.settings(age, look, getattr(skin_params, "seed", 0)) if age is not None else {"skin": {}, "hair": {}}
+    with_age = years.defaults(age, look, skin_params, getattr(skin_params, "seed", 0))
     if not isinstance(skin_params, SkinParams):
         skin_params = _with_lips(skin_params or {}, look)
     skin_params, hair = years.fill(SkinParams, skin_params, with_age["skin"]), years.fill(HairParams, hair, with_age["hair"])
     if age is not None:
         identity = years.older(model, identity, age)
     name = name or f"person_{next(_number)}"
-    eyes = eyes or EyeParams(skin=skin_params.melanin, **shapes.eyes(sculpt))
+    eyes = years.fill(EyeParams, eyes, {"skin": skin_params.melanin, **shapes.eyes(sculpt), **with_age["eyes"]})
     plain = Figure.from_model(model, identity, rotations=rotations, translation=shift)
     figure = shapes.shape(model, plain, sculpt)
     if clothes is not None:
@@ -259,7 +259,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         figure.rest = plain.rest + free * (figure.rest - plain.rest)
         figure.vertices = plain.vertices + free * (figure.vertices - plain.vertices) + worn["push"]      # skin that gave way under the cloth; all else sits on it
     if age is not None:
-        before, figure = figure, years.sag(figure, age)
+        before, figure = figure, years.sag(figure, age, aging=skin_params.aging)
         if clothes is not None:                                             # above the collar only, like what is sculpted
             figure.rest = before.rest + free * (figure.rest - before.rest)
             figure.vertices = before.vertices + free * (figure.vertices - before.vertices)
@@ -318,7 +318,8 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     if skin_params.creases > 0:
         shape = sculpt if isinstance(sculpt, SculptParams) else SculptParams.from_dict(sculpt or {})
         lean = np.clip(shape.lean - .6 * shape.cheek_fat, -1., 1.5)
-        someone.folds = creases.CreaseParams(depth=skin_params.creases, age=age if age is not None else 25.,
+        someone.folds = creases.CreaseParams(depth=skin_params.creases, age=years.face_age(age or 25., skin_params.aging),
+                                             sharpness=skin_params.sharpness,
                                              lean=lean, seed=skin_params.seed, sex=look)
         face._put(body.data, "fold_lips", figure["upper_lip"] | figure["lower_lip"])
         if expression is None:
@@ -366,13 +367,13 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
     if clothes is not None:
         turns = np.load(clothes)["rotations"]                                # the arms may have been held a little further out for the cloth
-    with_age = years.settings(age, look, seed) if age is not None else {"skin": {}, "hair": {}}
+    with_age = years.defaults(age, look, skin_params, seed)
     ordinary = who is None and sculpt is None
     if who is None:
         sculpt, skin_params, hair = shapes.defaults(model, identity, look, seed, age, sculpt, skin_params or {}, hair or {}, with_age["hair"])
     skin_params = SkinParams.from_dict(_with_lips({**with_age["skin"], "seed": seed, **(skin_params or {})}, look))
     sculpted = SculptParams.from_dict(sculpt or {})
-    eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **(eyes or {})})
+    eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **with_age["eyes"], **(eyes or {})})
     hair = hair or {}
     cut = hair_shapes.usual(look, seed, hair.get("bald", with_age["hair"].get("bald", 0.0)))
     hair = HairParams.from_dict({**with_age["hair"], "style": cut, "seed": seed, **hair})

@@ -86,6 +86,7 @@ def person(name: str) -> dict:
         raise ValueError(f"nobody is called {name!r}; there are {', '.join(MODELS)}")
     who = MODELS[name]
     out = {k: dict(who[k]) for k in ("skin", "hair", "eyes", "sculpt")}
+    out["skin"]["aging"] = 0.  # keep the original portraits
     out["eyes"].setdefault("glare", 0.10)
     for part in ("skin", "hair"):
         out[part].setdefault("seed", who["seed"])

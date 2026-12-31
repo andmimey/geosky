@@ -478,7 +478,10 @@ def _one(plan, seed: int, k: int) -> Who:
              "brow_length": float(after["brow_length"] * (0.85 + 0.15 * inside)), "lash_length": float(np.clip(after["lash_length"] * (1.03 - 0.06 * styling) * (1 + 0.05 * _near(extra)), 5, 11)),
              "lash_density": float(after["lash_density"])}
     hair |= _cut(mix.get("hair"), styling, texture, age, plan["cut"], cutting, hair["bald"])
-    aged = years.settings(age, "man" if inside >= 0.5 else "woman", seed_own)["skin"]
+    defaults = years.defaults(age, "man" if inside >= 0.5 else "woman", given_skin, seed_own)
+    aged = defaults["skin"]
+    if "lash_gray" in defaults["hair"]:
+        hair["lash_gray"] = defaults["hair"]["lash_gray"]
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))
     pale = float(np.clip(1.25 - 3.0 * melanin, 0, 1))
     skin = {**aged, "melanin": melanin, "seed": seed_own, "beard": round(shaved, 3), "freckles": float(np.clip((0.75 if redhead else 0.1 + 0.55 * luck[8] ** 2 * pale) + 0.3 * old, 0, 1)),
@@ -486,7 +489,14 @@ def _one(plan, seed: int, k: int) -> Who:
             "rough": float(np.clip(aged["rough"] + 0.03 * _near(extra), -0.1, 0.2)), **given_skin}
     fold = float(np.clip(fold + spread[5] * _near(tint), 0, 1.5))
     eyes = {"iris": iris, "skin": melanin, "fold": fold, "fold_height": float(np.clip(3.3 + 0.9 * (fold - 1) - 0.7 * inside + 0.4 * _near(tint), 1.5, 5)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),
-            "seed": seed_own, **(mix.get("eyes") or {})}
+            "seed": seed_own}
+    if defaults["eyes"]:
+        aged_eyes = defaults["eyes"]
+        eyes["upper_cover"] += aged_eyes["upper_cover"] - 1.7
+        eyes["fold_height"] = max(1.2, eyes["fold_height"] + aged_eyes["fold_height"] - 3.2)
+        eyes["fold"] *= aged_eyes["fold"]
+        eyes = {**aged_eyes, **eyes}
+    eyes.update(mix.get("eyes") or {})
 
     who = Who(seed=seed_own, sex=sex, look="man" if sex >= 0.5 else "woman", ancestry=shares, age=age, build=plan["build"] or _build_word(own_weight), height=height / 1000,
               weight=float(np.exp(heavy) * (height / 1000) ** 2), styling=styling, texture=texture, skin=skin, hair=hair, eyes=eyes, traits=dict(mix.get("traits") or {}), measures=measures,
