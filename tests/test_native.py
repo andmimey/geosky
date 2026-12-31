@@ -134,7 +134,7 @@ def test_valley_is_the_same(monkeypatch):
 
 
 @compiled
-@pytest.mark.parametrize("preset", ["hills", "mountains"])
+@pytest.mark.parametrize("preset", ["hills", "mountains", "stony_desert", "sand_sea", "tundra"])
 def test_land_is_the_same(monkeypatch, preset):
     def make():
         made = terrain.generate(terrain.resolve({"preset": preset, "resolution": 129}), 3)

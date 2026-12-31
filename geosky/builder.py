@@ -277,6 +277,13 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             report["parts"]["people"] = people.build(scene.collection("people"))
             _aim_again(cameras, people, report)
 
+    # ---- the loose stones of a desert, real ones where a camera is near
+    if spec["terrain"] is not None and land.cover == "desert":
+        from .ground import terrain_stones
+        with timed("stones"):
+            report["parts"]["terrain"]["stones"] = terrain_stones.build(land, sampler, ground_obj, list(_views(cameras, spec).values()), seed,
+                                                                        [e[:3] for e in exclusions], scene.collection("terrain"))
+
     # ---- ponds, lakes and the sea, with a surface fitted to the first camera
     with timed("water"):
         pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]

@@ -23,15 +23,16 @@ class Level:
     hole: tuple[int, int, int, int] | None = None  # i0, j0, i1, j1 in this level's vertices
 
 
-def plan_levels(size: float, resolution: int, focus: tuple[float, float], fine_cell: float,
-                reach: float) -> tuple[list[tuple[float, float, float, int, int]], list]:
+def plan_levels(size: float, resolution: int, focus: tuple[float, float], fine_cell: float, reach: float,
+                half_cells: int | None = None) -> tuple[list[tuple[float, float, float, int, int]], list]:
     """Layout of the nested levels, finest first.
 
-    Returns ``(x0, y0, cell, nx, ny)`` per level (counts of vertices) and the hole of each.
+    Returns ``(x0, y0, cell, nx, ny)`` per level (counts of vertices) and the hole of each. ``half_cells`` is how many cells a level
+    reaches out from the focus at least; land whose shape lies in the mesh alone needs more of them.
     """
     base_cells = resolution - 1
     cell = size / base_cells
-    half_cells = max(24, base_cells // 6)
+    half_cells = max(24, half_cells or base_cells // 6)
     # Rectangles are kept in units of each level's own cells, measured from the corner of the area.
     rects: list[tuple[int, int, int, int, int]] = [(0, 0, 0, base_cells, base_cells)]
     k = 0

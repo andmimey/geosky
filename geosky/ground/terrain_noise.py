@@ -71,6 +71,14 @@ def noise2(x, y, seed: int = 0) -> np.ndarray:
     return (left + u * (right - left)) * 1.5
 
 
+def hash2(i, j, seed: int = 0, salt: int = 0) -> np.ndarray:
+    """A number from 0 to 1 that belongs to the lattice cell of whole numbers ``(i, j)``, and another one for every ``salt``."""
+    h = (np.asarray(i, np.int64) * 374761393 + np.asarray(j, np.int64) * 668265263 + (int(seed) & 0xFFFFFF) * 2147483647 + salt * 1274126177) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h = ((h ^ (h >> 16)) * 2246822519) & 0xFFFFFFFF
+    return ((h ^ (h >> 13)) & 0xFFFFFF) / float(0x1000000)
+
+
 def noise3(p: np.ndarray, seed: int = 0, channels: int = 0) -> np.ndarray:
     """Gradient noise at points ``p`` of shape ``(..., 3)``, with a lattice spacing of 1.
 
