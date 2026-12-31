@@ -198,13 +198,17 @@ def test_waves_run_up_the_sand_and_no_farther(beach):
 
 def test_the_edge_of_the_water_moves_no_faster_than_water_runs(beach):
     x, y = np.meshgrid(np.linspace(-40, 40, 41), np.arange(20.0, 56.0, 0.05))
-    edges = []
+    edges, foam = [], []
     for t in np.arange(0.0, 24.0, 0.1):
-        wet = Surf(beach, 1.0, 8.0, 160.0, 3, t).at(x, y, -shore(x, y))["rise"] - shore(x, y) > 0.0
+        now = Surf(beach, 1.0, 8.0, 160.0, 3, t).at(x, y, -shore(x, y))
+        wet = now["rise"] - shore(x, y) > 0.0
+        foam.append(np.where(wet, now["foam"], 0.0)[y[:, 0] < 46.0])
         edges.append(np.where(wet.any(axis=0), y[np.argmax(wet, axis=0), 0], np.nan))       # the place highest up the beach that is wet
     speed = np.abs(np.diff(edges, axis=0)) / 0.1
     assert np.nanmax(speed) < 9.0 and np.nanpercentile(speed, 99.0) < 5.0
     assert np.nanmin(np.ptp(edges, axis=0)) > 2.0                                            # and it does move
+    # Foam comes up the beach with the front of the water, not everywhere at once.
+    assert max(np.mean(b - a > 0.25) for a, b in zip(foam, foam[2:])) < 0.03
 
 
 # ------------------------------------------------------------------------------------------- light

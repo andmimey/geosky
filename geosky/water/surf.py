@@ -171,7 +171,7 @@ class Surf:
         speed = 2.0 * np.pi / self.period / wave_number(self.period, broad)
         grown = np.minimum(self.height * growth(self.period, broad), 2.2 * self.height)
         share = (1.0 - self.open_sea(x, y)) * self.edge(x, y)
-        wave, clear, climb, bare = np.zeros_like(x), np.ones_like(x), np.full_like(x, -np.inf), np.ones_like(x)
+        wave, clear, climb = np.zeros_like(x), np.ones_like(x), np.full_like(x, -np.inf)
         for age, size, number, s in self._crests(x, y):
             tall = size * grown
             near = tall / (BREAKS_AT * broad)
@@ -189,26 +189,26 @@ class Surf:
             # The white water of a broken crest is lumpy, and boils as it goes.
             boil = noise2(s / 1.7 + 2.3 * age, number * 7.3 + 0.8 * self.time, self.seed + 47) + 0.5 * noise2(s / 0.6 - 4.0 * age, number * 5.9 + 1.7 * self.time, self.seed + 49)
             wave += 0.28 * broken * tall * shape * boil
-            # A broken crest tumbles down its own front, so that is white as well. The foam stays where it was made while the crest runs on.
-            made = ease(-2.8 * before * self.period, -1.1 * before * self.period, age)
-            since = np.maximum(age, 0.0) / self.lasts
-            thick = np.clip(0.75 + 0.7 * noise2(s / 11.0, number * 3.3 + 0.5, self.seed + 48), 0.25, 1.2)
-            left = self.white * (0.68 * np.exp(-since / (1.2 * thick)) + 0.32 * thick * np.exp(-since / 5.0))
-            clear *= 1.0 - np.clip(broken * made * left, 0.0, 1.0)
-            # On the beach the water of the crest climbs as a tongue and falls back.
+            # On the beach the water of the crest climbs as a tongue, slower and slower, and then seeps away.
             lobes = size * (1.0 + 0.32 * noise2(s / 7.0, number * 2.17 + 0.5, self.seed + 45) + 0.12 * noise2(s / 2.6, number * 4.1 + 0.5, self.seed + 46))
             v = np.clip(age / self.swash, 0.0, 1.0)
             up, down = np.clip(v / 0.45, 0.0, 1.0), np.clip((v - 0.45) / 0.55, 0.0, 1.0)
-            tongue = self.run * lobes * (1.0 - (1.0 - up) ** 1.7) * np.cos(0.5 * np.pi * down) ** 2      # it slows down climbing, and seeps away at last
-            climb = np.maximum(climb, tongue)
-            bare *= 1.0 - 0.55 * self.white * np.where(age > 0.0, np.exp(-since / 2.2), 0.0) * ease(0.0, 0.12, v)
+            climb = np.maximum(climb, self.run * lobes * (1.0 - (1.0 - up) ** 1.7) * np.cos(0.5 * np.pi * down) ** 2)
+            # It gets to higher ground later, and to the highest not at all.
+            need = np.maximum(0.18 * self.run - depth, 0.0) / (self.run * lobes)
+            since = age - 0.45 * self.swash * (1.0 - (1.0 - np.minimum(need, 1.0)) ** (1.0 / 1.7))
+            # A broken crest tumbles down its own front, so that is white as well. The foam stays where it was made while the crest runs on.
+            made = ease(-2.8 * before * self.period, -1.1 * before * self.period, since) * ease(1.0, 0.8, need)
+            since = np.maximum(since, 0.0) / self.lasts
+            thick = np.clip(0.75 + 0.7 * noise2(s / 11.0, number * 3.3 + 0.5, self.seed + 48), 0.25, 1.2)
+            left = self.white * (0.68 * np.exp(-since / (1.2 * thick)) + 0.32 * thick * np.exp(-since / 5.0))
+            clear *= 1.0 - np.clip(broken * made * left, 0.0, 1.0)
         # Thin at its tip and level behind: the water lies on the sand and does not cut into it.
         over = climb - 0.18 * self.run + depth
         film = np.where(over > 0.0, over ** 2 / (np.abs(over) + 0.10), np.maximum(over, -0.25))
         sheet = film - depth
         mixed = ease(0.02, 0.30 + 0.35 * self.height, depth)
         rise = share * (sheet * (1.0 - mixed) + wave * mixed) + (1.0 - share) * np.where(depth > 0.0, 0.0, -0.02)
-        tip = np.where(over > 0.0, np.exp(-over / 0.035), 0.0)
-        ashore = np.maximum(tip * 0.85, 1.0 - bare)
-        foam = share * ((1.0 - clear) * mixed + np.maximum(ashore, (1.0 - clear) * 0.45) * (1.0 - mixed))
+        tip = np.where(over > 0.0, np.exp(-over / 0.035), 0.0) * self.white
+        foam = share * np.maximum((1.0 - clear) * (0.75 + 0.25 * mixed), 0.85 * tip * (1.0 - mixed))
         return {"rise": rise, "foam": np.clip(foam, 0.0, 1.0)}
