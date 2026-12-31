@@ -94,6 +94,7 @@ def albedo(melanin, blood=1.0, deoxy=0.0, vein=0.0):
 class SkinParams(ParamSet):
     melanin: float = P(0.2, 0.0, 1.0, "How dark the skin is, even to the eye from 0 (very pale) to 1 (very dark). 0.2 pale, 0.4 olive, 0.55 brown, 0.8 dark brown.", "color")
     blood: float = P(0.75, 0.0, 2.0, "Blood in the skin in general. Lower is less pink: 0.55 is sallow, 1 is flushed. The lips keep theirs.", "color")
+    lips: float = P(1.0, 0.2, 1.5, "How red the lips are against the skin. 1 is a full, clear red; most bare lips are nearer 0.6.", "color")
     zones: float = P(0.75, 0.0, 2.0, "Strength of the color that differs by region: red cheeks, nose and ears, shade under the eyes. 0 is a mask; above 1 looks made up.", "color")
     freckles: float = P(0.5, 0.0, 1.0, "How many freckles. They hardly show on dark skin.", "color")
     moles: float = P(1.0, 0.0, 3.0, "How many moles. Another ``seed`` puts them elsewhere.", "color")
@@ -630,7 +631,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, 2.5 + 0.5 * (1.0 - m), g.add(1.0, g.mul(mott, 0.35))))
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0), g.add(1.0, g.mul(mott, 0.35))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin

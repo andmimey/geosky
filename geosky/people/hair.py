@@ -62,6 +62,7 @@ class HairParams(ParamSet):
     sideburn: float = P(1.0, 0.0, 1.5, "Length of the sideburns: 1 reaches the middle of the ear.", "hairline")
     baby: float = P(1.0, 0.0, 3.0, "Amount of short pale hairs in front of the line.", "hairline")
     brow_full: float = P(1.0, 0.3, 2.0, "Width of the brows.", "brows")
+    brow_dense: float = P(1.0, 0.2, 1.5, "How closely the hairs of the brows stand. 0.5 lets the skin show, as in pale or plucked brows.", "brows")
     brow_arch: float = P(0.45, 0.0, 1.0, "1 follows the arch of the body model, 0 is straight.", "brows")
     brow_lower: float = P(2.2, -5.0, 6.0, "Millimeters the brows sit below the brow line of the body model.", "brows")
     brow_length: float = P(8.2, 3.0, 14.0, "Length of the brow hairs in millimeters.", "brows")
@@ -729,22 +730,22 @@ def _brows(rng, skin, params):
         u[m] = (p[m, 0] * sg - low) / (high - low)
         off[m] = p[m, 2] - np.polyval(ridge, u[m])
         slope[m] = np.polyval(np.polyder(ridge), u[m]) / (high - low)
-    k = off / (params.brow_full * np.interp(u, [0, .15, .5, .8, 1], [.0036, .0046, .0043, .0029, .0013]))
-    dense = np.exp(-.9 * np.abs(k) ** 2.4) * step(u, -.04, .16) * step(u, 1.04, .86)
+    k = off / (params.brow_full * np.interp(u, [0, .15, .5, .8, 1], [.0036, .0046, .0043, .0034, .0024]))
+    dense = np.exp(-.9 * np.abs(k) ** 2.4) * step(u, -.04, .16) * step(u, 1.06, .66)              # the tail thins out, it does not end in a line
     dense = dense * np.clip(.88 + .16 * Noise(rng, 2, .0045)(p[:, [0, 2]]), 0, 1)
     dense = np.maximum(dense, .018 * (np.abs(k) < 1.6) * (u > -.05) * (u < 1.02))                # strays above and below
     # upright at the nose end, turning flat along the arch; upper hairs come down to the ridge, lower ones rise to it
     rise = np.interp(u, [0, .10, .28, .55, 1], [1.25, .80, .36, .10, -.05]) - np.interp(u, [0, .3, 1], [.1, .45, .30]) * np.clip(k, -1.6, 1.6)
     way = np.column_stack([sign * 1.0, np.zeros(len(p)), slope + rise])
     size = np.interp(u, [0, .12, .5, .8, 1], [.62, .85, 1.0, .92, .62])
-    keep = rng.random(len(p)) < dense
+    keep = rng.random(len(p)) < dense * params.brow_dense
     root, normal, p, way, size = root[keep], normal[keep], p[keep], way[keep], size[keep]
     n = len(p)
     stray = rng.random(n) < .06
     length = params.brow_length * MM * size * rng.uniform(.55, 1.12, n) * np.where(rng.random(n) < .2, .6, 1)
     points = _comb(rng, skin, root, normal, way, length, .30 + rng.normal(0, .07, n) + .25 * stray, .75, 8, wobble=.07, spread=np.where(stray, .36, .11)[:, None])
     points = _gather(points, root, rng, 5, .40, reach=.0016)
-    return Strands("brows", points, .000044 * rng.uniform(.6, 1.2, n), np.clip(_shades(rng, p, replace(params, gray=.65 * params.gray), .7) * 1.18, 0, .97), _width(8, .02, .55), params.red)
+    return Strands("brows", points, .000038 * rng.uniform(.6, 1.2, n), np.clip(_shades(rng, p, replace(params, gray=.65 * params.gray), .7) * 1.18, 0, .97), _width(8, .02, .55), params.red)
 
 
 def _beard(rng, skin, line, params):

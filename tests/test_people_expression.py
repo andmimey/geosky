@@ -310,6 +310,26 @@ def test_the_lining_of_the_cheeks_closes_in_behind_the_teeth(body):
 
 
 @needs_body
+def test_a_blank_face_is_not_the_bare_one(body):
+    """Lids lower over the iris, corners of the mouth a little down, teeth apart behind closed lips, brows still."""
+    m, people = body
+    at = expression.places(m)
+    for face in people.values():
+        rest = face("rest")
+        for name, lid, corner in (("blank", 0.4, 0.2), ("bored", 0.9, 0.5)):
+            v = face(name)
+            up = lambda place: 1000 * float((v[at[place]] - rest[at[place]]).mean(0)[2])
+            assert all(up("upper_lid_" + s) < -lid for s in ("left", "right")), name
+            assert all(-3 < up("corner_" + s) < -corner for s in ("left", "right")), name
+            assert all(abs(up(b + s)) < 0.5 for b in ("brow_inner_", "brow_middle_", "brow_outer_") for s in ("left", "right")), name
+            assert up("jaw") < -1.0, name
+            sad = 1000 * float((face("sad")[at["corner_left"]] - rest[at["corner_left"]]).mean(0)[2])
+            assert up("corner_left") > 0.55 * sad, name                  # waiting, not sad
+            apart = lambda w: 1000 * float(w[at["upper_lip"], 2].min() - w[at["lower_lip"], 2].max())
+            assert apart(v) < apart(rest) + 0.3, name
+
+
+@needs_body
 def test_a_face_moves_the_same_on_a_body_that_leans(body):
     """The weight on one leg carries the head aside by centimeters; lids, lips and teeth must still be found."""
     m, _ = body

@@ -22,6 +22,7 @@ The finer traits of a face, and what more of each means (all but ``eye_spacing``
               nose_lean (the tip to the person's left; for a nose that is not straight), nose_tip_height (long nostrils, a high tip)
     mouth     upper_lip, lower_lip (height of the red), lip_depth (forward), mouth_tilt (corners up), philtrum_length
     face      midface_length (pupils to the base of the nose), forehead_height, ear_stand_off
+    body      head_height (chin to crown; low makes a tall figure look taller), neck_length, leg_length (against the height)
 
 A trait brings along what goes with it in people, above all size and weight: most are a little of both. Fix ``cheek_width``,
 ``jaw_width`` and ``belly_depth`` as well to change the shape alone, as the sets in ``LOOKS`` do.
@@ -183,6 +184,13 @@ def landmarks(model) -> dict:
     depth("chest_depth", float(j["spine_3"][2]) + 0.02)
     arm = {s: np.flatnonzero(names == s + "_arm") for s in ("left", "right")}
     out["shoulder_width"] = [([arm["left"][np.argmax(v[arm["left"], 2])]], 0, 1), ([arm["right"][np.argmax(v[arm["right"], 2])]], 0, -1)]
+    top = [int(np.argmax(v[:, 2]))]
+    front_of = lambda height: np.flatnonzero(skin_all & (np.abs(v[:, 0]) < 0.012) & (np.abs(v[:, 2] - height) < 0.008) & (v[:, 1] < float(j["neck"][1])))
+    chin_tip = bottom_of(g("chin_region") & mid)
+    out["head_height"] = [(top, 2, 1), (chin_tip, 2, -1)]
+    out["neck_length"] = [(chin_tip, 2, 1), (front_of(float(j["neck"][2]) - 0.03), 2, -1)]
+    legs = np.flatnonzero(g("skin_exterior") & np.isin(names, ["left_leg", "right_leg"]) & (np.abs(v[:, 2] - hips) < 0.015))
+    out["leg_length"] = [(legs, 2, 1), ([int(np.argmin(v[:, 2]))], 2, -1), (top, 2, -0.5), ([int(np.argmin(v[:, 2]))], 2, 0.5)]
     out["height"] = [([int(np.argmax(v[:, 2]))], 2, 1), ([int(np.argmin(v[:, 2]))], 2, -1)]
     return out
 

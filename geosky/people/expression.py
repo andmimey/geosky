@@ -128,6 +128,9 @@ CONTROLS = {
         chin=(0, _, 3.0), lower_lip=(0, -1.6, 2.4), upper_lip=(0, -0.6, 1.4), corner=(_, _, -1.0), jaw=(0, 0, 0)),
     "jaw_open": C("The mouth opens: 1 is a wide open mouth.", "jaw chin lower_lip upper_lip cheeks sides tongue",
         jaw=(0, _, -20.0), corner=(-1.5, _, -7.0), upper_lip=(0, _, 0.6), tongue=(0, 3.0, -15.0)),
+    "jaw_slack": C("The jaw hangs a little behind closed lips, as when nobody is talking: the teeth part and the lips rest on each other.",
+        "jaw chin lower_lip upper_lip cheeks sides tongue",
+        jaw=(0, _, -3.0), chin=(0, _, -2.0), upper_lip=(0, 0.4, 0), lower_lip=(0, 0.3, -0.3), corner=(-0.3, 0.2, -0.7), tongue=(0, _, -2.4)),
     "jaw_side": C("The jaw goes to the person's left; negative to the right.", "jaw chin lower_lip upper_lip cheeks sides tongue",
         jaw=(7.0, _, -1.2), chin=(7.4, _, _), lower_lip=(5.2, _, _), upper_lip=(1.1, _, 0), nostril=(0, _, 0)),
     "tongue_out": C("The tongue comes forward over the lower teeth. Open the jaw with it.", "tongue", tongue=(0, -14.0, 3.0)),
@@ -229,7 +232,7 @@ TOGETHER = [
     (1.0, "funnel", "smile_left"), (1.0, "funnel", "smile_right"), (1.0, "pucker", "dimple"), (1.0, "funnel", "lip_press"),
     (1.3, "smile_left", "stretch", "dimple"), (1.3, "smile_right", "stretch", "dimple"), (1.6, "smile_left", "upper_lip_up", "nose_wrinkle"),
     (1.6, "smile_right", "upper_lip_up", "nose_wrinkle"), (1.0, "lip_press", "jaw_open"), (1.0, "lip_press", "upper_lip_up"),
-    (1.0, "lip_press", "lower_lip_down"), (1.0, "chin_raise", "jaw_open"), (1.0, "chin_raise", "lower_lip_down"),
+    (1.0, "lip_press", "lower_lip_down"), (1.0, "chin_raise", "jaw_open"), (1.0, "jaw_slack", "jaw_open"), (1.0, "jaw_slack", "lip_press"), (1.0, "chin_raise", "lower_lip_down"),
     (1.2, "jaw_open", "lower_lip_down"), (1.3, "jaw_open", "funnel"),
 ]
 
@@ -281,6 +284,12 @@ def settle_values(values: dict | str | None, strength: float = 1.0) -> np.ndarra
 EXPRESSIONS = {
     "rest": {},
     "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": 0.05},
+    # What "rest" gets wrong: the bare body has the lids a millimeter higher than people who wait, the corners of the mouth level
+    # and the teeth on each other, so it stares with a set mouth. Models on a runway cover about 2.8 mm of the iris (0.23 of its
+    # width against 0.15 at rest), keep the lower lid a little firm, which is what looks alive, and let the jaw hang behind closed lips.
+    # The brows do nothing, and the corners go down less than half as far as in "sad": it is the lids that are bored. Let the eyes look level past the camera (``look_at`` of ``person.build``), not into it.
+    "blank": {"blink": 0.13, "squint": 0.10, "jaw_slack": 0.50, "frown": 0.09},
+    "bored": {"blink": 0.24, "squint": 0.04, "jaw_slack": 0.80, "frown": 0.08},
     "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08},
     "laugh": {"smile": 0.85, "cheek_raise": 0.85, "squint": 0.18, "jaw_open": 0.30, "upper_lip_up": 1.0, "nose_wrinkle": 0.10},
     "sad": {"brow_inner_up": 0.75, "frown": 0.38, "chin_raise": 0.30, "blink": 0.20},
@@ -559,6 +568,11 @@ class Face:
                 dz = self.change[k].reshape(-1, 3)[:, 2]
                 parted = np.subtract(*(np.interp(self.x, v[row, 0], dz[row]) for row in self.seam))
                 dz[self.lips] -= 0.5 * np.interp(v[self.lips, 0], self.x, parted) * self.push
+        slack = self.change[self.names.index("jaw_slack")].reshape(-1, 3)
+        for tip in self.seam[0][[0, -1]]:                                # the thin skin at the corners goes as one piece, or it folds over
+            near = np.exp(-((v - v[tip]) ** 2).sum(1) / (2 * 0.006 ** 2))[:, None]
+            near = np.where(near > 0.02, near, 0.0)
+            slack += (near * (slack[tip] * [1, 1, 0.5] - slack)).astype(slack.dtype)   # and only half as far down as the lips: waiting, not sad
         self.arches = []
         teeth, below = upright["teeth"], upright["lower_teeth_and_gums"]
         for lip, arch, sign in ((upper, teeth & ~below, 1), (lower, teeth & below, -1)):     # the front of the teeth as a curve, and what lies before it

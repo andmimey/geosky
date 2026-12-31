@@ -23,9 +23,11 @@ from . import suit as suits
 from . import expression as faces
 from . import eyes as eye_shapes
 from . import hair as hair_shapes
+from . import sculpt as shapes
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
+from .sculpt import SculptParams
 from .skin import SkinParams
 from .surface import Figure, unit
 
@@ -169,21 +171,23 @@ def _own(ob, name):
 
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
-          suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None) -> Person:
+          suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
+          sculpt: SculptParams | dict | None = None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
     body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes, or its
     color in linear RGB; False or None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
     be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently.
-    ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground."""
+    ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground.
+    ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}."""
     with_age = years.settings(age, look, getattr(skin_params, "seed", 0)) if age is not None else {"skin": {}, "hair": {}}
     skin_params, hair = years.fill(SkinParams, skin_params, with_age["skin"]), years.fill(HairParams, hair, with_age["hair"])
     if age is not None:
         identity = years.older(model, identity, age)
     name = name or f"person_{next(_number)}"
-    eyes = eyes or EyeParams(skin=skin_params.melanin)
-    figure = Figure.from_model(model, identity, rotations=rotations, translation=shift)
+    eyes = eyes or EyeParams(skin=skin_params.melanin, **shapes.eyes(sculpt))
+    figure = shapes.shape(model, Figure.from_model(model, identity, rotations=rotations, translation=shift), sculpt)
     if age is not None:
         figure = years.sag(figure, age)
     if shift is None:
