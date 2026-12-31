@@ -1,0 +1,493 @@
+{
+ "about": "Rough tendencies of broad geographic ancestries, for drawing people that do not exist. People differ far more within any of these groups than the groups differ from each other. Lines between them are drawn for convenience, and many people belong to several or to none; the first peoples of Australia, for one, are missing for want of data.",
+ "fields": {
+  "nations": {
+   "status": "published",
+   "meaning": "Height is the plain mean of what people of these countries born in 1996 reached as adults (eLife 2016, figures 4 and 5). Where people live and where their ancestors lived are not the same, and many countries hold several groups."
+  },
+  "weighed": {
+   "status": "published",
+   "meaning": "Body mass index at 30 to 70 is the plain mean of the newest national survey of each of these countries, or of a region (eLife 2021, source data 1 and supplementary file 5)."
+  },
+  "bmi_guess": {
+   "status": "guess",
+   "meaning": "Mean body mass index of women and men, where no openly licensed survey was at hand."
+  },
+  "shape": {
+   "status": "measured",
+   "meaning": "Which people of ANSUR II give the proportions at equal height and weight. Small samples are drawn toward the white and Asian ones, see population.py. south_asian and middle_eastern rest on 13 and 17 people; central_asian, east_african and southern_african have none of their own, so their mix is a guess."
+  },
+  "head": {
+   "status": "measured for four broad groups, mixed by guess for the others",
+   "meaning": "Weights of the groups of GNM's semantic sampler, learned from 3D scans. They are taken as they are. Where a survey has measured the same thing, the measured difference replaces them."
+  },
+  "skin": {
+   "status": "guess",
+   "meaning": "Mean and spread of SkinParams.melanin, rounded; what a melanin value looks like is measured, see skin.py. Skin varies widely within every one of these groups."
+  },
+  "hair": {
+   "status": "guess",
+   "meaning": "Mean and spread of HairParams.pigment before any gray."
+  },
+  "red": {
+   "status": "guess",
+   "meaning": "Share of people with red hair. Europe: commonly given as 2 to 6% in the north west."
+  },
+  "eyes": {
+   "status": "guess",
+   "meaning": "Shares of brown, in between (green, hazel) and blue eyes, rounded."
+  },
+  "curl": {
+   "status": "guess",
+   "meaning": "Mean and spread of hair texture, 0 straight, 0.3 wavy, 0.55 curly, 1 tightly coiled. Order and rough places after the eight types of Loussouarn et al. 2007, whose table was not at hand."
+  },
+  "gray": {
+   "status": "guess",
+   "meaning": "Years later than in north_european that hair turns gray. At 50, half gray or more: 6% in sub-Saharan Africa to 23% in northern Europe (Panhard et al. 2012)."
+  },
+  "beard": {
+   "status": "guess",
+   "meaning": "Beard shadow of men against north_european."
+  },
+  "bald": {
+   "status": "guess",
+   "meaning": "How much hair men lose against north_european."
+  },
+  "fold": {
+   "status": "guess",
+   "meaning": "Mean and spread of EyeParams.fold. Near 0 no fold of the upper lid shows."
+  },
+  "face": {
+   "status": "published for west_african, east_asian and indigenous_american; else guess",
+   "meaning": "Millimeters against north_european at equal height and weight. Zhuang et al. 2010 (3,997 US workers): breadth of nose, mouth (lip length) and jaw (bigonial), nose protrusion; as measured on African American, Hispanic and other (mostly Asian) workers; photographs show smaller differences of the nose (Wen et al. 2015), so these may be high. indigenous_american has the numbers of Hispanic workers. Corner distance and lip height are guesses. Guesses for whole groups are drawn in to 0.7 of what was first thought."
+  },
+  "look": {
+   "status": "guess",
+   "meaning": "Standard deviations of traits.py on top of all that."
+  }
+ },
+ "sources": [
+  "ANSUR II: C. C. Gordon et al., 2012 Anthropometric Survey of U.S. Army Personnel, NATICK/TR-15/007, 2014. Public release.",
+  "NHANES 2017 to March 2020, P_DEMO and P_BMX, CDC/NCHS. US government work, public domain.",
+  "NCD Risk Factor Collaboration, A century of trends in adult human height, eLife 5, 2016, e13410. CC BY 4.0.",
+  "NCD Risk Factor Collaboration, Heterogeneous contributions of change in population distribution of body mass index to change in obesity and underweight, eLife 10, 2021, e60060. CC BY 4.0.",
+  "GNM semantic sampler, Google, Apache-2.0, https://github.com/google/GNM; S. Ploumpis et al., arXiv:2607.23687.",
+  "Z. Zhuang et al., Facial anthropometric differences among gender, ethnicity, and age groups, Ann. Occup. Hyg. 54, 2010.",
+  "Y. F. Wen et al., Inter-ethnic/racial facial variations, PLoS ONE 10, 2015, e0134525. CC BY.",
+  "M. Menendez Lopez-Mateos et al., Three-dimensional photographic analysis of the face in European adults from southern Spain, BMC Oral Health 19, 2019, 196. CC BY. How far people of one sex differ in nose, mouth and lips.",
+  "Z. Kesterke et al., Using the 3D Facial Norms Database to investigate craniofacial sexual dimorphism, Biol. Sex Differ. 7, 2016, 23. CC BY 4.0. How far women and men differ in the face.",
+  "S. Panhard et al., Greying of the human hair, Br. J. Dermatol. 167, 2012. Abstract.",
+  "G. Loussouarn et al., Worldwide diversity of hair curliness, Int. J. Dermatol. 46 (suppl. 1), 2007. The classes, not the table.",
+  "K. Bryc et al., The genetic ancestry of African Americans, Latinos, and European Americans across the United States, Am. J. Hum. Genet. 96, 2015. Figures as the press reported them."
+ ],
+ "groups": {
+  "north_european": {
+   "label": "northern and western Europe",
+   "nations": [
+    "Netherlands",
+    "Norway",
+    "Germany",
+    "United Kingdom",
+    "Sweden"
+   ],
+   "bmi_guess": [25.5, 26.5],
+   "shape": {"white": 1},
+   "head": {"white": 1},
+   "skin": [0.16, 0.055],
+   "hair": [0.47, 0.17],
+   "red": 0.05,
+   "eyes": [0.3, 0.2, 0.5],
+   "curl": [0.24, 0.15],
+   "gray": 0,
+   "beard": 1.0,
+   "bald": 1.0,
+   "fold": [1.0, 0.2],
+   "face": {"nose_breadth": 0.0, "nose_protrusion": 0.0, "mouth_width": 0.0, "lip_height": 0.0, "eye_corner_distance": 0.0, "jaw_width": 0.0},
+   "look": {}
+  },
+  "east_european": {
+   "label": "eastern Europe",
+   "nations": [
+    "Poland",
+    "Ukraine",
+    "Russian Federation",
+    "Czechia"
+   ],
+   "weighed": [
+    "Ukraine",
+    "Russian Federation"
+   ],
+   "shape": {"white": 1},
+   "head": {"white": 1},
+   "skin": [0.18, 0.055],
+   "hair": [0.52, 0.15],
+   "red": 0.02,
+   "eyes": [0.4, 0.2, 0.4],
+   "curl": [0.2, 0.14],
+   "gray": 0.5,
+   "beard": 1.0,
+   "bald": 0.95,
+   "fold": [1.0, 0.25],
+   "face": {"nose_breadth": 0.3, "nose_protrusion": -0.1, "mouth_width": 0.0, "lip_height": 0.0, "eye_corner_distance": 0.0, "jaw_width": 0.0},
+   "look": {"cheekbone_depth": 0.1}
+  },
+  "south_european": {
+   "label": "southern Europe",
+   "nations": [
+    "Italy",
+    "Spain",
+    "Greece",
+    "Portugal"
+   ],
+   "bmi_guess": [25.5, 26.5],
+   "shape": {"white": 1},
+   "head": {"white": 0.7, "middle_eastern": 0.3},
+   "skin": [0.22, 0.065],
+   "hair": [0.67, 0.11],
+   "red": 0.01,
+   "eyes": [0.65, 0.2, 0.15],
+   "curl": [0.33, 0.17],
+   "gray": 0.5,
+   "beard": 1.1,
+   "bald": 1.0,
+   "fold": [1.0, 0.2],
+   "face": {"nose_breadth": 0.3, "nose_protrusion": 0.3, "mouth_width": 0.3, "lip_height": 0.0, "eye_corner_distance": 0.0, "jaw_width": 0.0},
+   "look": {"nose_bend": 0.15}
+  },
+  "north_african_middle_eastern": {
+   "label": "North Africa and western Asia",
+   "nations": [
+    "Egypt",
+    "Turkiye",
+    "Iran",
+    "Morocco",
+    "Iraq",
+    "Algeria"
+   ],
+   "weighed": [
+    "Egypt",
+    "Morocco",
+    "Iraq",
+    "Algeria",
+    "Turkey"
+   ],
+   "shape": {"white": 0.6, "middle_eastern": 0.4},
+   "head": {"middle_eastern": 1},
+   "skin": [0.28, 0.08],
+   "hair": [0.76, 0.09],
+   "red": 0.005,
+   "eyes": [0.8, 0.15, 0.05],
+   "curl": [0.42, 0.19],
+   "gray": 1.5,
+   "beard": 1.2,
+   "bald": 1.0,
+   "fold": [1.0, 0.2],
+   "face": {"nose_breadth": 0.6, "nose_protrusion": 0.6, "mouth_width": 0.2, "lip_height": 0.2, "eye_corner_distance": 0.0, "jaw_width": 0.0},
+   "look": {"nose_bend": 0.25}
+  },
+  "south_asian": {
+   "label": "South Asia",
+   "nations": [
+    "India",
+    "Pakistan",
+    "Bangladesh",
+    "Sri Lanka"
+   ],
+   "weighed": [
+    "India",
+    "Pakistan",
+    "Bangladesh",
+    "Sri Lanka"
+   ],
+   "shape": {"white": 0.4, "asian": 0.2, "south_asian": 0.4},
+   "head": {"middle_eastern": 0.6, "asian": 0.2, "black": 0.2},
+   "skin": [0.42, 0.11],
+   "hair": [0.86, 0.05],
+   "red": 0,
+   "eyes": [0.95, 0.04, 0.01],
+   "curl": [0.3, 0.17],
+   "gray": 2.5,
+   "beard": 1.05,
+   "bald": 0.9,
+   "fold": [0.95, 0.25],
+   "face": {"nose_breadth": 1.3, "nose_protrusion": -0.2, "mouth_width": 0.0, "lip_height": 0.7, "eye_corner_distance": 0.3, "jaw_width": 0.0},
+   "look": {}
+  },
+  "central_asian": {
+   "label": "Central Asia",
+   "nations": [
+    "Kazakhstan",
+    "Uzbekistan",
+    "Mongolia",
+    "Kyrgyzstan"
+   ],
+   "weighed": [
+    "Uzbekistan",
+    "Mongolia",
+    "Kyrgyzstan"
+   ],
+   "shape": {"white": 0.4, "east_asian": 0.6},
+   "head": {"asian": 0.65, "white": 0.35},
+   "skin": [0.26, 0.065],
+   "hair": [0.83, 0.07],
+   "red": 0,
+   "eyes": [0.85, 0.1, 0.05],
+   "curl": [0.12, 0.1],
+   "gray": 2.5,
+   "beard": 0.75,
+   "bald": 0.75,
+   "fold": [0.6, 0.35],
+   "face": {"nose_breadth": 1.8, "nose_protrusion": -0.9, "mouth_width": 0.0, "lip_height": 0.3, "eye_corner_distance": 1.4, "jaw_width": 2.4},
+   "look": {"lid_hood": 0.17, "cheekbone_depth": 0.2, "nose_bridge_height": -0.15}
+  },
+  "east_asian": {
+   "label": "East Asia",
+   "nations": [
+    "China",
+    "Japan",
+    "South Korea"
+   ],
+   "weighed": [
+    "China",
+    "High-income Asia Pacific"
+   ],
+   "shape": {"asian": 0.4, "east_asian": 0.6},
+   "head": {"asian": 1},
+   "skin": [0.24, 0.055],
+   "hair": [0.89, 0.035],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.07, 0.07],
+   "gray": 3.5,
+   "beard": 0.6,
+   "bald": 0.6,
+   "fold": [0.45, 0.38],
+   "face": {"nose_breadth": 3.5, "nose_protrusion": -2.1, "mouth_width": -0.1, "lip_height": 1.0, "eye_corner_distance": 3.0, "jaw_width": 4.9},
+   "look": {"lid_hood": 0.25, "brow_ridge": -0.2, "nose_bridge_height": -0.25, "eye_tilt": 0.15}
+  },
+  "southeast_asian": {
+   "label": "Southeast Asia",
+   "nations": [
+    "Viet Nam",
+    "Indonesia",
+    "Philippines",
+    "Thailand"
+   ],
+   "weighed": [
+    "Viet Nam",
+    "Indonesia",
+    "Cambodia"
+   ],
+   "shape": {"asian": 0.3, "southeast_asian": 0.7},
+   "head": {"asian": 0.85, "black": 0.15},
+   "skin": [0.32, 0.08],
+   "hair": [0.89, 0.035],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.15, 0.14],
+   "gray": 3.5,
+   "beard": 0.55,
+   "bald": 0.6,
+   "fold": [0.65, 0.35],
+   "face": {"nose_breadth": 3.5, "nose_protrusion": -1.5, "mouth_width": 0.7, "lip_height": 1.8, "eye_corner_distance": 1.4, "jaw_width": 3.4},
+   "look": {"lid_hood": 0.12, "brow_ridge": -0.1, "nose_bridge_height": -0.25}
+  },
+  "west_african": {
+   "label": "West and Central Africa",
+   "nations": [
+    "Nigeria",
+    "Ghana",
+    "Senegal",
+    "DR Congo"
+   ],
+   "weighed": [
+    "Nigeria",
+    "Ghana",
+    "Senegal",
+    "DR Congo"
+   ],
+   "shape": {"black": 1},
+   "head": {"black": 1},
+   "skin": [0.72, 0.085],
+   "hair": [0.91, 0.03],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.93, 0.06],
+   "gray": 5,
+   "beard": 0.8,
+   "bald": 0.8,
+   "fold": [1.0, 0.2],
+   "face": {"nose_breadth": 7.6, "nose_protrusion": -2.3, "mouth_width": 3.7, "lip_height": 4.5, "eye_corner_distance": 2.5, "jaw_width": -0.4},
+   "look": {}
+  },
+  "east_african": {
+   "label": "the Horn and East Africa",
+   "nations": [
+    "Ethiopia",
+    "Kenya",
+    "Somalia",
+    "Rwanda",
+    "Tanzania"
+   ],
+   "weighed": [
+    "Ethiopia",
+    "Kenya",
+    "Rwanda",
+    "Tanzania"
+   ],
+   "shape": {"black": 1},
+   "head": {"black": 0.7, "middle_eastern": 0.3},
+   "skin": [0.65, 0.095],
+   "hair": [0.9, 0.035],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.8, 0.13],
+   "gray": 5,
+   "beard": 0.75,
+   "bald": 0.8,
+   "fold": [1.0, 0.2],
+   "face": {"nose_breadth": 3.1, "nose_protrusion": -0.8, "mouth_width": 1.8, "lip_height": 2.4, "eye_corner_distance": 1.0, "jaw_width": -0.3},
+   "look": {}
+  },
+  "southern_african": {
+   "label": "southern Africa",
+   "nations": [
+    "South Africa",
+    "Zambia",
+    "Zimbabwe",
+    "Botswana"
+   ],
+   "weighed": [
+    "South Africa",
+    "Zambia",
+    "Zimbabwe",
+    "Botswana"
+   ],
+   "shape": {"black": 1},
+   "head": {"black": 1},
+   "skin": [0.62, 0.11],
+   "hair": [0.91, 0.03],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.93, 0.06],
+   "gray": 5,
+   "beard": 0.75,
+   "bald": 0.8,
+   "fold": [1.0, 0.25],
+   "face": {"nose_breadth": 7.6, "nose_protrusion": -2.3, "mouth_width": 3.6, "lip_height": 4.5, "eye_corner_distance": 1.8, "jaw_width": -0.4},
+   "look": {}
+  },
+  "indigenous_american": {
+   "label": "the first peoples of the Americas",
+   "nations": [
+    "Guatemala",
+    "Peru",
+    "Bolivia"
+   ],
+   "weighed": [
+    "Guatemala",
+    "Peru",
+    "Bolivia"
+   ],
+   "shape": {"native": 0.4, "americas": 0.6},
+   "head": {"asian": 0.6, "white": 0.4},
+   "skin": [0.4, 0.075],
+   "hair": [0.89, 0.035],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.09, 0.09],
+   "gray": 3.5,
+   "beard": 0.55,
+   "bald": 0.55,
+   "fold": [0.8, 0.3],
+   "face": {"nose_breadth": 2.7, "nose_protrusion": -0.7, "mouth_width": 1.5, "lip_height": 0.7, "eye_corner_distance": 1.5, "jaw_width": 3.6},
+   "look": {"cheekbone_depth": 0.2, "nose_bend": 0.15}
+  },
+  "pacific_islander": {
+   "label": "the Pacific islands",
+   "nations": [
+    "Samoa",
+    "Tonga",
+    "Fiji",
+    "Papua New Guinea"
+   ],
+   "weighed": [
+    "Samoa",
+    "Tonga",
+    "Fiji",
+    "Papua New Guinea"
+   ],
+   "shape": {"pacific": 1},
+   "head": {"asian": 0.4, "black": 0.6},
+   "skin": [0.5, 0.11],
+   "hair": [0.89, 0.04],
+   "red": 0,
+   "eyes": [0.99, 0.008, 0.002],
+   "curl": [0.55, 0.25],
+   "gray": 3.5,
+   "beard": 0.9,
+   "bald": 0.75,
+   "fold": [0.95, 0.25],
+   "face": {"nose_breadth": 5.2, "nose_protrusion": -1.0, "mouth_width": 2.4, "lip_height": 2.4, "eye_corner_distance": 1.4, "jaw_width": 2.8},
+   "look": {"brow_ridge": 0.15}
+  }
+ },
+ "blends": {
+  "latin_american": {
+   "label": "Latin America",
+   "shares": {"south_european": 0.5, "indigenous_american": 0.4, "west_african": 0.1},
+   "firm": 7,
+   "from": "guess; in the United States Bryc et al. 2015 found 65.1% European, 18.0% Native American and 6.2% African"
+  },
+  "african_american": {
+   "label": "African American",
+   "shares": {"west_african": 0.76, "north_european": 0.24},
+   "firm": 10,
+   "from": "Bryc et al. 2015: 73.2% African, 24.0% European, 0.8% Native American"
+  }
+ },
+ "presets": {
+  "world": {
+   "ancestry": {"north_european": 0.9, "east_european": 0.7, "south_european": 0.5, "north_african_middle_eastern": 1.0, "south_asian": 1.8, "central_asian": 0.4, "east_asian": 1.65, "southeast_asian": 1.1, "west_african": 1.05, "east_african": 0.9, "southern_african": 0.35, "indigenous_american": 0.3, "pacific_islander": 0.15, "latin_american": 1.05},
+   "mixed": 0.12
+  },
+  "large_city": {
+   "ancestry": {"north_european": 1.5, "east_european": 0.8, "south_european": 0.8, "north_african_middle_eastern": 1, "south_asian": 1.2, "east_asian": 1.2, "southeast_asian": 0.7, "west_african": 0.9, "east_african": 0.4, "latin_american": 1, "african_american": 0.6},
+   "mixed": 0.2,
+   "age": {"young": 3, "middle": 2, "old": 1}
+  },
+  "europe": {
+   "ancestry": {"north_european": 3, "east_european": 3, "south_european": 3, "north_african_middle_eastern": 0.6, "south_asian": 0.3, "west_african": 0.3},
+   "mixed": 0.1
+  },
+  "africa": {
+   "ancestry": {"west_african": 4, "east_african": 3.5, "southern_african": 1.2, "north_african_middle_eastern": 2},
+   "mixed": 0.1
+  },
+  "asia": {
+   "ancestry": {"south_asian": 4, "east_asian": 3.5, "southeast_asian": 1.5, "central_asian": 0.3, "north_african_middle_eastern": 0.6},
+   "mixed": 0.06
+  },
+  "north_america": {
+   "ancestry": {"north_european": 4, "south_european": 0.8, "east_european": 0.8, "african_american": 1.3, "latin_american": 1.9, "east_asian": 0.35, "southeast_asian": 0.3, "south_asian": 0.35, "indigenous_american": 0.15, "north_african_middle_eastern": 0.15},
+   "mixed": 0.15
+  },
+  "latin_america": {
+   "ancestry": {"latin_american": 5, "indigenous_american": 1, "south_european": 1.3, "west_african": 0.6},
+   "mixed": 0.25
+  },
+  "oceania": {
+   "ancestry": {"north_european": 2, "pacific_islander": 2.5, "southeast_asian": 0.5, "east_asian": 0.4, "south_asian": 0.3},
+   "mixed": 0.2
+  },
+  "young_adults": {
+   "age": [20, 35]
+  },
+  "working_age": {
+   "age": [22, 65]
+  },
+  "older_people": {
+   "age": [62, 85]
+  }
+ }
+}

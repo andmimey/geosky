@@ -164,17 +164,21 @@ def lid_cover(person: Figure) -> dict:
         seen = np.zeros(len(points), bool)
         seen[np.unique(quads[skin])] = True
         seen &= (own > radius) & (np.abs(at[:, 0]) < 0.0012) & (at[:, 2] > 0.5 * globe.radius) & (np.abs(at[:, 1]) < 0.012)
-        above = at[seen & (at[:, 1] > -0.0015), 1]
-        below = at[seen & (at[:, 1] <= -0.0015), 1]
-        if not len(above) or not len(below):
+        # the opening is the widest gap; whether a point is above the pupil says nothing when the eye looks far up or down
+        rows = np.sort(at[seen, 1])
+        gap = np.diff(rows)
+        if not len(gap) or gap.max() < 0.0010:
             raise ValueError(f"the {side} eye is closed: no opening between its lids")
-        out[side] = float(globe.iris - above.min()) / MM, float(globe.iris + below.max()) / MM
+        k = gap.argmax()
+        out[side] = float(globe.iris - rows[k + 1]) / MM, float(globe.iris + rows[k]) / MM
     return out
 
 
 # ---------------------------------------------------------------- lids, gaze and iris
-def _slide_lids(person: Figure, by: dict) -> Figure:
-    """Turn the lids over the globe: ``by[side]`` is (upper down, lower up) in millimeters at the middle of the opening."""
+def _slide_lids(person: Figure, by: dict, raised: dict | None = None, middle: dict | None = None) -> Figure:
+    """Turn the lids over the globe: ``by[side]`` is (upper down, lower up) in millimeters at the middle of the opening.
+    ``raised`` is how many degrees each eye looks above where it looked at rest: the lids did not turn with it. ``middle`` is the
+    height of the middle of the opening over the pupil in millimeters: what lies above it goes with the upper lid."""
     v = person.vertices.astype(float).copy()
     skin = np.zeros(len(v), bool)
     skin[np.unique(person.quads[person.faces("skin")])] = True
@@ -183,13 +187,75 @@ def _slide_lids(person: Figure, by: dict) -> Figure:
         near = np.flatnonzero(skin & (np.linalg.norm(v - globe.center, axis=1) < 2.4 * R))
         p = globe.local(v[near])
         lift = np.degrees(np.arctan2(p[:, 1], np.maximum(p[:, 2], 1e-5)))
+        is_lower = lift < (-8.0 if middle is None else np.degrees(np.arcsin(np.clip(middle[side] * MM / R, -0.8, 0.8))))
+        lift = lift + (raised or {}).get(side, 0.0)
         share = np.clip(1 - ((p[:, 0] / R - 0.08) / 0.84) ** 2, 0, 1) ** 0.8 * step(p[:, 2], 0.0, 0.35 * R)       # nothing at the corners
+        share *= step(np.linalg.norm(p, axis=1), 1.95 * R, 1.25 * R)       # and the brow stays: turned along, it broke into a crease
         upper, lower = (x * MM / R for x in by[side])
-        turn = share * np.where(lift < -8, step(lift, -62.0, -24.0) * lower, -step(lift, 62.0, 14.0) * upper)
+        turn = share * np.where(is_lower, step(lift, -62.0, -24.0) * lower, -step(lift, 62.0, 14.0) * upper)
         y = p[:, 1] * np.cos(turn) + p[:, 2] * np.sin(turn)
         z = p[:, 2] * np.cos(turn) - p[:, 1] * np.sin(turn)
         v[near] = globe.center + np.outer(p[:, 0], globe.aside) + np.outer(y, globe.up) + np.outer(z, globe.forward)
     return replace(person, vertices=v)
+
+
+def _heights(person: Figure) -> dict:
+    """How the skin in front of each eye lies to its clear shell: ``{side: (vertices, heights in meters, share of outer lid, globe)}``. The
+    share is 1 where skin faces outward, so that it has no business inside the eye, and 0 at the corners and on the back of the lids."""
+    v, out = person.vertices.astype(float), {}
+    normals, skin = vertex_normals(v, person.quads), np.zeros(len(v), bool)
+    skin[np.unique(person.quads[person.faces("skin")])] = True
+    for side, globe in globes(person).items():
+        points, _, quads, _, shell, _ = _piece(person, globe, levels=2)
+        near = np.flatnonzero(skin & (np.linalg.norm(v - globe.center, axis=1) < 1.6 * globe.radius))
+        radius, own = _shell(points[np.unique(quads[shell])], globe)(v[near])
+        q, high = globe.local(v[near]), own - radius
+        outer = step((normals[near] * unit(v[near] - globe.center)).sum(1), 0.5, 0.7) * (q[:, 2] > 0.3 * globe.radius) * (high > -2.5 * MM)
+        outer *= step(np.abs(q[:, 1]), 0.0005, 0.0020) * (1 - step(np.abs(q[:, 0]), 0.007, 0.011))
+        out[side] = near, high, outer, globe
+    return out
+
+
+def _ride(person: Figure, rest: dict) -> Figure:
+    """Lids lie on the eye, also over the bulge of the cornea. Skin that was outside at ``rest`` (``_heights``) is outside again after the
+    eye has turned and the lids have slid, by its old height or half a millimeter. Some heads have thin lids that lie inside the eye from
+    the start: what faces outward there comes out by 0.2 mm."""
+    v = person.vertices.astype(float).copy()
+    for side, (near, now, _, globe) in _heights(person).items():
+        was, high, outer, _ = rest[side]
+        before, lid = np.full(len(v), -1.0), np.zeros(len(v))
+        before[was], lid[was] = high, outer
+        before, lid = before[near], lid[near]
+        lack = np.where(before > 0, np.minimum(before, 0.0005) - now, lid * (0.0002 - now))
+        lack = np.maximum(lack, 0) * ((v[near] - globe.center) @ globe.forward > 0)
+        v[near] += unit(v[near] - globe.center) * lack[:, None]
+    return replace(person, vertices=v)
+
+
+def _clear(person: Figure) -> Figure:
+    """The same for the smooth skin, which lies a little deeper than its vertices: where the eye still stands in front of the outer
+    side of a lid, the vertices around it are lifted."""
+    for _ in range(4):
+        v, done = person.vertices.astype(float).copy(), True
+        for side, globe in globes(person).items():
+            points, normals, quads, on_skin, shell, _ = _piece(person, globe, levels=2)
+            fine = np.unique(quads[on_skin])
+            radius, own = _shell(points[np.unique(quads[shell])], globe)(points[fine])
+            q, high = globe.local(points[fine]), own - radius
+            lid = ((normals[fine] * unit(points[fine] - globe.center)).sum(1) > 0.6) & (high > -2.5 * MM) & (q[:, 2] > 0.3 * globe.radius)
+            bad = lid & (high < 0) & (np.abs(q[:, 1]) > 0.0008) & (np.abs(q[:, 0]) < 0.0085)
+            if not (bad & (high < -0.00005)).any():
+                continue
+            near, height, _, _ = _heights(person)[side]
+            far = np.linalg.norm(v[near][:, None] - points[fine[bad]][None], axis=2)
+            facing = height > -0.0010                                        # not the back of the lid
+            lift = ((0.0001 - high[bad]) * np.exp(-(far / 0.0018) ** 2)).max(1) * facing
+            v[near] += unit(v[near] - globe.center) * lift[:, None]
+            done = False
+        if done:
+            break
+        person = replace(person, vertices=v)
+    return person
 
 
 def _press_fold(person: Figure, params: EyeParams) -> Figure:
@@ -250,9 +316,12 @@ def settle(person: Figure, look_at=None, params: EyeParams | None = None):
     The gaze turns first, then the lids are closed by what is missing to the covers asked for, measured, and corrected;
     an opening narrower than 5 mm is left as it is. ``look_at`` is a point in the scene, usually the camera."""
     params = params or EyeParams()
+    ahead, heights = globes(person), _heights(person)
     person, turned = aim(person, look_at, params)
+    raised = {side: float(np.degrees(np.arcsin(np.clip(g.forward @ ahead[side].up, -1, 1)))) for side, g in globes(person).items()}
+    person = _ride(person, heights)                                     # or a lid inside the cornea is not seen
     before = lid_cover(person)
-    for _ in range(3):
+    for _ in range(5):
         cover, by, off = lid_cover(person), {}, 0.0
         for side, globe in globes(person).items():
             upper, lower = params.upper_cover - cover[side][0], params.lower_cover - cover[side][1]
@@ -264,9 +333,10 @@ def settle(person: Figure, look_at=None, params: EyeParams | None = None):
             off = max(off, *map(abs, by[side]))
         if off < 0.05:
             break
-        person = _slide_lids(person, by)
+        person = _ride(_slide_lids(person, by, raised, {side: 0.5 * (low - up) for side, (up, low) in cover.items()}), heights)
     if params.fold > 0:
         person = _press_fold(person, params)
+    person = _clear(_ride(person, heights))
     person = _hollow_iris(person, params.iris_depth)
     rounded = lambda c: {s: tuple(round(x, 2) for x in c[s]) for s in SIDES}
     return person, {"turned_degrees": turned, "cover_before_mm": rounded(before), "cover_mm": rounded(lid_cover(person))}

@@ -19,10 +19,14 @@ PARTS = {
     "rocks": ("geosky.ground.rocks", "RockParams", "PRESETS"),
     "plants": ("geosky.plants.species", None, "SPECIES"),
     **{f"plants.{form}": (module, params, None) for form, (module, params, _) in FORMS.items()},
+    "people": ("geosky.people.cast", "PeopleParams", None),
+    "population": ("geosky.people.population", "PopulationParams", "PRESETS"),
     "skin": ("geosky.people.skin", "SkinParams", None),
     "eyes": ("geosky.people.eyes", "EyeParams", None),
     "hair": ("geosky.people.hair", "HairParams", None),
+    "sculpt": ("geosky.people.sculpt", "SculptParams", None),
     "hands": ("geosky.people.hands", "HandParams", None),
+    "shoes": ("geosky.people.shoes", "ShoeParams", None),
 }
 
 

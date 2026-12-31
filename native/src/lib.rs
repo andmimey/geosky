@@ -9,6 +9,8 @@
 //!   last bit from those of other libraries: the Python side works them out and passes them in;
 //! * random numbers are drawn in Python and passed in.
 //!
+//! One module has no such twin: cloth.rs, which would take hours in NumPy.
+//!
 //! Rust never merges a product and a sum into one rounding by itself, so these rules are enough.
 
 use std::borrow::Cow;
@@ -18,12 +20,15 @@ use numpy::{Element, PyReadonlyArray, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyImportError, PyValueError};
 use pyo3::prelude::*;
 
+mod cloth;
 mod cloud;
 mod contact;
+mod crew;
 mod erosion;
 mod grass;
 mod keep;
 mod light;
+mod near;
 mod noise;
 mod people;
 mod rock;
@@ -34,7 +39,7 @@ static MEMORY: keep::Keep = keep::Keep::new();
 
 /// Counts up whenever a function changes its arguments or its meaning, so that geosky/native.py can tell a
 /// library built from older source and leave it alone.
-const INTERFACE: u32 = 3;
+const INTERFACE: u32 = 4;
 
 /// A NumPy array as a plain slice in row order: borrowed where its memory allows, copied otherwise.
 pub(crate) fn flat<'a, T: Element + Copy, D: Dimension>(a: &'a PyReadonlyArray<'_, T, D>) -> Cow<'a, [T]> {
@@ -77,6 +82,8 @@ mod _core {
     use super::*;
 
     #[pymodule_export]
+    use super::cloth::{cloth_crossings, cloth_outside, cloth_run};
+    #[pymodule_export]
     use super::cloud::{ellipsoid_distance, enlarge, perlin, sample_tile, smoothstep, sphere_distance, trilinear, voxel_centers, worley};
     #[pymodule_export]
     use super::contact::within_reach;
@@ -102,6 +109,7 @@ mod _core {
             return Err(PyImportError::new_err(format!("built for a processor with {}, which this one lacks", missing.join(", "))));
         }
         m.add("INTERFACE", INTERFACE)?;
+        m.add("CLOTH", cloth::CLOTH)?;
         m.add("VERSION", env!("CARGO_PKG_VERSION"))
     }
 

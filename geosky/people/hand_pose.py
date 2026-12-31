@@ -150,15 +150,15 @@ def _soles(model, vertices, joints) -> dict:
     return soles
 
 
-def _stance(model, joints, soles, weight, feet):
+def _stance(model, joints, soles, weight, feet, much=1.0):
     """A person who stands on one leg and rests the other (contrapposto): turns about the axes of the world for hips, spine, neck
-    and legs, each on top of its parent's. ``feet`` is half the distance between the ankles, in meters.
+    and legs, each on top of its parent's. ``feet`` is half the distance between the ankles, in meters, and ``much`` how far hips and chest tilt.
 
     ``soles`` is from ``_soles``. The hip over the standing leg goes up and out, the other knee bends for it, the chest leans back over the standing foot and
     the head stays level. The legs are solved from where the feet are, so both soles lie flat."""
     J, s = model.J, 1.0 if weight == "left" else -1.0
     turn = lambda *degrees: _matrix([0.0, 0.0, 1.0], np.radians(degrees[1])) @ _matrix([0.0, 1.0, 0.0], np.radians(degrees[0]))
-    hips, chest, head = turn(-5.0 * s, 5.0 * s), turn(3.0 * s, -4.0 * s), turn(0.5 * s, 2.0 * s)
+    hips, chest, head = (turn(much * a * s, much * b * s) for a, b in ((-5.0, 5.0), (3.0, -4.0), (0.5, 2.0)))
     w = np.zeros((model.nj, 3))
     w[J["hips"]] = _vector(hips)
     for n in ("spine_1", "spine_2", "spine_3"):
@@ -202,13 +202,18 @@ def _legs_touch(model, vertices) -> float:
     return deep
 
 
+#: degrees people hold the chin lower than the body has it at rest, where the line from the ear canal to the lower rim of the eye rises by about 9
+NOD = 5.0
+
+
 def standing(model, identity=None, amount: float = 1.0, down: float = 44.0, elbow: float = 12.0, forward=(0.0, 0.0),
-             room: float = 0.006, weight: str | None = None) -> np.ndarray:
+             room: float = 0.006, weight: str | None = None, nod: float = NOD) -> np.ndarray:
     """Rotations for a person who stands with the arms down, thumbs forward and palms to the thighs. ``down`` is how many degrees
     the arms are lowered from the model's own pose; they stop ``room`` meters from the hips (more for thick clothes). ``elbow`` is how
     far the elbows are bent, and ``forward`` turns the left and right palm from the thigh to the front, in degrees: 90 shows it to
     someone standing there. ``weight`` "left" or "right" puts the weight on that leg, as people stand who wait: the other knee gives, hips
-    and shoulders lean against each other, and the feet come as close as the thighs let them. None is straight and even, feet apart."""
+    and shoulders lean against each other, and the feet come as close as the thighs let them. None is straight and even, feet apart.
+    ``nod`` lowers the chin by so many degrees, half in the neck and half in the head; 0 leaves the head as the body has it."""
     if weight not in (None, "left", "right"):
         raise ValueError(f'weight is "left", "right" or None, not {weight!r}')
     body = Deformer(model, identity, mush=0, contact=False)
@@ -220,6 +225,8 @@ def standing(model, identity=None, amount: float = 1.0, down: float = 44.0, elbo
             stance = _stance(model, joints, soles, weight, feet)
             if _legs_touch(model, body(np.einsum("jnm,jn->jm", model.orient, stance))[0]) < 0.001:
                 break
+    for name in ("neck", "head"):
+        stance[model.J[name], 0] += np.radians(nod) / 2
     lower, thumbs = np.array([down, down], float), _thumbs(model, identity, amount)
     while True:
         turns = _hang(model, identity, amount, lower, elbow, forward, thumbs, stance)

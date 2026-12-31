@@ -10,23 +10,47 @@ standard deviations of the people GNM was learned from: 0 is average, +1 larger 
 ``design`` finds the most ordinary person who has all the asked traits exactly. ``seed`` and ``variety`` first draw
 a random person, who then keeps whatever the traits do not speak of.
 
+The finer traits of a face, and what more of each means (all but ``eye_spacing`` in meters on the body):
+
+    eyes      eye_spacing     pupils further apart than a face of this width has them; eye_distance alone makes the whole head larger
+              eye_tilt        outer corners higher than the inner ones
+              lid_hood        the skin under the brow lies lower and further forward, over the lid
+    brows     brow_height     from the pupils up;  brow_tilt: outer ends higher than the inner ones;  brow_ridge: bone before the eyes
+    cheeks    cheekbone_height, cheekbone_depth (forward);  cheek_hollow: how far the cheek sinks in between cheekbone and jaw
+    jaw       jaw_corner      its angle stands out and low against the chin and the cheek: square. Ask for jaw_width with it
+    nose      nose_bridge_height (forward between the eyes), nose_bridge_width, nose_bend (a hump; below 0 scooped),
+              nose_lean (the tip to the person's left; for a nose that is not straight), nose_tip_height (long nostrils, a high tip)
+    mouth     upper_lip, lower_lip (height of the red), lip_depth (forward), mouth_tilt (corners up), philtrum_length
+    face      midface_length (pupils to the base of the nose), midface_depth (that base lies forward of a line from the root of the nose to
+              the chin: a full profile; below 0 the middle of the face is sunk in), forehead_height, ear_stand_off
+    body      head_height (chin to crown; low makes a tall figure look taller), neck_length, leg_length (against the height)
+
+A trait brings along what goes with it in people, above all size and weight: most are a little of both. Fix ``cheek_width``,
+``jaw_width`` and ``belly_depth`` as well to change the shape alone, as the sets in ``LOOKS`` do.
+
 Traits not asked for stay as drawn, and may move along with the others as they do in people: a wider jaw brings a
 wider face. ``LOOKS`` holds a few whole sets to start from.
 """
+from zlib import crc32
+
 import numpy as np
 
 F = np.float32
 
-#: starting points, to be changed at will
+#: starting points, to be changed at will. A pair is a middle and a spread: each seed gets its own value (``settled``). Brows are such a pair, as faces differ
+#: most there and the average of the body model has them lower over the eyes than people in photographs. So are cheeks and chin: with the chin well forward of
+#: the lips (0.3 and 0.8) and the length of the nose held, the middle of the face lay too far back, and all were of one width: flat plates with a nose.
+#: A height of the chin given for all (-0.3 and 0.6) made faces 5 to 7 mm longer than leaving it to the seed, and they were too long already.
+#: The depths now come near those of the 1988 survey of the US Army (Gordon et al. 1989, NATICK/TR-89/044): see tests/test_people_profile.py.
 LOOKS = {
-    "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": -1.5, "cheek_width": -0.2, "chin_width": -1.0,
-              "chin_height": -0.3, "chin_depth": 0.3, "nose_width": -1.2, "nose_length": -0.3, "lip_height": 1.0, "mouth_width": 0.0,
-              "brow_ridge": -0.6, "neck_width": -1.6, "shoulder_width": -1.2, "waist_width": -1.3, "hip_width": 0.4,
-              "chest_depth": 0.2, "belly_depth": -1.3, "height": -0.7},
-    "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": -0.4, "cheek_width": -0.3, "chin_height": 0.6,
-            "chin_depth": 0.8, "nose_width": -0.4, "nose_length": 0.2, "nose_depth": 0.8, "lip_height": 0.1, "mouth_width": 0.2,
-            "brow_ridge": 0.8, "neck_width": -0.2, "shoulder_width": 0.9, "waist_width": -0.9, "hip_width": -1.0,
-            "belly_depth": -1.3, "height": 0.7},
+    "woman": {"eye_height": 1.1, "eye_width": 1.5, "eye_distance": 0.3, "jaw_width": (-1.5, 0.5), "cheek_width": (-1.2, 0.6), "chin_width": -1.0,
+              "chin_depth": (-0.6, 0.6, -0.9), "midface_depth": (0.3, 0.35), "nose_width": (0.0, 0.7), "nose_bridge_height": (0.2, 0.6),
+              "lip_height": (0.8, 0.8), "mouth_width": (0.0, 0.8), "brow_ridge": -0.6, "brow_height": (1.1, 1.3), "neck_width": -1.6, "shoulder_width": -1.2,
+              "waist_width": -1.3, "hip_width": 0.4, "chest_depth": 0.2, "belly_depth": -1.3, "height": -0.7},
+    "man": {"eye_height": 0.4, "eye_width": 1.3, "eye_distance": 0.3, "jaw_width": (-0.4, 0.5), "cheek_width": (-0.5, 0.6),
+            "chin_depth": (-0.5, 0.6, -0.75), "midface_depth": (0.4, 0.35), "nose_width": (0.9, 0.7), "nose_depth": (0.6, 0.7), "lip_height": (0.1, 0.8),
+            "mouth_width": (0.2, 0.8), "brow_ridge": 0.8, "brow_height": (1.0, 1.3), "neck_width": -0.2, "shoulder_width": 0.9,
+            "waist_width": -0.9, "hip_width": -1.0, "belly_depth": -1.3, "height": 0.7},
 }
 
 
@@ -38,7 +62,7 @@ def _spread_at(v, pick, height, band, side):
 
 def landmarks(model) -> dict:
     """trait: list of (vertices, axis, sign); the trait is the signed sum of the mean coordinates."""
-    v = model.template
+    v = model.published                                      # the same points as ever, so that nobody's numbers change
     g = lambda name: model.group(name) > 0
     face = g("hockey_mask") | g("left_parotid_region") | g("right_parotid_region")
     face &= ~g("ears")
@@ -58,7 +82,8 @@ def landmarks(model) -> dict:
     width("mouth_width", lips, mouth, 0.02)
 
     # the lid edges above and below each pupil: the largest gap in height between skin vertices there
-    skin = g("skin_exterior") & face
+    skin_all = g("skin_exterior")
+    skin = skin_all & face
     eye_h, eye_w = [], []
     for side in (1, -1):
         ball = g("eye_exteriors") & (v[:, 0] * side > 0)
@@ -92,6 +117,60 @@ def landmarks(model) -> dict:
     out["brow_ridge"] = [(np.r_[left, right], 1, 1), (np.flatnonzero(brow & (np.abs(np.abs(v[:, 0]) - 0.025) < 0.012)), 1, -1)]
     out["face_length"] = [(np.r_[left, right], 2, 1), (bottom_of(g("chin_region") & mid), 2, -1)]
 
+    # finer things about a face. Places are given in millimeters from the middle between the pupils of the average head: out to
+    # either side, up; each is the few vertices of skin around the front-most point there.
+    middle_of_eyes = v[np.r_[left, right]].mean(0)
+    flat = (v - middle_of_eyes) / 0.001
+    outside = skin & ~g("mouth_sock") & ~g("eye_sockets")
+
+    def spot(aside, up, side, reach=4.0):
+        """Skin at that place of the front view, on one side of the face."""
+        d = np.hypot(flat[:, 0] - side * aside, flat[:, 2] - up)
+        near = np.flatnonzero(outside & (d < reach) & (flat[:, 1] < 75))
+        while not len(near):
+            reach *= 1.3
+            near = np.flatnonzero(outside & (d < reach) & (flat[:, 1] < 75))
+        first = flat[near, 1].min()
+        return near[flat[near, 1] < first + 6]
+
+    def both(aside, up, *marks, reach=4.0):
+        """The same place left and right: ``marks`` are (axis, sign), axis 0 counted outward."""
+        return [(spot(aside, up, s, reach), a, 0.5 * k * (s if a == 0 else 1)) for s in (1, -1) for a, k in marks]
+
+    turned = lambda parts, k: [(p, a, k * s) for p, a, s in parts]
+    pupils = lambda axis, sign: [(np.r_[left, right], axis, sign)]
+    size = lambda parts: sum(k * v[np.ravel(p).astype(int), a].mean() for p, a, k in parts)
+    out["eye_spacing"] = out["eye_distance"] + turned(out["cheek_width"], -float(size(out["eye_distance"]) / size(out["cheek_width"])))
+    corners = {s: np.flatnonzero(g("eye_sockets") & (v[:, 0] * s > 0)) for s in (1, -1)}
+    out["eye_tilt"] = [part for s, c in corners.items() for part in (([c[np.argmax(v[c, 0] * s)]], 2, 0.5), ([c[np.argmin(v[c, 0] * s)]], 2, -0.5))]
+    out["lid_hood"] = both(35, 8.5, (1, -1), (2, -1), reach=3.0) + pupils(1, 1) + pupils(2, 1)
+    out["brow_height"] = both(33, 15, (2, 1)) + pupils(2, -1)
+    out["brow_tilt"] = both(50, 14, (2, 1)) + both(14, 13, (2, -1))
+    out["cheekbone_height"] = both(56, -24, (2, 1), reach=6.0) + pupils(2, -1)
+    out["cheekbone_depth"] = both(44, -28, (1, -1), reach=6.0) + pupils(1, 1)
+    slant = ((0, 0.8), (1, -0.6))
+    out["cheek_hollow"] = turned(both(57, -28, *slant, reach=5.0) + both(46, -92, *slant, reach=5.0), 0.5) + turned(both(53, -64, *slant, reach=6.0), -1)
+    out["jaw_corner"] = both(59, -80, (0, 1), (2, -1), reach=5.0) + turned(both(30, -108, (0, 1), (2, -1)) + both(66, -45, (0, 1), (2, -1), reach=5.0), -0.5)
+    line = lambda up, reach=1.8: np.flatnonzero(outside & (np.abs(flat[:, 0]) < 1.0) & (np.abs(flat[:, 2] - up) < reach))
+    out["nose_bridge_height"] = [(line(-6), 1, -1)] + pupils(1, 1)
+    out["nose_bridge_width"] = [(spot(8.5, -14, s, 2.2), 0, s) for s in (1, -1)]
+    out["nose_bend"] = [(line(-15), 1, -1), (line(-2.7), 1, 0.45), (line(-30), 1, 0.55)]
+    out["nose_lean"] = [(tip, 0, 1), (line(-2.7), 0, -0.5), (line(-58), 0, -0.5)]
+    out["nose_tip_height"] = [(tip, 2, 1), (base, 2, -1)]
+    seam = lambda lip, pick: [np.flatnonzero(lip)[pick(v[lip, 2])]]
+    out["upper_lip"] = [(top_of(up), 2, 1), (seam(up, np.argmin), 2, -1)]
+    out["lower_lip"] = [(seam(low, np.argmax), 2, 1), (bottom_of(low), 2, -1)]
+    out["lip_depth"] = [(front(up), 1, -0.5), (front(low), 1, -0.5), (line(-52), 1, 0.5), (line(-90), 1, 0.5)]
+    out["philtrum_length"] = [(base, 2, 1), (top_of(up), 2, -1)]
+    lip_x = np.where(lips, v[:, 0], 0.0)
+    out["mouth_tilt"] = [([int(np.argmax(lip_x))], 2, 0.5), ([int(np.argmin(lip_x))], 2, 0.5), (seam(up, np.argmin), 2, -1)]
+    out["midface_length"] = pupils(2, 1) + [(base, 2, -1)]
+    out["midface_depth"] = [(base, 1, -1), (line(-2.7), 1, 0.5), (front(g("chin_region") & mid), 1, 0.5)]
+    out["forehead_height"] = [(line(56, 3.0), 2, 1), (np.flatnonzero(g("middle_brow_region") & mid), 2, -1)]
+    ear = {s: np.flatnonzero(g("ears") & skin_all & (v[:, 0] * s > 0)) for s in (1, -1)}
+    out["ear_stand_off"] = [part for s, e in ear.items() for part in
+                            ((e[v[e, 0] * s > np.percentile(v[e, 0] * s, 97)], 0, 0.5 * s), (e[v[e, 0] * s < np.percentile(v[e, 0] * s, 10)], 0, -0.5 * s))]
+
     # the body, away from arms and hands
     j = dict(zip(model.joint_names, model.template_joints))
     follow = np.asarray(model.control)[np.asarray(model.w_idx)[:, 0]]
@@ -113,6 +192,13 @@ def landmarks(model) -> dict:
     depth("chest_depth", float(j["spine_3"][2]) + 0.02)
     arm = {s: np.flatnonzero(names == s + "_arm") for s in ("left", "right")}
     out["shoulder_width"] = [([arm["left"][np.argmax(v[arm["left"], 2])]], 0, 1), ([arm["right"][np.argmax(v[arm["right"], 2])]], 0, -1)]
+    top = [int(np.argmax(v[:, 2]))]
+    front_of = lambda height: np.flatnonzero(skin_all & (np.abs(v[:, 0]) < 0.012) & (np.abs(v[:, 2] - height) < 0.008) & (v[:, 1] < float(j["neck"][1])))
+    chin_tip = bottom_of(g("chin_region") & mid)
+    out["head_height"] = [(top, 2, 1), (chin_tip, 2, -1)]
+    out["neck_length"] = [(chin_tip, 2, 1), (front_of(float(j["neck"][2]) - 0.03), 2, -1)]
+    legs = np.flatnonzero(g("skin_exterior") & np.isin(names, ["left_leg", "right_leg"]) & (np.abs(v[:, 2] - hips) < 0.015))
+    out["leg_length"] = [(legs, 2, 1), ([int(np.argmin(v[:, 2]))], 2, -1), (top, 2, -0.5), ([int(np.argmin(v[:, 2]))], 2, 0.5)]
     out["height"] = [([int(np.argmax(v[:, 2]))], 2, 1), ([int(np.argmin(v[:, 2]))], 2, -1)]
     return out
 
@@ -159,10 +245,17 @@ def measure(model, identity) -> dict:
     return {n: (float(x), float((x - m) / s)) for n, x, m, s in zip(names, now, mean, spread)}
 
 
+def settled(wanted: dict, seed: int = 0, variety: float = 0.5) -> dict:
+    """The traits with every pair (middle, spread) turned into the one number this seed has; a third number is the lowest it may get. The spread is that
+    of the usual ``variety`` of 0.5."""
+    luck = lambda n: float(np.clip(np.random.default_rng([seed, 30871, crc32(n.encode())]).standard_normal(), -1.8, 1.8))      # its own: asking for one trait leaves the others
+    return {n: float(max(v[0] + v[1] * 2 * variety * luck(n), *v[2:], -9.0)) if isinstance(v, (tuple, list)) else v for n, v in wanted.items()}
+
+
 def design(model, wanted: dict | str, seed: int = 0, variety: float = 0.5) -> np.ndarray:
     """Identity numbers of the most ordinary person with the ``wanted`` traits (see the head of this file).
     ``wanted`` may be the name of one of ``LOOKS``."""
-    wanted = LOOKS[wanted] if isinstance(wanted, str) else dict(wanted)
+    wanted = settled(LOOKS[wanted] if isinstance(wanted, str) else wanted, seed, variety)
     names, change, _ = directions(model)
     unknown = sorted(set(wanted) - set(names))
     if unknown:

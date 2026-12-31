@@ -1,0 +1,52 @@
+"""How high the brows sit over the eyes. No Blender needed; skipped until the body is fetched.
+
+In 88 portraits of real people looking into the camera the lower edge of the brow stood 14.4% of the distance between the outer eye corners above the
+upper lid, 10 to 19% in nine of ten, with a spread of 2.7, found with a face landmarker. Here it is measured on the body: from the lid over the pupil to
+the lowest hairs there but for a few strays, which comes out about 1 lower than the landmarker says."""
+
+import os
+
+import numpy as np
+import pytest
+
+from geosky.people import eyes, hair, model, population, traits
+from geosky.people.surface import Figure
+
+pytestmark = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body is not fetched")
+
+
+@pytest.fixture(scope="module")
+def body():
+    return model.Model()
+
+
+def gap(body, identity, params=None, settings=None):
+    """Lid to brow in percent of the distance between the outer corners of the eyes."""
+    person = Figure.from_model(body, identity)
+    cover = eyes.EyeParams.from_dict(settings or {}).upper_cover / 1000                       # ``eyes.settle`` lays the lid that far over the iris
+    brows = hair._brows(np.random.default_rng(3), hair._Skin(person), hair.HairParams.from_dict(params or {})).points[:, 0]
+    x, out = person.rest[:, 0], []
+    for side, globe in ((1, "left"), (-1, "right")):
+        pupil, iris = person.rest[person["pupils"] & (x * side > 0)].mean(0), eyes.globes(person)[globe].iris
+        lowest = np.percentile(brows[np.abs(brows[:, 0] - pupil[0]) < 0.005, 2], 8)
+        out.append(lowest - (pupil[2] + iris - cover))
+    return 100 * np.mean(out) / np.ptp(x[person["eye_sockets"]])
+
+
+def test_brows_are_as_high_over_the_eyes_as_in_photographs(body):
+    of_looks = [gap(body, traits.design(body, look, seed=seed)) for look in ("woman", "man") for seed in range(12)]
+    drawn = [gap(body, population.identity_of(body, who), {k: v for k, v in who.hair.items() if k.startswith("brow")}, who.eyes)
+             for who in population.draw_group(None, None, 14, 3)]
+    for found in (of_looks, drawn):
+        assert 11.8 < np.median(found) < 15.0 and 1.3 < np.std(found) < 3.3, np.round(found, 1)
+        assert min(found) > 6 and max(found) < 20.5
+
+
+def test_a_low_brow_can_be_asked_for(body):
+    plain = traits.settled(traits.LOOKS["man"], 3)
+    assert plain == traits.settled(plain, 9) and traits.settled(traits.LOOKS["man"], 4)["brow_height"] != plain["brow_height"]
+    stern = traits.design(body, {**traits.LOOKS["man"], "brow_height": -1.2}, seed=3)
+    assert abs(traits.measure(body, stern)["brow_height"][1] + 1.2) < 0.02
+    assert gap(body, stern, {"brow_lower": 2.2}) < 8.5 < 10.5 < gap(body, traits.design(body, plain, seed=3))
+    who = population.draw_group(None, {"traits": {"brow_height": -1.5}}, 1, 5)[0]
+    assert abs(traits.measure(body, population.identity_of(body, who))["brow_height"][1] + 1.5) < 0.02

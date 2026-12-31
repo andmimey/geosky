@@ -20,6 +20,10 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "grass": {"preset": "meadow"},
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "people": [                          # a person, and a group; see geosky/people/cast.py
+        {"look": "woman", "pose": "walk", "position": [3, -6], "look_at": "main"},
+        {"count": 12, "area": {"center": [20, 30], "radius": 15}}
+      ],
       "clouds": {"preset": "fair_weather"},
       "obstacles": [{"shape": {"type": "box", "center": [0, 12, 4], "size": [30, 0.4, 8]}}],
       "neighbors": {"distance": 6},         # shade as if the trees stood in a wood
@@ -54,7 +58,7 @@ import random
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
-PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
          "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence")
 
 
@@ -230,6 +234,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["grass"] = part(spec.get("grass"))
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
+    if spec.get("people"):
+        from .people import cast                     # needs no body file; the body is read when the scene is built
+        out["people"] = cast.entries(spec["people"], notes)
+    else:
+        out["people"] = []
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
     for ob in out["obstacles"]:
         if isinstance(ob["shape"], dict) and "file" in ob["shape"]:

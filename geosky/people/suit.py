@@ -69,20 +69,24 @@ class Cut:
         return low(low(sleeve, leg), low(neck, g.sub(0.075, n[2])))
 
 
-def _cloth(g, inside):
-    """Dark knitted cloth, and its height over the skin."""
+#: linear RGB of the cloth if nobody chooses
+COLOR = (0.025, 0.030, 0.038)
+
+
+def _cloth(g, inside, color=COLOR):
+    """Knitted cloth, and its height over the skin."""
     P = g.attr("rest", "Vector")
     grain = g.sub(g.noise(P, 900.0, 2.0), 0.5)
     hem = g.ramp(g.math("ABSOLUTE", g.sub(inside, HEM)), 0.0, 1.1 * MM, 1.0, 0.0)
     height = g.sub(g.mul(g.ramp(inside, -0.1 * MM, 0.9 * MM), THICK), g.mul(hem, 0.35 * MM))
     bump = g.node("ShaderNodeBump", ins={"Height": g.mul(grain, 0.12 * MM), "Strength": 0.6, "Distance": 1.0}).outputs[0]
     cloth = g.node("ShaderNodeBsdfPrincipled", ins={
-        "Base Color": g.mix(g.ramp(grain, -0.25, 0.25), (0.020, 0.024, 0.032), (0.030, 0.035, 0.045)), "Roughness": 0.88,
+        "Base Color": g.mix(g.ramp(grain, -0.25, 0.25), tuple(0.8 * c for c in color), tuple(1.2 * c for c in color)), "Roughness": 0.88,
         "Specular IOR Level": 0.25, "Sheen Weight": 0.12, "Sheen Roughness": 0.5, "Normal": bump}).outputs[0]
     return cloth, height
 
 
-def wear(body, data, materials):
+def wear(body, data, materials, color=COLOR):
     """Put the suit on: over the materials "skin" and "hands" up to its edge, and as a material of its own, which is returned, where
     there is nothing but suit. Call it when those materials are finished."""
     import bpy
@@ -97,7 +101,7 @@ def wear(body, data, materials):
         node = lambda kind: next(n for n in g.n if n.bl_idname == kind)
         out, relief = node("ShaderNodeOutputMaterial"), node("ShaderNodeDisplacement")
         inside = cut.nodes(g)
-        cloth, height = _cloth(g, inside)
+        cloth, height = _cloth(g, inside, color)
         mix = g.node("ShaderNodeMixShader", ins={0: g.ramp(inside, -0.12 * MM, 0.12 * MM)})
         g.t.links.new(out.inputs["Surface"].links[0].from_socket, mix.inputs[1])
         g.t.links.new(cloth, mix.inputs[2])
@@ -106,7 +110,7 @@ def wear(body, data, materials):
         g._set(relief.inputs["Height"], g.add(g.mul(before, g.ramp(inside, -0.3 * MM, 0.3 * MM, 1.0, 0.0)), height))
     mat = bpy.data.materials.new("suit")
     g = skin.G(mat)
-    cloth, height = _cloth(g, cut.nodes(g))
+    cloth, height = _cloth(g, cut.nodes(g), color)
     g.out(cloth, g.node("ShaderNodeDisplacement", ins={"Height": height, "Midlevel": 0.0, "Scale": 1.0}).outputs[0])
     mat.displacement_method = materials["skin"].displacement_method
 

@@ -176,9 +176,10 @@ def cmd_params(a) -> int:
 def cmd_reference(a) -> int:
     from . import catalog
     path = a.out or os.path.join(ROOT, "docs", "reference.md")
+    text = catalog.markdown(_catalog())                                # first, so that the page survives when there is no Blender
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write(catalog.markdown(_catalog()))
+        f.write(text)
     print(path)
     return 0
 
@@ -229,13 +230,45 @@ def cmd_people(a) -> int:
     return 0
 
 
+def _dress(who: dict) -> str | None:
+    """The garment file for the person that ``person.portrait`` will make of ``who``; None, and a word why, if there can be none."""
+    from .people import Model, age as years, dressing, hand_pose, population, traits
+    model, age = Model(), who["age"]
+    if who.get("who") is not None:
+        mix = {"preset": who["who"]} if isinstance(who["who"], str) else dict(who["who"])
+        mix["traits"] = {**(mix.get("traits") or {}), **who["traits"]}
+        drawn = population.draw(model, {**mix, **({"age": age} if age is not None else {})}, seed=who["seed"])
+        identity, age = drawn.identity, drawn.age
+    else:
+        identity = traits.design(model, {**traits.LOOKS[who["look"]], **who["traits"]}, seed=who["seed"], variety=who["variety"])
+    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
+    if age is not None:
+        identity = years.older(model, identity, age)                # as person.build does it, after the stance is worked out
+    try:
+        if dressing.find(identity, turns, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
+            print("geosky: sewing and draping clothes for this person, once; some minutes", file=sys.stderr)
+        return os.path.abspath(dressing.wear(identity, turns, shoes=who.get("shoes")))
+    except dressing.MissingSolver as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return None
+    except dressing.NotWorn as err:
+        print(f"geosky: {err}. The plain suit stays on", file=sys.stderr)
+        return None
+
+
 def cmd_person(a) -> int:
     given = lambda text: json.loads(text) if text else {}
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
+            "sculpt": given(a.sculpt),
+            "shoes": (json.loads(a.shoes) if a.shoes.startswith("{") else a.shoes) if a.shoes else None,
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
-            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples}
+            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
+    if a.who:
+        args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
+    if a.clothes and not a.bare:
+        args["clothes"] = _dress(args)
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
@@ -315,20 +348,26 @@ def main(argv=None) -> int:
     pe.add_argument("--source", help="a gnm_body.npz you have already, instead of downloading it")
     pe.set_defaults(fn=cmd_people)
     po = sub.add_parser("person", help="the head of a computed person (experimental)")
-    po.add_argument("look", choices=["woman", "man"], help="where to start from; --traits changes it")
+    po.add_argument("look", nargs="?", choices=["woman", "man"], default="woman", help="where to start from; --traits changes it")
+    po.add_argument("--who", help='draw the person by weights instead: \'{"sex": "woman", "ancestry": {"south_asian": 1}, "age": 60}\' or a preset such as large_city '
+                    '(`geosky params population` and `geosky presets population` list what there is)')
     po.add_argument("--seed", type=int, default=3, help="another person with the same traits")
     po.add_argument("--traits", help='changes, in standard deviations: \'{"jaw_width": 1}\' (geosky/people/traits.py lists them)')
     po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")
+    po.add_argument("--age", type=float, help="years, 20 to 85: changes the face, and the skin and hair where nothing else is asked for")
     po.add_argument("--skin", type=float, help="0 very pale to 1 very dark")
-    po.add_argument("--hair", choices=["crop", "bob"])
+    po.add_argument("--hair", choices=["crop", "bob", "long", "ponytail", "bun", "slick", "tousled", "pixie", "coily", "buzz"])
     po.add_argument("--skin-params", help="JSON; `geosky params skin` lists them")
     po.add_argument("--hair-params", help="JSON; `geosky params hair` lists them")
     po.add_argument("--eyes", help="JSON; `geosky params eyes` lists them")
     po.add_argument("--expression", default="relaxed", help='rest, relaxed, slight_smile, laugh, sad, angry, surprised, disgust, concentrating, asleep; '
                     'or controls from 0 to 1: \'{"smile": 0.6, "blink_left": 1}\' (geosky/people/expression.py lists them)')
+    po.add_argument("--sculpt", help='JSON, bones, lids, lips and nose beyond the traits: \'{"lean": 0.5}\'; `geosky params sculpt` lists them')
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
     po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
+    po.add_argument("--clothes", action="store_true", help="trousers and a T-shirt, sewn and draped to this body (the first time takes minutes)")
+    po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')
     po.add_argument("--bare", action="store_true", help="without the plain suit")
     po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")
     po.add_argument("--samples", type=int, default=192)

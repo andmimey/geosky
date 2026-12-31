@@ -35,10 +35,10 @@ TILE = skin_tile.TILE                          # width of the relief patch
 
 # ---- color model. L*, a*, b* (D65) of facial skin. Lightness, and the shape of a* and b* over it, follow the Colorimetric Skin Tone
 # scale, a regression over 2,517 colorimeter readings of faces: Cook, Howard, Rabbitt, Shuggi, Sirotin, Tipton, Vemury,
-# arXiv:2410.21005, figure 4C. In the light half a* and b* are drawn about halfway toward spectrophotometer means of foreheads and
-# cheeks (L* 56-61, a* 11-12, b* 14-18: Xiao et al. 2017, Skin Res Technol 23(1):21, table 2; L* 55, a* 12, b* 19: Jiang et al.
-# 2022, Vision Research 192:107976, table 2), because the two kinds of instrument differ there by 2-3 units.
-TONES = np.array([[72.0, 6.0, 8.5], [64.4, 11.0, 12.0], [58.9, 13.0, 15.0], [53.3, 14.3, 17.0], [47.8, 15.2, 18.0], [42.2, 15.5, 18.2],
+# arXiv:2410.21005, figure 4C. Down to L* 58 a* and b* follow spectrophotometer means of 187 Caucasian subjects instead (specular
+# part included, D65: foreheads and cheeks L* 59.4, a* 11.7, b* 14.9, spread 5, 3 and 2.5; the paler inner arm 63.0, 5.6, 14.0:
+# Xiao et al. 2017, Skin Res Technol 23(1):21, table 2): light skin has less red than darker skin, but hardly less yellow.
+TONES = np.array([[72.0, 6.5, 12.6], [64.4, 10.8, 14.0], [58.9, 12.7, 15.2], [53.3, 14.3, 17.0], [47.8, 15.2, 18.0], [42.2, 15.5, 18.2],
                   [36.7, 14.5, 17.0], [31.1, 12.4, 15.0], [25.6, 9.5, 12.0], [20.0, 5.6, 7.3], [12.0, 3.0, 3.5]])
 L_PALE, L_DARK = 69.0, 24.0                    # lightness at melanin 0 and 1
 MEL_MAX = 1.25                                 # moles and shadows on dark skin go beyond 1
@@ -46,6 +46,7 @@ A_OXY = np.array([0.045, 0.30, 0.235])         # oxygenated blood: takes green m
 A_DEOXY = np.array([0.26, 0.27, 0.15])         # venous blood under thin skin: darker, toward blue-violet
 A_VEIN = np.array([0.34, 0.10, 0.03])          # a vein seen through skin: red is lost, so it reads blue-green
 A_HAIR = np.array([1.12, 0.93, 0.82])          # cut hair in the skin: near neutral, a little cold
+ROOTS = 0.9                                    # how dark the skin gets where black hair is clipped close
 
 
 def lab_to_linear(lab):
@@ -71,11 +72,25 @@ def tone_lab(melanin):
     return np.stack([L, np.interp(L, t[:, 0], t[:, 1]), np.interp(L, t[:, 0], t[:, 2])], -1)
 
 
-def base_lab(melanin):
-    """The same tone as a base color for Cycles: Random Walk (Skin) sends back less than its base color, so it starts a little lighter.
-    Measured on the forehead in even white light at four tones (measure.py)."""
+def _pale(melanin):
+    return np.clip((0.55 - np.asarray(melanin, float)) / 0.35, 0.0, 1.0)
+
+
+def picture_lab(melanin):
+    """The tone as it is painted: light skin gets somewhat more color than measured, within the spread between people. Under a blue sky
+    and through AgX a matte ball of the color of light skin loses a quarter of its a* and b*, while a dark one gains some; that made
+    light skin look like chalk. Above melanin 0.55 this is ``tone_lab``."""
     t = tone_lab(melanin)
-    t[..., 0] += 0.6 + 0.085 * t[..., 0]
+    t[..., 1] *= 1 + 0.18 * _pale(melanin)
+    t[..., 2] *= 1 + 0.16 * _pale(melanin)
+    return t
+
+
+def base_lab(melanin):
+    """``picture_lab`` as a base color for Cycles: Random Walk (Skin) sends back less than its base color, so it starts a little
+    lighter. Light skin hardly does, since its shine adds as much again. Measured on the forehead in even white light at four tones."""
+    t = picture_lab(melanin)
+    t[..., 0] += 0.6 + 0.085 * t[..., 0] - 4.2 * _pale(melanin)
     return t
 
 
@@ -94,6 +109,7 @@ def albedo(melanin, blood=1.0, deoxy=0.0, vein=0.0):
 class SkinParams(ParamSet):
     melanin: float = P(0.2, 0.0, 1.0, "How dark the skin is, even to the eye from 0 (very pale) to 1 (very dark). 0.2 pale, 0.4 olive, 0.55 brown, 0.8 dark brown.", "color")
     blood: float = P(0.75, 0.0, 2.0, "Blood in the skin in general. Lower is less pink: 0.55 is sallow, 1 is flushed. The lips keep theirs.", "color")
+    lips: float = P(1.0, 0.2, 1.5, "How red the lips are against the skin. 1 is a full, clear red; most bare lips are nearer 0.6.", "color")
     zones: float = P(0.75, 0.0, 2.0, "Strength of the color that differs by region: red cheeks, nose and ears, shade under the eyes. 0 is a mask; above 1 looks made up.", "color")
     freckles: float = P(0.5, 0.0, 1.0, "How many freckles. They hardly show on dark skin.", "color")
     moles: float = P(1.0, 0.0, 3.0, "How many moles. Another ``seed`` puts them elsewhere.", "color")
@@ -269,6 +285,12 @@ def skin_fields(data):
     # ---- regions
     face = S(g("hockey_mask"), 6)
     lips = S(g("upper_lip") | g("lower_lip"), 2)
+    # the lining of the mouth is lip where it meets the lips: at the corners a little of it shows between them, or through them
+    lining, rim = np.flatnonzero(data["g_mouth_sock"]), v[np.flatnonzero(g("upper_lip") | g("lower_lip"))]
+    far = np.array([np.linalg.norm(rim - at, axis=1).min() for at in v[lining]])
+    deep = np.zeros(nv)
+    deep[lining] = np.clip((far - 0.005) / 0.007, 0, 1)
+    lips[lining] = np.maximum(lips[lining], 1 - deep[lining])
     nose = S(g("nose_region"), 3)
     nz = v[g("nose_region")][:, 2]
     nose_low = S(g("nose_region") & (v[:, 2] < np.percentile(nz, 45)), 4)       # tip and wings
@@ -299,7 +321,7 @@ def skin_fields(data):
     f["blood"] = np.clip(blood, -0.4, 3.0)
     f["deoxy"] = np.clip(under + 0.25 * lids + 0.15 * temples, 0, 1.2)
     f["oil"] = np.clip(S(g("forehead_region") | g("nose_region") | g("chin_region") | g("middle_brow_region"), 6) + 0.25 * cheeks * nose, 0, 1)
-    f["lips"] = lips
+    f["lips"], f["lining"] = lips, deep
     # pore size: 1 on the nose tip, large on the inner cheek and forehead, small on the body, none on lids and lips
     by_nose = np.exp(-(np.linalg.norm(v - nose_c, axis=1) / (0.045 * fs)) ** 2)
     pore = 0.22 + face * (0.25 + 0.35 * by_nose) + 0.45 * nose_low + 0.15 * forehead + 0.12 * chin
@@ -432,7 +454,7 @@ def add_skin_attributes(body, data, cache=None, person=""):
     at = np.zeros((len(data["verts"]), 3))                          # one direction per vertex; only wrong along seams (nape, hands)
     vert = data["quads"][data["tiles"] == 1001]
     at[vert.ravel(), :2] = cs[corner.ravel()]
-    at[:, 2] = data["g_mouth_sock"]
+    at[:, 2] = f["lining"]
     put("sk_flow", at)
     put("sk_beard", np.stack([f["beard"], f["palm"], 0 * f["palm"]], axis=1))       # reaches the card only if the shader asks for it
     full = np.zeros((len(sel), 2), np.float32); full[sel] = uv[corner.ravel()] / TILE
@@ -481,7 +503,7 @@ def _folds(g, P, age, come, come_big):
             (a[1], a_at[1], a_in[1], 0.24, 5.0 * MM, g.mul(pz, 38.0), 0.090, 2.0 * MM, 110, 520, 190),     # between the brows
             (a[2], a_at[2], a_in[2], 0.10, 2.4 * MM, g.mul(px, 45.0), 0.100, 1.3 * MM, 85, 360, 250),      # beside the eyes
             (b[0], b_at[0], b_in[0], 0.24, 2.8 * MM, g.mul(px, 40.0), 0.090, 1.2 * MM, 70, 260, 50),       # bridge of the nose
-            (b[2], b_at[2], b_in[2], 0.35, 2.6 * MM, g.mul(pz, 55.0), 0.100, 1.0 * MM, 90, 260, 110)):     # around the lips
+            (b[2], b_at[2], b_in[2], 0.35, 2.6 * MM, g.mul(pz, 55.0), 0.100, 1.0 * MM, 90, 260, 210)):     # around the lips
         act = g.ramp(amount, 0.015, full)
         depth = g.add(g.mul(act, young + more * age), g.mul(area, rest * old))
         total = g.add(total, g.mul(lines(at, spacing, along, half, wobble), depth, g.math("MULTIPLY", come, come_big), -UM))
@@ -553,26 +575,40 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     micro_h = g.mul(g.add(pore_h, fur_h, sink_h), see1)
     micro_h = g.add(micro_h, g.mul(fine, see2, -12 * UM))
     micro_h = g.mul(micro_h, not_lips)
-    # skin is never flat at the millimetre scale
+    # skin is never flat at the millimetre scale. In low sun its bumps glint; glints about as wide as a pixel are merged into
+    # plates by the denoiser, so bumps fade into roughness well before they get that small
+    see3, see4 = seen(0.12 * MM), seen(0.22 * MM)
     soft_part = g.add(0.75, g.mul(pore_r, 0.6))                                   # nose, inner cheek and chin are the least even
-    lump = g.add(g.mul(g.sub(g.noise(P, 240.0, 2.0), 0.5), 90 * UM),
-                 g.mul(g.sub(g.noise(P, 560.0, 2.0), 0.5), g.mul(soft_part, 78 * UM)),
-                 g.mul(g.sub(g.noise(P, 1100.0, 1.0), 0.5), g.mul(see1, 26 * UM)))
+    lump = g.add(g.mul(g.sub(g.noise(P, 240.0, 1.0), 0.5), 90 * UM),
+                 g.mul(g.sub(g.noise(P, 560.0, 1.0), 0.5), g.mul(soft_part, see4, 78 * UM)),
+                 g.mul(g.sub(g.noise(P, 1100.0, 1.0), 0.5), g.mul(see3, 26 * UM)))
     # wrinkles: lines of a noise that is stretched along the flow of each region
     def lines(vec, half, detail=1.0):
         return g.ramp(g.math("ABSOLUTE", g.sub(g.noise(vec, 1.0, detail), 0.5)), 0.0, half, 1.0, 0.0)
-    brow_l = lines(g.combine(g.mul(px, 22.0), g.mul(py, 22.0), g.mul(pz, 1.0 / (5.5 * MM))), 0.07)
-    brow_fine = lines(g.combine(g.mul(px, 90.0), g.mul(py, 90.0), g.mul(pz, 1.0 / (1.1 * MM))), 0.10)
     wob = g.add(eye_r, g.mul(g.sub(g.noise(P, 110.0, 2.0), 0.5), 3.2 * MM))
     eye_l = lines(g.combine(g.mul(wob, 1.0 / (1.25 * MM)), g.mul(px, 110.0), g.mul(pz, 110.0)), 0.10, 2.0)
     come = g.ramp(g.noise(P, 130.0, 1.0), 0.36, 0.62, 0.30, 1.0)
     come_big = g.ramp(g.noise(P, 45.0, 1.0), 0.35, 0.65, 0.35, 1.0)
     lip_l = lines(g.combine(g.mul(px, 1.0 / (0.62 * MM)), g.mul(py, 60.0), g.mul(pz, 130.0)), 0.16, 2.0)
     lip_soft = g.sub(g.noise(g.combine(g.mul(px, 1.0 / (2.2 * MM)), g.mul(py, 60.0), g.mul(pz, 110.0)), 1.0, 1.0), 0.5)
-    wr_h = g.mul(wr_brow, g.add(g.mul(brow_l, come_big, -(18 + 150 * age) * UM), g.mul(brow_fine, -14 * UM)))
+    # across the forehead: no ruled lines but pieces of 1 to 3 cm that begin and end, wander and differ in depth; hardly any at 25
+    older = float(np.clip((age - 0.25) / 0.55, 0.0, 1.0))
+    bent = g.add(pz, g.mul(g.sub(g.noise(P, 38.0, 2.0), 0.5), 7 * MM))
+    broken = g.ramp(g.noise(g.combine(g.mul(px, 55.0), g.mul(py, 55.0), g.mul(pz, 260.0)), 1.0, 1.0), 0.44, 0.66, 0.0, 1.0)
+    short = g.ramp(g.noise(g.combine(g.mul(px, 130.0), g.mul(py, 130.0), g.mul(pz, 420.0)), 1.0, 1.0), 0.48, 0.70, 0.0, 1.0)
+    brow_l = lines(g.combine(g.mul(px, 16.0), g.mul(py, 16.0), g.mul(bent, 1.0 / (6.5 * MM))), 0.07)
+    brow_fine = lines(g.combine(g.mul(px, 60.0), g.mul(py, 60.0), g.mul(bent, 1.0 / (2.1 * MM))), 0.12)
+    wr_h = g.mul(wr_brow, g.add(g.mul(brow_l, g.add(0.35 * older, g.mul(broken, 1.0 - 0.35 * older)), -(9 + 150 * older) * UM), g.mul(brow_fine, short, see4, -(3 + 16 * older) * UM)))
     wr_h = g.add(wr_h, g.mul(wr_eye, eye_l, come, -(25 + 110 * age) * UM))
     lip_h = g.mul(lips, g.add(g.mul(lip_l, -95 * UM), g.mul(lip_soft, 260 * UM)))
     fold_h, fold_red = _folds(g, P, age, come, come_big)
+    worn = float(np.clip((age - 0.42) / 0.40, 0.0, 1.0))                          # after forty the skin gets slack: a net of fine creases
+    if worn > 0:
+        net = []
+        for a, b, wide, long in ((0.82, 0.57, 3.4 * MM, 15 * MM), (-0.64, 0.77, 4.6 * MM, 18 * MM)):
+            across, along = g.add(g.mul(px, a), g.mul(pz, b), g.mul(g.sub(g.noise(P, 60.0, 1.0), 0.5), 5 * MM)), g.sub(g.mul(pz, a), g.mul(px, b))
+            net.append(lines(g.combine(g.mul(across, 1.0 / wide), g.mul(along, 1.0 / long), g.mul(py, 30.0)), 0.10, 1.5))
+        fold_h = g.add(fold_h, g.mul(g.add(g.mul(net[0], come), g.mul(net[1], come_big, 0.8)), not_lips, -(115 * worn) * UM))
     # moles: few, most of them 1 to 3 mm across, uneven in outline, a little raised, none near the middle of the face
     mole_at = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 900.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=1.1 * MM))
     mole_v = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": mole_at, "Scale": 1.0 / (26 * MM)})
@@ -594,6 +630,13 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     fr_on = g.ramp(g.sub(fr_c[0], g.math("MINIMUM", dens, 0.9)), -0.03, 0.03, 1.0, 0.0)
     fr_rad = g.add(0.10, g.mul(fr_c[1], g.mul(fr_c[1], 0.22)))               # 0.26 to 0.8 mm, most of them small
     freckle = g.mul(g.ramp(g.math("DIVIDE", fr.outputs["Distance"], fr_rad), 0.15, 1.15, 1.0, 0.0), fr_on, g.add(0.35, g.mul(fr_c[2], 0.65)))
+    if worn > 0:                                                                  # age spots: flat, pale brown, 2 to 8 mm, where the sun comes
+        far = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 260.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=5 * MM))
+        sp = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": far, "Scale": 1.0 / (15 * MM)})
+        sp_c = g.xyz(sp.outputs["Color"])
+        spot = g.mul(g.ramp(g.math("DIVIDE", sp.outputs["Distance"], g.add(0.09, g.mul(sp_c[1], sp_c[1], 0.22))), 0.55, 1.05, 1.0, 0.0),
+                     g.ramp(sp_c[0], 0.50 * worn, 0.50 * worn - 0.03), g.add(0.3, g.mul(sp_c[2], 0.7)), g.math("MINIMUM", g.mul(freckle_r, 1.6), 1.0))
+        freckle = g.math("MAXIMUM", freckle, g.mul(spot, 0.75))
     blot_big = g.sub(g.noise(P, 28.0, 3.0), 0.5)
     blot_mid = g.sub(g.noise(P, 170.0, 3.0), 0.5)                                 # 2 to 6 mm
     blot_fine = g.sub(g.noise(P, 620.0, 3.0), 0.5)                                # 0.5 to 1.6 mm
@@ -610,12 +653,12 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, 2.5 + 0.5 * (1.0 - m), g.add(1.0, g.mul(mott, 0.35))))
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0), g.add(1.0, g.mul(mott, 0.35))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin
     vn = g.noise(g.vec("ADD", P, g.vec("SCALE", g.noise(P, 30.0, 2.0, "Color"), scale=0.02)), 85.0, 1.0)
-    vein = g.mul(g.ramp(g.math("ABSOLUTE", g.sub(vn, 0.5)), 0.0, 0.035, 1.0, 0.0), g.ramp(g.noise(P, 40.0, 1.0), 0.45, 0.62), thin,
+    vein = g.mul(g.ramp(g.math("ABSOLUTE", g.sub(vn, 0.5)), 0.0, 0.035, 1.0, 0.0), g.ramp(g.noise(P, 40.0, 1.0), 0.45, 0.62), thin, not_lips,
                  0.55 * spec.get("veins", 1.0) * (1.0 - 0.6 * m))
 
     absorb = g.vec("SCALE", tuple(A_OXY), scale=blood)
@@ -627,6 +670,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         rad = g.math("SQRT", g.add(0.055 ** 2, g.mul(foot_mm, foot_mm, 0.10)))
         dot = g.mul(g.ramp(g.math("DIVIDE", pore_d, rad), 0.4, 1.3, 1.0, 0.0), g.ramp(pore_id, 0.42, 0.48, 1.0, 0.0), g.math("DIVIDE", 0.055, rad), g.math("DIVIDE", 0.055, rad))
         absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(grow, beard, g.add(0.55, g.mul(dot, 3.0)))))
+    absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(g.attr("roots"), ROOTS)))       # of short hair: hair.under_skin
     ax = g.xyz(absorb)
     ramp = g.node("ShaderNodeValToRGB", ins={0: g.mul(mel, 1.0 / MEL_MAX)})
     el = ramp.color_ramp.elements
@@ -641,7 +685,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     col = g.mix(sock, col, (*map(float, lining), 1.0))                         # inside of the cheeks
 
     # ---- surface: matte overall, oil on the T zone, relief that is too small to see is added as roughness
-    hidden = g.add(g.mul(g.sub(1.0, see1), 0.05), g.mul(g.sub(1.0, see2), 0.04))
+    hidden = g.add(g.mul(g.sub(1.0, see1), 0.05), g.mul(g.sub(1.0, see2), 0.04), g.mul(g.sub(1.0, see3), 0.02), g.mul(g.sub(1.0, see4), 0.04))
     wet = g.ramp(eye_r, 0.008, 0.017, 1.0, 0.0)                              # lids and lid margin are a little moist
     rough = g.add(0.50 + spec.get("rough", 0.0), g.mul(oil, -0.10), g.mul(lips, -0.20), g.mul(wet, -0.08), g.mul(sock, -0.18), hidden,
                   g.mul(g.sub(g.noise(P, 1300.0, 2.0), 0.5), 0.10), g.mul(blot_mid, 0.13), g.mul(blot_fine, 0.12), g.mul(g.math("MAXIMUM", pit, g.mul(funnel, 0.6)), open_, thinner, g.mul(pore_r, 0.22)))
@@ -651,7 +695,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
                        "Subsurface Radius": (1.0, 0.37, 0.19), "Subsurface Scale": spec.get("scatter", 0.0036) * (1.0 - 0.35 * m),
                        "Subsurface IOR": 1.40, "Subsurface Anisotropy": 0.6,
                        "Coat Weight": coat, "Coat Roughness": 0.30, "Coat IOR": 1.40,
-                       "Sheen Weight": 0.06 * max(0.0, 1.0 - 1.3 * m), "Sheen Roughness": 0.45})
+                       "Sheen Weight": 0.03 * max(0.0, 1.0 - 1.3 * m), "Sheen Roughness": 0.45})
     g.out(bsdf.outputs[0], disp)
     mat.displacement_method = "BOTH"
     return mat
