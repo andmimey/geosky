@@ -6,7 +6,7 @@ import time
 import numpy as np
 import pytest
 
-from geosky.people import expression, eyes, hair, model, surface, traits
+from geosky.people import expression, eyes, hair, hand_pose, model, surface, traits
 
 needs_body = pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body model is not here: geosky.people.fetch()")
 MM = 0.001
@@ -307,3 +307,18 @@ def test_the_lining_of_the_cheeks_closes_in_behind_the_teeth(body):
     lining = figure["mouth_sock"]
     assert 2 * MM < moved[lining].max() < 16 * MM
     assert moved[figure["upper_lip"] | figure["lower_lip"] | figure["tongue"]].max() < 1e-9
+
+
+@needs_body
+def test_a_face_moves_the_same_on_a_body_that_leans(body):
+    """The weight on one leg carries the head aside by centimeters; lids, lips and teeth must still be found."""
+    m, _ = body
+    identity = traits.design(m, "woman", seed=3)
+    moved = []
+    for weight in (None, "left"):
+        figure = surface.Figure.from_model(m, identity, rotations=hand_pose.standing(m, identity, weight=weight))
+        face = expression.Face(m, figure)
+        moved.append((face("laugh") - face("rest")) @ face.turn.T)
+        if weight:
+            assert abs(face.off[0]) > 0.01                               # else this shows nothing
+    assert np.abs(moved[1] - moved[0]).max() < 0.0003

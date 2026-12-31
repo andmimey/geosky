@@ -479,7 +479,9 @@ class Face:
         self.model, self.figure = model, figure
         self.names, numbers = directions(model)
         self.turn = figure.turned()
-        upright = replace(figure, vertices=figure.vertices @ self.turn.T)
+        brow = figure["forehead_region"]                                 # a body that leans takes the head along: back over the middle with it
+        self.off = figure.rest[brow].mean(0) - (figure.vertices[brow] @ self.turn.T).mean(0)
+        upright = replace(figure, vertices=self.upright(figure.vertices))
         at = places(model)
         moved = np.zeros(model.nv, bool)
         for _, rows, _ in model.ex_blocks:
@@ -519,13 +521,17 @@ class Face:
         for _ in range(8):
             for side, lids in self.lids.items():
                 lids.overlap = np.radians(np.mean(reach[side])) * shape[side]
-            v = self.figure.vertices @ self.turn.T
+            v = self.upright(self.figure.vertices)
             v[self.rows] = self._moved(full)
             for side, (patch, top) in close.items():
                 reach[side][int(patch.gap(v, self.rows, top) <= 0)] = float(np.mean(reach[side]))
         self.closed_degrees = {side: r[1] for side, r in reach.items()}
         for side, lids in self.lids.items():
             lids.overlap = (np.radians(reach[side][1] + 1.8) * shape[side] + ends[side]).astype(F)
+
+    def upright(self, vertices):
+        """``vertices`` of the posed body with the head as it is at rest: straight, and in the middle."""
+        return vertices @ self.turn.T + self.off
 
     def _mouth(self, upright, quads):
         """What the lips must not pass through, as short lists into ``rows``."""
@@ -585,7 +591,7 @@ class Face:
         w = values if isinstance(values, np.ndarray) else settle_values(values, strength)
         out = np.array(self.figure.vertices)
         if np.any(w):
-            out[self.rows] = self._moved(w) @ self.turn
+            out[self.rows] = (self._moved(w) - self.off) @ self.turn
         return out
 
     def figure_with(self, values=None, strength: float = 1.0) -> Figure:
@@ -621,7 +627,7 @@ class Face:
     def _crease_setup(self):
         if hasattr(self, "_creases"):
             return
-        v, at, fig = self.figure.vertices @ self.turn.T, places(self.model), self.figure
+        v, at, fig = self.upright(self.figure.vertices), places(self.model), self.figure
         quads = fig.quads[fig.faces("skin")]
         n = vertex_normals(v, quads)
         edges = np.concatenate([quads[:, [0, 1]], quads[:, [1, 2]], quads[:, [2, 3]], quads[:, [3, 0]]])
@@ -758,7 +764,7 @@ class Held:
     def _shut(self, vertices, side):
         """0 for an eye as open as at rest, 1 for a closed one."""
         lids = self.face.lids[side]
-        p = lids.globe.local((vertices @ self.face.turn.T)[self.face.rows][lids.near])
+        p = lids.globe.local(self.face.upright(vertices)[self.face.rows][lids.near])
         lift = lids.lift(p)
         return float(step(1 - (lids.edge(p, lift, lids.upper) - lids.edge(p, lift, lids.lower)).max() / lids.open.max(), 0.15, 0.9))
 
