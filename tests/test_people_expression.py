@@ -303,10 +303,11 @@ def test_gums_stay_behind_the_skin_of_a_narrow_chin(body):
         """Millimeters that gums, teeth or tongue stand out of the skin around the mouth."""
         mouth = expression._Mouth(figure, vertices)
         return mouth.out(vertices[mouth.parts])[0].max() / MM
-    for seed, before in ((2, 0.99), (12, 2.08), (17, 0.30), (23, 0.35), (28, 1.0)):              # the five of a hundred where they came through
+    for seed, before in ((2, 1.04), (12, 2.17), (17, None), (23, 0.59), (28, 0.37)):             # the five of a hundred where they came through; 17 only with its old body
         bare = surface.Figure.from_model(m, population.draw(m, {}, seed=seed).identity)
         settled = expression.settle_teeth(bare, seed)
-        assert outside(bare, bare.vertices) > 0.5 * before and outside(settled, settled.vertices) < -1.0
+        assert before is None or outside(bare, bare.vertices) > 0.5 * before
+        assert outside(settled, settled.vertices) < -1.0
         skin = settled["skin_exterior"] & ~settled["mouth_sock"]
         assert np.allclose(settled.vertices[skin], bare.vertices[skin], atol=1e-6)
         if seed in (12, 28):

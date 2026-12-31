@@ -287,7 +287,7 @@ def test_shoulders_come_down_with_the_arms(body):
     top = lambda v: v[shoulder & (body.template[:, 2] > joint[2])][:, 2].max()
     hanging = _raised(body, -44)
     assert abs(top(body(None, None, hanging)[0]) - top(body.template)) < 0.004                # GNM's stays where it was
-    assert 0.010 < top(body.template) - top(d(hanging)[0]) < 0.035
+    assert 0.010 < top(body.template) - top(d(hanging)[0]) < 0.050
     assert top(d(_raised(body, 100))[0]) > top(body.template) + 0.01
     for degrees in (-44, 45, 100):                                                      # the arm still points where it was told to
         plain, ours = body(None, None, _raised(body, degrees))[1], d(_raised(body, degrees))[1]
@@ -519,5 +519,47 @@ def test_the_hip_does_not_step_out_like_a_shelf(body):
         sharpest = lambda v: max(-body._flank.outline(np.asarray(v, float), s)[3].min() for s in (1, -1))
         assert sharpest(before) > 8 and sharpest(after) < 6.5
         assert np.array_equal(before[head], after[head])                         # nothing above the collar moves
-        assert np.abs(after - before).max() < 0.012
+        assert np.abs(after - before).max() < 0.022                                # with ``proportions``
     assert np.array_equal(body.shape(None)[0], body.template)
+
+
+@needs_body
+def test_the_average_body_is_put_right_below_the_collar_only(body):
+    published = model.Model(flank=False)
+    moved = np.linalg.norm(body.template - published.template, axis=1)
+    assert 0.010 < moved.max() < 0.020
+    names = np.array(body.joint_names)[np.asarray(body.control)[body.w_idx[:, 0]]]
+    for part in ("head", "neck", "spine_3", "left_arm", "right_hand", "left_foot"):
+        assert moved[names == part].max(initial=0) < 0.0015, part
+    assert moved[body.group("head") > 0].max() == 0
+    shin = names == "left_knee"
+    knee, ankle = (body.template_joints[body.J[n]] for n in ("left_knee", "left_foot"))
+    full = body.template[shin][np.argmax(moved[shin])]
+    assert 0.15 < (knee[2] - full[2]) / (knee[2] - ankle[2]) < 0.45 and full[1] > knee[1]        # a third down, behind
+
+
+@needs_body
+def test_far_figures_have_the_same_average(body):
+    from geosky.people.lod import LodModel
+    far = LodModel(level=0)
+    assert np.allclose(far.template, body.template)
+
+
+@needs_body
+def test_a_design_is_the_same_person_on_the_published_body(body):
+    from geosky.people import traits
+    for look in ("woman", "man"):
+        assert np.array_equal(traits.design(body, look, seed=3), traits.design(model.Model(flank=False), look, seed=3))
+
+
+@needs_body
+def test_the_relief_of_an_arm_goes_when_it_is_raised(body):
+    from geosky.people import hand_pose
+    from geosky.people.deform import Deformer
+    from geosky.people.relief import hanging
+    rest = body.template_joints[body.J["left_elbow"]] - body.template_joints[body.J["left_arm"]]
+    rest = rest[2] / np.linalg.norm(rest)
+    assert hanging(-1.0, rest) == 1 and hanging(rest, rest) == 0 and hanging(0.8, rest) == 0
+    turns = hand_pose.standing(body)
+    moved = np.linalg.norm(Deformer(body)(turns)[0] - Deformer(body, relief=False)(turns)[0], axis=1)
+    assert 0.002 < moved.max() < 0.006 and moved[body.group("hockey_mask") > 0].max() == 0

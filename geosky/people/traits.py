@@ -56,7 +56,7 @@ def _spread_at(v, pick, height, band, side):
 
 def landmarks(model) -> dict:
     """trait: list of (vertices, axis, sign); the trait is the signed sum of the mean coordinates."""
-    v = model.template
+    v = model.published                                      # the same points as ever, so that nobody's numbers change
     g = lambda name: model.group(name) > 0
     face = g("hockey_mask") | g("left_parotid_region") | g("right_parotid_region")
     face &= ~g("ears")

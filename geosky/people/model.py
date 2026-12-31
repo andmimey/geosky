@@ -132,7 +132,8 @@ def twist_angle(r, axis):
 
 class Model:
     def __init__(self, path: str | None = None, flank: bool = True):
-        """``flank`` keeps the hip from standing out like a shelf below the waist (``flank.smooth``); False is GNM as it was published."""
+        """``flank`` keeps the hip from standing out like a shelf below the waist (``flank.smooth``)
+        and sets hips, belly and calves of the average right (``proportions``); False is GNM as it was published."""
         self.flank = flank
         path = path or model_path()
         if not os.path.exists(path):
@@ -160,6 +161,10 @@ class Model:
         self.identity_names = [str(s) for s in z["identity_names"]]
         self.J = {n: i for i, n in enumerate(self.joint_names)}
         self.identity_dim, self.expression_dim = len(self.identity_names), len(z["expression_names"])
+        self.published = self.template                           # GNM's own average
+        if flank:
+            from .proportions import settle
+            self.template = settle(self.template, self.template_joints, z["joint_names"], self.control, self.w_idx, self.w_val)
         self.nv, self.nj = len(self.template), len(self.parents)
         self._groups = {str(n): i for i, n in enumerate(z["vertex_group_names"])}
         self._key = None

@@ -59,7 +59,10 @@ _PYRAMID = ((20, 1.0), (35, 0.95), (50, 0.78), (65, 0.5), (75, 0.22), (85, 0.06)
 #: weight for the height, in standard deviations of people of the same sex, age and ancestry: mean and spread, and what else goes with it
 #: ``lean``: how far the body mass index is drawn from there toward a fixed one, so that slim is slim in heavy groups and at sixty as well; a guess
 BUILDS = {"slim": {"weight": (-1.0, 0.4), "lean": (0.7, 19.3)}, "average": {"weight": (0.0, 0.45)}, "heavy": {"weight": (1.2, 0.5)},
-          "athletic": {"weight": (0.25, 0.4), "waist_girth": -1.1, "upper_arm_girth": 0.9, "shoulder_breadth": 0.6}}
+          "athletic": {"weight": (0.25, 0.4), "waist_girth": -1.1, "upper_arm_girth": 0.9, "shoulder_breadth": 0.6, "belly": -6.0}}
+#: how far the belly stands out below the navel, in millimeters: in a slim person of 40, for each point of body mass index above 20 and each year above
+#: 40, and the spread between people
+BELLY = {"flat": 8.0, "weight": 1.6, "years": 0.25, "own": 3.5}
 #: tones by name for ``skin``, as melanin: middle and spread
 SKINS = {"very_light": (0.08, 0.03), "light": (0.18, 0.03), "olive": (0.30, 0.035), "brown": (0.48, 0.05), "dark": (0.66, 0.05), "very_dark": (0.82, 0.04)}
 #: nothing is drawn further out than this many standard deviations
@@ -406,7 +409,8 @@ def _one(plan, seed: int, k: int) -> Who:
     # ---- the body: height and weight first, then all that goes with them
     at_age = lambda table: of_sex([np.interp(age, t.ages, table[i]) for i in (0, 1)])
     build = BUILDS.get(plan["build"], {})
-    own_height, own_weight, own = _near(body), _near(body), _near(body, len(t.names))
+    own_height, own_weight, own = _near(body), _near(body), _near(body, len(t.names) - 2)
+    own = np.append(own, _near(body, 2))                                        # buttock_depth and calf_girth came later: by themselves, so that they change nobody's other measures
     height = of_sex(get("height")) + at_age(t.age_height) + 66.0 * own_height
     if mix.get("height"):
         height = 1000.0 * float(mix["height"])
@@ -423,10 +427,12 @@ def _one(plan, seed: int, k: int) -> Who:
     along = lambda i, amount: cov[:, i] / cov[i, i] * amount                 # a change of one measure, and what comes with it
     taken = (1 - s) * each[0] + s * each[1] + get("shape") + ((1 - inside) * t.root[0] + inside * t.root[1]) @ own + along(t.waist, at_age(t.age_waist))
     for name, amount in build.items():
-        if name not in ("weight", "lean"):
+        if name not in ("weight", "lean", "belly"):
             i = t.names.index(name)
             taken = taken + along(i, amount * size[i])
-    measures = {"stature": float(height), **dict(zip(t.names, map(float, taken)))}
+    # no survey has the belly by itself. A guess: nearly flat in slim people, more with weight, and with the years from forty on
+    belly = BELLY["flat"] + BELLY["weight"] * (np.exp(heavy) - 20) + BELLY["years"] * max(age - 40, 0) + BELLY["own"] * _near(body) + build.get("belly", 0.0)
+    measures = {"stature": float(height), **dict(zip(t.names, map(float, taken))), "belly": float(np.clip(belly, 0, 60))}
 
     # ---- skin, hair and eyes: one draw of pigment
     tone, dark, curl, red, blue, light, later, beard, bald, fold = get("color")
@@ -575,15 +581,18 @@ class _Solver:
         shape = t.means[:, t.part["shape"]]
         third = np.mean([shape[list(GROUPS).index(g)] for g in ("north_european", "west_african", "east_asian")], 0)
         self.zero = np.concatenate([[tall], np.mean([t.at[i] + (tall - t.center[i, 0]) * t.slope[i, 0] for i in (0, 1)], 0) + third])
-        # but its hips are 27 mm wider than the survey's, by the same measure. Half of that is taken off: with all of it, some people leave the reach of the model
-        for n in ("hip_breadth", "hip_girth"):
-            i = self.names.index(n)
-            self.zero[i] = 0.5 * (self.zero[i] + mean[row[n]])
+        # what ``proportions`` leaves, because not all bodies have it: front to back and calves are taken by the same tape on the average body
+        for n in ("waist_depth", "buttock_depth", "calf_girth"):
+            self.zero[self.names.index(n)] = mean[row[n]]
         self.size = np.linalg.norm(body, axis=1)
         self.A = body / self.size[:, None]
         # nearly exact: a tenth of a deviation of slack, and more for hands, whose length and breadth the body model hardly has apart
         slack = np.array([{"hand_length": 0.4, "hand_breadth": 0.7}.get(n, 0.1) for n in self.names])
         self.back = self.A.T @ np.linalg.inv(self.A @ self.A.T + np.diag(slack ** 2))
+        # the belly alone, with all other measures kept
+        self.belly, self.belly_mean = change[row["belly"]], mean[row["belly"]]
+        alone = self.belly - self.back @ (self.A @ self.belly)
+        self.belly_step = alone / (self.belly @ alone)
         T, how, _ = named.directions(model)
         size = np.linalg.norm(how, axis=1)
         mm = {"nose_breadth": change[row["nose_breadth"]], "nose_protrusion": change[row["nose_protrusion"]], "eye_corner_distance": change[row["eye_corner_distance"]],
@@ -635,6 +644,7 @@ class _Solver:
         z = z + own + self.face_part @ (self.more * (self.face_rows @ own))
         want = (np.array([who.measures[n] for n in self.names]) - self.zero) / self.size
         z += self.back @ (want - self.A @ z)
+        z += self.belly_step * (who.measures["belly"] - self.belly_mean - self.belly @ z)
         if "brow_height" not in who.traits:                                  # no survey has it; portraits do: see tests/test_people_brows.py
             row = self.how[self.traits.index("brow_height")]
             row = row / np.linalg.norm(row)

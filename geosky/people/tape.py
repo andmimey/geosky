@@ -142,6 +142,10 @@ def _take(model) -> _Taker:
     k.extent("hip_breadth", k.trunk, 0, hips)
     k.extent("chest_depth", k.trunk, 1, chest)
     k.extent("waist_depth", k.trunk, 1, waist)
+    k.extent("buttock_depth", k.trunk, 1, hips)
+    # how far the belly stands out, below the navel, before a straight line from above the navel to the groin
+    front = lambda z: (lambda near: near[np.argsort(v[near, 1])[:3]])(np.flatnonzero(k.trunk & (v[:, 1] < 0) & (np.abs(v[:, 0]) < 0.035) & (np.abs(v[:, 2] - z * tall) < 0.012)))
+    k.straight("belly", (front(0.64), 1, 0.53), (front(0.49), 1, 0.47), (front(0.57), 1, -1.0))
 
     neck = k.on("neck", "head", "spine_3") & ~g("ears") & ~g("hockey_mask")
     slope = j["head"] - j["neck"]

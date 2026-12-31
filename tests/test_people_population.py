@@ -176,3 +176,14 @@ def test_hips_are_those_of_people_of_that_height_and_weight(body):
         people = group(body, {"sex": sex, "height": 1.60 if sex == "woman" else 1.72, "bmi": 20}, 60, 1)
         drawn = mean + np.array([p.identity for p in people], float) @ change.T
         assert abs(drawn[:, names.index("hip_breadth")].mean() - breadth) < 25
+
+
+@needs_body
+def test_a_belly_comes_with_weight_and_years(body):
+    names, change, mean = tape.directions(body)
+    row = names.index("belly")
+    belly = lambda **mix: np.mean([mean[row] + change[row] @ np.asarray(p.identity, float) for p in group(body, mix, 60, 1)])
+    for sex in ("woman", "man"):
+        assert belly(sex=sex, build="slim", age=30) < 12
+        assert belly(sex=sex, build="heavy", age=30) > belly(sex=sex, build="slim", age=30) + 8
+        assert belly(sex=sex, bmi=24, age=75) > belly(sex=sex, bmi=24, age=30) + 5

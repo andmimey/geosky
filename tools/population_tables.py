@@ -31,7 +31,8 @@ COLUMNS = {"neck_height": "cervicaleheight", "hip_height": "trochanterionheight"
            "neck_girth": "neckcircumference", "thigh_girth": "thighcircumference", "calf_girth": "calfcircumference", "ankle_girth": "anklecircumference",
            "upper_arm_girth": "bicepscircumferenceflexed", "forearm_girth": "forearmcircumferenceflexed", "wrist_girth": "wristcircumference", "hand_length": "handlength",
            "hand_breadth": "handbreadth", "foot_length": "footlength", "pupil_distance": "interpupillarybreadth", "head_breadth": "headbreadth", "head_length": "headlength",
-           "head_girth": "headcircumference", "cheekbone_breadth": "bizygomaticbreadth", "face_length": "mentonsellionlength", "ear_length": "earlength"}
+           "head_girth": "headcircumference", "cheekbone_breadth": "bizygomaticbreadth", "face_length": "mentonsellionlength", "ear_length": "earlength",
+           "buttock_depth": "buttockdepth", "calf_girth": "calfcircumference"}
 EAST, SOUTHEAST = {"Korean", "Japanese", "Chinese"}, {"Filipino", "Vietnamese", "Laotian", "Cambodian", "Thai", "Hmong", "Burmese", "Chinese Vietnamese"}
 AMERICAS = {"Mexican", "Guatemalan", "Salvadoran", "Honduran", "Peruvian", "Ecuadorian", "Nicaraguan", "Bolivian"}
 
