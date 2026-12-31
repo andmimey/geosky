@@ -18,7 +18,7 @@ from dataclasses import replace
 import bpy
 import numpy as np
 
-from . import ears, face, hand_pose, hands, motion, skin
+from . import creases, ears, face, hand_pose, hands, motion, skin
 from . import age as years
 from . import shoes as footwear
 from . import suit as suits
@@ -90,9 +90,16 @@ class Person:
         self.model, self.body, self.figure, self.parts, self.strands, self.hair = model, body, figure, parts, strands, hair
         self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
         self.at_rest = parts, strands
+        self.folds = None
         self.carrier, self.moved, self.along, self.posed, self.clothes = None, None, [], (None, None), []       # for small movements of a posed body
         self.covered = None                                                 # vertices under the suit, if there is one
         self.frames = frames                                                # of hands and feet, for a camera: middle, along, palm or sole, thumb or big toe
+
+    def _folds(self, upright, weights):
+        controls = dict(zip(faces.names(), weights))
+        fields = creases.fields(self.figure, upright, faces.places(self.model), controls, self.folds, mouth_only=True)
+        for name, values in fields.items():
+            face._put(self.body.data, "fold_" + name, values)
 
     def show(self, values="relaxed", strength: float = 1.0, gaze=None, body: dict | None = None):
         """Put a face on: a dict of controls, or the name of one of ``expression.EXPRESSIONS``. Eyelids, lashes, brows and tears go
@@ -105,7 +112,11 @@ class Person:
                 places = self.face.crease_places()
                 face._put(self.body.data, name + "_at", np.stack([places[area][1] for area in group], 1))
                 face._put(self.body.data, name + "_in", np.stack([places[area][0] for area in group], 1))
+        if self.folds and not isinstance(values, np.ndarray):
+            values = faces.settle_values(values, strength)
         self.vertices = self.faced = self.face(values, strength, gaze)
+        if self.folds:
+            self._folds(self.face.upright(self.vertices), values)
         self.parts, self.strands = self.held(self.vertices)
         short = self.face.creases(self.vertices)
         fold = self.held.lid_fold(self.vertices) if "lid_fold" in self.figure.marks else None      # measured before the head moves
@@ -218,6 +229,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     body's own, which looks a little blank. ``suit`` is a plain dark suit from the neck to the ankles, until there are clothes, or its
     color in linear RGB; False or None leaves the bare body. ``age`` in years (20 to 85) changes the face and sets what ``skin_params`` and ``hair`` leave open: both may
     be a dict of some values, while a ready set is taken as it is. ``look`` is "woman" or "man", who age differently.
+    Set ``skin_params={"creases": 1}`` for folds that follow the corners of the mouth.
     ``shift`` moves the body as ``rotations`` need it (``poses.solve``), for feet that do not stand on level ground.
     ``shaved`` uses the low edge of a shaved beard for the skin shadow.
     ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
@@ -303,6 +315,14 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         someone.clothes = garments.add(worn, colors=clothes_colors, offset=moved)
         for ob in someone.clothes:
             _own(ob, name)
+    if skin_params.creases > 0:
+        shape = sculpt if isinstance(sculpt, SculptParams) else SculptParams.from_dict(sculpt or {})
+        lean = np.clip(shape.lean - .6 * shape.cheek_fat, -1., 1.5)
+        someone.folds = creases.CreaseParams(depth=skin_params.creases, age=age if age is not None else 25.,
+                                             lean=lean, seed=skin_params.seed, sex=look)
+        face._put(body.data, "fold_lips", figure["upper_lip"] | figure["lower_lip"])
+        if expression is None:
+            someone._folds(figure.vertices @ figure.turned().T, ())
     if expression is not None:
         someone.show(expression)
     return someone

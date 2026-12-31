@@ -27,7 +27,7 @@ import numpy as np
 
 from ..paramset import P, ParamSet
 from ..scene import use_nodes
-from . import sculpt, skin_flat, skin_tile
+from . import creases, sculpt, skin_flat, skin_tile
 
 MM = 0.001
 UM = 1e-6
@@ -120,6 +120,7 @@ class SkinParams(ParamSet):
     rough: float = P(0.0, -0.3, 0.4, "Added roughness. Below 0 the skin shines, above it is powdered.", "surface")
     scatter: float = P(0.0036, 0.0, 0.02, "How far light travels inside the skin, in meters. More looks like wax.", "surface")
     seed: int = P(0, 0, None, "Moves freckles, moles and blotches.")
+    creases: float = P(0., 0., 2., "Folds beside the mouth on a full person. Zero keeps the original skin.", "surface")
 
 
 def cache_dir(cache=None):
@@ -128,7 +129,8 @@ def cache_dir(cache=None):
 
 # ------------------------------------------------------------------ node helpers
 class G:
-    def __init__(self, mat):
+    def __init__(self, mat, mouth_folds=False):
+        self.mouth_folds = mouth_folds
         use_nodes(mat)
         self.t = mat.node_tree
         self.n = self.t.nodes
@@ -511,6 +513,8 @@ def _folds(g, P, age, come, come_big):
         act = g.ramp(amount, 0.015, full)
         depth = g.add(g.mul(act, young + more * age), g.mul(area, rest * old))
         total = g.add(total, g.mul(lines(at, spacing, along, half, wobble), depth, g.math("MULTIPLY", come, come_big), -UM))
+    if g.mouth_folds:
+        return total, 0.0
     # one fold from the wing of the nose past the corner of the mouth, and the cheek that hangs over it
     act = g.ramp(b[1], 0.02, 0.17)
     c = g.add(b_at[1], wander(55.0, 2.6 * MM), wander(240.0, 0.7 * MM))
@@ -525,7 +529,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     """The material. ``mat`` is filled if given, or a new one is made."""
     spec = (params or SkinParams()).to_dict()
     mat = mat or bpy.data.materials.new("skin")
-    g = G(mat)
+    g = G(mat, mouth_folds=spec["creases"] > 0)
     m = float(spec["melanin"])
     zones = spec.get("zones", 1.0)
     age = spec.get("age", 0.25)
@@ -627,6 +631,9 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
                  g.ramp(mole_c[0], 0.80 - 0.10 * spec.get("moles", 1.0), 0.82 - 0.10 * spec.get("moles", 1.0)), not_lips, g.ramp(mel_r, 0.70, 0.95))
     h = g.add(micro_h, lump, wr_h, lip_h, fold_h, g.mul(mole, g.add(40 * UM, g.mul(mole_c[2], 260 * UM))))
     h = g.mul(h, spec.get("relief", 1.0) * 1.1)
+    if g.mouth_folds:
+        # Distances follow the cage. Take heights only on the divided skin.
+        h = g.add(h, creases.shader(g, creases.MOUTH, g.attr("fold_lips")))
     disp = g.node("ShaderNodeDisplacement", ins={"Height": h, "Midlevel": 0.0, "Scale": 1.0}).outputs[0]
 
     # ---- melanin
