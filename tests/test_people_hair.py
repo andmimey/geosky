@@ -215,3 +215,45 @@ def test_tied_hair_hugs_the_nape_and_does_not_follow_the_shoulders(person, grown
         points = grown(style).points[:, :18]
         low = points[..., 2] < np.percentile(points[:, 0, 2], 0.5) + 0.03
         assert (skin(points[low][::7])[0] > 0.016).mean() < 0.005
+
+
+def side_lengths(person, strands):
+    """Median length of the hairs beside the head by their height above the ear, every centimeter up to eight, in millimeters."""
+    ears = person.vertices[person["ears"]]
+    long = np.linalg.norm(np.diff(strands.points, axis=1), axis=2).sum(1)
+    root = strands.points[:, 0]
+    beside = (np.abs(root[:, 0] - ears[:, 0].mean()) > 0.05) & (np.abs(root[:, 1] - ears[:, 1].mean()) < 0.03)
+    return [float(np.median(long[beside & (np.abs(root[:, 2] - ears[:, 2].max() - 0.01 * k) < 0.005)]) / MM) for k in range(8)]
+
+
+@pytest.mark.parametrize("style", ("textured", "side part"))
+def test_a_short_cut_gets_longer_from_the_ear_up_without_a_step(person, grown, style):
+    by_height = side_lengths(person, grown(style))
+    assert by_height[0] < 16 and by_height[-1] > 1.8 * by_height[0]
+    assert all(b - a < 22 for a, b in zip(by_height, by_height[1:]))     # a shelf would jump
+
+
+def test_a_visible_fade_is_shorter_at_the_edge(person, grown):
+    clipped = hair.grow(person, params=hair.HairParams(style="textured", shaved=1.0, density=0.25, seed=3))[0]
+    assert side_lengths(person, clipped)[0] < 0.8 * side_lengths(person, grown("textured"))[0]
+
+
+def test_a_lob_ends_between_chin_and_shoulder_and_not_with_a_ruler(person, grown):
+    tips = grown("lob").points[:, -1, 2]
+    below = (person.vertices[person["chin_region"], 2].min() - tips) / MM
+    upper, outline = np.percentile(below, (70, 95))                         # the rest are the layers above it
+    assert 35 < outline < 95 and outline - upper > 10
+
+
+def test_layers_have_shorter_hair_over_longer(person, grown):
+    s = grown("layers")
+    long = np.linalg.norm(np.diff(s.points, axis=1), axis=2).sum(1)
+    end = s.points[:, -1, 2]
+    crown = s.points[:, 0, 2] > np.percentile(s.points[:, 0, 2], 85)
+    nape = s.points[:, 0, 2] < np.percentile(s.points[:, 0, 2], 20)
+    assert np.median(end[crown]) > np.median(end[nape]) + 0.03 and long.max() < 0.55
+
+
+def test_who_asks_for_no_cut_gets_an_ordinary_one():
+    assert hair.usual("woman") == "lob" and hair.usual("man", 4, bald=0.6) == "crop"
+    assert {hair.usual("man", seed) for seed in range(12)} == {"side part", "textured"}

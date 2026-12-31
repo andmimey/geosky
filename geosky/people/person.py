@@ -312,7 +312,9 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     skin_params = SkinParams.from_dict(_with_lips({**with_age["skin"], "seed": seed, **(skin_params or {})}, look))
     sculpted = SculptParams.from_dict(sculpt or {})
     eyes = EyeParams.from_dict({"skin": skin_params.melanin, **shapes.eyes(sculpted), **(eyes or {})})
-    hair = HairParams.from_dict({**with_age["hair"], "style": "bob" if look == "woman" else "crop", "seed": seed, **(hair or {})})
+    hair = hair or {}
+    cut = hair_shapes.usual(look, seed, hair.get("bald", with_age["hair"].get("bald", 0.0)))
+    hair = HairParams.from_dict({**with_age["hair"], "style": cut, "seed": seed, **hair})
     hand_params = HandParams.from_dict(hands or {})
     notes = skin_params.notes + eyes.notes + hair.notes + hand_params.notes + sculpted.notes
     shoes = footwear.chosen(shoes)

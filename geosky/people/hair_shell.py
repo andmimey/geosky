@@ -21,9 +21,9 @@ FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hair_shells.npz
 #: share of the hairs of a whole head that is grown to find the outline
 SHARE = 0.05
 #: what each style is made in several sizes of, in millimeters; any other style has one
-SIZES = {"crop": ("length", (14, 32, 52)), "slick": ("length", (20, 45)), "coily": ("afro", (15, 32, 55, 90)), "long": ("long", (130, 230, 340)),
+SIZES = {"crop": ("length", (14, 32, 52)), "slick": ("length", (20, 45)), "coily": ("afro", (15, 32, 55, 90)), "long": ("long", (130, 230, 340)), "layers": ("long", (150, 230, 320)),
          "ponytail": ("long", (130, 260))}
-BALD = {"crop": (0.0, 0.4, 0.8), "slick": (0.0, 0.5), "buzz": (0.0, 0.4, 0.8), "coily": (0.0, 0.6)}
+BALD = {"crop": (0.0, 0.4, 0.8), "textured": (0.0, 0.4), "side part": (0.0, 0.4), "slick": (0.0, 0.5), "buzz": (0.0, 0.4, 0.8), "coily": (0.0, 0.6)}
 
 
 def key_of(params) -> str:

@@ -338,6 +338,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
 EUMELANIN, PHEOMELANIN = np.array([0.506, 0.841, 1.653]), np.array([0.343, 0.733, 1.924])
 #: toward the sun: how even the absorption of dark hair gets over the colors, and how much there is more of it
 SUN_EVEN, SUN_MORE = 0.2, 0.4
+#: refraction of hair seen from the side, and seen along its length
+HAIR_IOR, HAIR_IOR_END_ON = 1.55, 1.2
 
 
 def _sun():
@@ -367,13 +369,17 @@ def hair_material(strands) -> bpy.types.Material:
     color = EUMELANIN * (1 - strands.red) + PHEOMELANIN * strands.red
     own = strands.pigment[strands.pigment > 0.1]                         # without the gray hairs
     dark = float(np.clip((np.median(own) - 0.46) / 0.20, 0, 1)) if len(own) else 0.0
-    even = color + (color @ [0.2126, 0.7152, 0.0722] - color) * SUN_EVEN * dark
+    even = color + (color @ [0.2126, 0.7152, 0.0722] - color) * min(SUN_EVEN + 0.35 * strands.thin, 1) * dark
     toward, sun = 0.0, _sun() if dark > 0 else None
     if sun is not None:
         dot = g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: g.node("ShaderNodeNewGeometry").outputs["Incoming"], 1: tuple(-sun)})
         toward = g.ramp(dot.outputs["Value"], 0.0, 0.5)
-    absorb = [g.math("MULTIPLY", much, g.math("ADD", float(a), g.math("MULTIPLY", toward, float(b * (1 + SUN_MORE * dark) - a)))) for a, b in zip(color, even)]
-    shader = g.node("ShaderNodeBsdfHairPrincipled", parametrization="ABSORPTION", ins={"Absorption Coefficient": g.vec(*absorb), "Random Roughness": 0.12})
+    absorb = [g.math("MULTIPLY", much, g.math("ADD", float(a), g.math("MULTIPLY", toward, float(b * (1 + (SUN_MORE + 0.9 * strands.thin) * dark) - a)))) for a, b in zip(color, even)]
+    # hair that runs toward the eye mirrors the sun over its whole length, and brown hair looks gray there: less of a mirror at that angle
+    seen = g.node("ShaderNodeNewGeometry")
+    end_on = g.math("ABSOLUTE", g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: seen.outputs["Tangent"], 1: seen.outputs["Incoming"]}).outputs["Value"])
+    shader = g.node("ShaderNodeBsdfHairPrincipled", parametrization="ABSORPTION", ins={
+        "Absorption Coefficient": g.vec(*absorb), "Random Roughness": 0.12, "IOR": g.ramp(end_on, 0.35, 0.85, HAIR_IOR, HAIR_IOR_END_ON)})
     g.out(shader.outputs[0])
     return mat
 
