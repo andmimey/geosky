@@ -21,9 +21,10 @@ and 64 samples. `final` is 256 samples.
     geosky doctor                              is Blender found and new enough, is the compiled core in use
     geosky native                              build the compiled core (needs Rust; optional, same results, faster)
     geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
+    geosky plant saguaro --age 130             one cactus or succulent from four sides
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
-    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks
+    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks, plants
     geosky params [part]                       every parameter: default, range, meaning
     geosky skeletons out.png beech ash         growth previews in seconds, no Blender
     geosky reference                           rewrite docs/reference.md
@@ -64,6 +65,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   of shaded relief: use it when the camera stands within a few meters of the bark, and expect
   the render to take several times longer. For a camera that moves, add `trunk_relief_edge`
   (meters, for example 0.002) so the trunk is divided the same way in every picture.
+- `plants`: a list, written like `trees`, of plants that are neither trees nor grass: cacti and succulents. See "Plants
+  that are neither trees nor grass".
 - `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
   dead branches that came down. It needs the season as a time of year and turns a season word
   into one.
@@ -247,6 +250,8 @@ be filmed this way:
 | --- | --- |
 | `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace). A sheet drifts and its veils slide over each other (`drift`, `shear`, `renewal`) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
+| `plants.0.age` | years, with fractions: ribs are added, arms bud and turn up, pads grow on pads, an agave shoots up its mast |
+| `plants.0.season` | 0 to 1: pleats fill after rain, flowers open and wither, fruit ripens |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
 | `rocks.0.wear` | 0 to 1: the rock loses its corners, then its edges, until it is a ball |
 | `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
@@ -308,6 +313,57 @@ them; with the sun behind the ball they are gray. A camera can go into the cloud
 With 250 the skyline of someone standing on it is 28 m away, and from 500 m off the whole ball is in a 35 mm picture. A
 camera beside the ball at the height of its top sees whatever stands at the origin on the skyline. Trees and rocks
 are placed by `x` and `y` on the upper half, and trees stand upright, so keep them near the top. Clouds are not bent.
+
+## Plants that are neither trees nor grass
+
+`plants` holds cacti and rosette succulents. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
+`season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`.
+
+    {
+      "season": 0.39,
+      "plants": [
+        {"species": "saguaro", "age": 130},
+        {"species": "prickly_pear", "count": 6, "age_range": [6, 20], "area": {"center": [4, 5], "radius": 12}, "spacing": 4},
+        {"species": "saguaro", "lineup": {"ages": [10, 36, 78, 160], "spacing": 3}, "position": [0, 20]}]
+    }
+
+`geosky plant saguaro --age 75` shows one from four sides and `geosky presets plants` lists the species. Every species names its
+`form`, which is how it is built, and the `environments` it belongs to. `geosky params plants` explains the parameters, one
+list for each form:
+
+- `ribbed`: stems with ribs. Columns with or without arms, clusters of columns, barrels and globes.
+- `pads`: flat pads that grow on pads.
+- `rosette`: thick leaves in a spiral around a short stem.
+
+`age` is in years and may have a fraction. These plants are slow, and most of what you see is age: a saguaro is 3 cm
+high at 10 years, a meter at 30, and has its first arms after 60. To get a larger plant, raise `age` before you touch a
+parameter. The same seed at another age is the same plant, so an arm at 80 years is the bud that broke through at 70.
+
+`season` works as it does for trees, and does more than flowers. After winter and summer rain the pleats of a cactus fill
+and its stem swells; at 0.5, in the dry early summer, it is at its thinnest with the deepest grooves. `water` from 0 to 1 sets it by hand.
+Saguaros flower around 0.39, prickly pears at 0.37, a golden barrel at 0.42 and an aloe at 0.2. Fruit follows.
+
+How finely a plant is built follows from the cameras: a rib gets as many points as there are pixels to show them. Within a few
+meters every spine is there. Farther off, clusters are drawn with fewer and thicker spines, and where a spine would be
+far below a pixel only its color is left on the ribs. You set nothing for this, but a plant close to one camera is fine in all
+pictures of the build, so give a close view of a large scene a build of its own.
+
+| You see | Change |
+| --- | --- |
+| Too small or too large | `age` first, then `growth_rate` and `max_height`; `leaf_length` for a rosette |
+| Arms too few, too many or too low | `arms`, `arm_age` and `arm_every` (years), `arm_low` and `arm_high` (share of the height) |
+| Arms pressed to the stem, or too far out | `arm_out` (meters) |
+| All arms alike | `arm_spread`, `drooping` |
+| A single column should be a cluster from the ground | `arm_low` 0 and `arm_high` 0.04 |
+| Stem like a smooth green pipe | `rib_depth` up; `rib_round` near 1 for sharp ribs, 2 for round ones |
+| Ribs swerve on a barrel where new ones come in | lower `rib_height`, so that they come while it is small |
+| Too few spines to give the plant its color | shorter `areole_spacing`, more `radials`, wider `spine_width` |
+| Plant too green or like plastic | `wax`, then `blemish`; `cork_height` for a brown foot |
+| Pads in one long chain, or flat on the ground | more `trunks`, less `droop` |
+| Too many pads | lower `budding`; `height` and `reach` are where new ones stop |
+| Rosette like a star with an empty middle | more `spear` (rolled leaves in the middle) and `leaves`, lower `inner` |
+| Leaves too stiff and even | `unruly`, `recurve`, `folded` |
+| An agave that is only a dry stump | it has flowered: lower `age`, raise `flower_age`, or set `flowering` to `none` |
 
 ## Reading the report
 

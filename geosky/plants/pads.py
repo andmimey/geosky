@@ -390,7 +390,7 @@ class Pads:
         made = []
         for i in np.nonzero(pick)[0]:
             grain = float(eyes.grain(a["points"][i:i + 1])[0]) * 0.09 / max(p.flower_width, 1e-3)
-            fine = float(np.clip(1.15 - 0.35 * np.log2(max(grain, 1e-6) / 0.0008), 0.0, 1.0))
+            fine = float(np.clip(1.15 - 0.35 * np.log2(max(grain, 1e-6) / 0.0008), -1.0, 1.0))
             one = blossom.flower(float(day[i]), kind, float(size[i]), int(a["ids"][i]) + 7 * seed, fine, bool(chance(a["ids"][i], 84, seed) < p.fruit_set))
             if one is None:
                 continue

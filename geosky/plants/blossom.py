@@ -123,9 +123,29 @@ def _petals(pile: _Pile, rng, count: int, root: float, height: float, length: fl
     pile.add(points, sheet_faces(rows, cols, count), rgb.reshape(-1, 3), soft)
 
 
+def _dot(now: dict, kind: Bloom, size: float, scale: float) -> Surface | None:
+    """A flower or fruit from far off: a few triangles of about its size and color."""
+    pile = _Pile()
+    if now["left"] > 0.5:
+        half, tube = 0.5 * kind.width * size, kind.tube * size
+        z = np.array([0.0, tube, tube + half * (1.0 - 0.6 * now["open"]), tube + 0.3 * half])
+        points, faces = revolve(z, half * np.array([0.3, 0.45, 0.4 + 0.5 * now["open"], 0.02]), 5)
+        tone = np.array(hex_rgb(kind.color)) * (1.0 - now["wilt"]) + np.array(hex_rgb("#6b5236")) * now["wilt"]
+        green = np.array(hex_rgb(kind.outer))
+        pile.add(points, faces, np.repeat(np.stack([green, green, tone, tone]), 5, axis=0), 0.2)
+    elif now["fruit"] > 0.0:
+        grown = now["fruit"] * (1.0 - now["gone"])
+        long, wide = kind.fruit_length * scale * grown, 0.5 * kind.fruit_width * scale * grown
+        tone = np.array(hex_rgb(kind.fruit_color)) * (1.0 - now["ripe"]) + np.array(hex_rgb(kind.ripe_color)) * now["ripe"]
+        points, faces = revolve(np.array([0.0, 0.5, 1.0]) * long, wide * np.array([0.5, 1.0, 0.1]), 5)
+        pile.add(points, faces, tone, 0.1)
+    return pile.surface("flower")
+
+
 def flower(day: float, kind: Bloom, scale: float, seed: int, fine: float = 1.0, sets_fruit: bool = True) -> Surface | None:
     """The flower or fruit on ``day``, with its foot at the origin and its axis along z. ``fine`` from 0 to 1 sets how much of it
-    is drawn: 1 for a camera beside it, 0 for a dot of the right color."""
+    is drawn: 1 for a camera beside it, 0 from ten steps away,
+    -1 for a dot of the right color."""
     if not alive(day, kind):
         return None
     now = stage(day, kind, sets_fruit)
@@ -133,6 +153,8 @@ def flower(day: float, kind: Bloom, scale: float, seed: int, fine: float = 1.0, 
     size = scale * now["size"] * (0.9 + 0.2 * rng.random())
     if size < 1e-3:
         return None
+    if fine < -0.7:                      # about three pixels wide
+        return _dot(now, kind, size, scale)
     pile = _Pile()
     brown = np.array(hex_rgb("#6b5236"))
     fade = lambda hexed, amount: np.array(hex_rgb(hexed)) * (1.0 - amount) + brown * amount

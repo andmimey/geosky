@@ -30,6 +30,7 @@ class RosetteParams(ParamSet):
     half_grown: float = P(5.0, 0.1, 60.0, "Age in years at which new leaves are half that long.", "growth")
     leaves_per_year: float = P(6.5, 0.3, 60.0, "New leaves a year.", "growth")
     leaves: int = P(46, 3, 200, "Living leaves of a grown plant. Older ones dry up.", "growth")
+    spear: int = P(9, 0, 60, "Leaves that are still rolled around each other in the pointed spear in the middle.", "growth")
     skirt: int = P(5, 0, 80, "Dead leaves that still hang below them.", "growth")
     grow_from: float = P(0.18, 0.0, 1.0, "Time of year at which growth begins, 0 to 1.", "growth")
     grow_until: float = P(0.85, 0.0, 1.0, "Time of year at which it ends.", "growth")
@@ -96,12 +97,12 @@ class Head:
         born = np.maximum((n - 5.0) / p.leaves_per_year, 0.0)
         big = (born + 0.25) ** 1.6
         size = big / (big + p.half_grown ** 1.6)
-        self.length = p.leaf_length * share * (0.03 + 0.97 * size) * (1.0 + 0.10 * p.unruly * j(0)) * ramp(past, 0.0, 9.0) ** 0.8
+        self.length = p.leaf_length * share * (0.03 + 0.97 * size) * (1.0 + 0.10 * p.unruly * j(0)) * ramp(past, 0.0, 4.0 + 0.6 * p.spear) ** 0.8
         self.dead = np.maximum(ramp(past, 0.90 * keep, 1.10 * keep + 1.0), plant.dying * ramp(past / keep + 0.35 * plant.dying, 0.2, 0.9))
         gone = ramp(past, keep + p.skirt, keep + p.skirt + 7.0)
         self.length = self.length * (1.0 - gone)
-        lying = np.clip((past - 5.0) / max(keep - 5.0, 1.0), 0.0, 1.35)
-        out = ramp(past, 2.0, 10.0)
+        lying = np.clip((past - 0.8 * p.spear) / np.maximum(keep - 0.8 * p.spear, 1.0), 0.0, 1.35)
+        out = ramp(past, 0.45 * p.spear, 1.2 * p.spear + 4.0)
         self.lean = np.radians(out * p.inner + (p.spread - p.inner) * lying ** 0.85 + 7.0 * p.unruly * j(1) * out + 26.0 * self.dead)
         self.around = n * GOLDEN + 0.10 * p.unruly * j(2) + 2.0 * np.pi * chance(number, 511, seed)
         grown = np.clip(self.length / p.leaf_length, 0.0, 1.2)
@@ -110,7 +111,7 @@ class Head:
         self.fold_at = 0.42 + 0.25 * c(5)
         self.twist = np.radians(26.0) * p.unruly * j(6) * out
         self.sway = np.radians(9.0) * p.unruly * j(7) * out
-        self.roll = 1.0 - ramp(past, 3.0, 12.0)
+        self.roll = 1.0 - ramp(past, 0.55 * p.spear, 1.2 * p.spear + 3.0)
         self.keep = keep
         self.core = p.core * p.leaf_length * share * (0.04 + 0.96 * ramp(years, 0.0, 2.2 * p.half_grown))
         self.ids = n + 100_000 * number

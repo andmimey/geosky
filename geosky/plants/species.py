@@ -44,8 +44,8 @@ SPECIES: dict[str, dict] = {
     "golden_barrel": {
         "description": "Golden barrel (Echinocactus grusonii). A slow globe of sharp ribs under curved golden spines, with yellow flowers in the felt of its crown in early summer.",
         "form": "ribbed", "environments": ["desert", "city"], "age": 45,
-        "params": {"max_height": 1.1, "growth_rate": 0.024, "slow_start": 0.04, "girth": 0.82, "girth_height": 0.26, "foot_taper": 0.12, "top_taper": 0.0,
-                   "dome": 0.86, "crown_dip": 0.16, "waists": 0.02, "crook": 0.0, "arms": 0, "ribs": 36, "ribs_young": 15, "rib_height": 0.03, "rib_depth": 0.80,
+        "params": {"max_height": 1.1, "growth_rate": 0.024, "slow_start": 0.04, "girth": 0.90, "girth_height": 0.26, "foot_taper": 0.12, "top_taper": 0.0,
+                   "dome": 0.86, "crown_dip": 0.16, "waists": 0.02, "crook": 0.0, "arms": 0, "ribs": 36, "ribs_young": 15, "rib_height": 0.02, "rib_depth": 0.80,
                    "rib_round": 1.35, "tubercles": 0.03, "swelling": 0.06, "areole_spacing": 0.017, "areole_size": 0.0055, "radials": 10, "radial_length": 0.034, "radial_spread": 66,
                    "centrals": 4, "central_length": 0.055, "central_spread": 34, "spine_width": 0.0018, "spine_down": 0.5, "spine_curve": 0.22, "bristle_height": None,
                    "spine_color": "#e6c768", "spine_young": "#efca50", "spine_old": "#c2ab7c", "color": "#5f7d49", "color_young": "#77954f", "wax": 0.12, "cork_age": 30, "cork_height": 0.22,
@@ -60,7 +60,7 @@ SPECIES: dict[str, dict] = {
     "aloe": {
         "description": "Barbados aloe (Aloe vera). A clump of upright, fleshy gray-green leaves with small pale teeth, and yellow hanging flowers on a stalk in winter and early spring.",
         "form": "rosette", "environments": ["desert", "coast", "city"], "age": 7,
-        "params": {"leaf_length": 0.56, "half_grown": 2.0, "leaves_per_year": 7, "leaves": 22, "skirt": 2, "offsets": 6, "offset_age": 2.5, "leaf_width": 0.17, "widest": 0.0, "thickness": 0.40,
+        "params": {"leaf_length": 0.56, "half_grown": 2.0, "leaves_per_year": 7, "leaves": 22, "spear": 2, "skirt": 2, "offsets": 6, "offset_age": 2.5, "leaf_width": 0.17, "widest": 0.0, "thickness": 0.40,
                    "channel": 0.62, "spread": 62, "inner": 10, "recurve": -14, "folded": 0.0, "unruly": 0.55, "core": 0.05, "tooth": 0.0028, "tooth_spacing": 0.013, "tip_spine": 0.004,
                    "horn_color": "#b98f6a", "color": "#7f9a68", "color_young": "#8daa72", "color_dead": "#a08057", "wax": 0.32, "prints": 0.0, "spots": 0.25, "flowering": "spike",
                    "flower_age": 3.5, "flower_from": 0.02, "flower_time": 0.27, "stalk_height": 0.86, "stalk_radius": 0.007, "flower_length": 0.029, "flower_count": 110,

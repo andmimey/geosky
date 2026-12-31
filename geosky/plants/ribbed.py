@@ -158,7 +158,10 @@ class Stem:
         self.way = np.concatenate([np.zeros((1, 3)), np.cumsum(step, axis=0)])
         self.heading = heading
         self.length = float(growth.height(years))
-        self.half = half * self.length / (self.length + girth_height) * (1.0 + p.swelling * (plant.water - 0.5))
+        wide = half * self.length / (self.length + girth_height)
+        if not arm:                                                       # a seedling is a small globe, never a disk
+            wide = (wide ** -4.0 + (0.58 * self.length) ** -4.0) ** -0.25
+        self.half = wide * (1.0 + p.swelling * (plant.water - 0.5))
         self._profile(p, seed)
         self._ribs(p, seed)
 
@@ -195,7 +198,7 @@ class Stem:
             young = max(young, int(0.72 * full))
         more = full - young
         share = (np.arange(more) + 0.35 + 0.3 * chance(np.arange(more), 21 + self.number, seed)) / max(more, 1)
-        begin = p.rib_height * share / np.maximum(1.0 - share, 1e-6)
+        begin = -p.rib_height * np.log2(np.maximum(1.0 - share, 1e-6))
         order = [(0.0, k) for k in range(young)]
         for k in range(more):
             at = int(chance(k, 300 + self.number, seed) * len(order))
@@ -249,13 +252,15 @@ class Stem:
         grain = eyes.grain(middle, self.rho)
         least = max(self.half * 0.02, 0.0002)
         bumps = p.tubercles > 0.0
-        gap = np.clip(2.4 * grain, np.maximum(self._spacing(self.s) / 6.0, least), max(0.30 * self.half, least))
-        gap = np.where((self.s > self.length - self.dome) | (self.s < 0.7 * self.half), np.minimum(gap, 0.12 * self.half + 1e-6), gap)
+        gap = np.clip(2.4 * grain, np.maximum(self._spacing(self.s) / 6.0, least), np.maximum(np.maximum(0.30 * self.half, np.minimum(1.2 * grain, 3.0 * self.half)), least))
+        gap = np.where((self.s > self.length - self.dome) | (self.s < 0.7 * self.half), np.minimum(gap, 0.12 * self.half + 0.25 * np.minimum(grain, self.half) + 1e-6), gap)
         holes = self._holes()
         for hole in holes:
             near = np.abs(self.s - hole["s"]) < 1.6 * hole["radius"]
             gap = np.where(near, np.minimum(gap, np.maximum(0.16 * hole["radius"], 1.2 * grain)), gap)
         sigma = spread(self.sigma, np.maximum(gap, 1e-6), least=10)
+        if not self.arm:                                                  # the foot twice: the first ring goes under the ground
+            sigma = np.r_[sigma[0], sigma]
         s = np.interp(sigma, self.sigma, self.s)
         rho, rise = np.interp(sigma, self.sigma, self.rho), np.interp(sigma, self.sigma, self.rise)
         s[-1], rho[-1], rise[-1] = self.length, 0.0, self.rise[-1]
@@ -270,7 +275,7 @@ class Stem:
         theta = left[..., None] + share[..., None] * i
         full = w * (1.0 + 0.10 * (chance(self.rib_id, 31, seed) - 0.5))[None]
         power = p.rib_round * (0.74 + 0.5 * self.plant.water)
-        swell = self._swell(sigma, np.gradient(sigma)) if bumps else np.zeros((rings, ribs))
+        swell = self._swell(sigma, np.maximum(np.gradient(sigma), 1e-9)) if bumps else np.zeros((rings, ribs))
         up = np.clip(1.0 - x, 0.0, 1.0)
         crest = full[..., None] * (1.0 - x[None, None] ** power) + swell[..., None] * full[..., None] * (up ** 2)[None, None]
         radius = 1.0 - depth[:, None, None] * (1.0 - crest)
@@ -288,6 +293,8 @@ class Stem:
             scar = np.maximum(scar, hole["open"] * np.maximum(pit, 0.55 * np.clip(lip + flat, 0.0, 1.0)))
         center, frame = self.at(rise)
         local = np.stack([reach * np.cos(theta), reach * np.sin(theta), np.zeros_like(reach)], -1)
+        if not self.arm:                                                  # so that the plant stands on a slope as well
+            center = center - np.where(np.arange(rings) == 0, 1.2 * self.half, 0.0)[:, None] * UP
         points = center[:, None, None] + np.einsum("rij,rknj->rkni", frame, local)
         index = np.arange(rings * ribs * m).reshape(rings, ribs, m)
         # ribs that have not begun take up no room: their points are those of the next groove
@@ -534,7 +541,7 @@ class Ribbed:
         made = []
         for i in np.nonzero(pick)[0]:
             grain = float(eyes.grain(a["points"][i:i + 1])[0]) * 0.09 / max(p.flower_width, 1e-3)
-            fine = float(np.clip(1.15 - 0.35 * np.log2(max(grain, 1e-6) / 0.0008), 0.0, 1.0))
+            fine = float(np.clip(1.15 - 0.35 * np.log2(max(grain, 1e-6) / 0.0008), -1.0, 1.0))
             one = blossom.flower(float(day[i]), kind, float(size[i]), int(a["ids"][i]) + 7 * seed, fine, bool(chance(a["ids"][i], 84, seed) < p.fruit_set))
             if one is None:
                 continue
