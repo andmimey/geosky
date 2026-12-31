@@ -498,6 +498,7 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
     levels = []
     base_cell = p.size / (p.resolution - 1)
     masks = [crag_mask(g, p) for g in grids] if crag_height is not None and p.crags > 0.0 else None
+    dips = [Grid(g.x0, g.y0, g.cell, _hollow(g)) for g in grids] if drawn else None
     for (x0, y0, cell, nx, ny), hole in zip(plans, holes):
         grid = Grid(x0, y0, cell, np.zeros((ny, nx), np.float32))
         xs, ys = grid.axes()
@@ -514,6 +515,9 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
         extra = {**own, **extra}
         _grade_stage(grid, p)
         found = _surface_layers(grid, grids)
+        if drawn:
+            # Only the hollows of the wide land: the finest squares are too narrow to measure them, which would show where they end.
+            found["hollow"] = np.clip(_height_from(dips, xs, ys), -1.0, 1.0).astype(np.float32)
         grid.layers = {**found, **cover_layers(p.cover, x, y, 90.0 * found["slope"], found["flow"], found["hollow"], seed), **extra}
         if wet is not None:
             grid.layers["wet"] = wet

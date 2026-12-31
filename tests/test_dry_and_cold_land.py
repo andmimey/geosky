@@ -53,6 +53,18 @@ def test_a_mesh_for_one_view_has_the_same_shapes(name):
     assert np.sqrt(np.mean((own - own.mean() - other + other.mean()) ** 2)) < 0.35 * max(np.ptp(other), 0.4)
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_no_layer_jumps_where_two_meshes_meet(lands, name):
+    levels = lands[name].sampler.levels
+    for inner, outer in zip(levels[:4], levels[1:5]):
+        i0, j0, i1, j1 = outer.hole
+        for layer in ("hollow", "flow", "wash", "stony", "moist", "raised"):
+            if layer in inner.grid.layers:
+                one, two = inner.grid.layers[layer][::2, ::2], outer.grid.layers[layer][j0:j1 + 1, i0:i1 + 1]
+                edge = np.concatenate([(one - two)[k] for k in (0, -1)] + [(one - two)[:, k] for k in (0, -1)])
+                assert np.abs(edge).mean() < 0.05, (layer, inner.grid.cell)
+
+
 def test_the_plain_is_even_with_shallow_washes_and_far_mountains(lands):
     land = lands["stony_desert"]
     ax = np.arange(-200.0, 200.0, 1.0)
