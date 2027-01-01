@@ -85,6 +85,7 @@ class GrassParams(ParamSet):
     lightness: float = P(1.0, 0.4, 1.8, "Multiplies leaf brightness. Change exposure first; use this to match grass to other plants.", "color")
     color_variation: float = P(0.6, 0.0, 1.0, "Differences in green between blades, plants and patches. Below 0.3 looks like a carpet.", "color")
     translucency: float = P(0.85, 0.0, 1.2, "Light passing through the leaves. This is what makes backlit grass glow; 0 makes it look like painted metal.", "color")
+    natural_leaf_light: bool = P(False, doc="Give green blades and herbs the share of light that real ones send back and let through: about 16 and 13 percent in green for blades, and less in red and blue. This makes them darker than most painted colors. hue_shift, lightness and translucency then do little to the green; straw, seed heads and flowers still follow them, and the differences between single plants stay.", group="color")
     gloss: float = P(1.0, 0.0, 2.0, "Waxy sheen. Visible as pale streaks when you look toward the sun. Lower for dry grass.", "color")
 
     # -------------------------------------------------------------------- flowers
@@ -855,8 +856,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
 
     # Models, node tree and materials.
     p = params
-    blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss, p.gust_sheen)
-    paint = grass_materials.paint_material(f"{name}_plants", p.gust_sheen)
+    blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss, p.gust_sheen, p.natural_leaf_light)
+    paint = grass_materials.paint_material(f"{name}_plants", p.gust_sheen, p.natural_leaf_light)
     helper = _zone_object(f"{name}_zones", _clear_lens(zones, place, params, viewpoint))
     no_flowers = _zone_object(f"{name}_flower_zones", _clear_lens(zone_table(place, flowers=True), place, params, viewpoint))
     wind = Wind(p, layers, seed, viewpoint) if p.wind_lean > 0 or p.gust_strength > 0 else None

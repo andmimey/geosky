@@ -331,6 +331,10 @@ class TwigPoints:
     def __len__(self) -> int:
         return len(self.position)
 
+    def part(self, keep: np.ndarray) -> "TwigPoints":
+        """The chosen twigs, with their directions, sizes and light."""
+        return TwigPoints(**{k: getattr(self, k)[keep] for k in self.__dataclass_fields__})
+
     def matrices(self) -> np.ndarray:
         """Rotation matrices (M, 3, 3) with columns x=up, y=forward x up, z=forward."""
         y = np.cross(self.forward, self.up)
