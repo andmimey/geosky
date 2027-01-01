@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from .. import environments
 from ..paramset import P, ParamSet
 from . import flora_geometry as flora
 from . import grass_colors, grass_wind
@@ -74,6 +75,7 @@ class GrassParams(ParamSet):
 
     # ----------------------------------------------------------------- patchiness
     clumpiness: float = P(0.4, 0.0, 1.0, "How unevenly the grass stands: thick clumps next to thin spots, with height following. 0.1 for a lawn, 0.5 for a meadow, 0.9 for rough ground.", "patchiness")
+    sparse: bool = P(False, doc="For ground with wide gaps between the plants, as in a desert: the distance is sown as thinly as the foreground. Without it distant grass always closes to a turf, which is right from about 30 tufts per square meter up.", group="patchiness")
     clump_size: float = P(0.9, 0.1, 20.0, "Size of those clumps in meters.", "patchiness")
     bare: float = P(0.0, 0.0, 0.9, "Share of the ground left bare in ragged spots. 0.02 to 0.08 for a worn lawn, 0.2 for dry, poor soil.", "patchiness")
 
@@ -124,28 +126,47 @@ class GrassParams(ParamSet):
 PRESETS = {
     "lawn": {
         "description": "Mown garden lawn, 4 cm, even and dense, with a little thatch and few dead blades. Add mow_stripe_width 0.6 for stripes.",
+        "environments": ["city"],
         "height": 0.040, "mown": 1.0, "density": 130.0, "blade_width": 2.3, "bend": 0.45, "clumpiness": 0.22, "height_variation": 0.25,
         "dryness": 0.07, "thatch": 0.35, "herbs": 0.6, "color_variation": 0.5, "clump_size": 1.4, "ground_relief": 0.015, "hue_shift": 0.05,
     },
     "park": {
         "description": "Public park lawn, 7 to 9 cm, a week after mowing, with daisies, dandelions and patches of clover.",
+        "environments": ["city"],
         "height": 0.075, "mown": 0.55, "density": 120.0, "blade_width": 2.6, "bend": 0.8, "clumpiness": 0.4, "dryness": 0.10, "thatch": 0.5,
         "herbs": 1.5, "flower_density": 32.0, "flower_mix": {"daisy": 9.0, "clover": 5.0, "dandelion": 0.5}, "flower_patchiness": 0.65, "clump_size": 1.1, "bare": 0.01,
     },
     "meadow": {
         "description": "Early-summer hay meadow, 30 to 70 cm, mixed grasses in seed with oxeye daisies, buttercups, red clover, poppies and cornflowers.",
+        "environments": ["meadow"],
         "height": 0.33, "density": 85.0, "blade_width": 2.6, "broad": 0.28, "bend": 1.0, "stalks": 60.0, "stalk_height": 0.68, "clumpiness": 0.5, "dryness": 0.12,
         "thatch": 0.6, "herbs": 2.5, "flower_density": 11.0, "flower_mix": {"oxeye": 2.0, "buttercup": 2.4, "red_clover": 1.4, "poppy": 0.8, "cornflower": 0.8, "yarrow": 0.5},
         "color_variation": 0.7,
     },
     "dry_field": {
         "description": "Late-summer grass gone to straw, 30 to 60 cm, full of ripe seed heads, with a few last flowers.",
+        "environments": ["meadow"],
         "height": 0.27, "density": 70.0, "blade_width": 2.4, "broad": 0.12, "bend": 1.0, "stalks": 95.0, "stalk_height": 0.58, "clumpiness": 0.55, "dryness": 0.85,
         "thatch": 0.9, "bare": 0.03, "seed_heads": ["oat", "panicle", "rye"], "flower_density": 0.5, "flower_mix": {"yarrow": 1.0, "poppy": 0.4, "cornflower": 0.4},
         "gloss": 0.6, "hue_shift": -0.4,
     },
+    "desert_tufts": {
+        "description": "Dry bunchgrass of the desert: single straw-colored tufts and tussocks, ankle to knee high, with wide bare ground between them.",
+        "environments": ["desert"],
+        "height": 0.16, "density": 1.0, "sparse": True, "blade_width": 1.6, "broad": 0.0, "bend": 0.9, "stalks": 0.5, "stalk_height": 0.34, "seed_heads": ["panicle", "spike"],
+        "tussocks": 0.09, "clumpiness": 0.9, "clump_size": 2.6, "bare": 0.6, "dryness": 0.93, "thatch": 0.05, "herbs": 0.12, "gloss": 0.5, "hue_shift": -0.6,
+        "height_variation": 0.5, "color_variation": 0.8, "soil_color": [0.30, 0.21, 0.14],
+    },
+    "tundra": {
+        "description": "Low sedge and grass of the tundra, 5 to 15 cm, thin and uneven over moss, green mixed with the straw of last year.",
+        "environments": ["tundra"],
+        "height": 0.07, "density": 15.0, "sparse": True, "blade_width": 1.5, "broad": 0.0, "bend": 0.8, "stalks": 3.0, "stalk_height": 0.17, "seed_heads": ["spike"],
+        "tussocks": 0.15, "clumpiness": 0.9, "clump_size": 1.5, "bare": 0.35, "dryness": 0.55, "thatch": 0.35, "herbs": 1.0, "gloss": 0.6, "hue_shift": -0.35,
+        "height_variation": 0.5, "color_variation": 0.9, "soil_color": [0.045, 0.034, 0.022],
+    },
     "wild": {
         "description": "Rough, ungrazed ground: arching tussocks 40 to 60 cm tall, thin spots between them, old straw among the green.",
+        "environments": ["meadow", "forest", "mountain", "wetland", "coast"],
         "height": 0.24, "density": 60.0, "blade_width": 2.8, "broad": 0.3, "bend": 1.25, "stalks": 16.0, "stalk_height": 0.70, "tussocks": 1.7, "clumpiness": 0.85, "clump_size": 1.3,
         "dryness": 0.32, "thatch": 0.9, "herbs": 3.5, "bare": 0.03, "flower_density": 1.2, "flower_mix": {"yarrow": 1.2, "buttercup": 1.0, "red_clover": 0.6}, "hue_shift": -0.25,
         "height_variation": 0.4, "color_variation": 0.8,
@@ -171,7 +192,7 @@ def resolve(spec: dict) -> tuple[GrassParams, dict, list[str]]:
     if preset not in PRESETS:
         raise ValueError(f"Unknown grass preset {preset!r}. Known: {sorted(PRESETS)}")
     place = {k: spec.pop(k) for k in PLACEMENT if k in spec}
-    values = {k: v for k, v in PRESETS[preset].items() if k != "description"}
+    values = environments.values(PRESETS[preset])
     params = GrassParams.from_dict({**values, **spec})
     unknown = set(params.seed_heads) - set(geo.SEED_HEADS)
     if unknown:
@@ -303,6 +324,9 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
         ):
             sown = cover / (np.pi * radius ** 2)
             n = blades / sown / widen
+            if p.sparse and n < 8:
+                # Single tufts of eight wide blades, as many as it takes for the same leaf area.
+                radius, sown = 0.35 * radius if level == HORIZON else 0.3 * radius + 0.03, blades / widen / 8
             if n > 5000:
                 widen, n = widen * n / 5000, 5000
             stalks = 0 if level == MIDDLE else round(p.stalks / sown / max(widen * 0.5, 1.0))

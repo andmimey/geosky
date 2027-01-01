@@ -18,6 +18,7 @@ import bpy
 import numpy as np
 
 from ..scene import use_nodes
+from .features import rings
 from .eyes import EyeParams
 from .surface import MM
 
@@ -158,8 +159,10 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     cx, sy = g.math("DIVIDE", x, dn), g.math("DIVIDE", y, dn)
     seed = g.math("MULTIPLY", side, 3.7)
     # ---- iris
-    polar = g.vec(g.math("MULTIPLY", cx, 6.0), g.math("MULTIPLY", sy, 6.0), g.math("ADD", g.math("MULTIPLY", r, 0.7), seed))
-    ring = g.vec(g.math("MULTIPLY", cx, 2.0), g.math("MULTIPLY", sy, 2.0), seed)
+    offset, radius, strength, edge, darkness = rings(params.seed)
+    iris_seed = g.math("ADD", seed, offset) if offset else seed
+    polar = g.vec(g.math("MULTIPLY", cx, 6.0), g.math("MULTIPLY", sy, 6.0), g.math("ADD", g.math("MULTIPLY", r, 0.7), iris_seed))
+    ring = g.vec(g.math("MULTIPLY", cx, 2.0), g.math("MULTIPLY", sy, 2.0), iris_seed)
     fibre = g.noise(polar, 7.0, 6.0)
     fine = g.noise(polar, 19.0, 3.0)
     wob = g.math("SUBTRACT", g.noise(ring, 2.2, 2.0), 0.5)
@@ -167,14 +170,18 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     glow = min(1.0, float(iris.mean()) / 0.08)                                       # a dark iris has no pale heart
     inner = tuple(np.clip(iris * 1.45 + glow * np.array([0.14, 0.08, 0.0]), 0, 1))
     c = g.mix(g.ramp(r, 0.36, 0.62), inner, tuple(iris))
-    coll_r = g.math("ADD", 0.47, g.math("MULTIPLY", wob, 0.14))                      # collarette: a wavy pale ring
-    coll = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", g.math("SUBTRACT", r, coll_r)), 0.0, 0.07, 1.0, 0.0), 0.45)
+    coll_r = g.math("ADD", radius, g.math("MULTIPLY", wob, 0.14))                      # collarette: a wavy pale ring
+    coll = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", g.math("SUBTRACT", r, coll_r)), 0.0, 0.07, 1.0, 0.0), strength)
     c = g.mix(coll, c, tuple(np.clip(iris * 2.1 + glow * np.array([0.12, 0.08, 0.02]), 0, 1)))
     c = g.mix(g.ramp(fibre, 0.30, 0.72), tuple(iris * 0.42), c)
     c = g.mix(g.math("MULTIPLY", g.ramp(fine, 0.5, 0.75), 0.35), c, tuple(np.clip(iris * 1.9, 0, 1)))
     crypt = g.math("MULTIPLY", g.ramp(g.noise(polar, 2.6, 2.0), 0.52, 0.70), g.ramp(r, 0.50, 0.62))
     c = g.mix(g.math("MULTIPLY", crypt, 0.55), c, tuple(iris * 0.25))
-    c = g.mix(g.math("MULTIPLY", g.ramp(r, 0.74, 1.0), 0.85), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
+    dull = params.dullness
+    if dull:
+        grey = tuple(.37 * iris + .63 * iris.mean())
+        c = g.mix(.69*dull, c, grey)
+    c = g.mix(g.math("MULTIPLY", g.ramp(r, edge - .09*dull, 1.0), darkness * (1 - .81*dull)), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
     pd = params.pupil / 1.13                                            # the cornea magnifies the pupil by about 13%
     pr = g.math("DIVIDE", g.math("ADD", pd * MM / 2, g.math("MULTIPLY", side, -0.15 * MM / 4)), Ri)
     pr = g.math("MULTIPLY", pr, g.math("ADD", 1.0, g.math("MULTIPLY", wob, 0.10)))   # never a perfect circle
@@ -190,8 +197,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     far = g.ramp(r, 1.5, 2.6)
     white = g.mix(g.math("MULTIPLY", far, 0.55), (0.56, 0.53, 0.50, 1.0), (0.56, 0.43, 0.33, 1.0))      # yellower away from the iris
     white = g.mix(g.math("MULTIPLY", g.noise(P, 240.0, 3.0), 0.25), white, (0.46, 0.45, 0.47, 1.0))     # faint grey-blue patches
-    white = g.mix(g.math("MULTIPLY", near_med, 0.80), white, (0.56, 0.25, 0.20, 1.0))                   # pink conjunctiva at the inner corner
-    white = g.mix(g.math("MULTIPLY", near_lat, 0.65), white, (0.56, 0.30, 0.24, 1.0))
+    white = g.mix(g.math("MULTIPLY", near_med, .80 - .46*dull), white, (0.56, 0.25, 0.20, 1.0))                   # pink conjunctiva at the inner corner
+    white = g.mix(g.math("MULTIPLY", near_lat, .65 - .26*dull), white, (0.56, 0.30, 0.24, 1.0))
     lnr = g.math("MULTIPLY", g.math("LOGARITHM", g.math("MAXIMUM", r, 0.5), 2.718), 3.2)
     wig = g.node("ShaderNodeTexNoise", ins={"Vector": g.vec(g.math("MULTIPLY", cx, 3.0), g.math("MULTIPLY", sy, 3.0), g.math("ADD", lnr, seed)), "Scale": 1.6, "Detail": 3.0}).outputs["Color"]
     horiz = g.math("ADD", 0.25, g.math("MULTIPLY", g.math("MULTIPLY", cx, cx), 0.75))                   # vessels come in from the corners
@@ -210,10 +217,16 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     white = g.mix(g.math("MULTIPLY", vein, 0.75 * veins_amount, clamp=True), white, (0.45, 0.10, 0.08, 1.0))
     # ---- limbus: iris and white run into each other over about a millimetre, unevenly
     edge = g.math("ADD", r, g.math("MULTIPLY", wob, 0.05))
-    is_white = g.ramp(edge, 0.90, 1.10)
+    is_white = g.ramp(edge, 0.90 - .055*dull, 1.10 + .04*dull)
     white = g.mix(g.ramp(edge, 1.22, 0.98), white, (0.36, 0.37, 0.40, 1.0))          # grey-blue haze where the white thins over the cornea edge
+    if dull:
+        # Include the pink corners and the pale haze next to the iris.
+        white = g.vmath("MULTIPLY", white, (1-.31*dull, 1-.34*dull, 1-.47*dull))
     white = g.vmath("MULTIPLY", white, toward((1, 1, 1), (0.62, 0.57, 0.49)))     # pigment in the white, too
     c = g.mix(is_white, c, white)
+    if params.arcus:
+        ring = g.math("MULTIPLY", g.ramp(edge, .79, .94), g.ramp(edge, 1.08, .96))
+        c = g.mix(g.math("MULTIPLY", ring, .72*params.arcus), c, (.42, .43, .41, 1.))
     bump = g.node("ShaderNodeBump", ins={"Strength": 0.35, "Distance": 0.00006, "Height": g.math("MULTIPLY", iris_h, g.math("SUBTRACT", 1.0, is_white))})
     bsdf = g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": c, "Roughness": g.math("ADD", 0.45, g.math("MULTIPLY", pupil, 0.5)),
                                                    "Subsurface Weight": g.math("MULTIPLY", is_white, 0.7), "Subsurface Radius": (1.0, 0.55, 0.42),
@@ -269,10 +282,12 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g = _Nodes(made.new("lid_fold"))
     t = g.attr("fold_t"); s_ = g.attr("fold_s")
     line = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", t), 0.0, 0.9, 1.0, 0.0), g.math("MULTIPLY", g.ramp(s_, 0.02, 0.35), g.ramp(s_, 0.98, 0.75)))
-    line = g.math("MULTIPLY", line, 0.75 * min(1.0, params.fold))
+    line = g.math("MULTIPLY", line, 0.75 * min(1.0, params.fold) ** 1.5)
     g.out(g.node("ShaderNodeBsdfTransparent", ins={"Color": g.mix(line, (1, 1, 1, 1), (0.66, 0.47, 0.43, 1.0))}).outputs[0])
     # ---- caruncle and plica
     for name, base, sss, tr in (("caruncle", (0.60, 0.21, 0.175), 0.0010, 0.20), ("plica", (0.62, 0.20, 0.17), 0.0008, 0.75)):
+        if dull:
+            base = np.array(base) * (1-.29*dull, 1+.32*dull, 1+.38*dull)
         base = toward(base, (0.62, 0.62, 0.62))
         g = _Nodes(made.new(name))
         L = g.attr("local", "Vector")
@@ -296,7 +311,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g = _Nodes(mat)
     sd = g.attr("lip_border"); seam = g.attr("lip_meet"); R = g.attr("rest", "Vector")
     wav = g.math("MULTIPLY", g.math("SUBTRACT", g.noise(R, 500.0, 2.0), 0.5), 0.0005)
-    verm = g.ramp(g.math("ADD", sd, wav), -0.00035, 0.00035)                          # the border, 0.7 mm wide
+    border = (.35 + .56*dull) * MM
+    verm = g.ramp(g.math("ADD", sd, wav), -border, border)
     inner = g.ramp(seam, 0.0045, 0.0008, 0.0, 1.0)                                    # wet part toward the mouth
     var = g.noise(R, 160.0, 3.0)
     tint = g.mix(var, (0.86, 0.66, 0.66, 1.0), (0.93, 0.74, 0.72, 1.0))               # outer lip: a little deeper than the skin gives
@@ -308,7 +324,7 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     gloss = g.node("ShaderNodeBsdfGlossy", ins={"Color": (1, 1, 1, 1), "Roughness": g.ramp(inner, 0.0, 1.0, 0.40, 0.17)})
     fres = g.node("ShaderNodeFresnel", ins={"IOR": 1.36}).outputs[0]
     wetness = g.math("MULTIPLY", verm, g.ramp(inner, 0.0, 1.0, 0.12 * (1 - 0.6 * dark), 0.9 * (1 - 0.35 * dark)))
-    wetness = g.math("ADD", g.math("MULTIPLY", wetness, params.lip_wet), g.math("MULTIPLY", roll, 0.25 * (1 - dark)))
+    wetness = g.math("ADD", g.math("MULTIPLY", wetness, params.lip_wet), g.math("MULTIPLY", roll, 0.25 * (1 - dark) * (1 - .58*dull)))
     m = g.node("ShaderNodeMixShader")
     g.link(g.math("MULTIPLY", fres, wetness, clamp=True), m.inputs[0])
     g.link(through.outputs[0], m.inputs[1])
@@ -320,8 +336,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g = _Nodes(made.new("teeth_gums"))
     tooth = g.node("ShaderNodeSeparateXYZ", ins={0: g.attr("tooth", "Vector")})                      # tone, near the neck, far back
     R = g.attr("rest", "Vector")
-    ivory = g.mix(tooth.outputs[0], (0.74, 0.65, 0.49, 1.0), (0.66, 0.55, 0.38, 1.0))
-    ivory = g.mix(g.math("MULTIPLY", tooth.outputs[1], 0.75), ivory, (0.58, 0.41, 0.24, 1.0))           # the root shows through near the gum
+    ivory = g.mix(tooth.outputs[0], (0.76, 0.69, 0.55, 1.0), (0.73, 0.65, 0.50, 1.0))
+    ivory = g.mix(g.math("MULTIPLY", tooth.outputs[1], 0.45), ivory, (0.62, 0.48, 0.32, 1.0))           # the root shows through near the gum
     ivory = g.mix(g.math("MULTIPLY", g.noise(R, 500.0, 2.0), 0.25), ivory, (0.80, 0.72, 0.58, 1.0))
     back = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", tooth.outputs[2], 0.62))                         # cheeks and lips take the light away
     ivory = g.vmath("MULTIPLY", ivory, g.vec(back, back, back))
@@ -334,16 +350,52 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     return made.all
 
 
+# absorption of the two pigments of hair in red, green and blue, as the Principled Hair shader has them
+EUMELANIN, PHEOMELANIN = np.array([0.506, 0.841, 1.653]), np.array([0.343, 0.733, 1.924])
+#: toward the sun: how even the absorption of dark hair gets over the colors, and how much there is more of it
+SUN_EVEN, SUN_MORE = 0.2, 0.4
+#: refraction of hair seen from the side, and seen along its length
+HAIR_IOR, HAIR_IOR_END_ON = 1.55, 1.2
+
+
+def _sun():
+    """The way to the sun, or None: the strongest sun lamp there is."""
+    lamps = [ob for ob in bpy.context.scene.objects if ob.type == "LIGHT" and ob.data.type == "SUN" and not ob.hide_render]
+    if not lamps:
+        return None
+    lamp = max(lamps, key=lambda ob: ob.data.energy)
+    return (lamp.matrix_world if lamp.parent else lamp.matrix_basis).to_3x3().col[2].normalized()        # matrix_world is late for a new lamp
+
+
 def hair_material(strands) -> bpy.types.Material:
-    """Hair by its pigment, read from the curves: each hair has its own, and its tip is lighter."""
+    """Hair by its pigment, read from the curves: each hair has its own, and its tip is lighter.
+
+    One hair of dark brown lets enough light through to glow orange with the sun behind it, which real dark hair hardly does. More
+    pigment would cure that and turn it black in front light. So dark hair absorbs more, and more evenly over the colors, only where
+    one looks toward the sun. With the sun behind the camera hardly anything changes, and hair of medium brown and lighter stays as it is.
+    The sun is read when the hair is made: set the sky first."""
     mat = _material("hair_" + strands.name)
     g = _Nodes(mat)
     along = g.node("ShaderNodeHairInfo").outputs["Intercept"]
     lighter = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.ramp(along, 0.15, 1.0), float(strands.bleach)))
-    shader = g.node("ShaderNodeBsdfHairPrincipled", parametrization="MELANIN")
-    g.link(g.math("MULTIPLY", g.attr("pigment"), lighter), shader.inputs["Melanin"])
-    shader.inputs["Melanin Redness"].default_value = float(strands.red)
-    shader.inputs["Random Roughness"].default_value = 0.12
+    left = g.math("MAXIMUM", g.math("SUBTRACT", 1.0, g.math("MULTIPLY", g.attr("pigment"), lighter)), 1e-4)
+    much = g.math("MULTIPLY", g.math("LOGARITHM", left, float(np.e)), -1.0)
+    if strands.deep[0] > 0:                                                 # only the roots, which show at the front line and nowhere else
+        much = g.math("MULTIPLY", much, g.ramp(along, 0.04, float(strands.deep[1]), 1.0 + float(strands.deep[0]), 1.0))
+    color = EUMELANIN * (1 - strands.red) + PHEOMELANIN * strands.red
+    own = strands.pigment[strands.pigment > 0.1]                         # without the gray hairs
+    dark = float(np.clip((np.median(own) - 0.46) / 0.20, 0, 1)) if len(own) else 0.0
+    even = color + (color @ [0.2126, 0.7152, 0.0722] - color) * min(SUN_EVEN + 0.35 * strands.thin, 1) * dark
+    toward, sun = 0.0, _sun() if dark > 0 else None
+    if sun is not None:
+        dot = g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: g.node("ShaderNodeNewGeometry").outputs["Incoming"], 1: tuple(-sun)})
+        toward = g.ramp(dot.outputs["Value"], 0.0, 0.5)
+    absorb = [g.math("MULTIPLY", much, g.math("ADD", float(a), g.math("MULTIPLY", toward, float(b * (1 + (SUN_MORE + 0.9 * strands.thin) * dark) - a)))) for a, b in zip(color, even)]
+    # hair that runs toward the eye mirrors the sun over its whole length, and brown hair looks gray there: less of a mirror at that angle
+    seen = g.node("ShaderNodeNewGeometry")
+    end_on = g.math("ABSOLUTE", g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: seen.outputs["Tangent"], 1: seen.outputs["Incoming"]}).outputs["Value"])
+    shader = g.node("ShaderNodeBsdfHairPrincipled", parametrization="ABSORPTION", ins={
+        "Absorption Coefficient": g.vec(*absorb), "Random Roughness": 0.12, "IOR": g.ramp(end_on, 0.35, 0.85, HAIR_IOR, HAIR_IOR_END_ON)})
     g.out(shader.outputs[0])
     return mat
 

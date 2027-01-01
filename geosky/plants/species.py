@@ -1,0 +1,107 @@
+"""The species of the ``plants`` part. Each names its ``form``, which is how it is built, and the ``environments`` it lives in.
+
+``age`` is a good age to show the species at. ``params`` are parameters of its form (`geosky params plants`), tuned to the size,
+growth and habit that floras and field studies give for the plant.
+
+A species of your own goes in a JSON file with the same fields, and its path takes the place of the name in a spec. With
+``"based_on"`` it starts from a species of this file, and then ``params`` only needs what differs:
+
+    {"description": "A saguaro that lost its head to lightning.", "based_on": "saguaro", "age": 130, "params": {"arms": 14}}
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+from ..environments import ENVIRONMENTS
+from .forms import FORMS, load
+
+SPECIES: dict[str, dict] = {
+    "saguaro": {
+        "description": "Saguaro (Carnegiea gigantea). A tall ribbed column that is a meter high at 30 years and grows arms after 60. White flowers at the tips in May, red split fruit in June and July.",
+        "form": "ribbed", "environments": ["desert"], "age": 130,
+        "params": {},
+    },
+    "organ_pipe": {
+        "description": "Organ pipe cactus (Stenocereus thurberi). Many slender columns from one foot, curved out at the ground and then upright. Pale flowers in early summer, red fruit with the rains.",
+        "form": "ribbed", "environments": ["desert"], "age": 90,
+        "params": {"max_height": 5.2, "growth_rate": 0.105, "slow_start": 0.35, "girth": 0.165, "girth_height": 0.16, "foot_taper": 0.05, "top_taper": 0.10, "dome": 1.35, "waists": 0.05, "crook": 0.05,
+                   "arms": 30, "arm_age": 9, "arm_every": 3.1, "arm_low": 0.0, "arm_high": 0.04, "arm_angle": 26, "arm_out": 1.05, "arm_spread": 0.60, "arm_girth": 1.0, "arm_vigor": 1.0,
+                   "arm_reach": 0.98, "drooping": 0.0, "ribs": 16, "ribs_young": 11, "rib_height": 0.5, "rib_depth": 0.50, "rib_round": 1.9, "areole_spacing": 0.021, "areole_size": 0.004,
+                   "radials": 8, "radial_length": 0.013, "centrals": 2, "central_length": 0.026, "spine_width": 0.0010, "spine_down": 0.35, "bristle_height": None, "spine_color": "#a8a199",
+                   "spine_young": "#6e4230", "spine_old": "#a5a19a", "color": "#6c7e56", "color_young": "#829358", "wax": 0.22, "cork_age": 55, "cork_height": 0.7, "scars": 0,
+                   "flowers": 0.05, "flower_height": 1.8, "flower_zone": 0.45, "flower_from": 0.36, "flower_until": 0.50, "flower_width": 0.062, "flower_color": "#efd9d6", "flower_tip": "#e2b9bd",
+                   "fruit_length": 0.055, "fruit_color": "#9a4436", "fruit_days": 65},
+    },
+    "prickly_pear": {
+        "description": "Engelmann's prickly pear (Opuntia engelmannii). A sprawling shrub of flat gray-green pads that stand on each other, with yellow flowers in April and May and purple fruit from July on.",
+        "form": "pads", "environments": ["desert"], "age": 16,
+        "params": {},
+    },
+    "golden_barrel": {
+        "description": "Golden barrel (Echinocactus grusonii). A slow globe of sharp ribs under curved golden spines, with yellow flowers in the felt of its crown in early summer.",
+        "form": "ribbed", "environments": ["desert", "city"], "age": 45,
+        "params": {"max_height": 1.1, "growth_rate": 0.024, "slow_start": 0.04, "girth": 0.90, "girth_height": 0.26, "foot_taper": 0.12, "top_taper": 0.0,
+                   "dome": 0.86, "crown_dip": 0.16, "waists": 0.02, "crook": 0.0, "arms": 0, "ribs": 36, "ribs_young": 15, "rib_height": 0.02, "rib_depth": 0.80,
+                   "rib_round": 1.35, "tubercles": 0.03, "swelling": 0.06, "areole_spacing": 0.0145, "areole_size": 0.0055, "radials": 11, "radial_length": 0.036, "radial_spread": 66,
+                   "centrals": 4, "central_length": 0.055, "central_spread": 34, "spine_width": 0.0018, "spine_down": 0.5, "spine_curve": 0.22, "bristle_height": None,
+                   "spine_color": "#e6c768", "spine_young": "#efca50", "spine_old": "#c2ab7c", "color": "#5f7d49", "color_young": "#77954f", "wax": 0.12, "cork_age": 30, "cork_height": 0.22,
+                   "scars": 0, "blemish": 0.25, "wool": 0.36, "wool_color": "#f0e2b4", "flowers": 0.30, "flower_height": 0.28, "flower_zone": 0.13, "flower_from": 0.34, "flower_until": 0.52, "flower_days": 3,
+                   "flower_width": 0.048, "flower_color": "#e8c21d", "flower_tip": "#f0d23c", "fruit_length": 0.024, "fruit_color": "#a89a5c", "fruit_splits": False, "fruit_days": 70},
+    },
+    "century_plant": {
+        "description": "Century plant (Agave americana). A blue-gray rosette of stiff gutter-shaped leaves with toothed edges and black end spines. It flowers once, on a mast of 6 m, and dies.",
+        "form": "rosette", "environments": ["desert", "coast", "city"], "age": 14,
+        "params": {},
+    },
+    "aloe": {
+        "description": "Barbados aloe (Aloe vera). A clump of upright, fleshy gray-green leaves with small pale teeth, and yellow hanging flowers on a stalk in winter and early spring.",
+        "form": "rosette", "environments": ["desert", "coast", "city"], "age": 7,
+        "params": {"leaf_length": 0.56, "half_grown": 2.0, "leaves_per_year": 7, "leaves": 22, "spear": 2, "skirt": 2, "offsets": 6, "offset_age": 2.5, "leaf_width": 0.17, "widest": 0.0, "thickness": 0.40,
+                   "channel": 0.62, "spread": 62, "inner": 10, "recurve": -14, "folded": 0.0, "unruly": 0.55, "core": 0.05, "tooth": 0.0028, "tooth_spacing": 0.013, "tip_spine": 0.004,
+                   "horn_color": "#b98f6a", "color": "#7f9a68", "color_young": "#8daa72", "color_dead": "#a08057", "wax": 0.32, "prints": 0.0, "spots": 0.25, "flowering": "spike",
+                   "flower_age": 3.5, "flower_from": 0.02, "flower_time": 0.27, "stalk_height": 0.86, "stalk_radius": 0.007, "flower_length": 0.029, "flower_count": 110,
+                   "flower_color": "#ecc43e", "bud_color": "#bcae52"},
+    },
+}
+
+FIELDS = ("description", "form", "environments", "age", "params", "based_on")
+
+
+def title(name) -> str:
+    """A species' own name, or the name of its file without folder and ending."""
+    name = str(name)
+    return os.path.splitext(os.path.basename(name))[0] if name.lower().endswith(".json") else name
+
+
+def find(name) -> dict:
+    """The entry of a species, or of a species file, checked and complete."""
+    if not str(name).lower().endswith(".json"):
+        if name not in SPECIES:
+            raise ValueError(f"Unknown plant {name!r}. Known: {', '.join(sorted(SPECIES))}, or the path of a JSON file of your own")
+        return SPECIES[name]
+    try:
+        with open(name, encoding="utf-8") as f:
+            own = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Plant file {name}: {exc}") from None
+    if not isinstance(own, dict) or set(own) - set(FIELDS):
+        raise ValueError(f"Plant file {name}: must hold one JSON object with fields from {', '.join(FIELDS)}")
+    base = own.pop("based_on", None)
+    if base is not None and base not in SPECIES:
+        raise ValueError(f"Plant file {name}: based_on {base!r} is not a species. Known: {', '.join(sorted(SPECIES))}")
+    start = SPECIES[base] if base else {"description": title(name), "environments": [], "age": 20, "params": {}}
+    merged = {**start, **own, "params": {**start["params"], **own.get("params", {})}}
+    if merged.get("form") not in FORMS:
+        raise ValueError(f"Plant file {name}: needs based_on or a form ({', '.join(FORMS)})")
+    return merged
+
+
+def resolve(entry: dict) -> dict:
+    """What a plant entry of a spec comes to: its form's module, its filled-in parameters, its age and notes on what was clamped."""
+    kind = find(entry.get("species", "saguaro"))
+    module, params = load(kind["form"])
+    p = params.from_dict({**kind["params"], **(entry.get("params") or {})})
+    age = entry.get("age")
+    return {"module": module, "form": kind["form"], "params": p, "age": float(kind["age"] if age is None else age), "notes": p.notes}

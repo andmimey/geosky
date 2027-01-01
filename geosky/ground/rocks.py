@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from .. import environments
 from ..paramset import P, ParamSet
 from . import greenery
 from .rock_shape import RockMesh, make_rock
@@ -97,18 +98,21 @@ class RockParams(ParamSet):
 PRESETS: dict[str, dict] = {
     "boulder": {
         "description": "Rounded, weathered boulder left by ice or water, with a few old broken faces.",
+        "environments": ["mountain", "forest", "meadow", "tundra", "coast"],
         "size": 1.5, "width": 0.82, "height": 0.68, "roundness": 0.40, "facets": 20, "jointing": 0.1, "breaks": 2,
         "cracks": 0, "irregularity": 0.5, "chipping": 0.45, "roughness": 0.5, "stone": "granite", "lichen": 0.45,
         "moss": 0.3, "sink": 0.24, "debris": 25,
     },
     "granite": {
         "description": "Blocky granite split along square joints, with stepped faces and open cracks.",
+        "environments": ["mountain", "desert", "forest", "coast"],
         "size": 1.8, "width": 0.78, "height": 0.72, "roundness": 0.06, "facets": 11, "jointing": 1.0, "breaks": 7,
         "cracks": 3, "irregularity": 0.2, "chipping": 0.7, "roughness": 0.4, "stone": "granite", "lichen": 0.4,
         "moss": 0.2, "sink": 0.22, "debris": 40,
     },
     "sandstone": {
         "description": "Layered sandstone block with level beds worn into ledges.",
+        "environments": ["desert", "mountain", "coast"],
         "size": 2.0, "width": 0.80, "height": 0.55, "roundness": 0.18, "facets": 9, "jointing": 1.0, "breaks": 6,
         "cracks": 1, "irregularity": 0.45, "chipping": 0.45, "roughness": 0.35, "strata": 0.6,
         "bed_thickness": 0.26, "bed_tilt": 5.0, "stone": "sandstone", "grain_size": 0.002,
@@ -116,6 +120,7 @@ PRESETS: dict[str, dict] = {
     },
     "slate": {
         "description": "Sharp dark slab standing on edge, split into thin upright leaves.",
+        "environments": ["mountain"],
         "size": 1.4, "width": 0.42, "height": 0.95, "roundness": 0.03, "facets": 9, "jointing": 0.85, "breaks": 9,
         "cracks": 2, "irregularity": 0.25, "chipping": 0.6, "roughness": 0.3, "strata": 0.35,
         "bed_thickness": 0.12, "bed_tilt": 78.0, "stone": "slate", "grain_size": 0.0015, "speckle": 0.3,
@@ -123,6 +128,7 @@ PRESETS: dict[str, dict] = {
     },
     "pebble": {
         "description": "Small smooth stone rounded by water. Use it in scatters.",
+        "environments": ["coast", "mountain"],
         "size": 0.08, "width": 0.75, "height": 0.45, "roundness": 0.85, "facets": 15, "jointing": 0.0, "breaks": 0,
         "cracks": 0, "irregularity": 0.05, "chipping": 0.0, "roughness": 0.0, "surface_grain": 0.35,
         "stone": "limestone", "grain_size": 0.001, "weathering": 0.3, "lichen": 0.0, "moss": 0.0,
@@ -130,6 +136,7 @@ PRESETS: dict[str, dict] = {
     },
     "outcrop": {
         "description": "Bedrock that emerges from the ground as a group of jointed blocks. Its underside lies below the ground.",
+        "environments": ["mountain", "meadow", "desert", "tundra"],
         "size": 9.0, "width": 0.60, "height": 0.42, "roundness": 0.10, "facets": 9, "jointing": 1.0, "breaks": 8,
         "cracks": 5, "irregularity": 0.25, "blocks": 7, "chipping": 0.9, "roughness": 0.55, "strata": 0.25,
         "bed_thickness": 0.14, "bed_tilt": 11.0, "stone": "granite", "lichen": 0.5, "moss": 0.35,
@@ -144,7 +151,7 @@ def resolve(spec: dict) -> RockParams:
     name = spec.get("preset", "boulder")
     if name not in PRESETS:
         raise ValueError(f"Unknown rock preset {name!r}. Known: {sorted(PRESETS)}")
-    merged = {k: v for k, v in PRESETS[name].items() if k != "description"}
+    merged = environments.values(PRESETS[name])
     merged.update(values)
     return RockParams.from_dict(merged)
 

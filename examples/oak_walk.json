@@ -1,0 +1,104 @@
+{
+  "name": "oak_walk",
+  "seed": 11,
+  "season": "summer",
+  "sky": {
+    "sun_elevation": 24,
+    "sun_azimuth": 238
+  },
+  "terrain": {
+    "preset": "meadow"
+  },
+  "trees": [
+    {
+      "species": "english_oak",
+      "age": 50,
+      "seed": 6,
+      "position": [
+        -2.4,
+        3.2
+      ]
+    },
+    {
+      "species": "silver_birch",
+      "count": 4,
+      "age_range": [
+        18,
+        28
+      ],
+      "area": {
+        "center": [
+          -13,
+          36
+        ],
+        "radius": 9
+      }
+    },
+    {
+      "species": "silver_birch",
+      "age": 26,
+      "position": [
+        17,
+        34
+      ],
+      "seed": 4
+    }
+  ],
+  "grass": {
+    "preset": "park",
+    "height": 0.09
+  },
+  "people": [
+    {
+      "look": "woman",
+      "seed": 5,
+      "skin": 0.35,
+      "hair": {
+        "style": "bob",
+        "pigment": 0.72
+      },
+      "pose": "walk",
+      "moment": 0,
+      "position": [
+        0.6,
+        0.2
+      ],
+      "facing": 214,
+      "suit": "#4c5560",
+      "subject": true
+    }
+  ],
+  "cameras": [
+    {
+      "name": "under_the_oak",
+      "location": [
+        -0.4,
+        -7.6
+      ],
+      "look_at": [
+        -0.4,
+        0.2,
+        1.75
+      ],
+      "lens": 36
+    },
+    {
+      "name": "face",
+      "look_at": "people.0",
+      "distance": 0.8,
+      "azimuth": 196,
+      "lens": 70,
+      "depth_of_field": {
+        "fstop": 4
+      }
+    }
+  ],
+  "render": {
+    "resolution": [
+      1500,
+      1000
+    ],
+    "quality": "final",
+    "exposure": 1.0
+  }
+}

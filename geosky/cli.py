@@ -3,8 +3,11 @@
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky tree english_oak --age 45        one tree by itself, from four sides
+    geosky plant saguaro --age 130          one cactus, succulent or other plant by itself, from four sides
     geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
-    geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks)
+    geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks, water, plants)
+    geosky presets grass --environment desert   only those that belong to an environment
+    geosky environments                     list the environments, what a scene gets that names one, and the presets of each
     geosky params [part]                    list parameters with ranges and meanings
     geosky reference                        write docs/reference.md
     geosky skeletons out.png [species ...]  fast growth previews without Blender
@@ -87,6 +90,9 @@ def _brief(report: dict) -> dict:
     if trees:
         brief["trees"] = [{k: t.get(k) for k in ("species", "age_years", "height_m", "crown_width_m", "trunk_diameter_cm",
                                                   "wood_triangles", "twig_instances")} for t in trees]
+    plants = report["parts"].get("plants") or []
+    if plants:
+        brief["plants"] = [{k: v for k, v in p.items() if k not in ("position", "seconds", "notes")} for p in plants[:12]]
     brief["report"] = os.path.join(os.path.dirname(next(iter(brief["images"].values()), report.get("blend") or "")), "report.json")
     return brief
 
@@ -101,6 +107,27 @@ def cmd_tree(a) -> int:
         json.dump(spec, f)
     a.spec, a.no_render, a.no_blend, a.full, a.verbose = f.name, False, a.no_blend, False, False
     a.base = os.getcwd()  # a species file is named from where the command is run, not from the temporary spec
+    a.out = a.out or os.path.join("out", spec["name"])
+    try:
+        return cmd_build(a)
+    finally:
+        os.unlink(f.name)
+
+
+def cmd_plant(a) -> int:
+    from .plants.species import find, title
+    kind = find(a.species)
+    season = float(a.season) if a.season.replace(".", "", 1).isdigit() else a.season
+    spec = {"name": a.name or title(a.species), "seed": a.seed, "season": season, "scale_rod": a.rod,
+            "plants": [{"species": os.path.abspath(a.species) if a.species.endswith(".json") else a.species, "seed": a.seed,
+                        **({"age": a.age} if a.age is not None else {})}],
+            "cameras": [{"name": f"az{az}", "azimuth": az} for az in ((200, 290, 20, 110) if a.views == 4 else (200,))],
+            "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
+    if "desert" in kind["environments"]:
+        spec["ground"] = {"color": [0.33, 0.24, 0.16]}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(spec, f)
+    a.spec, a.no_render, a.full, a.verbose = f.name, False, False, False
     a.out = a.out or os.path.join("out", spec["name"])
     try:
         return cmd_build(a)
@@ -137,13 +164,27 @@ def _catalog() -> dict:
 def cmd_presets(a) -> int:
     cat = _catalog()
     out = {k: v.get("presets") for k, v in cat.items() if isinstance(v, dict) and v.get("presets") and (not a.part or k == a.part)}
+    if a.environment and "error" not in cat:
+        out = {k: {name: about for name, about in presets.items() if a.environment in cat[k].get("environments", {}).get(name, ())}
+               for k, presets in out.items()}
+        out = {k: presets for k, presets in out.items() if presets or k == a.part}
+        if not out:
+            print(f"geosky: {a.part!r} has no presets", file=sys.stderr)
+            return 1
     print(json.dumps(out or cat, indent=1))
     return 0
 
 
+def cmd_environments(a) -> int:
+    from . import environments
+    cat = _catalog()
+    print(json.dumps(cat if "error" in cat else environments.table(cat), indent=1))
+    return 1 if "error" in cat else 0
+
+
 def cmd_params(a) -> int:
     cat = _catalog()
-    out = {k: v.get("params") for k, v in cat.items() if isinstance(v, dict) and v.get("params") and (not a.part or k == a.part)}
+    out = {k: v.get("params") for k, v in cat.items() if isinstance(v, dict) and v.get("params") and (not a.part or a.part in (k, k.split(".")[0]))}
     print(json.dumps(out or cat, indent=1))
     return 0
 
@@ -151,9 +192,10 @@ def cmd_params(a) -> int:
 def cmd_reference(a) -> int:
     from . import catalog
     path = a.out or os.path.join(ROOT, "docs", "reference.md")
+    text = catalog.markdown(_catalog())                                # first, so that the page survives when there is no Blender
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
-        f.write(catalog.markdown(_catalog()))
+        f.write(text)
     print(path)
     return 0
 
@@ -204,19 +246,68 @@ def cmd_people(a) -> int:
     return 0
 
 
+def _dress(who: dict, outfit="everyday") -> str | None:
+    """The garment file for the person that ``person.portrait`` will make of ``who``; None, and a word why, if there can be none."""
+    from .people import Model, age as years, dressing, hand_pose, population, traits
+    what = dressing.wardrobe.OUTFITS[outfit]
+    model, age = Model(), who["age"]
+    if who.get("who") is not None:
+        mix = {"preset": who["who"]} if isinstance(who["who"], str) else dict(who["who"])
+        mix["traits"] = {**(mix.get("traits") or {}), **who["traits"]}
+        drawn = population.draw(model, {**mix, **({"age": age} if age is not None else {})}, seed=who["seed"])
+        identity, age = drawn.identity, drawn.age
+    else:
+        identity = traits.design(model, {**traits.LOOKS[who["look"]], **who["traits"]}, seed=who["seed"], variety=who["variety"])
+    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
+    if age is not None:
+        identity = years.older(model, identity, age)                # as person.build does it, after the stance is worked out
+    try:
+        if dressing.find(identity, turns, what=what, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
+            print("geosky: sewing and draping clothes for this person, once; some minutes", file=sys.stderr)
+        return os.path.abspath(dressing.wear(identity, turns, what=what, shoes=who.get("shoes")))
+    except dressing.MissingSolver as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return None
+    except dressing.NotWorn as err:
+        print(f"geosky: {err}. The plain suit stays on", file=sys.stderr)
+        return None
+
+
 def cmd_person(a) -> int:
     given = lambda text: json.loads(text) if text else {}
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
+            "sculpt": given(a.sculpt) if a.sculpt else None,
+            "shoes": (json.loads(a.shoes) if a.shoes.startswith("{") else a.shoes) if a.shoes else None,
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
-            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples}
+            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
+    if a.who:
+        args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
+    if a.clothes and not a.bare:
+        if a.clothes == "suit" and args["shoes"] is None:
+            args["shoes"] = "leather"
+        from .people.dressing.colors import choose
+        from .people.shoes import chosen
+        shoes = chosen(args["shoes"])
+        try:
+            cloth, upper = choose(a.clothes, a.seed, given(a.colors) if a.colors and a.colors.startswith("{") else a.colors,
+                                  shoes.model if shoes else "sneaker")
+        except ValueError as err:
+            print(f"geosky: {err}", file=sys.stderr)
+            return 2
+        args["clothes"] = _dress(args, a.clothes)
+        if args["clothes"]:                                                  # after sewing: the kept clothes do not depend on their colors
+            args["clothes_colors"] = cloth
+            if shoes and shoes.color is None:
+                args["shoes"] = dict(shoes.to_dict(), color=upper)
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
 
 
 def main(argv=None) -> int:
+    from . import environments
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     b = sub.add_parser("build", help="build a scene from a spec")
@@ -241,6 +332,18 @@ def main(argv=None) -> int:
     t.add_argument("--no-blend", action="store_true")
     t.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the tree, to read its size against")
     t.set_defaults(fn=cmd_tree)
+    pl = sub.add_parser("plant", help="one plant that is neither tree nor grass by itself: `geosky presets plants` lists them")
+    pl.add_argument("species")
+    pl.add_argument("--age", type=float, help="in years, with a fraction if you like")
+    pl.add_argument("--seed", type=int, default=1)
+    pl.add_argument("--season", default="summer", help="a season, or a time of year from 0 to 1")
+    pl.add_argument("--views", type=int, default=4, choices=[1, 4])
+    pl.add_argument("--quality", choices=["draft", "preview", "final"])
+    pl.add_argument("--name")
+    pl.add_argument("--out")
+    pl.add_argument("--no-blend", action="store_true")
+    pl.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the plant, to read its size against")
+    pl.set_defaults(fn=cmd_plant)
     f = sub.add_parser("film", help="trees growing through the seasons, as numbered pictures")
     f.add_argument("species", nargs="+", help="one or more species, filmed side by side as one stand")
     f.add_argument("--age", type=int, help="age at the end of the film (default: each species' own)")
@@ -260,7 +363,11 @@ def main(argv=None) -> int:
     for name, fn in (("presets", cmd_presets), ("params", cmd_params)):
         p = sub.add_parser(name, help=f"list {name}")
         p.add_argument("part", nargs="?")
+        if name == "presets":
+            p.add_argument("--environment", choices=environments.ENVIRONMENTS, help="only those that belong to it")
         p.set_defaults(fn=fn)
+    en = sub.add_parser("environments", help="list the environments and what each has, by part")
+    en.set_defaults(fn=cmd_environments)
     r = sub.add_parser("reference", help="write docs/reference.md")
     r.add_argument("--out")
     r.set_defaults(fn=cmd_reference)
@@ -278,20 +385,28 @@ def main(argv=None) -> int:
     pe.add_argument("--source", help="a gnm_body.npz you have already, instead of downloading it")
     pe.set_defaults(fn=cmd_people)
     po = sub.add_parser("person", help="the head of a computed person (experimental)")
-    po.add_argument("look", choices=["woman", "man"], help="where to start from; --traits changes it")
+    po.add_argument("look", nargs="?", choices=["woman", "man"], default="woman", help="where to start from; --traits changes it")
+    po.add_argument("--who", help='draw the person by weights instead: \'{"sex": "woman", "ancestry": {"south_asian": 1}, "age": 60}\' or a preset such as large_city '
+                    '(`geosky params population` and `geosky presets population` list what there is)')
     po.add_argument("--seed", type=int, default=3, help="another person with the same traits")
     po.add_argument("--traits", help='changes, in standard deviations: \'{"jaw_width": 1}\' (geosky/people/traits.py lists them)')
     po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")
+    po.add_argument("--age", type=float, help="years, 20 to 85: changes the face, and the skin and hair where nothing else is asked for")
     po.add_argument("--skin", type=float, help="0 very pale to 1 very dark")
-    po.add_argument("--hair", choices=["crop", "bob"])
+    po.add_argument("--hair", choices=["crop", "ponytail", "bun", "slick", "coily", "buzz", "edged", "lob", "layers", "bob", "shag", "long", "pixie", "curls", "textured", "swept back", "curly top", "side part", "tousled"])
     po.add_argument("--skin-params", help="JSON; `geosky params skin` lists them")
     po.add_argument("--hair-params", help="JSON; `geosky params hair` lists them")
     po.add_argument("--eyes", help="JSON; `geosky params eyes` lists them")
     po.add_argument("--expression", default="relaxed", help='rest, relaxed, slight_smile, laugh, sad, angry, surprised, disgust, concentrating, asleep; '
                     'or controls from 0 to 1: \'{"smile": 0.6, "blink_left": 1}\' (geosky/people/expression.py lists them)')
+    po.add_argument("--sculpt", help='JSON, bones, lids, lips and nose beyond the traits: \'{"lean": 0.5}\'; `geosky params sculpt` lists them')
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
-    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure")
+    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure,figure_side,figure_back")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
+    from .people.dressing.wardrobe import OUTFITS
+    po.add_argument("--clothes", nargs="?", const="everyday", choices=OUTFITS, help="sew and drape an outfit (default everyday, first time takes minutes)")
+    po.add_argument("--colors", help='palette for sewn clothes (e.g. navy for suit) or JSON such as {"shirt":"stripe","trousers":"gray","shoes":"black"}')
+    po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')
     po.add_argument("--bare", action="store_true", help="without the plain suit")
     po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")
     po.add_argument("--samples", type=int, default=192)

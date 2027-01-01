@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 
+from .plants.forms import FORMS
+
 #: part name -> (module, ParamSet class name or None, presets attribute)
 PARTS = {
     "trees": ("geosky.trees.params", "TreeParams", None),
@@ -15,17 +17,23 @@ PARTS = {
     "terrain": ("geosky.ground.terrain", "TerrainParams", "PRESETS"),
     "grass": ("geosky.ground.grass", "GrassParams", "PRESETS"),
     "rocks": ("geosky.ground.rocks", "RockParams", "PRESETS"),
-    "climbers": ("geosky.climbers.params", "ClimberParams", None),
-    "climber_species": ("geosky.climbers.species", None, "SPECIES"),
+    "water": ("geosky.water.body", "WaterParams", "PRESETS"),
+    "plants": ("geosky.plants.species", None, "SPECIES"),
+    **{f"plants.{form}": (module, params, None) for form, (module, params, _) in FORMS.items()},
+    "people": ("geosky.people.cast", "PeopleParams", None),
+    "population": ("geosky.people.population", "PopulationParams", "PRESETS"),
     "skin": ("geosky.people.skin", "SkinParams", None),
     "eyes": ("geosky.people.eyes", "EyeParams", None),
     "hair": ("geosky.people.hair", "HairParams", None),
+    "sculpt": ("geosky.people.sculpt", "SculptParams", None),
     "hands": ("geosky.people.hands", "HandParams", None),
+    "shoes": ("geosky.people.shoes", "ShoeParams", None),
+    "motion": ("geosky.people.motion", "MotionParams", None),
 }
 
 
 def collect() -> dict:
-    """Parameters (name, default, range, meaning) and presets (name, description) of every part."""
+    """Parameters (name, default, range, meaning) and presets (name, description) of every part, and the environments its presets belong to."""
     out = {}
     for part, (module_name, cls_name, presets_name) in PARTS.items():
         entry: dict = {}
@@ -39,6 +47,9 @@ def collect() -> dict:
         if presets_name and hasattr(module, presets_name):
             presets = getattr(module, presets_name)
             entry["presets"] = {k: (v.get("description", "") if isinstance(v, dict) else "") for k, v in presets.items()}
+            where = {k: list(v["environments"]) for k, v in presets.items() if isinstance(v, dict) and v.get("environments")}
+            if where:
+                entry["environments"] = where
         out[part] = entry
     return out
 
@@ -53,8 +64,13 @@ def markdown(catalog: dict) -> str:
             lines += [f"Not available: {entry['error']}", ""]
             continue
         if entry.get("presets"):
-            lines += ["| preset | what it is |", "| --- | --- |"]
-            lines += [f"| `{k}` | {v} |" for k, v in entry["presets"].items()]
+            where = entry.get("environments")
+            if where:
+                lines += ["| preset | what it is | environments |", "| --- | --- | --- |"]
+                lines += [f"| `{k}` | {v} | {', '.join(where.get(k, []))} |" for k, v in entry["presets"].items()]
+            else:
+                lines += ["| preset | what it is |", "| --- | --- |"]
+                lines += [f"| `{k}` | {v} |" for k, v in entry["presets"].items()]
             lines.append("")
         if entry.get("params"):
             lines += ["| parameter | default | range | meaning |", "| --- | --- | --- | --- |"]

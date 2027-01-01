@@ -219,7 +219,10 @@ def bounds(objects) -> tuple[Vector, Vector]:
 
 
 def _camera(name: str) -> bpy.types.Object:
+    """The camera of this name, made if there is none. Another thing in the scene may bear the name already, as the front of a jacket does; it is left alone."""
     obj = bpy.data.objects.get(name)
+    if obj is not None and obj.type != "CAMERA":
+        return _camera(f"{name} camera")
     if obj is None:
         cam = bpy.data.cameras.new(name)
         obj = bpy.data.objects.new(name, cam)

@@ -27,6 +27,7 @@ import os
 import numpy as np
 
 from .model import model_path
+from .proportions import settle
 
 
 def levels_path(model_file=None):
@@ -112,7 +113,7 @@ class LodModel:
                         levels[prefix + name] for name in
                         ('vertices', 'triangles', 'joints', 'fold', 'width'))
             self.vertex_indices = vertices
-            self.template = z['template'][vertices]
+            self.template = settle(z['template'], z['template_joints'], z['joint_names'], z['rig_control'], z['w_idx'], z['w_val'])[vertices]
             self.template_joints = z['template_joints']
             self.parents, self.frames = z['parents'], z['orient'].astype(float)
             self.joint_basis = z['joint_basis']
