@@ -440,10 +440,11 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
         geometry = new("ShaderNodeNewGeometry")
         ahead = new("ShaderNodeVectorTransform")
         ahead.vector_type, ahead.convert_from, ahead.convert_to = "VECTOR", "CAMERA", "WORLD"
-        link(view.outputs["View Vector"], ahead.inputs[0])
+        # By name: the inputs of this node are not in the same order in every Blender 5.3.
+        link(view.outputs["View Vector"], ahead.inputs["Vector"])
         along = new("ShaderNodeVectorMath")
         along.operation = "DOT_PRODUCT"
-        link(ahead.outputs[0], along.inputs[0])
+        link(ahead.outputs["Vector"], along.inputs[0])
         link(geometry.outputs["Incoming"], along.inputs[1])
         direct = math_node("LESS_THAN", along.outputs["Value"], -0.999999)
         # 3.912 is the optical depth at which contrast has dropped to 2 percent (Koschmieder).

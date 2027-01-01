@@ -26,6 +26,10 @@ def brightness(scene, cube, camera, visibility: float, far: float, path: str) ->
         socket = link.to_socket
         material.node_tree.links.remove(link)
         socket.default_value = 1.0
+    for node in material.node_tree.nodes:
+        # Blender 5.3.0 and 5.3.1 list this node's inputs in a different order, so a link made by position can miss.
+        if node.type == "VECT_TRANSFORM" and not node.inputs["Vector"].is_linked:
+            sys.exit("cloud_haze_check: nothing is wired into the vector input of the Vector Transform node")
     cube.data.materials.clear()
     cube.data.materials.append(material)
     camera.location = (0.0, -far - 500.0, 0.0)
