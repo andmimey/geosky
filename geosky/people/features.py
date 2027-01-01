@@ -55,6 +55,7 @@ class Features(ParamSet):
     balance: float = P(0., -2., 2., "Upper lip height relative to lower.", "size")
     philtrum: float = P(0., -2., 2., "Distance from nose to lip.", "size")
     fullness: float = P(0., -2., 2., "How far the lips stand forward.", "size")
+    fit_mouth: float = P(0., 0., 1., "Fit the width of a full mouth to the jaw when drawing both.", "size")
 
 
 def _draw(seed, name):
@@ -68,7 +69,7 @@ def draw(seed, variety=0.5, population=False, given=(), sculpt=None):
             "nose_width": "flare", "nose_bridge_width": "bridge", "ear_stand_off": "stand", "ear_length": "ear",
             "lip_height": "lips", "lip_balance": "balance", "philtrum_length": "philtrum", "lip_depth": "fullness",
             "nose_bend": "profile", "nose_tip_height": "turn", "mouth_tilt": "corners", "lid_hood": "hood"}
-    held = {skip[k] for k in given if k in skip}
+    held = {"fit_mouth"} | {skip[k] for k in given if k in skip}
     if "upper_lip" in given or "lower_lip" in given:
         held.update(("lips", "balance", "lead"))
     # A named sculpt takes the place of the matching local draw, even at zero.
@@ -80,6 +81,8 @@ def draw(seed, variety=0.5, population=False, given=(), sculpt=None):
             held.update(fields)
     face = Features(**{p["name"]: min(1., 2 * variety) * _draw(seed, p["name"]) for p in Features().describe()
                        if p["name"] not in held and (not population or p["group"] != "size")})
+    fixed = {"mouth_width", "upper_lip", "lower_lip", "lip_height", "jaw_width", "chin_width"}
+    face.fit_mouth = float(not population and not fixed.intersection(given))
     face.cleft = max(0., face.cleft)
     # A low outer corner and a sagging lower lid together read as distress.
     face.droop = min(face.droop, 2 + min(0., face.tilt))
@@ -167,8 +170,8 @@ def shape(model, figure, p, bones=None):
     # Leave less breadth for the cheeks when the adult jaw already stands out.
     crowd = 0.
     cheeks = p.cheeks
-    if bones and cheeks > 0:
-        params = sculpt.SculptParams.from_dict(bones) if isinstance(bones, dict) else bones
+    params = sculpt.SculptParams.from_dict(bones) if isinstance(bones, dict) else bones
+    if params and cheeks > 0:
         jaw = sculpt.amounts(params)["jaw_corner"]
         broad = step(jaw, .75, 1.25) * step(cheeks, 0., .4)
         # A broad jaw leaves little room for full lips close under the nose.
@@ -227,6 +230,22 @@ def shape(model, figure, p, bones=None):
     dz += 1.06 * p.corners * spot(25, -8, -72, 12, 14, 13)
     dz += .57 * p.bow * (spot(6, -22, -62, 4, 7, 5) - spot(0, -22, -63, 4, 7, 5))
     dy += .55 * p.groove * (spot(0, -20, -57, 3, 6, 6) - .55 * spot(5, -20, -57, 3, 6, 6))
+
+    # Keep the height of full lips. Draw the corners in a little on a very wide
+    # mouth, carrying the lining with them. Broaden a taper below the cheeks.
+    if params and params.jaw_balance and p.fit_mouth:
+        marks = traits.landmarks(model)
+
+        def measure(name):
+            return sum(s * figure.rest[r, a].mean() for r, a, s in marks[name]) / MM
+
+        full = step(measure("lip_height") * (1 + .17*p.lips), 15, 18)
+        wide = step(measure("mouth_width"), 51, 57) * step(measure("nose_width"), 49, 46)
+        narrow = step(measure("jaw_width") / measure("cheek_width"), .90, .82)
+        fit = params.jaw_balance * p.fit_mouth * full
+        dx -= 1.9 * fit * wide * step(x, 0, 23) * spot(25, -8, -72, 18, 20, 15)
+        dx += fit * narrow * step(x, 0, 20) * (2.6 * spot(24, 0, -106, 22, 23, 16)
+                                               + 2.4 * spot(49, 36, -99, 21, 31, 17))
 
     # Keep the two inner rows apart even when the lips thin with age.
     # A wide gap here also parts the visible edges on a resting face.

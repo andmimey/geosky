@@ -40,7 +40,7 @@ class SculptParams(ParamSet):
     lid_hood: float = P(0.0, -1.0, 1.5, "Skin that hangs over the fold of the upper lid. Below 0 the place is hollow and the lid shows whole.", "lids")
     lid_outer: float = P(0.0, -1.0, 1.5, "How far the outer third of the upper lid comes down over the iris: long, calm eyes. Below 0 they are round.", "lids")
     lid_bag: float = P(0.0, -1.0, 1.5, "Fullness under the lower lid. Below 0 a hollow, as in tired or very lean faces.", "lids")
-    lip_border: float = P(0.0, 0.0, 1.5, "The low ridge around the lips that makes their outline crisp.", "lips")
+    lip_border: float = P(0.0, -1.0, 1.5, "Raise the ridge around the lips. Below zero flatten just the upper edge.", "lips")
     cupid_bow: float = P(0.0, -1.0, 1.5, "The two peaks of the upper lip and the groove above them. Below 0 the lip is a plain arc.", "lips")
     upper_lip: float = P(0.0, -1.5, 1.5, "Fullness of the upper lip.", "lips")
     lower_lip: float = P(0.0, -1.5, 1.5, "Fullness of the lower lip.", "lips")
@@ -50,6 +50,7 @@ class SculptParams(ParamSet):
     nose_tip: float = P(0.0, -1.0, 1.5, "How clearly the tip is set off from the wings and the bridge. Below 0 it is round and soft.", "nose")
     nose_wings: float = P(0.0, -1.5, 1.5, "How far the nostrils flare.", "nose")
     nose_lean: float = P(0.0, -1.5, 1.5, "The nose bends to the person's left.", "nose")
+    jaw_balance: float = P(0., 0., 1., "Soften the hollow under the jaw. When fitting features, give a narrow jaw more breadth under a full mouth.", "lean")
 
 
 #: what one unit of ``lean`` adds to each number
@@ -165,6 +166,9 @@ def shape(model, figure: Figure, params: SculptParams | dict | None) -> Figure:
         press("temple", 14.0, -2.0 * a)
     if a := k["jaw_line"]:
         press("jaw", 7.0, 1.3 * a, (0.3 * a, 0, 0))
+    # Relax the skin underneath without losing the line of bone above it.
+    relax = .55 * k["jaw_balance"] * max(.5, k["jaw_line"])
+    if a := k["jaw_line"] - relax:
         press("under_jaw", 12.0, 0.0, (-0.6 * a, 1.4 * a, 2.6 * a))
     if a := k["jaw_corner"]:
         press("jaw_corner", 11.0, 2.6 * a, (0.6 * a, 0.6 * a, -0.8 * a))
@@ -216,8 +220,9 @@ def shape(model, figure: Figure, params: SculptParams | dict | None) -> Figure:
         press("below_lip", 6.0, -0.5 * a)
     if a := k["lip_border"]:
         press("upper_edge", 3.4, 0.6 * a)
-        press("lower_edge", 3.4, 0.45 * a)
-        press("below_lip", 6.0, -0.7 * a)
+        if a > 0:
+            press("lower_edge", 3.4, 0.45 * a)
+            press("below_lip", 6.0, -0.7 * a)
     if a := k["cupid_bow"]:
         press("bow_peak", 4.0, 0, (0, -0.2 * a, 1.0 * a))
         press("bow_dip", 3.6, 0, (0, 0.1 * a, -0.8 * a))
@@ -280,13 +285,19 @@ def usual(look: str = "woman", seed: int = 0, age: float | None = None, heavy: f
         luck = np.clip(np.random.default_rng([seed, 43, crc32(name.encode())]).standard_normal(), -1.8, 1.8)
         value = max(middle + spread * luck, 0.0)
         out[name] = round(float(value * scale.get(name, lean)), 3)
+    if look == "man" and years < 40:
+        young = float(step(years, 40, 28))
+        out.update(jaw_balance=young, lip_border=-.48 * young)
     return out
 
 
 def heaviness(model, identity) -> float:
     """For ``usual``: 0 up to the average waist and belly, 1 from 1.2 standard deviations more."""
     from . import traits
-    size = traits.measure(model, identity)
+    return _heaviness(traits.measure(model, identity))
+
+
+def _heaviness(size):
     return float(np.clip(0.5 * (size["waist_width"][1] + size["belly_depth"][1]) / 1.2, 0.0, 1.0))
 
 
@@ -319,7 +330,7 @@ def beard_mask(v, lips, ears, chin, upper, scale):
     line = corner[2] + 0.002 * scale + (np.percentile(side[:, 2], 30) - corner[2]) * np.clip(along, 0, 1) ** 1.5
     below = (line - z) / scale
     jaw = step(below, 0, 0.010) * (0.48 + 0.52 * step(below, 0.006, 0.024))
-    jaw *= step((z - z[chin].min()) / scale, -0.013, 0.009) * step((back - y) / scale, -0.010, 0.006)
+    jaw *= step((z - z[chin].min()) / scale, -0.031, 0.003) * step((back - y) / scale, -0.016, 0.009)
     mustache = upper * (1 - 0.55 * np.exp(-(x / (0.004 * scale)) ** 2)) * (z > mouth[2])
     return np.maximum(jaw, mustache)
 
@@ -328,8 +339,18 @@ def defaults(model, identity, look, seed, age, given, skin, hair, aged):
     """Fill an ordinary portrait or near figure. A designed face keeps its own settings."""
     if given is not None:
         return given, skin, hair
-    bones = usual(look, seed, age, heaviness(model, identity))
+    from . import traits
+    size = traits.measure(model, identity)
+    bones = usual(look, seed, age, _heaviness(size))
     hair = {**brow_hair(look), **hair}
+    if bones.get("jaw_balance"):
+        # Let the brow sit closer to a wide eye on a face that tapers sharply.
+        taper = size["jaw_width"][0] / size["cheek_width"][0]
+        high = step(size["brow_height"][1], 1., 2.5) * step(size["eye_width"][1], 1., 2.3)
+        lower = float(bones["jaw_balance"] * high * step(taper, .90, .82))
+        if lower:
+            hair = {"brow_lower": aged.get("brow_lower", -1.) + 2.3*lower,
+                    "brow_arch": aged.get("brow_arch", .45) - .24*lower, **hair}
     if look == "man" and "beard" not in skin:
         shade = beard_shadow(seed, look, {**aged, **hair}, age, skin.get("melanin", 0.2))
         skin = {**skin, "beard": shade}

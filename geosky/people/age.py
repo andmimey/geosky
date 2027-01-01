@@ -335,6 +335,13 @@ def defaults(years, look, skin, seed=0):
     if years is not None and years > 25 and pace:
         seed = int(values.get("seed", seed))
     defaults = settings(years, look, seed, pace) if years is not None else {"skin": {}, "hair": {}, "eyes": {}}
+    if look == "man" and pace and (years or 25) < 40:
+        # Let the skin carry the colour. Even a pale lip looks painted under a red film.
+        dry = float(step(years or 25, 40, 28))
+        defaults["skin"]["dry_lips"] = dry
+        eyes = defaults["eyes"]
+        eyes["lip_color"] = eyes.get("lip_color", .42) * (1 - .90*dry)
+        eyes["lip_wet"] = eyes.get("lip_wet", 1.) * (1 - .72*dry)
     if look == "man" and pace and "lips" not in values:
         # The film over the lip adds red too. Keep some contrast as both layers fade.
         m = values.get("melanin", .2)
@@ -346,8 +353,8 @@ def defaults(years, look, skin, seed=0):
 
 def aged_eyes(base, aged):
     """Lower the lids from their own starting heights and soften the fold."""
-    if not aged:
-        return base
+    if "fold" not in aged:
+        return {**base, **aged}
     values = {**base, **aged}
     for key, start in (("upper_cover", 1.7), ("lower_cover", .4), ("fold_height", 3.2)):
         if key in base:

@@ -123,6 +123,7 @@ class SkinParams(ParamSet):
     aging: float = P(1., 0., 1.5, "How quickly the soft parts of the face age after 25. Try 0.7 for younger or 1.3 for older. The seed varies the pace after 30. Zero keeps the earlier portrait style.", "surface")
     sharpness: float | None = P(None, 0., 1., "How sharply the walls of a fold meet. 0 soft, 1 sharp. Omit for age, leanness and seed to decide.", "surface")
     creases: float = P(0., 0., 2., "Depth of face and neck folds on a full person. Age supplies it when omitted. Zero keeps the original skin.", "surface")
+    dry_lips: float = P(0., 0., 1., "Dry lips with fine upright lines and a soft, uneven edge.", "surface")
 
 
 def cache_dir(cache=None):
@@ -358,7 +359,7 @@ def skin_fields(data):
         height = (v[:, 2] - mouth[2]) / fs
         side = np.clip((v[:, 1] - mouth[1] - .010*fs) / (.040*fs), 0, 1)
         jaw = .55 * side * np.clip((.015 + .021*side - height) / .025, 0, 1)
-        jaw *= np.clip((height + .055) / .025, 0, 1) * (v[:, 1] < v[g("ears"), 1].min())
+        jaw *= np.clip((height + .070) / .030, 0, 1) * np.clip((v[g("ears"), 1].min() - v[:, 1]) / (.016*fs), 0, 1)
         mask = np.maximum(mask * (1 - .32*perioral), jaw)
         f["beard"] = S(mask * front, 7) * (1 - lips) * (1 - S(g("ears"), 1))
     else:                                                                   # keep the painted beards of designed faces
@@ -559,6 +560,13 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     pore_r, aniso, thin = g.xyz(g.attr("sk_b", "Vector"))
     lips, mel_r, freckle_r = g.xyz(g.attr("sk_c", "Vector"))
     wr_brow, wr_eye, eye_r = g.xyz(g.attr("sk_w", "Vector"))
+    dry = spec["dry_lips"]
+    if dry:
+        # The film and the skin share a signed distance. A smooth step over
+        # 2.6 mm spends 1.58 mm between a tenth and nine tenths of the colour.
+        edge = g.add(g.attr("lip_border"), g.mul(g.sub(g.noise(P, 360., 2.), .5), 1.8*MM))
+        bare = g.mul(g.ramp(edge, -1.3*MM, 1.3*MM), g.ramp(lips, .03, .35))
+        lips = g.add(g.mul(lips, 1 - dry), g.mul(bare, dry))
     not_lips = g.sub(1.0, lips)
     px, py, pz = g.xyz(P)
 
@@ -615,7 +623,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     eye_l = lines(g.combine(g.mul(wob, 1.0 / (1.25 * MM)), g.mul(px, 110.0), g.mul(pz, 110.0)), 0.10, 2.0)
     come = g.ramp(g.noise(P, 130.0, 1.0), 0.36, 0.62, 0.30, 1.0)
     come_big = g.ramp(g.noise(P, 45.0, 1.0), 0.35, 0.65, 0.35, 1.0)
-    lip_l = lines(g.combine(g.mul(px, 1.0 / (0.62 * MM)), g.mul(py, 60.0), g.mul(pz, 130.0)), 0.16, 2.0)
+    lip_l = lines(g.combine(g.mul(px, 1.0 / (0.62 * MM)), g.mul(py, 60.0), g.mul(pz, 130.0)), 0.16 - .06*dry, 2.0)
     lip_soft = g.sub(g.noise(g.combine(g.mul(px, 1.0 / (2.2 * MM)), g.mul(py, 60.0), g.mul(pz, 110.0)), 1.0, 1.0), 0.5)
     # across the forehead: no ruled lines but pieces of 1 to 3 cm that begin and end, wander and differ in depth; hardly any at 25
     older = float(np.clip((age - 0.25) / 0.55, 0.0, 1.0))
@@ -628,7 +636,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     wr_h = g.add(wr_h, g.mul(wr_eye, eye_l, come, -(25 + 110 * age) * UM))
     if g.folds:
         wr_h = g.mul(wr_h, .18)
-    lip_h = g.mul(lips, g.add(g.mul(lip_l, -95 * UM), g.mul(lip_soft, 260 * UM)))
+    lip_h = g.mul(lips, g.add(g.mul(lip_l, -(95 + 42*dry) * UM), g.mul(lip_soft, 260 * UM)))
     fold_h, fold_red = _folds(g, P, age, come, come_big)
     lid = g.xyz(g.attr("lid_fold", "Vector"))                                     # the fold of the upper lid: finer than the body's own faces can show
     lid_at = g.math("ABSOLUTE", g.add(lid[0], g.mul(g.sub(g.noise(P, 260.0, 1.0), 0.5), 0.5 * MM)))
@@ -723,7 +731,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .18*wear), g.add(1.0, g.mul(mott, 0.35))))
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .18*wear), g.add(1.0, g.mul(mott, 0.35 + .34*dry))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin
@@ -736,7 +744,9 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_VEIN), scale=vein))
     beard = float(spec.get("beard", 0.0))
     if beard > 0:                                                                # cut hairs in a third of the pores, and their blur under the skin
-        grow = g.mul(g.xyz(g.attr("sk_beard", "Vector"))[0], g.ramp(g.noise(P, 90.0, 2.0), 0.25, 0.6, 0.55, 1.0))
+        # Keep the shadow between patches of dense stubble, even on the turn of the jaw.
+        floor = .84 if spec["aging"] else .55
+        grow = g.mul(g.xyz(g.attr("sk_beard", "Vector"))[0], g.ramp(g.noise(P, 90.0, 2.0), 0.25, 0.6, floor, 1.0))
         rad = g.math("SQRT", g.add(0.055 ** 2, g.mul(foot_mm, foot_mm, 0.10)))
         dot = g.mul(g.ramp(g.math("DIVIDE", pore_d, rad), 0.4, 1.3, 1.0, 0.0), g.ramp(pore_id, 0.42, 0.48, 1.0, 0.0), g.math("DIVIDE", 0.055, rad), g.math("DIVIDE", 0.055, rad))
         absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(grow, beard, g.add(0.55, g.mul(dot, 3.0)))))
@@ -763,9 +773,9 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     # ---- surface: matte overall, oil on the T zone, relief that is too small to see is added as roughness
     hidden = g.add(g.mul(g.sub(1.0, see1), 0.05), g.mul(g.sub(1.0, see2), 0.04), g.mul(g.sub(1.0, see3), 0.02), g.mul(g.sub(1.0, see4), 0.04))
     wet = g.ramp(eye_r, 0.008, 0.017, 1.0, 0.0)                              # lids and lid margin are a little moist
-    rough = g.add(0.50 + spec.get("rough", 0.0), g.mul(oil, -0.10), g.mul(lips, -0.20), g.mul(wet, -0.08), g.mul(sock, -0.18), hidden,
+    rough = g.add(0.50 + spec.get("rough", 0.0), g.mul(oil, -0.10), g.mul(lips, -0.20 + .18*dry), g.mul(wet, -0.08), g.mul(sock, -0.18), hidden,
                   g.mul(g.sub(g.noise(P, 1300.0, 2.0), 0.5), 0.10), g.mul(blot_mid, 0.13), g.mul(blot_fine, 0.12), g.mul(g.math("MAXIMUM", pit, g.mul(funnel, 0.6)), open_, thinner, g.mul(pore_r, 0.22)))
-    coat = g.add(0.03, g.mul(oil, g.add(0.10, g.mul(blot_mid, 0.12))), g.mul(lips, 0.25), g.mul(wet, 0.22))
+    coat = g.add(0.03, g.mul(oil, g.add(0.10, g.mul(blot_mid, 0.12))), g.mul(lips, 0.25 - .21*dry), g.mul(wet, 0.22))
     rim = g.ramp(g.attr("lid_edge"), 0.0, 0.5, 1.0, 0.12)                       # the lids hold a firm plate: sun does not shine through their edge
     bsdf = g.node("ShaderNodeBsdfPrincipled", subsurface_method="RANDOM_WALK_SKIN",
                   ins={"Base Color": col, "Roughness": rough, "IOR": 1.40, "Subsurface Weight": 1.0,
