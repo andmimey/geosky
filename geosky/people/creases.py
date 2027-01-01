@@ -141,6 +141,8 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         spread = step(d, 0, 15)
         tail = .91 + .38*old + .07*lean + .06*length + .16*step(-lean, .45, 1.)
         along = step(t, -.05 - .40*spread, .22) * step(t, tail, .30)
+        # Let the smile die away while the fold still runs down the cheek.
+        along *= 1 - step(lift, .06, .45) * step(t, .54, .96)
         along *= step(y - back, -6, 1)  # the front of the nose stays smooth
         strength = (base["nasolabial"] + .54 * lift + .14 * frown) * (1 + .09*depth)
         # Short stretches open out where the cheek carries less tension.

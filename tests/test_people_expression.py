@@ -393,6 +393,25 @@ def test_the_lining_of_the_cheeks_closes_in_behind_the_teeth(body):
 
 
 @needs_body
+def test_the_open_mouth_has_a_back(body):
+    """Front rays through the two gaps beside the tongue meet the lining close behind the teeth."""
+    face = body[1]["woman"]
+    f = face.figure
+    q = f.quads[f.faces("mouth_sock")]
+    center = face.rest[face.seam[0]].mean(0)
+    for pose in ("laugh", "surprised", {"jaw_open": 1}):
+        v = (face.upright(face(pose)) - center) / MM
+        a, b, c = v[q[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)].transpose(1, 0, 2)
+        for x in (-20, -16, 16, 20):
+            p = [x, 0, -4]
+            cross = lambda u, v: u[:, 0] * v[:, 2] - u[:, 2] * v[:, 0]
+            weights = np.stack([cross(b-p, c-p), cross(c-p, a-p), cross(a-p, b-p)], 1)
+            hit = (weights > 0).all(1) | (weights < 0).all(1)
+            depth = (weights * np.stack([a[:, 1], b[:, 1], c[:, 1]], 1)).sum(1)
+            assert np.any(depth[hit] / weights[hit].sum(1) < 40)
+
+
+@needs_body
 def test_a_blank_face_is_not_the_bare_one(body):
     """Lids lower over the iris, corners of the mouth a little down, teeth apart behind closed lips, brows still."""
     m, people = body

@@ -107,7 +107,8 @@ def test_a_lean_face_still_laughs_and_grows_old(some):
     for name in ("corner_left", "corner_right", "jaw"):
         plain, thin = ways[0][at[name]].mean(0), ways[2][at[name]].mean(0)
         assert np.linalg.norm(plain - thin) < 1.0, (name, plain, thin)
-    assert max(np.abs(w).max() for w in ways) < 30
+    pocket = np.asarray(m.group("mouth_sock")) > 0                          # its back wall comes forward behind the teeth, out of sight
+    assert max(np.abs(w[~pocket]).max() for w in ways) < 20 and max(np.abs(w[pocket]).max() for w in ways) < 45
 
 
 @needs_body
