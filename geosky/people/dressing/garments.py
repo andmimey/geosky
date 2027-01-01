@@ -110,6 +110,7 @@ LOOK.update(
     oversized=dict(LOOK["tee"], color=(0.37, 0.32, 0.26), line=(0.35, 0.30, 0.24), pitch=0.00085, thick=0.0013),
     shorts=dict(LOOK["trousers"], color=(0.043, 0.063, 0.091), line=(0.06, 0.08, 0.11), twill=0, pitch=0.0004, thick=0.0006),
     tank=dict(LOOK["tee"], color=(0.25, 0.34, 0.35), line=(0.22, 0.31, 0.32), pitch=0.0006),
+    shirt=dict(color=(0.52, 0.66, 0.79), pitch=0.00034, twill=0, rough=0.78, sheen=0.24, relief=0.26, thick=0.00065, line=(0.44, 0.57, 0.69)),
     tailored=dict(LOOK["trousers"], color=(0.045, 0.048, 0.058), line=(0.06, 0.065, 0.078), pitch=0.00043, sheen=0.32),
 )
 
@@ -147,4 +148,15 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
         curves.materials.append(thread(g + "_thread", tone))
         t = bpy.data.objects.new(g + "_thread", curves); bpy.context.scene.collection.objects.link(t)
         made += [ob, t]
+        if style == "shirt":
+            poplin = thread("poplin", k["color"])
+            pearl = thread("button", (0.82, 0.84, 0.85))
+            for name, v, tri in f.shirt():
+                part = mesh(name, v, tri)
+                part.data.materials.append({"edge": curves.materials[0], "button": pearl}.get(name, poplin))
+                if name in ("stand", "fall", "placket"):
+                    rim = part.modifiers.new("turned edge", "SOLIDIFY")
+                    rim.thickness = 0.001
+                    rim.offset = 0.0
+                made.append(part)
     return made

@@ -18,7 +18,7 @@ from geosky.people.shoes import chosen
 from . import shod
 
 OUTFITS = {"everyday": ("trousers", "tee"), "streetwear": ("wide", "oversized"),
-           "athletic": ("shorts", "tank"), "formal": ("tailored", "tee")}
+           "athletic": ("shorts", "tank"), "formal": ("tailored", "shirt")}
 
 SOURCES = ("body.py", "geometry.py", "measure.py", "pattern.py", "timeline.py", "dress.py", "simulate.py")     # what shapes a result
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -415,6 +415,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     # how much narrower the waist is than the chest and hips, beyond what is usual in a man: 0 straight, 1 fully shaped
     curvy = float(np.clip((min(m["bust"], m["hips"]) - m["waist"] - 22) / 6, 0, 1)) * float(np.clip((m["hips"] - m["bust"]) / 4, 0, 1))
     tank, oversized = style == "tank", style == "oversized"
+    shirt = style == "shirt"
+    if shirt:
+        ease, below_hips = 0.088, 0.014
     if tank:
         ease, rib, below_hips = 0.035, 0.014, 0.010
     elif oversized:
@@ -425,6 +428,8 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     quarter = chest / 4
     hps = L["neck"] + 0.012                                         # height of the neck point of the pattern
     x_neck = 1.25 * L["x_neck"] + 0.012                             # the seam of the collar; its inner edge lies ``rib`` nearer
+    if shirt:
+        x_neck -= 0.017
     # a full chest over narrow shoulders gets a dropped shoulder, or the spare width bunches up under the arm
     x_tip = max(L["x_shoulder"] + 0.012, quarter - 0.078)
     if tank:
@@ -465,6 +470,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
         waist += min(0.025, 3 * hollow)
         if girth is not None:                                    # leave room to settle over the high hip
             waist = max(waist, (girth(z_waist - 0.060) + 0.025 * shape) / 4)
+    elif shirt:                                                     # a tight waist catches on a full seat
+        hollow = max(0.70 * m["hips"] - m["waist"], 0) / 100
+        waist += shape * min(0.014, hollow)
     # Leave the last few centimeters straight so the hem does not kick out at the sides.
     knots = [(at_hem, z_hem), (at_hem, z_hem + 0.040), (waist, z_waist), (quarter, z_under)]
     # a waist narrower than the bust is caught there on its way down, with the hem far too high: such a shirt is sewn wide
@@ -484,6 +492,8 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     z_dart = min(L["bust"] - 0.010, z_under - 0.045)
     half = bezier((0, z_hem - dip), (0.45 * at_hem, z_hem - dip), (0.60 * at_hem, z_hem - take), (at_hem, z_hem - take))
     hem = {"front": np.vstack([(half * (-1, 1))[::-1], half[1:]]), "back": line((-at_hem, z_hem), (at_hem, z_hem))}
+    if shirt:                                                       # a longer front over the fly
+        hem["front"][:, 1] -= 0.023 * (1 - (hem["front"][:, 0] / at_hem) ** 2)
     n_side, n_sh = cells(side, h), cells(np.hypot(x_tip - x_neck, hps - z_tip), h)
     # above the chest a front is cut shorter than a back, or the difference folds over below the collar
     short = {"front": 0.013 + 0.021 * curvy, "back": 0.0}
@@ -498,6 +508,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     n_hole = cells(max(map(length, hole.values())), h)
     neck = {k: bezier((x_neck, hps - short[k]), (x_neck - 0.004, hps - 0.62 * d), (0.60 * x_neck, hps - d), (0, hps - d))
             for k, d in (("front", 1.6 * L["x_neck"] + (0.070 if tank else 0.024)), ("back", 0.40 * L["x_neck"] + 0.010))}
+    if shirt:
+        for edge in neck.values():
+            edge[:, 1] += 0.018 * (1 - edge[:, 0] / x_neck)
     g = Garment("tee", style)
     y0, y1 = form.reach(z_hem - 0.02, hps, 0.40)
     if over is not None:
@@ -539,7 +552,7 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     # the collar: a band cut along the curve of the neckline, so that it lies flat on the chest and does not stand up
     ribs = {}
     sh = np.array([x_neck - x_tip, hps - z_tip]); sh /= np.linalg.norm(sh)                    # up the shoulder, to the neck
-    for which in ("front", "back"):
+    for which in (() if shirt else ("front", "back")):
         p = body[which]
         c0 = np.vstack([neck[which], mirror(neck[which])[1:]])[::-1]                       # from right (-x) to left
         way = np.gradient(c0, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True)
@@ -560,8 +573,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
         ribs[which] = r
         g.sew(f"neck {which}", p, "neck", r, "foot", flip=True)
     f, b = body["front"], body["back"]
-    g.sew("rib R", ribs["front"], "end a", ribs["back"], "end a")
-    g.sew("rib L", ribs["front"], "end b", ribs["back"], "end b")
+    if ribs:
+        g.sew("rib R", ribs["front"], "end a", ribs["back"], "end a")
+        g.sew("rib L", ribs["front"], "end b", ribs["back"], "end b")
     for tag, sl in (("L", left), ("R", right)):
         if take:
             back = b.runs[f"side {tag}"] if tag == "L" else b.runs[f"side {tag}"][::-1]                     # from the hem up

@@ -69,6 +69,11 @@ def firmness(g):
             ring = p.uv[p.runs["hem"]]
             d = np.linalg.norm(p.uv[:, None] - ring[None], axis=2).min(axis=1)
             w = np.clip(1.5 - d / 0.02, 0, 1)
+        if g.style == "shirt":
+            if p.name.startswith("sleeve"):                         # last 55 mm form the closed cuff
+                w = np.clip((0.062 - d) / 0.014, 0, 1)
+            elif p.name == "tee front":
+                w = np.maximum(w, np.clip((0.022 - abs(p.uv[:, 0])) / 0.014, 0, 1))
         out.append(w)
     return np.concatenate(out)
 
@@ -159,7 +164,7 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
     leg_mid = lambda z: np.interp(z, zs, mids)
     out = []
     bottom = next((k for k in what if k in ("trousers", "tailored", "wide", "shorts")), None)
-    top = next((k for k in what if k in ("tee", "longtee", "oversized", "tank")), None)
+    top = next((k for k in what if k in ("tee", "longtee", "shirt", "oversized", "tank")), None)
     if bottom:
         L, y0 = m["_levels"], person.pose("dress")[1][person.J["left_leg"], 1]
         under = None if bottom in ("wide", "tailored") else under_belly(v0, legs, m, y0, L["hips"] + 0.03)
@@ -167,7 +172,7 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
                             way=lambda z: crotch_way(person, v0, L["crotch"], z, *((under[1], y0) if under else ()))))
     if top:
         arm = v[np.unique(tris[(person.part[tris] == 1).all(axis=1)])]
-        more = (j[person.J["left_hand"]],) if "longtee" in what else ()
+        more = (j[person.J["left_hand"]],) if top in ("longtee", "shirt") else ()
         out.append(tee(m, form, (j[person.J["left_arm"]], j[person.J["left_elbow"]], arm, *more), (*out[0].info["y"], out[0].info["low"]) if out else None, girth_at,
                        [drop_way(person, v0, m["_levels"]["hips"], m["_levels"]["shoulder"] - 0.02, side) for side in (-1, 1)], front_share(person, v0, tris, m), h=h, style=top))
     return m, out
@@ -530,7 +535,7 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
             data[f"{g.name}_{key}"] = a[key]
         data[f"{g.name}_firm"] = firmness(g)
         fabric = dict(SUITING if g.name == "trousers" else JERSEY)
-        if g.style == "shorts":
+        if g.style in ("shorts", "shirt"):
             fabric.update(fabric="shirting")
         elif g.style == "oversized":
             fabric.update(weight=0.235, bending=4.8e-6)
@@ -541,6 +546,8 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
         job["garments"].append({"name": g.name, "param": fabric, "firm": {"bend": 12, "young-mod": 4, "friction": 1.6} if g.name == "trousers" else {"bend": 1.5}, "press": 12.0, **({"wide": wide} if wide > 1.0 else {}),
                                "grip": fabric["friction"] if g.name == "trousers" else 0.0,       # or they slide off a waist that is not narrower than the hips
                                "slide": 0.0 if g.name != "trousers" else 0.13 if "sit" in poses else fabric["friction"]})    # sitting down, less of it, or they ride up to the knees
+        if g.style == "shirt":
+            job["garments"][-1]["firm"] = {"bend": 8, "young-mod": 2}
         if g.style == "shorts":
             # A pronounced waist holds soft elastic. On straight hips it needs a firmer grip.
             soft = m["waist"] < 0.75 * m["hips"]

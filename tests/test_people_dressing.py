@@ -486,7 +486,7 @@ def test_clothes_alone_or_by_class_use_the_same_outfit_to_find_and_sew(monkeypat
     monkeypatch.setattr(dressing, "find", lambda *a, **kw: asked.append(kw["what"]) or "kept")
     monkeypatch.setattr(dressing, "wear", lambda *a, **kw: asked.append(kw["what"]) or "kept")
     for option, outfit in [([], ("trousers", "tee")), (["everyday"], ("trousers", "tee")), (["streetwear"], ("wide", "oversized")),
-                           (["athletic"], ("shorts", "tank")), (["formal"], ("tailored", "tee"))]:
+                           (["athletic"], ("shorts", "tank")), (["formal"], ("tailored", "shirt"))]:
         asked.clear()
         assert cli.main(["person", "woman", "--clothes", *option]) == 0
         assert asked == [outfit, outfit]
@@ -504,3 +504,37 @@ def test_tank_leaves_room_above_the_seat_on_a_thin_body(people, look):
     side = back.uv[back.runs["side L"]]
     waist = side[np.abs(side[:, 1] - m["_levels"]["waist"]).argmin(), 0]
     assert .90 * tank.info["chest"] < 4 * waist < 2 * np.ptp(back.uv[back.runs["hem"], 0])
+
+
+def test_formal_shirt_has_one_front_and_firm_cuffs(people, drafts):
+    from geosky.people.dressing.dress import cut, firmness
+    from geosky.people.dressing.finish import Finished
+    for look, person in people.items():
+        _, (_, shirt) = cut(person, wardrobe.OUTFITS["formal"], 0.02)
+        front, back, left, right = shirt.pieces
+        assert shirt.info["chest"] < drafts[look][1][1].info["chest"]
+        assert np.ptp(front.uv[front.runs["hem"], 1]) > 0.020
+        a = shirt.arrays()
+        firm = firmness(shirt)
+        for k in (2, 3):
+            sleeve = a["piece"] == k
+            up = a["uv"][sleeve, 1]
+            up = up - up.min()
+            assert up.max() > 0.45
+            assert firm[sleeve][up < 0.045].min() == 1
+            assert firm[sleeve][up > 0.080].max() == 0
+
+        # Use the starting mesh to check that every decoration lands on its piece, even over a dart.
+        d = {"tee_" + k: v for k, v in a.items()}
+        d.update(tee_style="shirt", tee_v=a["start"], body_v=person.pose("sew")[0], body_skin=person.skin)
+        f = Finished(d, "tee")
+        assert np.array_equal(f.neck[0], front.runs["neck"])
+        hem = f.v[f.new[len(front.uv) + np.asarray(back.runs["hem"])], 2]
+        assert min(hem[0], hem[-1]) > hem[len(hem) // 2] + 0.010
+        parts = list(f.shirt())
+        assert sum(name == "button" for name, _, _ in parts) == 9
+        strip = next(v for name, v, _ in parts if name == "placket")
+        assert strip[:, 2].min() > 0.5 and np.ptp(strip[:, 2]) > 0.35
+        stand = next(v for name, v, _ in parts if name == "stand")
+        low, high = np.split(stand, 2)
+        assert np.allclose(np.linalg.norm(high - low, axis=1), 0.030)

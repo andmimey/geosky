@@ -55,7 +55,12 @@ class Finished:
         self.rounds = 0
         self.seam_d = np.full(len(keep), 9.0); np.minimum.at(self.seam_d, new, seam_d)
         self.hem_d = np.full(len(keep), 9.0); np.minimum.at(self.hem_d, new, hem_d)
+        self.buttoned = str(d.get(g + "_style", "")) == "shirt"
         self.corners = self.uv.copy()                                 # of the triangles before they are cut
+        if self.buttoned:
+            self.neck = _neckline(d)
+            self._tails()
+            self._cuffs()
         for _ in range(rounds):
             self._cut()
         if rounds:                                                    # cutting an uneven mesh pulls a seam to and fro
@@ -69,6 +74,53 @@ class Finished:
         for k in range(3):
             np.add.at(nrm, self.tri[:, k], fn)
         self.n = nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+
+    def _tails(self):
+        """Turn the sides up along the draped surface so they stay between trousers and hands."""
+        turned = self.v.copy()
+        for name in ("tee front", "tee back"):
+            k = self.names.index(name)
+            at = np.flatnonzero(self.piece == k)
+            # Both outlines begin with the hem, then the left side up to the dart or armhole.
+            corner = at[1:][self.seam_flat[at[1:]] == 0][0]
+            centre = 0.5 * (self.flat[at[0], 0] + self.flat[corner, 0])
+            low = self.flat[corner, 1]
+            side = at[(at >= corner) & self.d["tee_border"][at]]
+            side = side[:np.argmax(self.flat[side, 1] > low + 0.13) + 1]
+            x, y = self.flat[side].T
+            width = lambda z: np.interp(z, y, x - centre)
+            ids = at[self.flat[at, 1] < low + 0.110]
+            u, v = self.flat[ids].T
+            across = (u - centre) / width(v)
+            z = v + 0.023 * across ** 2 * np.clip((low + 0.110 - v) / 0.080, 0, 1)
+            points, ok = self.onto(k, np.c_[centre + across * width(z), z], 0)
+            turned[self.new[ids[ok]]] = points[ok]
+        self.v = turned
+
+    def _cuffs(self):
+        """Slide a cuff off the heel of the hand. Gather the spare length in two shallow folds above it."""
+        skin = self.d["body_v"][self.d["body_skin"]]
+        for name in ("sleeve L", "sleeve R"):
+            k = self.names.index(name)
+            rim = self.new[(self.piece == k) & (self.hem_flat == 0)]
+            centre = self.v[rim].mean(0)
+            axis = np.linalg.svd(self.v[rim] - centre, full_matrices=False)[2][-1]
+            q = skin - centre
+            q = q[np.linalg.norm(q, axis=1) < 0.085]
+            ids = self.new[self.piece == k]
+            axis *= np.sign((self.v[ids].mean(0) - centre) @ axis)
+            z = q @ axis
+            r = np.linalg.norm(q - z[:, None] * axis, axis=1)
+            # Narrowest slice of the wrist, within reach of the hem.
+            levels = np.arange(0, 0.036, 0.005)
+            lift = min(levels, key=lambda s: np.median(r[abs(z - s) < 0.009]) if np.any(abs(z - s) < 0.009) else np.inf)
+            q = self.v[ids] - centre
+            z = q @ axis
+            out = _unit(q - z[:, None] * axis)
+            take = np.clip((0.150 - z) / 0.100, 0, 1) * lift
+            folds = np.exp(-((z - 0.078 + 0.010 * out[:, 1]) / 0.014) ** 2)
+            folds += 0.7 * np.exp(-((z - 0.125 - 0.016 * out[:, 0]) / 0.019) ** 2)
+            self.v[ids] += take[:, None] * (axis + 0.10 * out) + 0.006 * folds[:, None] * out
 
     def _cut(self):
         """Every triangle into four, and the points moved as Loop has it: the surface becomes round and so do the seams in it.
@@ -198,8 +250,10 @@ class Finished:
                 w = np.array([1 - 2 * w[2], 1 - 2 * w[0], 1 - 2 * w[1]]) if q == 3 else np.where(np.arange(3) == q, 2 * w - 1, 2 * w)
                 at = 4 * at + q
             t = self.tri[at]
-            q = w @ self.n[t]
-            out[i], good[i] = w @ self.v[t] + lift * q / np.linalg.norm(q), True
+            out[i], good[i] = w @ self.v[t], True
+            if lift:
+                q = w @ self.n[t]
+                out[i] += lift * q / np.linalg.norm(q)
         return out, good
 
     def lines(self):
@@ -211,6 +265,8 @@ class Finished:
             lo, hi = uv.min(0), uv.max(0)
             if name.startswith(("front", "back", "tee", "sleeve")):
                 rows = (0.017, 0.0225) if name.startswith(("tee", "sleeve")) else (0.020,)
+                if self.buttoned:
+                    rows = (0.003, 0.052) if name.startswith("sleeve") else (0.006,)
                 low = uv[(self.hem_flat[at] < 1e-9) & (uv[:, 1] < lo[1] + 0.06)]            # the hem itself, straight or curved
                 low = low[np.argsort(low[:, 0])]
                 for up in rows:
@@ -222,12 +278,20 @@ class Finished:
 
     def stitches(self, long=0.0026, space=0.0009, lift=0.00085):
         out = []
-        for k, c in self.lines():
+        lines = self.lines()
+        hems = len(lines)
+        if self.buttoned:
+            k = self.names.index("tee front")
+            x, top = self.flat[self.neck[0][len(self.neck[0]) // 2]]
+            hem = self.flat[self.piece == k, 1].min()
+            for side in (-1, 1):
+                lines.append((k, np.array([[x + side * 0.012, y] for y in (hem + 0.003, top)])))
+        for row, (k, c) in enumerate(lines):
             along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]; total = along[-1]
             starts = np.arange(0, total, long + space)
             s = (starts[:, None] + long * np.array([0.0, 0.15, 0.5, 0.85, 1.0])).ravel()
             pts = np.c_[np.interp(s, along, c[:, 0]), np.interp(s, along, c[:, 1])]
-            p, ok = self.onto(k, pts, lift)
+            p, ok = self.onto(k, pts, lift + (0.0012 if row >= hems else 0))
             up = np.tile([-0.2, 0.9, 1.0, 0.9, -0.2], len(starts))
             flat, _ = self.onto(k, pts, 0.0)
             p = flat + (p - flat) * up[:, None]
@@ -236,15 +300,142 @@ class Finished:
                     out.append(p[5 * i:5 * i + 5])
         return out
 
+    def shirt(self):
+        """The closed front is one piece in the solve. Lay the overlap and buttons on its finished surface."""
+        front, back = self.names.index("tee front"), self.names.index("tee back")
+        neck = self.neck
+        x, top = self.flat[neck[0][len(neck[0]) // 2]]
+        hem = self.flat[self.piece == front, 1].min()
+        y = np.linspace(hem + 0.001, top, round((top - hem) / 0.004))
+        across = np.linspace(-0.015, 0.015, 9)
+        uv = np.stack(np.meshgrid(x + across, y), axis=-1)
+        rim = self.flat[neck[0][::-1]]
+        uv[-1, :, 1] = np.interp(uv[-1, :, 0], rim[:, 0], rim[:, 1])
+        strip, _ = self.onto(front, uv.reshape(-1, 2), 0.0015)
+        yield _sheet("placket", strip.reshape(*uv.shape[:2], 3))
+        for side in (0, -1):
+            yield self._welt(front, uv[:, side], 0.0016)
+        for at in np.linspace(hem + 0.066, top - 0.046, 6):
+            yield self._button(front, x, at, 0.0015)
+        for k in (back, self.names.index("sleeve L"), self.names.index("sleeve R")):
+            lo, hi = self.flat[self.piece == k].min(0), self.flat[self.piece == k].max(0)
+            x = np.arange(lo[0], hi[0], 0.003)
+            y = hi[1] - 0.125 + 0.012 * ((x - x.mean()) / 0.18) ** 2 if k == back else x * 0 + lo[1] + 0.055
+            yield self._welt(k, np.c_[x, y], 0.001)
+            if k != back:
+                yield self._button(k, (lo[0] + hi[0]) / 2, lo[1] + 0.028, 0.0005)
+        ring = self.v[self.new[np.r_[neck[0], neck[1][-2:0:-1]]]]
+        yield from self._collar(np.roll(ring, -(len(neck[0]) // 2), axis=0))
+
+    def _welt(self, k, uv, lift):
+        """A narrow turned edge at the seam."""
+        p, ok = self.onto(k, uv, lift)
+        a, _ = self.onto(k, uv, 0)
+        p, a = p[ok], a[ok]
+        side = _unit(np.cross(np.gradient(p, axis=0), p - a)) * 0.00085
+        return _sheet("edge", np.stack([a - side, p, a + side], axis=1))
+
+    def _button(self, k, x, y, lift):
+        uv = np.array([[x, y], [x + 0.003, y]])
+        p, _ = self.onto(k, uv, lift)
+        q, _ = self.onto(k, uv[:1], lift + 0.001)
+        return _button(p[0], q[0] - p[0], p[1] - p[0])
+
+    def _collar(self, ring):
+        """Roll the collar over a 30 mm stand. Find the outer edge on the shoulders by distance from the roll."""
+        up = np.array([0., 0., 1.])
+        centre = ring.mean(0)
+        way = _unit((ring - centre) * (1, 1, 0))
+        roll = _smooth(ring, True, 7) + 0.030 * up - 0.005 * way
+        # The shoulder drops away sharply at the sides. Follow the neck there, leaving room for a finger.
+        skin = self.d["body_v"][self.d["body_skin"]]
+        skin = skin[np.linalg.norm(skin - centre, axis=1) < 0.16]
+        for i, (p, out) in enumerate(zip(roll, way)):
+            q = skin - p
+            radius = q @ out
+            room = 0.011 ** 2 - np.sum(q * q, axis=1) + radius ** 2
+            near = room > 0
+            shift = (radius[near] + np.sqrt(room[near])).max(initial=-0.015)
+            roll[i] += min(shift, 0.010) * out
+        roll = _smooth(roll, True, 8)
+        roll = ring + 0.030 * _unit(roll - ring)
+        yield _sheet("stand", np.stack([ring, roll])[:, np.r_[0:len(ring), 0]][:, ::-1])
+        yield _button(0.5 * (ring[0] + roll[0]), way[0], ring[-1] - ring[1])
+
+        # Leave the stand showing at centre front. Swing the two points out over the chest.
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.vstack([roll, roll[0]]), axis=0), axis=1))]
+        at = np.linspace(0.012, s[-1] - 0.012, 121)
+
+        def along(curve):
+            return np.stack([np.interp(at, s, np.r_[q, q[0]]) for q in curve.T], axis=1)
+
+        fold, out = along(roll), _unit(along(way))
+        point = np.clip(1 - np.minimum(at - at[0], at[-1] - at) / 0.085, 0, 1)
+        top = np.flatnonzero((self.v[:, 2] > ring[:, 2].min() - 0.08) & (np.linalg.norm(self.v - centre, axis=1) < 0.20))
+        edge = []
+        for p, u, tip in zip(fold, out, point):
+            q = self.v[top] - p
+            side = np.cross(u, up)
+            swing = np.sign(at.mean() - at[len(edge)]) * 0.029 * tip
+            cost = (np.linalg.norm(q, axis=1) - 0.043 - 0.027 * tip) ** 2 + (q @ side - swing) ** 2
+            cost += np.maximum(0.004 - q @ u, 0) ** 2
+            i = top[cost.argmin()]
+            edge.append(self.v[i] + 0.002 * self.n[i])
+        edge = _smooth(np.array(edge), False, 40)
+        rows = [fold, fold + 0.002 * (out + up), fold + 0.004 * out]
+        for t in np.linspace(0.1, 1, 10):
+            rows.append((1 - t) * rows[2] + t * edge + 0.004 * np.sin(np.pi * t) * (out + up))
+        yield _sheet("fall", np.array(rows))
+
+
+def _unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+
+def _sheet(name, grid):
+    """Rows of a strip, joined with triangles."""
+    n, m = grid.shape[:2]
+    i = np.arange(n * m).reshape(n, m)[:-1, :-1].ravel()
+    return name, grid.reshape(-1, 3), np.vstack([np.c_[i, i + 1, i + m], np.c_[i + 1, i + m + 1, i + m]])
+
+
+def _button(p, normal, across):
+    """A shallow rim and a dished face, 11 mm across."""
+    n = _unit(normal)
+    b = _unit(np.cross(n, across))
+    t = np.linspace(0, 2 * np.pi, 25)[:, None]
+    radial = np.cos(t) * np.cross(b, n) + np.sin(t) * b
+    profile = [(0.0, -0.4), (5, -0.2), (5.5, 0.4), (5.5, 2), (5, 2.6), (4, 2.6), (3.5, 2), (0, 1.8)]
+    _, v, tri = _sheet("button", np.array([p + 0.001 * (r * radial + z * n) for r, z in profile]))
+    # Close each ring and make both centres single vertices.
+    ids = np.arange(len(v)).reshape(len(profile), -1)
+    ids[:, -1] = ids[:, 0]
+    ids[[0, -1]] = ids[[0, -1], :1]
+    keep, index = np.unique(ids.ravel(), return_inverse=True)
+    tri = index[tri]
+    return "button", v[keep], tri[(tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2])]
+
+
+def _neckline(d):
+    """Each outline runs from the left shoulder to the right around the neck."""
+    names = list(d["tee_seam_names"])
+    ties, seam = d["tee_ties"], d["tee_seam"]
+    left = ties[seam == names.index("shoulder L")][-1]
+    right = ties[seam == names.index("shoulder R")][0]
+    return [np.arange(a, b + 1) for a, b in zip(left, right)]
+
 
 def above_collar(worn, fade=0.012):
     """How much of each skin vertex may still be moved once the clothes are on: 1 above the collar, 0 from its edge down.
     Bones of the neck and collar that are sculpted afterwards would otherwise come through the cloth."""
     ribs = [i for i, n in enumerate(worn["tee_piece_names"]) if str(n).startswith("rib")] if "tee_piece_names" in worn else []
     skin = np.asarray(worn["body_v"], float)
-    if not ribs:
+    if str(worn.get("tee_style", "")) == "shirt":
+        ring = np.asarray(worn["tee_v"], float)[np.concatenate(_neckline(worn))] + (0, 0, 0.030)
+    elif ribs:
+        ring = np.asarray(worn["tee_v"], float)[np.isin(worn["tee_piece"], ribs)]
+    else:
         return np.ones(len(skin))
-    ring = np.asarray(worn["tee_v"], float)[np.isin(worn["tee_piece"], ribs)]
     away = np.arctan2(*(ring[:, :2] - ring[:, :2].mean(axis=0)).T)
     here = np.arctan2(*(skin[:, :2] - ring[:, :2].mean(axis=0)).T)
     edges = np.linspace(-np.pi, np.pi, 25)                              # the height of the edge, by direction from the middle of the neck
