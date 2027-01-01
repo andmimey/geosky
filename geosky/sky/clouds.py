@@ -393,8 +393,9 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
 
     With ``visibility`` above 0, haze between the camera and the cloud is added inside the
     material: what the camera sees of the cloud is dimmed with distance and replaced by the color
-    of the sky just above the horizon. Only camera rays see this, so it does not change how light
-    moves through the cloud. The extra nodes make a render 1.3 to 1.9 times slower, so switch haze
+    of the sky just above the horizon: at a distance where the haze lets a share t of the light through,
+    the camera gets t of the cloud and 1 - t of that sky color (tools/cloud_haze_check.py measures it). Only
+    camera rays see this, so it does not change how light moves through the cloud. The extra nodes make a render 1.3 to 1.9 times slower, so switch haze
     off (0) for close shots. ``sky_haze`` reads that color from the sky of the scene, which is slower still.
 
     ``fade`` above 0 does something simpler in place of that haze: the camera sees the cloud thinner with distance, down to
@@ -468,13 +469,22 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
     if visibility > 0 and not fade:
         for lobe in lobes:
             link(shown, lobe.inputs["Color"])
+        veiled = math_node("MULTIPLY", sigma, hidden)
         haze = new("ShaderNodeEmission")
-        link(math_node("MULTIPLY", sigma, hidden), haze.inputs["Strength"])
+        link(veiled, haze.inputs["Strength"])
         (_sky_glow if sky_haze else _horizon_glow)(mat, haze.inputs["Color"])
+        # The light of the cloud that the haze hides has to end there. A scattering node with a darker color only scatters
+        # less: the ray would go deeper into the cloud, find as much of its light as before and gather more haze on the way.
+        lost = new("ShaderNodeVolumeAbsorption")
+        lost.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+        link(veiled, lost.inputs["Density"])
+        veil = new("ShaderNodeAddShader")
+        link(haze.outputs[0], veil.inputs[0])
+        link(lost.outputs[0], veil.inputs[1])
         # Cycles skips the side of a mix that has no weight, so other rays never work out the color.
         pick = new("ShaderNodeMixShader")
         link(direct, pick.inputs["Fac"])
-        link(haze.outputs[0], pick.inputs[2])
+        link(veil.outputs[0], pick.inputs[2])
         both = new("ShaderNodeAddShader")
         link(result.outputs[0], both.inputs[0])
         link(pick.outputs[0], both.inputs[1])
