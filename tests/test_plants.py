@@ -94,7 +94,9 @@ def test_nothing_jumps_as_a_plant_grows(name):
         a = grow(name, age=age)
         # near enough to draw every shoot of a climber. What is left out of a distant one is in test_climbers.py
         view = Eyes.filling(*a.bounds(), pixels=6000 if species.SPECIES[name]["form"] == "climber" else 400)
-        size = max(np.linalg.norm(a.bounds()[1] - a.bounds()[0]), 1.3)    # a young vine is small and grows two meters a year
+        size = np.linalg.norm(a.bounds()[1] - a.bounds()[0])
+        if species.SPECIES[name]["form"] == "climber":
+            size = max(size, 1.3)    # a young vine is small and grows two meters a year
         old = body(a, view)
         for step, most in ((0.1, 0.2), (0.01, 0.025), (0.001, 0.004)):
             new = body(grow(name, age=age + step), view)
