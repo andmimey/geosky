@@ -42,7 +42,7 @@ class HairParams(ParamSet):
     style: str = P("crop", doc="crop: short, longer on top, tapered at the sides. buzz: clipped to a few millimeters. coily: tight coils cut round. "
                    "edged: short coils with a straight clipped line. ponytail, bun: tied behind the head. slick: combed back, short. "
                    "lob: parted, soft waves to the collarbone. layers: long, in layers, with a parted fringe. textured: a broken-up crop, tapered. side part: combed over from a parting, tapered. "
-                   "swept back: grown out and combed back. curly top: curls on top, short sides. bob: parted, to the chin, swept back on one side. long: parted, over the shoulders. "
+                   "swept back: grown out and combed back. curly top: curls on top, short sides, buzzed above 0.45 baldness. bob: parted, to the chin, swept back on one side. long: parted, over the shoulders. "
                    "shag: many layers and a parted fringe; tousled is an older name for it. curls: loose curls to the chin. pixie: short and soft, over the top of the ears, close at the nape.", group="cut", choices=list(STYLES))
     length: float = P(30.0, 5.0, 60.0, "Length of the hair on top of a crop, in millimeters.", "cut")
     sides: float = P(0.34, 0.1, 1.0, "Length over the ears against the top, in a crop. 0.15 is clipped short, 0.6 grown out.", "cut")
@@ -826,6 +826,8 @@ def _scalp(rng, skin, line, params, bare):
     near = wide.copy()
     near[np.unique(skin.triangles[wide[skin.triangles].any(1)])] = True
     near &= ~bare
+    if params.style == "curly top" and params.bald > .45:
+        params = replace(params, style="buzz")
     style = params.style
     classic = params.classic and style in ("bob", "long")
     new = haircut.settings(params) if not classic and style in haircut.CUTS else None
@@ -835,7 +837,11 @@ def _scalp(rng, skin, line, params, bare):
     more = 6.0 if close else 1.0                                         # closer roots along the parting, so that it stays a thin line
     root, normal, p = skin.scatter(rng, near, {"crop": 250, "buzz": 330, "coily": 120, "edged": 225, "ponytail": 170, "bun": 170, "slick": 190}.get(style, 230 if short else 150) * params.density * more)
     if close:
-        keep = rng.random(len(p)) < (1 + (more - 1) * part.near(p)) / more
+        density = part.near(p)
+        if style == "curls":                                             # a strip of locks combed back over the end of the part
+            gap = np.hypot(part.beside(p), .55 * (p[:, 1] - part.end - .029))
+            density = np.maximum(density, np.exp(-(gap / .016) ** 2))
+        keep = rng.random(len(p)) < (1 + (more - 1) * density) / more
         root, normal, p = root[keep], normal[keep], p[keep]
     inside, front, burning, nape = line(p)
     fade = max(params.fade, 24.0) if style in TIED else params.fade      # pulled back, nothing covers the line
@@ -863,7 +869,18 @@ def _scalp(rng, skin, line, params, bare):
         if style != "slick":                                             # wet hair stays where the comb left it
             points = _loose(rng, skin, line, params, points, root, normal, p, inside)
     elif new:
+        if style == "textured":
+            params = replace(params, layers=.55 * params.layers, tufts=.72 * params.tufts)
         points = haircut.grow(rng, skin, line, params, root, normal, p, _upright, _gather)
+        if style == "textured":
+            # At the back, grade by height and how far the skull has turned away from the top.
+            depth = (line.crown[2] - p[:, 2]) / line.size
+            back = step((p[:, 1] - line.ear_y) / line.size, -.025, .045)
+            down = depth + .55 * np.maximum((p[:, 1] - line.crown[1]) / line.size, 0)
+            limit = np.interp(down, [0, .035, .080, .145, .210], [42, 30, 14, 8, 4]) * MM
+            length = np.linalg.norm(np.diff(points, axis=1), axis=2).sum(1)
+            trim = back * np.maximum(1 - limit / np.maximum(length, MM), 0)
+            points = haircut.along(points, (1 - trim[:, None]) * np.arange(points.shape[1]))
     elif style in COILS:
         points = _coily(rng, skin, line, params, root, normal, p, inside)
     else:

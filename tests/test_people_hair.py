@@ -328,3 +328,27 @@ def test_the_shell_of_a_clipped_head_covers_the_skin():
     near = hair.Nearest(figure.rest[head])(v)[1][:, 0]
     over = ((v - figure.rest[head][near]) * normal[near]).sum(1)[~edge.astype(bool)]
     assert np.percentile(over, 1) > 1.5 * MM
+
+
+def test_textured_crop_loses_weight_down_the_back(person, grown):
+    p = grown("textured").points
+    skin = person.vertices[person["skin"]]
+    x, y, z = ((p[:, 0] - skin[skin[:, 2].argmax()]) @ person.turned().T / MM).T
+    length = np.linalg.norm(np.diff(p, axis=1), axis=2).sum(1) / MM
+    back = (np.abs(x) < 32) & (y > 0)
+    median = [np.median(length[back & (np.abs(z + d) < 10)]) for d in range(0, 161, 20)]
+    assert median[0] > 30 and median[4] < 14 and median[-1] < 8
+    assert all(0 < a - b < 15 for a, b in zip(median, median[1:]))
+
+
+def test_curls_cover_the_end_of_the_part(person, grown):
+    skin = person.vertices[person["skin"]]
+    root = grown("curls").points[:, 0]
+    x, y, z = ((root - skin[skin[:, 2].argmax()]) @ person.turned().T / MM).T
+    assert ((np.abs(x - 8) < 10) & (y > 32) & (y < 58) & (z > -55)).sum() > 700
+
+
+def test_curly_top_is_clipped_after_heavy_loss(person):
+    params = hair.HairParams(style="curly top", bald=.7, density=.2)
+    p = hair.grow(person, params=params)[0].points
+    assert np.percentile(np.linalg.norm(p[:, -1] - p[:, 0], axis=1), 99) < 8 * MM

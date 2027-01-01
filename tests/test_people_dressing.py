@@ -490,3 +490,17 @@ def test_clothes_alone_or_by_class_use_the_same_outfit_to_find_and_sew(monkeypat
         asked.clear()
         assert cli.main(["person", "woman", "--clothes", *option]) == 0
         assert asked == [outfit, outfit]
+
+
+@pytest.mark.parametrize("look", ["woman", "man"])
+def test_tank_leaves_room_above_the_seat_on_a_thin_body(people, look):
+    from geosky.people import traits
+    from geosky.people.dressing.body import Person
+    from geosky.people.dressing.dress import cut
+    thin = dict(waist_width=-1.65, hip_width=-1.25, chest_depth=-1.65, arm_depth=-1.3, belly_depth=-1.75)
+    person = Person(identity=traits.design(people[look].m, {**traits.LOOKS[look], **thin}, seed=3, variety=.5))
+    m, (_, tank) = cut(person, ("shorts", "tank"), .02)
+    back = tank.pieces[1]
+    side = back.uv[back.runs["side L"]]
+    waist = side[np.abs(side[:, 1] - m["_levels"]["waist"]).argmin(), 0]
+    assert .90 * tank.info["chest"] < 4 * waist < 2 * np.ptp(back.uv[back.runs["hem"], 0])

@@ -460,6 +460,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
         waist = 0.5 * (quarter + at_hem)
     elif tank:
         waist = max((m["waist"] / 100 + 0.075) / 4, quarter * 0.83)
+        # Over a very hollow back, a deep waist curve catches on the seat.
+        hollow = max(0.64 * m["hip_back_width"] - m["waist_back_width"], 0) / 100
+        waist += min(0.025, 3 * hollow)
         if girth is not None:                                    # leave room to settle over the high hip
             waist = max(waist, (girth(z_waist - 0.060) + 0.025 * shape) / 4)
     # Leave the last few centimeters straight so the hem does not kick out at the sides.
