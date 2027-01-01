@@ -107,6 +107,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     ground_obj = None
     river, stage = None, (0.0, 0.0)
     wood, stones = [], []             # what a drop of water can land on
+    loose = []                        # every rock, for people to keep clear of
+    asked, bodies = spec["water"].get("body", []), []          # ponds, lakes and the sea
+    if asked:
+        from .water import body
 
     def timed(label):
         class _T:
@@ -121,7 +125,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if spec["terrain"] is not None:
         from .ground import terrain
         with timed("terrain"):
-            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"), until=terrain_until)
+            res = terrain.build(spec["terrain"], seed=seed, collection=scene.collection("terrain"), until=terrain_until,
+                                change=(lambda land: bodies.extend(body.plan(asked, land, seed))) if asked else None)
         sampler = res.get("sampler")
         ground_obj = res["objects"][0]
         report["parts"]["terrain"] = res["report"]
@@ -138,14 +143,20 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         report["parts"]["island"] = res["report"]
         if spec["grass"] is None:
             report["notes"].append("the island's top is bare without grass: add \"grass\": {\"preset\": \"meadow\"}")
+    elif asked:
+        bodies = body.plan(asked, None, seed)                   # the open sea
     elif spec["grass"] is None or spec.get("ground") is not None:
         ground_obj = scene.add_ground(**(spec.get("ground") or {}))
     height_at = (lambda x, y: sampler.height_at(x, y)) if sampler is not None else None
     # where there is ground at all: an island has an edge
     on_ground = getattr(sampler, "on_turf", None)
+    if asked and not bodies:
+        report["notes"].append("water: ponds on a floating island are not made yet, so there is none")
+    if bodies and sampler is not None:
+        spec["trees"] = _out_of_water(spec["trees"], sampler, report["notes"])
 
     # ---- trees
-    exclusions = []
+    exclusions, grown = [], []
     if spec["trees"]:
         from .trees import sim, tree
         env = sim.Environment(ground_at=height_at)
@@ -219,12 +230,64 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                                   collection=scene.collection("rocks"))
                 rock_reports.append(res["report"])
                 stones.append(res["objects"][0])
+                loose.extend(res["objects"])
                 if subject:
                     subjects.extend(res["objects"])
         report["parts"]["rocks"] = rock_reports
 
+    # ---- plants that are neither trees nor grass
+    standing = None
+    if spec["plants"]:
+        from .plants import build as plants
+        with timed("plants"):
+            standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"],
+                                    [(t, res, tspec) for tspec, (t, res) in zip(spec["trees"], grown)])
+            for entry, plant in zip(spec["plants"], standing.plants):
+                if entry.get("copies"):
+                    plant.copies = _copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed)
+                    plant.report["copies"] = len(plant.copies)
+        subjects.extend(standing.objects)
+        exclusions.extend(standing.feet)
+        report["parts"]["plants"] = standing.reports
+
+    # ---- people: where they are, before the cameras that may look at them
+    people = None
+    if spec["people"]:
+        with timed("people_place"):
+            people = _people(spec, seed, sampler, on_ground, wood, stones, loose, report["notes"], standing.feet if standing else ())
+            people.place()
+        if not subjects or any(e.get("subject") for e in spec["people"]):
+            framed = [p for p in people.people if not subjects or spec["people"][p.entry].get("subject")]
+            subjects = subjects + _box_of(people, framed) if framed else subjects
+
     # ---- cameras first, so grass can be limited to what is seen
-    cameras = _cameras(spec, subjects, ground_obj, height_at, report, river, stage, camera_pins)
+    eye_on = (lambda x, y: np.maximum(height_at(x, y), sampler.water_at(x, y))) if bodies and sampler is not None else height_at
+    cameras = _cameras(spec, subjects, ground_obj, eye_on, report, river, stage, camera_pins, people)
+    for obj in [o for o in bpy.data.objects if o.name.startswith("geosky_people_box")]:
+        bpy.data.objects.remove(obj)
+    subjects = [o for o in subjects if _alive(o)]
+    if standing is not None:
+        with timed("plants_draw"):
+            standing.draw([c[0] for c in cameras], spec["render"].get("resolution", (1280, 960)))
+    if people is not None:
+        with timed("people"):
+            views = _views(cameras, spec)
+            people.place(views)
+            people.face_to({name: v.place for name, v in views.items()})
+            people.grade(views.values())
+            report["parts"]["people"] = people.build(scene.collection("people"))
+            _aim_again(cameras, people, report)
+
+    # ---- the loose stones of a desert, real ones where a camera is near
+    if spec["terrain"] is not None and land.cover == "desert":
+        from .ground import terrain_stones
+        with timed("stones"):
+            report["parts"]["terrain"]["stones"] = terrain_stones.build(land, sampler, ground_obj, list(_views(cameras, spec).values()), seed,
+                                                                        [e[:3] for e in exclusions], scene.collection("terrain"))
+
+    # ---- ponds, lakes and the sea, with a surface fitted to the first camera
+    with timed("water"):
+        pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]
 
     # ---- grass
     if spec["grass"] is not None:
@@ -238,11 +301,13 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         else:
             _grass_season(g, spec["season"], grass)
         # no grass under a trunk, and thinner grass in the shade of a crown
+        if bodies and ground_obj is not None:
+            g.setdefault("density_map", "geosky_dry")
         keep_out = list(g.get("exclude", []))
         for x, y, r, crown in exclusions:
             keep_out.append({"x": x, "y": y, "radius": r, "falloff": 0.3})
             keep_out.append({"x": x, "y": y, "radius": 0.3 * crown, "falloff": 0.5 * crown, "strength": 0.6})
-        g["exclude"] = keep_out
+        g["exclude"] = keep_out + (people.made.get("feet", []) if people is not None else [])
         if "view" not in g and "focus" not in g and cameras:
             g["view"] = cameras[0][0].name
         with timed("grass"):
@@ -281,6 +346,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     # ---- where a drop of water goes
     if spec["water"]["drop"]:
         report["parts"]["water"] = _drops(spec, wood, stones, sampler, river, cameras, report["notes"])
+    if bodies:
+        report["parts"]["water"] = report["parts"].get("water", []) + pools
+        report["notes"] += [f"water.{i}: {n}" for i, one in enumerate(pools) for n in one["notes"]]
 
     # ---- output
     if out_dir:
@@ -300,6 +368,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             with timed("render"):
                 for cam_obj, cam_spec in cameras:
                     path = os.path.join(out_dir, f"{cam_spec['name']}.png" if frame is None else f"{cam_spec['name']}_{frame:04d}.png")
+                    if people is not None and people.near:
+                        report["parts"]["people"].setdefault("near", {})[cam_spec["name"]] = people.view(cam_obj, res_xy)
                     render.still(path, camera=cam_obj)
                     report["images"][cam_spec["name"]] = {"path": path, **render.image_stats(path)}
                     paths.append(path)
@@ -307,6 +377,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 sheet = os.path.join(out_dir, "sheet.png")
                 render.contact_sheet(paths, sheet, labels=[c[1]["name"] for c in cameras])
                 report["images"]["sheet"] = {"path": sheet}
+        if people is not None and people.near and (save_blend or spec["export"]) and (not do_render or len(cameras) > 1):
+            people.view(cameras[0][0], res_xy)                            # what is saved is ready for the main camera
         if save_blend:
             blend = os.path.join(out_dir, f"{spec['name']}.blend")
             bpy.ops.wm.save_as_mainfile(filepath=blend, compress=True)
@@ -462,6 +534,29 @@ def _drops(spec: dict, wood: list, stones: list, sampler, river, cameras: list, 
     return out
 
 
+def _out_of_water(trees: list, sampler, notes: list) -> list:
+    """The trees without those that were scattered into water. A tree placed there by hand stays, with a note."""
+    kept = []
+    for t in trees:
+        x, y = t["position"][:2]
+        deep = float(sampler.water_at(x, y) - sampler.height_at(x, y))
+        if deep > 0.0 and t.get("scattered"):
+            continue
+        if deep > 0.3:
+            notes.append(f"{t['name']} stands in {deep:.1f} m of water")
+        kept.append(t)
+    if len(kept) < len(trees):
+        notes.append(f"{len(trees) - len(kept)} of the scattered trees would have stood in water and were left out")
+    return kept
+
+
+def _picture_size(spec: dict, quality: str | None) -> tuple[int, int]:
+    """Pixels of the finished pictures."""
+    r = spec["render"]
+    scale = render.QUALITY.get(quality or r.get("quality", "preview"), render.QUALITY["preview"])[1]
+    return tuple(int(v * scale) for v in r.get("resolution", (1280, 960)))
+
+
 def _show_obstacle(shape: dict) -> None:
     """Draw an obstacle as a plain gray solid, so that renders show what the trees answered."""
     kind = shape.get("type")
@@ -510,8 +605,117 @@ def _over_river(river, stage, height: float, ahead: float) -> tuple[list, list]:
     return location, target
 
 
+def _alive(obj) -> bool:
+    try:
+        return bool(obj.name)
+    except ReferenceError:
+        return False
+
+
+def _people(spec: dict, seed: int, sampler, on_ground, wood: list, stones: list, loose: list, notes: list, feet=()):
+    """The people of a scene, on ground that is free of trunks, low branches, rocks, water and the plants whose ``feet`` are given."""
+    from mathutils.bvhtree import BVHTree
+
+    from .people import cast, figures
+
+    trunks, branches = [], []
+    for sk in wood:
+        pos, radius = np.asarray(sk.pos, float), np.asarray(sk.radius, float)
+        trunks.append((pos[0, 0], pos[0, 1], float(radius[0]) * 1.5))
+        low = (pos[:, 2] < pos[0, 2] + 8.0) & (radius > 0.004)
+        branches.append(np.column_stack([pos[low], radius[low]]))
+    bpy.context.view_layer.update()
+    circles = []
+    for obj in loose:
+        corners = np.array([obj.matrix_world @ Vector(c) for c in obj.bound_box])
+        if np.ptp(corners[:, 2]) > 0.04:
+            circles.append((*corners[:, :2].mean(0), 0.25 * float(np.ptp(corners[:, 0]) + np.ptp(corners[:, 1]))))
+    circles += [(x, y, max(foot, reach)) for x, y, foot, reach in feet]
+    for ob in spec["obstacles"]:
+        s = ob["shape"]
+        if s.get("type") in ("box", "sphere", "cylinder"):
+            x, y = (s.get("center") or s.get("base"))[:2]
+            size = s.get("size")
+            circles.append((x, y, 0.5 * math.hypot(size[0], size[1]) if size else float(s["radius"])))
+    site = cast.Site(sampler, trunks, circles, np.concatenate(branches) if branches else None, on_ground)
+
+    def named(person, kind, things):
+        part, _, index = str(person.on).partition(".")
+        if part != kind or not index.isdigit() or int(index) >= len(things):
+            raise ValueError(f'{person.name} is {person.pose}ing on {person.on!r}: name one of this scene, such as "{kind}.0"')
+        return things[int(index)]
+
+    def seat(person):
+        rock = named(person, "rocks", stones)
+        tree = BVHTree.FromObject(rock, bpy.context.evaluated_depsgraph_get())
+        back, matrix = rock.matrix_world.inverted(), rock.matrix_world
+        corners = np.array([matrix @ Vector(c) for c in rock.bound_box])
+        top = float(corners[:, 2].max()) + 1.0
+
+        def height(x, y):
+            ground = float(site.height(x, y))
+            hit = tree.ray_cast(back @ Vector((x, y, top)), (back.to_3x3() @ Vector((0, 0, -1))).normalized())
+            return max(float((matrix @ hit[0]).z), ground) if hit[0] is not None else ground
+        return cast.seat_on(height, site.height, corners[:, :2].min(0), corners[:, :2].max(0), None if person.facing != person.facing else person.facing)
+
+    def trunk(person):
+        sk = named(person, "trees", wood)
+        return cast.against(np.asarray(sk.pos, float), np.asarray(sk.radius, float), np.asarray(sk.order) == 0, person, site)
+
+    return figures.Stage(spec["people"], seed, site, notes, seat, trunk)
+
+
+def _box_of(people, framed: list) -> list:
+    """A box as large as these people, for a camera to frame before they are built."""
+    lo, hi = people.box(framed)
+    data = bpy.data.meshes.new("geosky_people_box")
+    data.from_pydata([(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])], [], [(0, 1, 3, 2), (4, 5, 7, 6)])
+    obj = bpy.data.objects.new("geosky_people_box", data)
+    bpy.context.scene.collection.objects.link(obj)
+    return [obj]
+
+
+def _views(cameras: list, spec: dict) -> dict:
+    """What each camera sees, for deciding how finely people are drawn."""
+    from .people import cast
+    bpy.context.view_layer.update()
+    size = spec["render"].get("resolution", (1280, 960))
+    return {entry["name"]: cast.View.of(entry["name"], obj.matrix_world.translation, np.array(obj.matrix_world)[:3, :3], obj.data.lens, size,
+                                        obj.data.sensor_width, (obj.data.shift_x, obj.data.shift_y)) for obj, entry in cameras}
+
+
+def _toward(cam: dict, people) -> tuple[list, list]:
+    """Where a camera stands and looks that has a person to look at: ``distance`` meters from the face, or from the middle of the
+    figure with ``"part": "figure"``, on the side the person faces unless there is an ``azimuth``."""
+    person = people.find(cam["look_at"])
+    target = np.asarray(people.point(person, "figure" if cam.get("part") == "figure" else "face"), float)
+    if "location" in cam:
+        place = list(cam["location"])
+        if len(place) == 2:
+            place.append(float(people.site.height(*place)) + float(cam.get("eye_height", 1.6)))
+        return place, list(target)
+    away = float(cam.get("distance", 5.0 if cam.get("part") == "figure" else 0.8))
+    bearing, up = math.radians(float(cam.get("azimuth", person.facing + 18.0))), math.radians(float(cam.get("elevation") or 2.0))
+    place = target + away * np.array([math.sin(bearing) * math.cos(up), math.cos(bearing) * math.cos(up), math.sin(up)])
+    place[2] = max(place[2], float(people.site.height(*place[:2])) + 0.15)
+    return [float(v) for v in place], [float(v) for v in target]
+
+
+def _aim_again(cameras: list, people, report: dict) -> None:
+    """A face is a little elsewhere once its person has turned to look: point the cameras that look at people again."""
+    people.posed.clear()
+    for obj, entry in cameras:
+        if isinstance(entry.get("look_at"), str):
+            place, target = _toward(entry, people)
+            obj.location = Vector(place)
+            obj.rotation_euler = (Vector(target) - Vector(place)).to_track_quat("-Z", "Y").to_euler()
+            if obj.data.dof.use_dof and "distance" not in entry["depth_of_field"]:
+                obj.data.dof.focus_distance = (Vector(target) - Vector(place)).length - 0.05
+            report["parts"]["cameras"][entry["name"]]["location"] = [round(v, 2) for v in obj.location]
+
+
 def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict, river=None, stage=(0.0, 0.0),
-             pins: dict | None = None) -> list:
+             pins: dict | None = None, people=None) -> list:
     """Create one camera per entry of ``cameras``. Returns ``[(object, entry), ...]``."""
     res = spec["render"].get("resolution", (1280, 960))
     bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y = int(res[0]), int(res[1])
@@ -528,6 +732,10 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict, ri
         if along:
             loc, target = _over_river(river, stage, float(cam.get("height", 120.0)), float(cam.get("ahead", 1500.0)))
             obj = scene.look_at(loc, target, lens=lens, name=name)
+        elif isinstance(cam.get("look_at"), str):
+            if people is None:
+                raise ValueError(f"camera {cam['name']!r} looks at {cam['look_at']!r}, but the scene has no people")
+            obj = scene.look_at(*_toward(cam, people), lens=lens, name=name)
         elif "location" in cam:
             target = cam.get("look_at") or (list(_center(subjects)) if subjects else [0.0, 0.0, 1.5])
             loc = list(cam["location"])

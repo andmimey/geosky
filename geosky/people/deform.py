@@ -167,6 +167,8 @@ def _apply(q, v):
 
 #: The shoulder blade's share of raising an arm: for small turns from the unposed arm, and how fast that wears off per radian.
 LIFT, LIFT_EASES = 0.33, 0.077
+#: Degrees that a shoulder sinks further when its arm hangs. Without it all shoulders look padded. It is gone at the unposed height of the arm.
+SINK = 6.0
 #: Its turn to the front, in radians, when the arm goes from straight out to straight ahead.
 REACH = 0.22
 
@@ -206,6 +208,7 @@ class Carriers:
 
     def share(self, rotations):
         """The same pose (..., 64, 3), with the shoulder blades taking their part of what the arms do."""
+        from .relief import hanging
         rotations = np.array(rotations, float)
         for shoulder, arm, out, along in self.arms:
             local = lambda i: _quaternion(np.einsum("mn,...n->...m", self.orient[i], rotations[..., i, :]))
@@ -215,7 +218,7 @@ class Carriers:
             # 0 for an arm straight down; round there, so that an arm swinging past the hip does not jerk its shoulder
             raised = lambda z: np.sqrt(np.arccos(np.clip(-z, -1.0, 1.0)) ** 2 + 0.07)
             more = raised(points[..., 2]) - raised(along[2])
-            lift = LIFT * more - LIFT_EASES * more * more
+            lift = LIFT * more - LIFT_EASES * more * more - np.radians(SINK) * hanging(points[..., 2], along[2])
             ahead = REACH * (along[1] - points[..., 1])
             zero = np.zeros_like(lift)
             blade = _product(_quaternion(np.stack([zero, -out * lift, zero], -1)), _quaternion(np.stack([zero, zero, -out * ahead], -1)))
@@ -270,12 +273,18 @@ class Deformer:
     2 and 3, and ``hinges`` names the joints that get them (``knee`` and ``elbow``, both sides)."""
 
     def __init__(self, model, identity=None, mush: int = 12, contact: bool = True, keep_volume: bool = True,
-                 hinges=("knee", "elbow", "hip"), margin: float = 0.0005, carriers: bool = True):
+                 hinges=("knee", "elbow", "hip"), margin: float = 0.0005, carriers: bool = True, relief: bool = True):
         self.model, self.identity = model, identity
         self.steps, self.use_contact, self.keep_volume, self.margin = int(mush), contact, keep_volume, margin
         m = model
         bind, joints = m.shape(identity)
         self.bind = bind
+        self.relief = None
+        if relief and carriers and self.steps:                                   # a rough body goes without
+            if getattr(m, "_relief", None) is None:
+                from .relief import Relief
+                m._relief = Relief(m)
+            self.relief = m._relief, m._relief.amounts(np.asarray(bind, float), np.asarray(joints, float))
         self.table = neighbors(m.quads, m.nv)
         # where more than one joint has a say: 0 on rigid stretches, 1 around joints; never on the head
         mixed = smooth((1.0 - m.w_val.max(axis=1))[:, None].astype(F), self.table, 6)[:, 0]
@@ -392,6 +401,8 @@ class Deformer:
             v = m.skin(bind, Rd, t)
         if self.steps:
             v = self._mush(v)
+        if self.relief:
+            v = self.relief[0](v, posed, self.relief[1])
         if self.use_contact:
             for h in self.hinges:
                 v = self._fold(v, posed, h)

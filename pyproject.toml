@@ -18,4 +18,4 @@ geosky = "geosky.cli:main"
 include = ["geosky*"]
 
 [tool.setuptools.package-data]
-"geosky.people" = ["*.npz"]
+"geosky.people" = ["*.npz", "*.json"]

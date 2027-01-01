@@ -1,6 +1,6 @@
 # geosky
 
-Trees, clouds, grass, terrain and rocks for Blender, grown from a text file.
+Trees, cacti, ivy, clouds, grass, terrain and rocks for Blender, grown from a text file.
 
 There is no interface. A person or an AI agent writes down what the scene should hold, geosky
 builds it in Blender, renders it, and reports back what it made. The agent looks at the picture
@@ -44,7 +44,7 @@ its life, an oak through a year, a valley being cut by its river.
 
 ## Start
 
-You need Blender (tested with 5.3) on your path, and Python 3.10 or later with NumPy.
+You need Blender 5.0 or later (tested with 5.3) on your path, and Python 3.10 or later with NumPy.
 
 ```
 git clone https://github.com/andmimey/geosky
@@ -52,6 +52,7 @@ cd geosky && pip install -e .
 
 geosky doctor                        # finds Blender and says which version
 geosky tree english_oak --age 30     # one tree, four views and a report
+geosky plant saguaro --age 130       # one cactus
 geosky build examples/meadow.json    # a whole scene
 ```
 
@@ -62,14 +63,18 @@ words about anything that looks off. If Blender is somewhere else, set `GEOSKY_B
 ### The compiled core
 
 The slowest loops also exist in Rust, in `native/`. They are optional: geosky does everything
-without them, and gives the same trees, land, rocks, grass and clouds, number for number. To build
-them, install [Rust](https://rustup.rs) 1.88 or later and run
+without them except sewing clothes, and gives the same trees, land, rocks, grass and clouds, number
+for number. To build them, install [Rust](https://rustup.rs) 1.88 or later (on Windows it asks for the
+C++ build tools of Visual Studio as well: say yes) and run
 
 ```
 geosky native                        # about 20 seconds; the first time it downloads the crates it needs
 ```
 
-One build serves your own Python and Blender's. `geosky doctor` says whether the core is in use, and
+One build serves your own Python and Blender's on the same system; Windows and Linux (WSL too) each
+need their own. Clothes are draped outside Blender, by the Python that runs `geosky`, so where geosky runs in
+WSL the core built there is enough and Blender on Windows only opens the finished file. (The build on
+Windows itself has not been tried.) `geosky doctor` says whether the core is in use, and
 `GEOSKY_NATIVE=0` switches it off. Build again after you update geosky. The build is tuned to the
 processor it runs on; add `--portable` for a file that also runs on other machines with the same system.
 
@@ -95,12 +100,18 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Bark | 21 kinds | `geosky/trees/bark*.py` |
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
-| Grass and wildflowers | lawn, park, meadow, dry field, wild | `geosky/ground/grass*.py` |
-| Terrain | flat, meadow, hills, mountains, river valley, dunes, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
+| Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
+| Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
+| Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
+| Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |
-| Water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
+| Ponds, lakes, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon; waves and surf that move with time | `geosky/water/` |
+| Drops of water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
+
+`geosky environments` lists them by where they belong: forest, meadow, mountain, desert, tundra, wetland, coast, ocean, city.
+`"environment": "desert"` in a scene file fills in the ground, the sky and the ground cover you leave out.
 
 `geosky presets` lists them, `geosky params <part>` explains every parameter, and
 [`docs/reference.md`](docs/reference.md) has all of it on one page.
@@ -151,6 +162,8 @@ Each part can be built at one moment and filmed through many.
 | Trees | `age` is the year and `season`, from 0 to 1, the day of the year, by each species' own calendar. `litter` shows the leaves and dead branches that came down |
 | Clouds | `time`, in minutes of the cloud's life: turrets rise, roll over, fray and are replaced; high sheets drift and slide over themselves |
 | Grass | `wind_time`, in seconds: a gust crosses the field and the grass springs back |
+| Cacti and succulents | `age`, in years, and `season`: arms bud, pads grow on pads, pleats fill after rain, flowers open |
+| Climbers | `age`, in years: shoots find their way over what they grow on, hold on and thicken. `season`: leaves come, turn and fall, wisteria flowers |
 | Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss. `wear` goes on from there until the rock is a ball, and `greenery` covers it |
 | Terrain | `age` of a `river_valley`: the river cuts its valley, worked out by erosion |
 
@@ -168,15 +181,21 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 ## People (experimental)
 
 A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes, hair,
-nails and toes. No clothes yet: until then they wear a plain dark suit (`--bare` leaves it off).
+nails and toes. They wear a plain dark suit (`--bare` leaves it off), or real clothes: `--clothes` sews them to the body's own measures, by class: `everyday`, `streetwear`, `athletic`, `formal` (a button shirt and tailored trousers) or `suit`. The seed picks their colors, or you do: `--colors navy`.
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
 geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
 geosky person woman --expression laugh
+geosky person woman --hair coily
+geosky person man --age 70           # the same man, older: face, skin and hair
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
+geosky person man --sculpt '{"lean": 0.7, "nose_bump": 0.6}'      # hollow cheeks, a clear jaw, a bent nose
 geosky person woman --views hand,palm,foot --hands '{"nail_length": 0.004}'
 geosky person man --views figure     # from head to foot, the weight on one leg
+geosky person woman --clothes --views figure   # sewn and draped: 1 to 6 minutes the first time, then kept; needs `geosky native`
+geosky person man --views figure,foot --shoes leather          # or sneaker, or JSON with a color and a sole height
+geosky person man --clothes --shoes sneaker --views figure      # trousers cut to the ground under the soles, and falling over the shoe
 ```
 
 ```python
@@ -190,7 +209,7 @@ vertices, joints = person(rotations)
 The shape of the body, its 352 numbers for who someone is and 383 for what the face does, are Google's
 [GNM](https://github.com/google/GNM) v4 body model (Apache-2.0), which was learned from 3D scans of people. This is
 the one part of geosky that is not worked out from rules, and the file is downloaded from them, not kept here.
-Only `skin_flat_*.npz`, the body's skin unrolled flat, is derived from it and shipped (Apache-2.0 as well).
+Only `skin_flat_*.npz`, the body's skin unrolled flat, and the means of heads in `population_stats.npz` are derived from it and shipped (Apache-2.0 as well).
 The code is geosky's own. `geosky/people/model.py` gives the same vertices as GNM's to a thousandth of a millimeter
 and poses a body in half the time with NumPy. `geosky/people/deform.py` goes on where GNM stops: GNM has no pose
 correctives, and a knee bent to 150 degrees puts 5 cm of thigh through the calf. Here the flesh meets at a crease,
@@ -199,19 +218,53 @@ of it. A thigh meets the belly in the same way, and the shoulder blade takes its
 the arms hang.
 
 `geosky/people/traits.py` finds a person by what they look like, in place of 352 unnamed numbers:
-`traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 22 traits, measured
+`traits.design(m, {"eye_height": 1, "jaw_width": -1.5, "shoulder_width": 0.5}, seed=3)`. There are 44 traits, from height to the bend of the nose, measured
 on the body and counted in standard deviations from the average, and `"woman"` and `"man"` are two sets to start from.
+
+`geosky/people/population.py` decides who somebody is, by weights in place of fixed kinds:
+
+```
+geosky person --who '{"sex": "woman", "ancestry": {"south_asian": 1}, "age": 60}'
+geosky person --who large_city --seed 12       # anybody from a mix; `geosky presets population` lists the mixes
+```
+
+```python
+who = population.draw(m, {"sex": {"woman": 1, "man": 1}, "ancestry": {"east_asian": 2, "west_african": 1}, "age": [25, 60]}, seed=4)
+someone = person.build(m, **who.settings())                       # who.note says in words who was drawn
+people = population.draw_group(m, "world", count=30, seed=4)      # fifteen women and fifteen men, nobody twice
+```
+
+Sex, ancestry (13 broad groups, blends of them, and people of several), age and build are tendencies: they move means and chances, and people within a
+group differ more than groups do. What you give as a number is kept. A slim build is a body mass index near 20, average near 24 and heavy near 29. `bias` says how much the groups count, from 0 (not at all) over 1 (as measured) to
+1.5. Body measures vary together as they do in ANSUR II, a survey of 6,068 people; height is that of people born in 1996 and weight that of national surveys (a guess for northern and southern Europe), weight and waist over the years
+those of NHANES; heads start from the sampler that comes with GNM. Nose and mouth follow published means. Much about hair, eyes and lids is a guess, and
+`geosky/people/population_groups.json` says of every field whether it is measured or guessed, with the sources. `tools/population_tables.py` works the numbers out again
+from the public files.
 
 Everything on the body is worked out, with no photographs. The skin is pores with furrows between them, laid over the body
 at true scale, and its color is pigment and blood; `melanin` runs evenly from very pale to very dark, set by published
 measurements of faces. The eyes have a cornea, a hollow iris, a strip of tears and a fitted lid; hair is grown strand by
-strand, in two cuts. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
+strand, in eight cuts (crop, bob, long, ponytail, bun, slick, coily, buzz) and a beard. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
 person serves for a close-up of an eye and for a figure far off. The face has 24 controls with plain
 names, such as `smile`, `blink_left` and `brow_lower`, and whole expressions made of them; lids slide over the eye, and
-lashes, brows and hair go along (`geosky/people/expression.py`). Hands have nails, tendons, veins and the folds of the palm;
+lashes, brows and hair go along (`geosky/people/expression.py`). For a film, `geosky/people/motion.py` gives all of it as functions of time: blinks, gaze,
+breath, small movements at rest, a smile, a laugh, with timings from published measurements. Hands have nails, tendons, veins and the folds of the palm;
 the body has no toes, so they are cut into its feet when a picture is made. `people.hand_pose.standing` lets the arms hang
-with the palms to the thighs, and `weight="right"` puts the weight on one leg. `geosky params skin`, `eyes`, `hair` and `hands` list what can be
-changed, and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
+with the palms to the thighs, and `weight="right"` puts the weight on one leg. Shoes are drafted for the foot that wears them and bend where its toes do (`geosky/people/shoes.py`). `geosky params skin`, `eyes`, `hair`, `hands`, `shoes`, `motion` and `sculpt` list what can be
+changed (`sculpt` is bones, lids, lips and nose: `"lean"` alone makes a face lean or full), and `person.build` in `geosky/people/person.py` puts a person into a scene of your own.
+
+People stand in scenes like trees and rocks, near by or far off, alone or as a crowd:
+
+```json
+"people": [{"look": "woman", "pose": "walk", "position": [0, 0], "facing": 210},
+           {"count": 30, "area": {"view": "main", "near": 8, "far": 150}}],
+"cameras": [{"name": "main", "location": [0, -9], "look_at": [0, 0, 1.5]},
+            {"name": "face", "look_at": "people.0", "distance": 0.8}]
+```
+
+They walk, stand, sit on the ground or on a rock, look up or lean on a trunk, with their feet on the slope they stand on
+(`geosky/people/poses.py`), and each is drawn as finely as the nearest camera needs. Everybody wears shoes
+unless the entry says `"shoes": false`: sneakers and leather shoes in quiet colors, or what it asks for. `geosky params people` lists what can be set.
 
 `geosky/people/lod.py` has the same body at five sizes, from all 37,105 vertices on 88 joints down to 400 on 20,
 for one of a crowd. One identity and one pose drive every level, and `LodModel(level=4).batch(...)` poses two
@@ -243,7 +296,7 @@ geosky is written from the published work on how trees grow and how to compute i
 - F. E. Putz, G. G. Parker and R. M. Archibald, "Mechanical abrasion and intercrown spacing", American
   Midland Naturalist 112, 1984. Why neighboring crowns keep apart.
 
-The cloud, terrain, grass and rock modules name their sources in their own files.
+The cloud, terrain, grass, rock and plant modules name their sources in their own files.
 
 ## For agents
 
@@ -260,6 +313,7 @@ than silently drawn.
 | `docs/reference.md` | Every parameter and preset, generated by `geosky reference` |
 | `examples/` | A scene file, and one demo script for each part |
 | `geosky/cli.py` | The `geosky` command; starts Blender for anything that needs it |
+| `geosky/environments.py` | The environments, and what a scene gets that names one |
 | `geosky/spec.py` | The scene file: its keys, defaults, how trees are scattered, and sequences |
 | `geosky/builder.py` | Builds a scene in Blender from a spec, renders it, writes the report |
 | `geosky/scene.py`, `render.py` | Sky, cameras, a scale rod; render settings, image checks, contact sheets |
@@ -270,14 +324,19 @@ than silently drawn.
 | `geosky/trees/species.py` | The species presets |
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
+| `geosky/plants/` | Cacti, succulents and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
-| `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
+| `geosky/sky/daylight.py`, `geosky/leaf_optics.py` | How strong the sun is against its sky, read from a white card; how much light green leaves send back and let through |
+| `geosky/water/body.py`, `basin.py` | Ponds, lakes and the sea: parameters and presets; where they lie on the land |
+| `geosky/water/waves.py`, `surf.py`, `optics.py`, `sheet.py`, `look.py` | Wind waves; breakers on a beach; the color of water; the mesh; the material of all water |
+| The rest of `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |
+| `geosky/people/cloth.py` | Sews and drapes clothes on a body: patterns in, resting cloth and a verdict out (needs the compiled core) |
 | `native/` | The compiled core in Rust; `geosky/native.py` finds and builds it |
 | `tests/` | `python -m pytest tests` |
 
-The growth simulation, meshing, the ways of water and the scene spec need only NumPy, so they also run outside Blender.
+The growth of trees and plants, meshing, the ways of water, its waves and the scene spec need only NumPy, so they also run outside Blender.
 
 ## License
 

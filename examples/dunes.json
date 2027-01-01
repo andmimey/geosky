@@ -1,0 +1,7 @@
+{
+  "name": "dunes", "seed": 2,
+  "sky": {"sun_elevation": 14, "sun_azimuth": 250},
+  "terrain": {"preset": "sand_sea"},
+  "cameras": {"location": [0, 0], "eye_height": 1.7, "lens": 28, "look_at": [0, 60, -3]},
+  "render": {"resolution": [1500, 1000], "exposure": 0.3, "look": "AgX - Medium High Contrast"}
+}

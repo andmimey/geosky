@@ -523,3 +523,29 @@ def test_needles_set_at_once_stand_as_needles_set_one_by_one():
     f = np.linspace(-0.1, 1.1, 40)
     for together, single in zip(path.at(f), zip(*(path.at(v) for v in f))):
         assert np.array_equal(together, np.array(single))
+
+
+def test_a_part_of_the_twigs():
+    sk, _ = grow("silver_birch", 8, 1)
+    points = tmesh.twig_points(sk, seed=1)
+    keep = points.position[:, 2] > np.median(points.position[:, 2])
+    part = points.part(keep)
+    assert len(part) == keep.sum() < len(points)
+    assert np.array_equal(part.forward, points.forward[keep]) and np.array_equal(part.node, points.node[keep])
+
+
+def test_leaves_give_back_less_light_than_they_get():
+    from geosky import leaf_optics
+    for reflected, passed in (leaf_optics.LEAF, leaf_optics.BLADE):
+        most = (1.0 + leaf_optics.VARIATION) * np.array(reflected) + passed
+        assert np.all(most < 0.5), "green leaves keep most of the visible light"
+        assert np.all((1.0 - leaf_optics.VARIATION) * np.array(reflected) > leaf_optics.GLOSS), "the gloss is a part of what is reflected"
+        assert reflected[1] > max(reflected[0], reflected[2]) and passed[1] > max(passed[0], passed[2])
+
+
+def test_natural_leaf_light_keeps_the_shape_of_every_twig():
+    """Twig models take their random numbers from their parameters. How a leaf is lit must not change them."""
+    from geosky.trees import foliage
+    plain, natural = (foliage.FoliageParams.from_dict({k: v for k, v in {**foliage.PRESETS["beech"], **more}.items() if k != "description"}) for more in ({}, {"natural_leaf_light": True}))
+    assert not plain.natural_leaf_light and natural.natural_leaf_light
+    assert foliage._model_key(plain, 1, "summer") == foliage._model_key(natural, 1, "summer")

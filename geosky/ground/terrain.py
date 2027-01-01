@@ -24,37 +24,46 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .. import environments
 from ..paramset import P, ParamSet
 from . import terrain_ball as ball
 from . import terrain_erosion as erosion
 from . import terrain_river as rivers
 from . import terrain_view as view
+from .terrain_covers import layers as cover_layers
+from .terrain_drawn import DRAWN, draw, wide_grids
 from .terrain_mesh import Level, PointSampler, Sampler, grid_normals, mesh_arrays, plan_levels, weld_levels
 from .terrain_noise import noise2
-from .terrain_shape import (MESH_REACH, Grid, build_grids, crag_mask, crag_relief, match_parent, rim_rise, sample_axes,
-                            sample_points, smoothstep)
+from .terrain_shape import (MESH_REACH, Grid, build_grids, cliff_layers, crag_mask, crag_relief, ledge_height,
+                            match_parent, peak_ledge, rim_rise, sample_axes, sample_points, smoothstep)
 from .terrain_valley import ValleyRun, river_size
 
-LANDFORMS = ("hills", "mountains", "valley", "dunes", "lake", "coast")
-
+LANDFORMS = ("hills", "mountains", "valley", "dunes", "lake", "coast", "desert_plain", "sand_sea", "tundra")
+COVERS = ("turf", "desert", "tundra")
 
 
 @dataclass
 class TerrainParams(ParamSet):
     # --------------------------------------------------------------- landform
-    landform: str = P("hills", doc="Kind of land. hills: rounded high ground with valleys. mountains: the same with ridges and peaks (use a high ridge_sharpness). valley: a mountain valley cut by a main river, with side valleys; its history can be stepped through with age. dunes: wind-blown sand. lake: hills around a lake whose near shore lies to the north of the origin. coast: land to the south, open sea to the north.", group="landform", choices=LANDFORMS)
+    landform: str = P("hills", doc="Kind of land. hills: rounded high ground with valleys. mountains: the same with ridges and peaks (use a high ridge_sharpness). valley: a mountain valley cut by a main river, with side valleys; its history can be stepped through with age. dunes: wind-blown sand. lake: hills around a lake whose near shore lies to the north of the origin. coast: land to the south, open sea to the north. desert_plain: a stony plain below far mountains, cut by shallow dry washes. sand_sea: dunes that cross, with sharp crests and slip faces. tundra: low, even, frozen ground with a net of frost cracks and hummocks.", group="landform", choices=LANDFORMS)
     size: float = P(1600.0, 40.0, 8000.0, "Width in meters of the detailed square area around the origin. Land goes on outside it, more coarsely, to the horizon. Set it to about twice the distance over which you want to see fine shape.", "landform")
-    relief: float = P(120.0, 0.0, 2500.0, "Height in meters from valley floor to hilltop. Together with feature_size this sets how steep the land is: relief divided by feature_size near 0.05 is gentle, 0.15 hilly, 0.4 alpine.", "landform")
-    feature_size: float = P(700.0, 10.0, 6000.0, "Distance in meters from one hill, ridge or dune to the next. Smaller gives busy, close ground; larger gives broad open shapes.", "landform")
+    relief: float = P(120.0, 0.0, 2500.0, "Height in meters from valley floor to hilltop. Together with feature_size this sets how steep the land is: relief divided by feature_size near 0.05 is gentle, 0.15 hilly, 0.4 alpine. For desert_plain the depth of the largest washes, 1 to 2.", "landform")
+    feature_size: float = P(700.0, 10.0, 6000.0, "Distance in meters from one hill, ridge, dune or large dry wash to the next. Smaller gives busy, close ground; larger gives broad open shapes.", "landform")
     roughness: float = P(0.4, 0.0, 1.0, "Amount of small bumps and hollows on top of the main shapes. 0 is smooth like a golf course, 1 is broken ground. Lower it if the land looks lumpy.", "landform")
     ridge_sharpness: float = P(0.15, 0.0, 1.0, "0 gives rounded domes, 1 gives narrow ridges and peaks.", "landform")
     valley: float = P(0.6, 0.0, 1.0, "Depth of a broad winding valley that runs through the origin. Raise it to stand in open ground with high land on both sides; 0 leaves the hills where they fall.", "landform")
     view_direction: float = P(0.0, 0.0, 360.0, "Compass bearing in degrees of the main view. The valley runs this way, and the land is moved so that the origin is a good place to stand and look in this direction: even ground, open foreground, high land behind. Point the camera along it.", "landform")
-    wind_direction: float = P(90.0, 0.0, 360.0, "Compass bearing the wind blows toward. The steep faces of dunes lie on that side, and cloud shadows drift that way.", "landform")
+    wind_direction: float = P(90.0, 0.0, 360.0, "Compass bearing the wind blows toward. The steep faces of dunes lie on that side, wind ripples lie across it, and cloud shadows drift that way.", "landform")
     shore_distance: float = P(25.0, 0.0, 2000.0, "For lake and coast: distance in meters from the origin north to the waterline. For valley: distance from the stage to the middle of the river, which passes on the left of someone looking up the valley; to see it, stand 100 m or more above the stage and aim 10 to 20 degrees to the left of view_direction.", "landform")
     peaks: float = P(0.0, 0.0, 1.5, "For valley: a group of high peaks that closes the view up the valley, 0 for none. 0.5 stands a little above the other mountains, 1 towers over them. The river comes around its foot.", "landform")
-    peaks_distance: float = P(5500.0, 500.0, 12000.0, "Distance in meters from the stage to the high peaks, along view_direction. About three times feature_size looks natural.", "landform")
+    peaks_distance: float = P(5500.0, 500.0, 12000.0, "Distance in meters from the stage to the high peaks, along view_direction. About three times feature_size looks natural. For desert_plain the distance to the foot of the nearest mountains, which horizon_relief makes.", "landform")
     horizon_relief: float = P(0.0, 0.0, 2500.0, "Height in meters of extra distant hills a few kilometers out. Use 40 to 150 to close the view on flat ground, 0 for an open horizon.", "landform")
+
+    washes: float = P(0.5, 0.0, 1.0, "For desert_plain: width and number of the dry stream beds, floors of pale sand between low banks. 0 for none, 0.5 a few steps wide, 1 broad.", "landform")
+    dune_crossing: float = P(0.5, 0.0, 1.0, "For sand_sea: 0 gives long ridges side by side, all across the wind. Toward 1 a second set crosses them, as winds that change with the seasons build, and where the two meet stand peaks with several arms.", "landform")
+    polygons: float = P(0.6, 0.0, 1.0, "For tundra: strength of the net of frost cracks, which divides the ground into cells with a low wet middle inside a raised rim. Best seen from some height. 0 for none.", "landform")
+    polygon_size: float = P(14.0, 3.0, 60.0, "For tundra: distance in meters across one cell of the net. 8 to 25 is common.", "landform")
+    hummocks: float = P(0.6, 0.0, 1.5, "For tundra: height of the mounds of moss and earth a stride wide that cover the ground. 0.3 is a gentle swell underfoot, 1 stands knee high.", "landform")
 
     world_radius: float | None = P(None, 20.0, 5000.0, "Makes a small world: bends the land into a ball of this radius in meters, with the stage on top. Leave empty for level land. Seen from 1.6 m up, the skyline is the square root of 3.2 times the radius away: 28 m on a ball of 250 m, 57 m on one of 1000 m. Keep relief below a tenth of the radius, set horizon_relief to 0, and let plants grow square to the ground (normal_align 1 for grass).", "landform")
 
@@ -63,6 +72,7 @@ class TerrainParams(ParamSet):
     softness: float = P(0.4, 0.0, 1.0, "How much soil creep has rounded the slopes. High gives smooth, wide hills with few gullies, low gives crisp spurs and gullies. Use 0.3 to 0.6 for hills, below 0.1 for mountains.", "erosion")
     talus_angle: float = P(40.0, 15.0, 70.0, "Steepest slope in degrees that stands without sliding. 33 for loose sand or scree, 40 for soil, 50 to 60 for solid rock faces.", "erosion")
     crags: float = P(0.5, 0.0, 1.0, "Broken rock on faces steeper than about rock_slope: buttresses, gullies and level bands. 0 leaves steep slopes smooth.", "erosion")
+    cliff_bands: bool = P(False, doc="Break the steep faces above a river into cliffs and ledges along tilted, folded beds of rock, and gather fans of loose blocks below the gullies. Toward the summits the beds fade into shattered rock. The height of the land changes with it, by tens of meters on a high face. Needs river_width and view_width.", group="erosion")
     valley_fill: float = P(0.2, 0.0, 1.0, "Sediment laid on valley floors. Raise it for broad, level valley bottoms; 0 keeps them V-shaped.", "erosion")
 
     age: float = P(1.0, 0.0, 1.0, "For valley: how long the river has been at work. 0 is a smooth young upland with a shallow stream, 0.3 a gorge with fresh gullies, 1 a deep valley with sharp ridges and a wide floor. The same seed keeps every ridge and stream in place from age to age, so a series of ages shows the valley being cut.", "erosion")
@@ -74,6 +84,7 @@ class TerrainParams(ParamSet):
     river_braiding: float = P(0.3, 0.0, 1.0, "How far the river is split into shallow side channels between gravel bars. 0 is one channel between grassy banks, 0.3 one main channel with a few side arms, 0.8 the wide gravel plain of a glacier river.", "river")
     river_floor: float = P(150.0, 0.0, 3000.0, "Width in meters of the level valley floor the river has laid out near the stage. It narrows upstream. 5 to 10 times river_width looks natural; more for a braided river.", "river")
     river_shift: float = P(0.0, -20.0, 20.0, "Moves the bends down the valley (negative) or up it (positive), counted in bends. Change it by a few hundredths from frame to frame and the river wanders over its floor as a real one does over centuries.", "river")
+    gravel_bars: bool = P(False, doc="Lay the river out as long wide pools and narrow runs with uneven banks, and lead a side arm around islands of gravel where a bend leaves room; river_braiding sets how wide that arm is. Fresh gravel then lies on the islands and inside some of the bends, and elsewhere dark soil and plants come down to the water. Needs river_width.", group="river")
     lake_dam: float = P(0.0, 0.0, 300.0, "Height in meters of a natural dam (old glacier debris or a rockfall) across the river's valley, 0 for none. The valley behind it fills with a lake up to this depth, and the river runs out over the dam.", "river")
     lake_distance: float = P(800.0, -5000.0, 5000.0, "Distance in meters from the stage up the river to the dam. The lake lies beyond it.", "river")
 
@@ -92,11 +103,14 @@ class TerrainParams(ParamSet):
     micro_relief: float = P(0.05, 0.0, 0.5, "Height in meters of small bumps about a stride wide. 0.02 is a mown lawn, 0.05 pasture, 0.15 tussocks and broken ground.", "mesh")
 
     # --------------------------------------------------------------- material
+    cover: str = P("turf", doc="What lies on the ground. turf: grass, earth between it, heath and low bushes. desert: bare earth, gravel and stones, with real stones near the cameras. tundra: moss, lichen, sedge and dark peat where it is wet. Any landform takes any cover: hills with desert are bare desert hills.", group="material", choices=COVERS)
     dryness: float = P(0.45, 0.0, 1.0, "Color of the turf: 0 fresh green, 0.5 mixed green and straw, 1 straw-colored late summer grass.", "material")
     heath: float = P(0.5, 0.0, 1.0, "Strength of dark brown patches of low shrubs such as heather on well-drained ground. 0 for pasture.", "material")
     scrub: float = P(0.4, 0.0, 1.0, "Rushes and low bushes painted as dark clumps a few meters wide. They give open land its grain from about 100 m outward and fade out closer to the camera, where real plants belong; 0 for lawn and mown pasture.", "material")
     forest: float = P(0.0, 0.0, 1.0, "Conifer forest painted on slopes and valley sides below tree_line, as seen from half a kilometer and more: 0.3 for scattered stands, 0.7 for wooded slopes with clearings, 1 for closed forest. It leaves out rock, avalanche tracks and river gravel, and fades out closer to the camera, where real trees belong.", "material")
     tree_line: float = P(300.0, -2000.0, 3000.0, "Height in meters, measured from the stage, above which no forest grows. The upper edge is ragged by about a tenth of the relief.", "material")
+    slope_belts: bool = P(False, doc="Paint the slopes above a river in belts: dense conifers up to about tree_line, open turf from there to the snow, and bare tracks where snow and rock come down. Takes the place of forest. Needs river_width.", group="material")
+    floodplain: bool = P(False, doc="Paint the floor of a river valley as floods leave it: damp old channels, scrub, dry grass, and groups of conifers on the higher ground. Needs river_width.", group="material")
     bare_soil: float = P(0.2, 0.0, 1.0, "Share of the ground where bare earth shows between the plants. 0 for a closed sward, 1 for no turf at all.", "material")
     rock_slope: float = P(38.0, 5.0, 90.0, "Slope in degrees above which bedrock shows. Lower it for barren land, set 90 for no rock.", "material")
     scree: float = P(0.6, 0.0, 1.0, "Strength of loose stones below rock faces and in steep gullies.", "material")
@@ -104,6 +118,15 @@ class TerrainParams(ParamSet):
     sand: float = P(0.0, 0.0, 1.0, "Cover everything with sand: 1 for dunes and desert.", "material")
     beach: float = P(0.4, 0.0, 1.0, "For lake and coast: height of the sandy strip above the water, 0 for turf down to the water.", "material")
     shingle: float = P(0.2, 0.0, 1.0, "Share of pebbles on the beach: 0 for clean sand, 1 for a stony shore such as a mountain lake has.", "material")
+    stones: float = P(0.5, 0.0, 1.0, "For the cover desert: share of the ground under loose stones, fewest in the washes. 0 is bare earth, 0.3 scattered, 0.7 a pavement with hardly a gap. Those large enough to be seen as stones are real ones.", "material")
+    stone_size: float = P(0.22, 0.01, 2.0, "For the cover desert: longest side in meters of the largest loose stones, of which there are few. Most are gravel.", "material")
+    varnish: float = P(0.35, 0.0, 1.0, "For the cover desert: how far old stones have gone dark, as the desert sun and dust do to them over thousands of years. 0 is fresh stone, 1 a nearly black plain.", "material")
+    ripples: float = P(0.0, 0.0, 1.5, "Wind ripples on sand, about a hand apart, that fork and run together and leave the slip faces smooth: 1 is a fresh, wind-worked surface. 0 leaves only a faint, even pattern.", "material")
+    lichen: float = P(0.5, 0.0, 1.0, "For the cover tundra: share of pale gray lichen on dry ground, that is on rims and the tops of hummocks.", "material")
+    soil_color: list | None = P(None, doc="Color of bare earth as linear RGB. Leave it empty for the cover's own: brown loam under turf, gray-tan earth in the desert, dark peat in the tundra. Red desert [0.36, 0.15, 0.07].", group="material")
+    stone_color: list | None = P(None, doc="Middle color of loose stones on the cover desert as linear RGB; single ones differ from it. Leave it empty for gray-brown.", group="material")
+    rock_color: list | None = P(None, doc="Color of bedrock and scree as linear RGB. Leave it empty for gray rock, and for brown rock with the cover desert.", group="material")
+    sand_color: list | None = P(None, doc="Color of dry sand as linear RGB. Leave it empty for yellow-brown [0.44, 0.31, 0.18]. White gypsum [0.72, 0.68, 0.60], red [0.45, 0.19, 0.08].", group="material")
     snow_line: float | None = P(None, -500.0, 3000.0, "Height in meters, measured from the stage, above which snow lies on all but the steepest slopes. Leave empty for no snow.", "material")
     surface_grain: float = P(0.6, 0.0, 1.5, "Strength of the fine surface texture in the shader. Lower it if the ground looks harsh in low sun.", "material")
 
@@ -118,6 +141,8 @@ class TerrainParams(ParamSet):
     # -------------------------------------------------------------------- air
     visibility: float | None = P(45.0, 1.0, 300.0, "Distance in kilometers at which hills fade fully into the sky. 15 is hazy, 45 a normal clear day, 120 crisp mountain air. Leave empty for no haze. Set the sky before building, since the haze takes its color from it.", "air")
     mist: float = P(0.0, 0.0, 1.0, "Thin mist lying on the floor of a river valley, thickest over the water and gone about 60 m above it. 0.3 softens the far bends of the river, 1 hides them. Needs a river and visibility.", "air")
+    drifting_mist: bool = P(False, doc="Break mist into patches that stretch along wind_direction and climb the lower slopes, in place of one even layer. Needs mist.", group="air")
+    clear_slopes: bool = P(False, doc="Keep mist on the valley floor and off the nearest slopes, and take a third of the haze out of the first kilometer, so that near slopes keep their contrast. Needs visibility.", group="air")
     cloud_shadows: float = P(0.0, 0.0, 1.0, "Share of the land in the soft shadow of clouds that are themselves not seen. 0.2 to 0.3 gives a wide view depth and scale, 0.7 is a mostly cloudy day.", "air")
     cloud_shift: float = P(0.0, -100000.0, 100000.0, "How far the cloud shadows have drifted, in meters along the wind. Pick a value that leaves the subject in the sun; in a sequence add 20 to 40 m per frame.", "air")
 
@@ -125,6 +150,7 @@ class TerrainParams(ParamSet):
 PRESETS: dict[str, dict] = {
     "flat": {
         "description": "Nearly level grassland with gentle undulation and low hills on the horizon. The default stage for a single tree.",
+        "environments": ["meadow", "forest", "wetland", "city"],
         "landform": "hills", "size": 400.0, "relief": 2.5, "feature_size": 160.0, "roughness": 0.35,
         "ridge_sharpness": 0.0, "valley": 0.0, "erosion": 0.0, "softness": 0.5, "valley_fill": 0.0,
         "horizon_relief": 70.0, "stage_radius": 6.0, "stage_blend": 25.0, "dryness": 0.4, "heath": 0.0, "scrub": 0.0,
@@ -132,18 +158,21 @@ PRESETS: dict[str, dict] = {
     },
     "meadow": {
         "description": "Soft rolling pasture with shallow dips, green in the hollows.",
+        "environments": ["meadow", "forest"],
         "landform": "hills", "size": 600.0, "relief": 16.0, "feature_size": 230.0, "roughness": 0.3,
         "ridge_sharpness": 0.0, "valley": 0.4, "erosion": 0.45, "softness": 0.8, "valley_fill": 0.3,
         "horizon_relief": 120.0, "dryness": 0.4, "heath": 0.0, "scrub": 0.2, "bare_soil": 0.12, "micro_relief": 0.05,
     },
     "hills": {
         "description": "Open upland: rounded hills with drainage cut into their sides and a broad valley to stand in.",
+        "environments": ["mountain", "meadow"],
         "landform": "hills", "size": 1600.0, "relief": 165.0, "feature_size": 620.0, "roughness": 0.45,
         "ridge_sharpness": 0.25, "valley": 0.5, "erosion": 0.7, "softness": 0.3, "valley_fill": 0.25,
         "dryness": 0.5, "heath": 0.6, "bare_soil": 0.18, "rock_slope": 40.0, "scree": 0.4, "micro_relief": 0.08,
     },
     "mountains": {
         "description": "Alpine ridges and peaks with eroded gullies, rock faces, scree and snow on the heights.",
+        "environments": ["mountain"],
         "landform": "mountains", "size": 4000.0, "relief": 1300.0, "feature_size": 2500.0, "roughness": 0.6,
         "ridge_sharpness": 0.65, "valley": 0.8, "erosion": 0.8, "softness": 0.05, "valley_fill": 0.3, "crags": 1.0,
         "talus_angle": 52.0, "dryness": 0.45, "heath": 0.5, "scrub": 0.5, "bare_soil": 0.25,
@@ -151,6 +180,7 @@ PRESETS: dict[str, dict] = {
     },
     "river_valley": {
         "description": "A mountain valley cut by a river, seen from a shoulder of its side: high peaks at its head, side gullies and scree, forest below, and a river winding between gravel bars. Step age from 0 to 1 to see it being cut.",
+        "environments": ["mountain", "forest"],
         "landform": "valley", "size": 8000.0, "relief": 1800.0, "feature_size": 1700.0, "roughness": 0.5,
         "ridge_sharpness": 0.5, "erosion": 0.8, "softness": 0.35, "crags": 0.8, "talus_angle": 40.0,
         "shore_distance": 700.0, "peaks": 0.5, "peaks_distance": 5500.0,
@@ -161,12 +191,37 @@ PRESETS: dict[str, dict] = {
     },
     "dunes": {
         "description": "Wind-blown sand dunes with long windward slopes, sharp crests and steep lee faces.",
+        "environments": ["desert", "coast"],
         "landform": "dunes", "size": 800.0, "relief": 24.0, "feature_size": 170.0, "roughness": 0.0,
         "ridge_sharpness": 0.0, "valley": 0.0, "erosion": 0.0, "valley_fill": 0.0, "talus_angle": 33.0,
         "sand": 1.0, "rock_slope": 90.0, "scree": 0.0, "heath": 0.0, "micro_relief": 0.0, "visibility": 25.0,
     },
+    "stony_desert": {
+        "description": "A stony desert plain below far mountains: gravel and stones on pale earth, cut by shallow dry washes with sandy floors. The land of saguaros.",
+        "environments": ["desert"],
+        "landform": "desert_plain", "size": 500.0, "relief": 1.3, "feature_size": 95.0, "roughness": 0.6,
+        "horizon_relief": 900.0, "peaks_distance": 4500.0, "erosion": 0.7, "talus_angle": 48.0, "crags": 0.0, "washes": 0.5,
+        "cover": "desert", "stones": 0.5, "stone_size": 0.22, "varnish": 0.35, "heath": 0.0, "scrub": 0.6, "rock_slope": 24.0, "scree": 0.5,
+        "rock_color": [0.150, 0.092, 0.062], "micro_relief": 0.0, "surface_grain": 0.8, "visibility": 110.0,
+    },
+    "sand_sea": {
+        "description": "A sea of sand: dunes that cross and run together, with sharp winding crests, smooth slip faces at the angle of rest, and wind ripples.",
+        "environments": ["desert"],
+        "landform": "sand_sea", "size": 700.0, "relief": 24.0, "feature_size": 190.0, "roughness": 0.5, "dune_crossing": 0.6,
+        "talus_angle": 33.0, "erosion": 0.0, "crags": 0.0, "sand": 1.0, "ripples": 1.0, "rock_slope": 90.0, "scree": 0.0, "heath": 0.0, "scrub": 0.0,
+        "bare_soil": 0.0, "micro_relief": 0.0, "visibility": 35.0,
+    },
+    "tundra": {
+        "description": "Low, wet, treeless land over frozen ground: a net of frost cracks with raised rims, hummocks of moss, pale lichen where it is dry and dark peat where it is wet.",
+        "environments": ["tundra"],
+        "landform": "tundra", "size": 500.0, "relief": 2.2, "feature_size": 190.0, "roughness": 0.4, "horizon_relief": 160.0,
+        "polygons": 0.8, "polygon_size": 14.0, "hummocks": 0.5, "erosion": 0.0, "crags": 0.0,
+        "cover": "tundra", "lichen": 0.5, "dryness": 0.45, "heath": 0.65, "scrub": 0.0, "rock_slope": 60.0, "scree": 0.0,
+        "micro_relief": 0.0, "visibility": 60.0,
+    },
     "lakeside": {
         "description": "The shore of a hill lake: water to the north, hills on the far side.",
+        "environments": ["forest", "mountain"],
         "landform": "lake", "size": 1600.0, "relief": 170.0, "feature_size": 700.0, "roughness": 0.4,
         "ridge_sharpness": 0.25, "valley": 0.0, "erosion": 0.65, "softness": 0.35, "valley_fill": 0.1,
         "shore_distance": 25.0, "dryness": 0.4, "heath": 0.45, "beach": 0.15, "shingle": 0.9, "waves": 0.25,
@@ -174,6 +229,7 @@ PRESETS: dict[str, dict] = {
     },
     "coast": {
         "description": "Low grassy shore with a sandy beach and open sea to the north.",
+        "environments": ["coast"],
         "landform": "coast", "size": 1200.0, "relief": 45.0, "feature_size": 600.0, "roughness": 0.4,
         "ridge_sharpness": 0.1, "valley": 0.0, "erosion": 0.55, "softness": 0.45, "valley_fill": 0.0,
         "shore_distance": 45.0, "dryness": 0.55, "heath": 0.3, "beach": 1.0, "shingle": 0.15, "waves": 0.6,
@@ -198,6 +254,7 @@ class Terrain:
     water_level: float | None
     river: rivers.River | None = None
     report: dict = field(default_factory=dict)
+    shore: dict = field(default_factory=dict)      # shore of water laid into the land, see terrain_material.ground_material
 
 
 def resolve(spec: dict) -> TerrainParams:
@@ -206,7 +263,7 @@ def resolve(spec: dict) -> TerrainParams:
     name = spec.get("preset", "flat")
     if name not in PRESETS:
         raise ValueError(f"Unknown terrain preset {name!r}. Known: {sorted(PRESETS)}")
-    merged = {k: v for k, v in PRESETS[name].items() if k != "description"}
+    merged = environments.values(PRESETS[name])
     merged.update(values)
     return TerrainParams.from_dict(merged)
 
@@ -239,7 +296,7 @@ def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Ter
     if p.landform == "valley":
         return history_of(p, seed, until).terrain(p.age)
     start = time.perf_counter()
-    grids = build_grids(p, seed)
+    grids = wide_grids(p, seed) if p.landform in DRAWN else build_grids(p, seed)
     if p.valley_fill > 0.0 and p.erosion > 0.0 and p.landform in ("hills", "mountains"):
         _fill_valley_floors(grids, p)
     if p.landform in ("hills", "mountains"):
@@ -279,7 +336,7 @@ def _finish(grids: list[Grid], p: TerrainParams, seed: int, river: rivers.River 
         surface, sampler, water = _fan_surface(grids, p, seed, river, water, crag_height, {} if memo is None else memo)
     else:
         surface, sampler, water = _ring_surface(grids, p, seed, river, water, crag_height)
-    report = _facts(p, grids, sampler, water)
+    report = _facts(p, _near_land(p, sampler) if p.landform in DRAWN else grids[-1], sampler, water)
     if river is not None:
         report["river"] = river.facts()
     if p.world_radius is not None:
@@ -442,10 +499,12 @@ def _with_river(river: rivers.River | None, x, y, z, memo: dict) -> tuple[np.nda
 
 def _ring_surface(grids, p, seed, river, water, crag_height):
     """Nested squares of mesh around the stage."""
-    plans, holes = plan_levels(p.size, p.resolution, (p.stage_x, p.stage_y), p.fine_cell, MESH_REACH)
+    drawn = p.landform in DRAWN
+    plans, holes = plan_levels(p.size, p.resolution, (p.stage_x, p.stage_y), p.fine_cell, MESH_REACH, (p.resolution - 1) // 3 if drawn else None)
     levels = []
     base_cell = p.size / (p.resolution - 1)
     masks = [crag_mask(g, p) for g in grids] if crag_height is not None and p.crags > 0.0 else None
+    dips = [Grid(g.x0, g.y0, g.cell, _hollow(g)) for g in grids] if drawn else None
     for (x0, y0, cell, nx, ny), hole in zip(plans, holes):
         grid = Grid(x0, y0, cell, np.zeros((ny, nx), np.float32))
         xs, ys = grid.axes()
@@ -454,16 +513,25 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
         if masks is not None:
             mask = np.clip(_height_from([Grid(g.x0, g.y0, g.cell, m) for g, m in zip(grids, masks)], xs, ys), 0.0, None)
             grid.z = grid.z + mask * crag_relief(x, y, crag_height(x, y), p, seed, max(3.0 * cell, 1.0), 260.0)
+        own = {}
+        if drawn:
+            add, own = draw(x, y, cell, p, seed)
+            grid.z = (grid.z + add).astype(np.float32)
         grid.z, extra, wet = _with_river(river, x, y, grid.z, {})
+        extra = {**own, **extra}
         _grade_stage(grid, p)
-        grid.layers = {**_surface_layers(grid, grids), **extra}
+        found = _surface_layers(grid, grids)
+        if drawn:
+            # Only the hollows of the wide land: the finest squares are too narrow to measure them, which would show where they end.
+            found["hollow"] = np.clip(_height_from(dips, xs, ys), -1.0, 1.0).astype(np.float32)
+        grid.layers = {**found, **cover_layers(p.cover, x, y, 90.0 * found["slope"], found["flow"], found["hollow"], seed), **extra}
         if wet is not None:
             grid.layers["wet"] = wet
         calm = water if wet is None else np.maximum(wet, -np.inf if water is None else water)
         _add_micro_relief(grid, p, seed, base_cell, calm)
         levels.append(Level(grid, hole))
     weld_levels(levels)
-    if p.stage_radius > 0.0 or p.micro_relief > 0.0:
+    if p.stage_radius > 0.0 or p.micro_relief > 0.0 or drawn:
         shift = float(sample_points(levels[0].grid, np.array([p.stage_x]), np.array([p.stage_y]))[0])
         for level in levels:
             level.grid.z -= shift
@@ -482,16 +550,52 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
     return surface, Sampler(levels, water), water
 
 
+def _cliffs(grids, x, y, cell, z, layers, seed, p):
+    """Heights with ledges cut into the steep faces and loose rock below them. The river and its banks stay as they are."""
+    above = layers["above"]
+    faces = view.sample_nested(grids, x, y, "faces").clip(0.0, 1.0) * smoothstep(17.0, 85.0, above)
+    talus = view.sample_nested(grids, x, y, "talus").clip(0.0, 1.0) * smoothstep(5.0, 35.0, above)
+    layers["talus"] = talus
+    layers["bedding"] = np.ones_like(z, np.float32)
+    change = 6.0 * talus
+    summit = max(float(grids[-1].z.max()), 1.0)
+    az = np.radians(p.view_direction)
+    at = np.flatnonzero((faces > 0.0) & (cell < 51.0))
+    for i in range(0, at.size, 400000):
+        k = at[i:i + 400000]
+        u, v, height, width = x.flat[k], y.flat[k], z.flat[k], cell.flat[k]
+        ledge = ledge_height(u, v, height, width, seed)
+        # The rock changes up the valley: even steps along the gorge, thick and thin beds in the high peaks at its head.
+        along = (u - p.stage_x) * np.sin(az) + (v - p.stage_y) * np.cos(az)
+        head = smoothstep(0.52, 0.74, along / p.peaks_distance)
+        high = head > 0
+        if high.any():
+            chute = view.sample_nested(grids, u[high], v[high], "chute").clip(0.0, 1.0)
+            new, bed = peak_ledge(u[high], v[high], height[high], width[high], seed, chute, summit)
+            ledge[high] += head[high] * (new - ledge[high])
+            layers["bedding"].flat[k[high]] = 1.0 - head[high] * (1.0 - bed)
+        change.flat[k] += ledge * faces.flat[k]
+    layers["above"] = above + change
+    return z + change
+
+
 def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     """A mesh fitted to one view; see :mod:`geosky.ground.terrain_view`."""
     if "fan" not in memo:
         memo["fan"] = view.plan_fan((p.stage_x, p.stage_y), p.view_direction, p.view_width, p.resolution,
                                     0.008 * p.size, 1.3 * p.size, MESH_REACH)
     fan = memo["fan"]
+    if p.cliff_bands and river is not None:
+        for grid in grids:
+            cliff_layers(grid)
     masks = [crag_mask(g, p) for g in grids] if crag_height is not None and p.crags > 0.0 else None
     if masks is not None:
         for grid, mask in zip(grids, masks):
             grid.layers["crags"] = mask
+
+    # The near shapes of drawn land are measured from what they add at the stage, so that the stage stays at z = 0.
+    stage = np.array([p.stage_x]), np.array([p.stage_y])
+    datum = float(draw(*stage, 0.01, p, seed)[0][0]) if p.landform in DRAWN else 0.0
 
     def ground(x, y, cell, kept: dict):
         z = view.sample_nested(grids, x, y)
@@ -500,10 +604,16 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
                 kept["rest"] = crag_height(x, y)
                 kept["crags"] = crag_relief(x, y, kept["rest"], p, seed, np.maximum(3.0 * cell, 1.0), 260.0)
             z = z + np.clip(view.sample_nested(grids, x, y, "crags"), 0.0, None) * kept["crags"]
+        own = {}
+        if p.landform in DRAWN:
+            add, own = draw(x, y, cell, p, seed)
+            z = (z + add - datum).astype(np.float32)
         z, extra, wet = _with_river(river, x, y, z, kept)
+        if p.cliff_bands and river is not None:
+            z = _cliffs(grids, x, y, cell, z, extra, seed, p)
         if p.stage_radius > 0.0:
             z = _graded(z, x, y, p)
-        return z, extra, wet
+        return z, {**own, **extra}, wet
 
     def bumps(x, y, cell, z, wet, kept: dict):
         if p.micro_relief <= 0.0:
@@ -525,6 +635,7 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     layers = {"slope": view.fan_slope(fan, z) / 90.0,
               "flow": np.clip(view.sample_nested(grids, fan.x, fan.y, "flow"), 0.0, 1.0),
               "hollow": view.sample_nested(grids, fan.x, fan.y, "hollow"), **extra}
+    layers = {**cover_layers(p.cover, fan.x, fan.y, 90.0 * layers["slope"], layers["flow"], layers["hollow"], seed), **layers}
     if "rest" in kept:
         layers["rest"] = kept["rest"]
     z = bumps(fan.x, fan.y, fan.cell, z, wet, kept).astype(np.float32)
@@ -576,11 +687,11 @@ def _fill_valley_floors(grids: list[Grid], p: TerrainParams) -> None:
 
 def _flow_layer(grid: Grid, p: TerrainParams) -> None:
     """Drainage as 0..1: 0 near divides, 1 along the main streams."""
-    if p.landform == "dunes" or p.relief <= 0.0:
+    if p.landform in ("dunes", "sand_sea") or p.relief <= 0.0:
         grid.layers["flow"] = np.zeros_like(grid.z)
         return
     _, area = erosion.drainage(grid.z, grid.cell)
-    reference = p.feature_size ** 2
+    reference = (3000.0 if p.landform in DRAWN else p.feature_size) ** 2       # drawn land has streams in its far ranges only
     flow = np.clip((np.log10(area / reference) + 3.2) / 3.2, 0.0, 1.0).astype(np.float32)
     grid.layers["flow"] = erosion.blur(flow, 0.8)
 
@@ -650,8 +761,14 @@ def _add_micro_relief(grid: Grid, p: TerrainParams, seed: int, base_cell: float,
         k += 1
 
 
-def _facts(p: TerrainParams, grids: list[Grid], sampler: Sampler, water: float | None) -> dict:
-    base = grids[-1]
+def _near_land(p: TerrainParams, sampler: Sampler, cells: int = 512) -> Grid:
+    """The detailed area as one grid, read from the finished land."""
+    grid = Grid(-p.size / 2, -p.size / 2, p.size / cells, np.zeros((cells + 1, cells + 1), np.float32))
+    grid.z = sampler.height_at(*grid.mesh_axes()).astype(np.float32)
+    return grid
+
+
+def _facts(p: TerrainParams, base: Grid, sampler: Sampler, water: float | None) -> dict:
     slope = np.degrees(np.arccos(np.clip(grid_normals(base)[..., 2], -1.0, 1.0)))
     facts = {
         "size_m": p.size,
@@ -674,15 +791,19 @@ def _facts(p: TerrainParams, grids: list[Grid], sampler: Sampler, water: float |
 
 # --------------------------------------------------------------------------------- Blender
 
-def build(spec: dict, seed: int = 0, collection=None, until: float | None = None) -> dict:
+def build(spec: dict, seed: int = 0, collection=None, until: float | None = None, change=None) -> dict:
     """Make terrain in the current scene.
 
     ``spec`` is ``{"preset": name, ...overrides}``. Returns the objects, a report, and under
     ``"sampler"`` the :class:`~geosky.ground.terrain_mesh.Sampler` that other modules use to stand
     things on the ground. ``until`` is the greatest ``age`` of a valley that later pictures of the
-    same sequence will ask for.
+    same sequence will ask for. ``change`` is called with the finished :class:`Terrain` before it
+    becomes a mesh, which is how ponds are dug into it.
     """
-    return _to_scene(generate(resolve(spec), seed, until), seed, collection)
+    land = generate(resolve(spec), seed, until)
+    if change is not None:
+        change(land)
+    return _to_scene(land, seed, collection)
 
 
 def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
@@ -693,11 +814,7 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
 
     p, surface = terrain.params, terrain.surface
     start = time.perf_counter()
-    haze = None
-    if p.visibility is not None:
-        sky = materials.sky_settings()
-        if sky is not None:
-            haze = {"sky": sky, "visibility": p.visibility, "mist": p.mist if terrain.river is not None else 0.0}
+    haze = materials.haze_for(p, terrain.river is not None)
     target = collection or bpy.context.scene.collection
     mesh = _mesh("terrain", surface["points"], surface["sizes"], surface["corners"])
     layers = dict(surface["layers"])
@@ -706,7 +823,8 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
             _attribute(mesh, materials.GROUND_LAYERS[name], values)
     ground = bpy.data.objects.new("terrain", mesh)
     mesh.materials.append(materials.ground_material(p, "terrain", terrain.water_level, haze,
-                                                    river=terrain.river is not None, rest="rest" in layers))
+                                                    river=terrain.river is not None, rest="rest" in layers,
+                                                    shore=terrain.shore if "shore" in layers else None))
     target.objects.link(ground)
     objects = [ground]
     if surface["water"] is not None:

@@ -21,9 +21,13 @@ and 64 samples. `final` is 256 samples.
     geosky doctor                              is Blender found and new enough, is the compiled core in use
     geosky native                              build the compiled core (needs Rust; optional, same results, faster)
     geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
+    geosky plant saguaro --age 130             one cactus or succulent from four sides
+    geosky plant ivy --age 20 [--on wall]      a climber on a tree, on a wall or on the ground
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
-    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks
+    geosky environments                        forest, desert, tundra, city ...: what each has, by part
+    geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks, water, plants
+    geosky presets grass --environment desert  only the presets that belong to an environment
     geosky params [part]                       every parameter: default, range, meaning
     geosky skeletons out.png beech ash         growth previews in seconds, no Blender
     geosky reference                           rewrite docs/reference.md
@@ -50,6 +54,8 @@ degrees) gives shape; a noon sun flattens everything.
 Each part takes `"preset"` plus any of that part's parameters as overrides. Parts you leave out
 are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 
+- `environment`: a word such as `desert` that fills in the ground, the sky and the ground cover where the spec has none. See
+  "Environments".
 - `season`: `spring`, `summer`, `autumn` or `winter`, or a time of year from 0 to 1 (0.3 is late
   April, 0.85 early November). With a time, every tree is shown at that day by its own calendar:
   an oak half turned, a larch already bare, a spruce unchanged. A tree may give its own `season`.
@@ -64,11 +70,15 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   of shaded relief: use it when the camera stands within a few meters of the bark, and expect
   the render to take several times longer. For a camera that moves, add `trunk_relief_edge`
   (meters, for example 0.002) so the trunk is divided the same way in every picture.
+- `plants`: a list, written like `trees`, of plants that are neither trees nor grass: cacti, succulents and climbers such as
+  ivy, which grow `on` a tree, a rock, a wall or the ground. See "Plants that are neither trees nor grass".
 - `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
   dead branches that came down. It needs the season as a time of year and turns a season word
   into one.
 - `sky`: the sun (`sun_elevation`, `sun_azimuth`), the air, and `high_clouds` (0.2 a few wisps,
-  1 a milky veil) for thin streaks of ice cloud behind everything.
+  1 a milky veil) for thin streaks of ice cloud behind everything. `match_sun: true` takes the strength and
+  color of the sun from the sky model itself, so that light and shade stand in their natural proportion;
+  the sun is then stronger than usual, so set the exposure again.
 - `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
   steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject. Land with
   a `visibility` is hazy, and the trees and rocks on it fade into the distance with it.
@@ -76,7 +86,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   upland) to 1 (a deep valley, a braided river, snow on the peaks). See it with a camera that
   follows the water: `"cameras": [{"along": "river", "height": 140, "lens": 33}]`. Use
   `resolution` 257 while looking for the view and 1025 for the picture: a river is narrower than
-  the cells of a coarse mesh and shows in steps. `world_radius` bends the land into a ball to stand
+  the cells of a coarse mesh and shows in steps. Seen from above, the valley looks most natural with
+  `cliff_bands`, `slope_belts`, `floodplain`, `gravel_bars`, `drifting_mist` and `clear_slopes` set to true;
+  all are off unless you ask. `cliff_bands` also needs `view_width`. `world_radius` bends the land into a ball to stand
   on, with the origin on top: see "A world to stand on".
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
@@ -84,12 +96,30 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `grass`: sown on the terrain, or on its own ground if there is no terrain. It is limited to
   what the main camera sees and thins out with distance. Trunks are kept clear for you. It
   follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
-  set `dryness` or `flower_density` yourself.
+  set `dryness` or `flower_density` yourself. `natural_leaf_light: true`, here and in a tree's `foliage`,
+  gives green leaves the share of light that real ones send back and let through. Plants get darker and no
+  longer glow; use it together with the sky's `match_sun`.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
   paints), `wet` lets it glisten and `lift` floats it. See "A small world".
-- `water`: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
+- `people` (experimental; needs `geosky people fetch` once): a list of persons and groups. A person: `{"look": "woman",
+  "pose": "walk", "position": [3, -6], "facing": 180, "look_at": "main"}`; `seed` makes it someone else, `age` is 20 to 85, and `skin`, `hair`, `eyes`,
+  `hands` and `suit` (a color) take a word, a number or parameters. A `count` makes it a group: `area` with a `center` and a
+  `radius` or `size`, or `{"view": "main", "near": 8, "far": 150}` for the ground a camera sees, or a `path` of points to walk along;
+  a `pose` list there lets every person draw one. Say who people are with `who`, a mix of weights: `{"sex": {"woman": 1, "man": 1}, "age":
+  [25, 60]}` or the name of one (`"large_city"`); left out, a group is a broad mix of the world. `look`, `skin`, `hair`, `age` beside it win. Poses: `stand`, `stand_even`, `walk` (`moment` 0 to
+  5), `look_up`, `hands_on_hips`, `sit` (`"on": "rocks.0"` or a height such as 0.45), `sit_ground`, `lean` (`"on": "trees.0"`). Feet
+  follow the ground; nobody stands in a trunk, a rock, low branches, water or someone else, and the notes say who was moved.
+  Each person is drawn as finely as the camera that shows them largest needs: from 300 pixels tall in full (half a minute and more
+  each, so mind groups close to a camera), below that at four cheaper levels. `parts.people` of the report gives level and place of each.
+  A camera can look at someone: `{"look_at": "people.0", "distance": 0.8}` is a portrait from the side they face, `"part": "figure"`
+  the whole body, `azimuth` and `elevation` go round them. `"people.1.4"` is the fifth of a group. Tall grass hides feet: use
+  `park` or `lawn` where they should show. See `examples/oak_walk.json`, `people_meadow.json` (30 people) and `people_crowd.json` (200).
+  One person outside a scene can wear sewn clothes: `geosky person woman --clothes` (1 to 6 minutes the first time, then kept; needs `geosky native`). With `--shoes` as well, the trousers are cut and draped over those shoes. People in scenes wear the suit, and shoes (`"shoes": "leather"`, or false for barefoot).
+- `water`: a pond, a lake or the sea, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
+  `"sea"`. A list holds several. See "Water".
+- `water` with a `drop` instead of a preset: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
   branch droops, and on from whatever it hits, to the ground. `on` can also be `rocks.0`, `terrain`
   or `island`, and `at` is the place it lands, `[x, y]` (needed on land). With `ride` (meters) a
@@ -134,6 +164,43 @@ beyond, so put `position` where the camera goes through it.
 | The camera comes out in the wrong place | another `seed`, or move `position` by a few hundred meters: the pattern goes with it |
 
 How to film a camera inside it without grain, bands or steps is in the docstring of `geosky/sky/clouds.py`.
+
+### Water
+
+A body of water lies where the land is low. You say where, and the outline and the depth come from the heights of the land:
+
+    "water": {"preset": "pond", "at": [0, 2]}                    digs a basin there, because the preset has a radius
+    "water": {"preset": "lake", "at": [40, 250], "depth": 9}     fills the hollow that is there
+    "water": {"preset": "lake", "level": -3}                     floods all ground below that height
+    "water": "sea"                                               on the terrain preset coast, or without any land
+
+- Trees that a `count` would have put into the water are left out, grass stops at the edge, and the camera stands on the
+  water where there is no land.
+- The surface is made for the first camera: fine where it looks, coarse elsewhere. Other cameras near it are well served, one on the far
+  shore is not.
+- `parts.water` in the report has the level, the greatest depth and where it is, the area, the height of the waves, how
+  many meters one can see down, and for a sea where the surf is and how far it runs up.
+- What is in the water gives its color: `peat` makes it brown, `algae` green, `silt` pale and cloudy. With none of them it is
+  blue, and the bed shows.
+- What is mirrored in it is the scene itself, so give it something to mirror: a sky with `high_clouds`, trees on the far shore, a slope. From a low
+  camera water is a mirror, and one sees the bed only by looking down steeply.
+
+| You see | Change |
+| --- | --- |
+| "is no hollow, so water runs off it" | give `radius` to dig a basin, or move `at` to the hollow that the message names |
+| The hollow runs over before it is as deep as asked | the report says so; `radius` digs it deeper |
+| The mirror image is torn to streaks | lower `wind_speed` to 1 or less; `patchiness` 0 for one even surface |
+| Flat and dull, like paint | turn the camera toward the sun or a dark far shore; raise `wind_speed` to 3 |
+| The bed does not show | lower `silt`, `algae` and `peat`; raise the camera |
+| Outline too round, or too ragged | `irregularity` |
+| A bare brown rim | `beach` 0 brings the grass down to the water; `mud` and `bed` say what the rim is made of |
+| Shallows are brown, should be turquoise | `pale_sand` 1, with little `peat` and `silt` |
+| Too much white along a beach | lower `foam` or `swell`; raise `beach_slope`, which leaves room for fewer lines of breakers |
+| Waves come from the wrong side | `swell_direction` for the surf, `wind_direction` for the rest: both are the bearing they run toward |
+| Steps along the waterline | lower `fine_cell` of the terrain, or raise its `resolution` |
+
+Waves near a shore rise, steepen and turn to foam, but do not curl over. Rocks and trunks in the water make no
+waves and no foam of their own. Rivers belong to `terrain`; they are drawn with the same water, and do not move yet.
 
 ## Steering a tree
 
@@ -249,12 +316,15 @@ be filmed this way:
 | --- | --- |
 | `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace). A sheet drifts and its veils slide over each other (`drift`, `shear`, `renewal`) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
+| `plants.0.age` | years, with fractions: ribs are added, arms bud and turn up, pads grow on pads, an agave shoots up its mast, ivy climbs its tree |
+| `plants.0.season` | 0 to 1: pleats fill after rain, flowers open and wither, fruit ripens, a creeper turns red and sheds |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
 | `rocks.0.wear` | 0 to 1: the rock loses its corners, then its edges, until it is a ball |
 | `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `trees.0.bark.age` | 15 to 140: the bark of a trunk through its life, every ridge in its place |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
+| `water.time` | seconds: waves run, break and run up the beach, and the lanes of wind drift (`wind_speed` and the others may change with it). 0.04 from picture to picture is real time |
 | `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
 | `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |
@@ -312,6 +382,153 @@ With 250 the skyline of someone standing on it is 28 m away, and from 500 m off 
 camera beside the ball at the height of its top sees whatever stands at the origin on the skyline. Trees and rocks
 are placed by `x` and `y` on the upper half, and trees stand upright, so keep them near the top. Clouds are not bent.
 
+## Environments
+
+Every preset of the species, plants, grass, terrain, rocks, water and clouds names the environments it belongs to. `geosky environments`
+lists them all; this is the short form. The terrain and the ground cover are what a spec gets that names the environment.
+
+| `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
+| --- | --- | --- | --- | --- |
+| `forest` | `flat` | `wild` | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
+| `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
+| `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
+| `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
+| `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
+| `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
+| `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
+| `ocean` | none | none | none | `sea` (added) |
+| `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
+
+    {"environment": "desert",
+     "plants": [{"species": "saguaro", "age": 130}, {"species": "prickly_pear", "position": [3, 2]}]}
+
+- It adds only what is missing. A `terrain`, `grass` or `sky` setting of your own stays as it is, `"grass": false` keeps grass away, and
+  `"terrain": {"washes": 0.8}` without a preset changes one number of the land that is chosen.
+- The first of the `notes` in the report says what it chose. Copy that into the spec once you want to change it.
+- Trees, plants, rocks and ponds need a place, so they are never added. A sea, or the flooded ground of a wetland, comes only with the
+  land that goes with it.
+- On the `coast` the sea lies to the north. A camera with `"azimuth": 200` looks over it; the default camera looks inland.
+- There is no paving and there are no walls for a city, and no snow cover for a winter tundra.
+
+### Desert and tundra ground
+
+| You want | Set |
+| --- | --- |
+| Bare desert hills or mountains | `"cover": "desert"` on any terrain preset, with `heath` and `scrub` 0 |
+| A pavement of stones; bare earth | `stones` 0.8; 0.1 |
+| A black, old plain; a red one | `varnish` 0.8; `soil_color` [0.36, 0.15, 0.07] |
+| Wider dry stream beds, or none | `washes` 0.9, or 0; `relief` is how deep they are cut |
+| Lower mountains, or an open horizon | `horizon_relief`; 0 for none. `peaks_distance` is how far off they stand |
+| Dunes in long ridges; star-shaped ones | `dune_crossing` 0; 1. The wind blows toward `wind_direction`, and ripples and crests lie across it |
+| Ripples that show | a sun 10 to 20 degrees high and off to the side; the camera at eye height |
+| White or red dunes | `sand_color` |
+| The net of frost cracks | a camera 20 m up or more, a low sun, no grass; `polygon_size`, `polygons` |
+| Pools in the tundra | `"water": {"preset": "bog_pool", "at": [-3, 12]}`, or `"radius": 0, "level": -1.1` to flood all low ground |
+| Paler ground, more lichen | `lichen` 0.8, and grass of lower `density` |
+
+In the desert the stones near the cameras are real ones, and their number is in the report under `parts.terrain.stones`. Farther
+off they are painted. A long lens has real ones farther out. The camera at the origin stands on a dune crest in a sand
+sea, beside a dry wash on the stony plain, and on a low rise in the tundra.
+
+## Plants that are neither trees nor grass
+
+`plants` holds cacti, rosette succulents and climbers. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
+`season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`. A climber also takes `on`,
+what it grows over: see "Plants that climb" below.
+
+    {
+      "season": 0.39,
+      "plants": [
+        {"species": "saguaro", "age": 130},
+        {"species": "prickly_pear", "count": 6, "age_range": [6, 20], "area": {"center": [4, 5], "radius": 12}, "spacing": 4},
+        {"species": "saguaro", "lineup": {"ages": [10, 36, 78, 160], "spacing": 3}, "position": [0, 20]}]
+    }
+
+`geosky plant saguaro --age 75` shows one from four sides and `geosky presets plants` lists the species. Every species names its
+`form`, which is how it is built, and the `environments` it belongs to. `geosky params plants` explains the parameters, one
+list for each form:
+
+- `ribbed`: stems with ribs. Columns with or without arms, clusters of columns, barrels and globes.
+- `pads`: flat pads that grow on pads.
+- `rosette`: thick leaves in a spiral around a short stem.
+- `climber`: shoots that hold on to a trunk, a rock, a wall or the ground, or wind round a stem.
+
+`age` is in years and may have a fraction. Cacti and succulents are slow, and most of what you see is age: a saguaro is 3 cm
+high at 10 years, a meter at 30, and has its first arms after 60. To get a larger plant, raise `age` before you touch a
+parameter. The same seed at another age is the same plant, so an arm at 80 years is the bud that broke through at 70.
+
+`season` works as it does for trees, and does more than flowers. After winter and summer rain the pleats of a cactus fill
+and its stem swells; at 0.5, in the dry early summer, it is at its thinnest with the deepest grooves. `water` from 0 to 1 sets it by hand.
+Saguaros flower around 0.39, prickly pears at 0.37, a golden barrel at 0.42 and an aloe at 0.2. Fruit follows.
+
+How finely a plant is built follows from the cameras: a rib gets as many points as there are pixels to show them. Within a few
+meters every spine is there. Farther off, clusters are drawn with fewer and thicker spines, and where a spine would be
+far below a pixel only its color is left on the ribs. You set nothing for this, but a plant close to one camera is fine in all
+pictures of the build, so give a close view of a large scene a build of its own.
+
+| You see | Change |
+| --- | --- |
+| Too small or too large | `age` first, then `growth_rate` and `max_height`; `leaf_length` for a rosette |
+| Arms too few, too many or too low | `arms`, `arm_age` and `arm_every` (years), `arm_low` and `arm_high` (share of the height) |
+| Arms pressed to the stem, or too far out | `arm_out` (meters) |
+| All arms alike | `arm_spread`, `drooping` |
+| A single column should be a cluster from the ground | `arm_low` 0 and `arm_high` 0.04 |
+| Stem like a smooth green pipe | `rib_depth` up; `rib_round` near 1 for sharp ribs, 2 for round ones |
+| Ribs swerve on a barrel where new ones come in | lower `rib_height`, so that they come while it is small |
+| Too few spines to give the plant its color | shorter `areole_spacing`, more `radials`, wider `spine_width` |
+| Plant too green or like plastic | `wax`, then `blemish`; `cork_height` for a brown foot |
+| Pads in one long chain, or flat on the ground | more `trunks`, less `droop` |
+| Too many pads | lower `budding`; `height` and `reach` are where new ones stop |
+| Rosette like a star with an empty middle | more `spear` (rolled leaves in the middle) and `leaves`, lower `inner` |
+| Leaves too stiff and even | `unruly`, `recurve`, `folded` |
+| An agave that is only a dry stump | it has flowered: lower `age`, raise `flower_age`, or set `flowering` to `none` |
+
+### Plants that climb
+
+`ivy`, `virginia_creeper` and `wisteria` start in the ground at the foot of what they grow `on` and cover it year by year. Shoots
+follow the surface, head up, turn to the light, keep apart from each other and branch where there is room; where the support ends
+they hang. Leaves fill the gaps between leaves. The support is the real one: the wood of the tree as it is drawn, the mesh of the rock,
+the land.
+
+    "plants": [
+      {"species": "ivy", "on": "trees.0", "age": 25, "position": [0, -1], "params": {"rooted": 3}},
+      {"species": "virginia_creeper", "age": 8, "params": {"rooted": 2},
+       "on": {"type": "wall", "size": [6, 3.2], "position": [8, 0], "bearing": 180,
+              "window": {"x": 1, "sill": 1, "width": 0.9, "height": 1.3}}},
+      {"species": "wisteria", "on": "trees.1", "age": 14, "season": 0.345},
+      {"species": "ivy", "position": [3, -2], "age": 5}]
+
+- `on` is `trees.0`, `rocks.0`, `ground` (the default) or a wall written out. Trees and rocks are counted from 0 in the order
+  they are placed; of a scatter of rocks, `rocks.0` is the first. `plants.1`, counted the same way, means what that earlier plant grows on:
+  use it for a second climber on the same wall.
+- `position` is where it comes up: the foot of the support nearest to that point. Leave it out and the plants stand all around a trunk or
+  spread along a wall. On the ground it is the place itself, as for every plant. The parameter `rooted` is how many come up
+  together; use it instead of `count` on a tree, a rock or a wall.
+- A wall is drawn for you: `size` is width and height, `position` the middle of the foot of its front, `bearing` the way the front
+  looks, `face` is `brick` or `plaster`.
+- How a species holds on decides what it can climb. Ivy and Virginia creeper stick to anything. Wisteria winds, so it needs a stem that
+  it can reach round: up to 17 cm in radius unless you change `grasp`. On a wall or an old trunk it stands up knee-high and falls
+  over, as a real one does. Give it a tree of 15 to 25 years.
+- Ivy keeps its leaves. Virginia creeper is red around 0.8 and bare at 0.92. Wisteria flowers from 0.30 to 0.42, fullest at 0.345,
+  just before its leaves.
+- In a `sequence` with `plants.0.age` the support has to stay the same. A tree that gets older in the same film gives the climber other
+  ground each time, and it jumps.
+- On a tree with deep bark seen from close by, give the tree `trunk_relief` as usual: the stems lie on its ridges.
+
+| You see | Change |
+| --- | --- |
+| Too little of the support is covered | a higher `age`, more `rooted`, then `branching`; lower `spacing` if gaps stay between the shoots |
+| It has not got far enough up | `shoot_length` (meters a year), `max_height`; under a dense crown `shade_tolerance` |
+| Straight ropes side by side | raise `wander`, lower `climb` |
+| The outline is too flat, like wallpaper | `loose` 0.1 to 0.3 and `loose_length`; `stand` 0.3 lifts the leaves; for old ivy `bush` |
+| Too shaggy, threads hanging everywhere | lower `loose`, `loose_length` |
+| Leaves lie in rows or look combed | `disorder` 0.5, lower `hang` |
+| Bark or brick shows through the leaves | raise `spurs` and `spur_leaves`, then lower `spacing` |
+| Old stems look like string | raise `girth` |
+| It runs out along every branch of the crown | raise `thinnest` |
+| Wisteria lies on the ground | its support is too thick: a younger tree, or a higher `grasp` |
+| No flowers | `flowers_from` (years), and a season near 0.345 |
+
 ## Reading the report
 
 `report.json` in the output folder has everything: per-tree height, crown width, trunk
@@ -329,3 +546,8 @@ takes under a minute at `draft` quality and five to ten at `preview`. A stand of
 shyness takes 3 seconds to grow to 20 years, half a minute to 40, one minute to 60 and under three to
 100; the younger ages come up on the way. Trees over 60 years, and scatters of dozens of old trees, are slow: use
 `copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.
+
+A cactus or succulent grows in well under a second and is drawn in one to six. An old saguaro or organ pipe with the camera
+a meter away takes 5 to 20 seconds and up to 9 million triangles, before its spines, which are copies. At 100 m any of
+them costs less than 60,000. An ivy of 20 years has 150,000 leaves, which are copies of a few dozen; growing it takes two to three
+seconds, and the tree under it costs more.

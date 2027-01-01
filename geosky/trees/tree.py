@@ -290,12 +290,19 @@ class Seasons:
         k = int(np.clip(np.floor(time), 0, len(self.years) - 1))
         return self.crowns[k], float(np.clip(time - k, 0.0, 1.0))
 
-    def show(self, time: float, collection=None) -> dict:
-        """Put the tree as it is at ``time`` in the scene, in place of the one shown before."""
+    def show(self, time: float, collection=None, keep_twigs=None) -> dict:
+        """Put the tree as it is at ``time`` in the scene, in place of the one shown before.
+
+        If given, ``keep_twigs(points)`` chooses which twigs to draw, leaving the wood alone.
+        """
         started = clock()
         crown, t = self.when(time)
         self.clear()
         sk, points, rows, state = crown.at(t)
+        if keep_twigs is not None:
+            keep = keep_twigs(points)
+            points, rows = points.part(keep), rows[keep]
+            state = {k: v[keep] for k, v in state.items()}
         if self._bark is None:
             self._bark = _bark(self.res, self.bark_seed)
         word = season_at(crown.cal, t)

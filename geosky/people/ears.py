@@ -37,7 +37,15 @@ def _far(p, line):
     return best
 
 
-def offsets(rest, quads, ears) -> np.ndarray:
+def together(points, move, width):
+    """Average the movement across the thin wall as well as along it."""
+    p = (points - points.mean(0)) / width
+    r = (p * p).sum(1)
+    weights = np.exp(2 * (p @ p.T) - r[:, None] - r)
+    return (weights @ move) / weights.sum(1, keepdims=True)
+
+
+def offsets(rest, quads, ears, details=None) -> np.ndarray:
     """How far every vertex of the unposed body moves, in meters. ``ears`` is the mask of both."""
     v = np.asarray(rest, float)
     out, n = np.zeros_like(v), vertex_normals(v, quads)
@@ -51,13 +59,20 @@ def offsets(rest, quads, ears) -> np.ndarray:
         seen = step(n[on] @ [0.80 * side, -0.60, 0.0], -0.05, 0.40)                     # not the back of the ear
         h = np.zeros(len(on))
         for line, height, width in LINES:
+            if details and line != RIM:
+                height *= 1 + .43 * details.antihelix
             h += height * np.exp(-(_far(at, np.asarray(line) * scale) / (width / 1000)) ** 2)
-        for place, height, width in SPOTS:
+        for i, (place, height, width) in enumerate(SPOTS):
+            if details:
+                height *= 1 + .47 * (details.notch if i < 2 else details.bowl)
             h += height * np.exp(-(np.linalg.norm(at - np.asarray(place) * scale, axis=1) / (width / 1000)) ** 2)
         place, height, wide, tall = TRAGUS
         d = (at - np.asarray(place) * scale) * 1000 / [wide, tall]
         flap = height * np.exp(-(d ** 2).sum(1) ** 1.5) * (n[on, 0] * side > -0.6)
         out[on] = (n[on] * (h * seen)[:, None] + flap[:, None] * [0.70 * side, 0.70, 0.0]) * high / 1000
+        if details:
+            # The groove can otherwise cut right through the back of the bowl.
+            out[on] = together(p, out[on], max(.0024, .045 * high))
     e = np.concatenate([quads[:, [i, (i + 1) % 4]] for i in range(4)])
     e = np.concatenate([e, e[:, ::-1]])
     count = np.maximum(np.bincount(e[:, 0], minlength=len(v)), 1)
@@ -65,6 +80,6 @@ def offsets(rest, quads, ears) -> np.ndarray:
     return 0.7 * out + 0.3 * around                                                    # no step at the edge of the group
 
 
-def fold(figure: Figure) -> Figure:
+def fold(figure: Figure, details=None) -> Figure:
     """The same person with folded ears."""
-    return replace(figure, vertices=figure.vertices + offsets(figure.rest, figure.quads, figure["ears"]) @ figure.turned())
+    return replace(figure, vertices=figure.vertices + offsets(figure.rest, figure.quads, figure["ears"], details) @ figure.turned())

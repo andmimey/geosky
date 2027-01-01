@@ -84,6 +84,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from .. import environments
 from ..paramset import P, ParamSet
 from . import density as fields
 from . import evolution, sheet, shell
@@ -149,6 +150,7 @@ class CloudParams(ParamSet):
     shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. In a sheet or shell the upper veils slide over the lower ones at this pace; 5 to 10 is right in a sheet. In a heap older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
     drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Of a sheet only the pattern moves, through an area that stays where position puts it; 5 to 20 is right there. The clouds of a shell go around the ball toward the east, whatever wind_azimuth says; there 0.0001 goes once around a ball of 1 m in about nine hours, and a film takes half a minute or more from frame to frame. For a heap leave it at 0, or very small, to keep the cloud in the picture.", "life")
     scud: float = P(0.5, 0.0, 1.0, "How ragged and mottled the underside is, and how many loose shreds hang under it. 0 leaves a smooth plate, 1 is an unsettled base. The base stays at one height. For a cloud with a time.", "life")
+    lobe_spread: float = P(0.0, 0.0, 1.0, "How much the bulges of a heap differ in size. 0 gives bulges of much the same size, 1 a few broad heads and many small ones that break the outline. For a cloud with a time.", "life")
 
     # ------------------------------------------------------------------- sheet
     veils: int = P(7, 1, 24, "Number of thin veils a sheet or shell is made of, one above the other. 3 or 4 leaves each one visible, 7 gives a body with depth, 12 and more average out to an even white. A thicker sheet can take more: about one for every 100 m. A shell wants 2 to 4.", "sheet")
@@ -172,21 +174,25 @@ class CloudParams(ParamSet):
 PRESETS: dict[str, dict] = {
     "fair_weather": {
         "description": "Cumulus humilis: a small, wide, flat-bottomed puff of a dry summer day.",
+        "environments": ["meadow", "forest", "mountain", "desert", "coast", "ocean", "city"],
         "size": [850.0, 700.0, 330.0], "towers": 6, "dome": 0.4, "wispiness": 0.42, "edge_softness": 0.35,
         "billow_size": 0.20, "optical_depth": 100.0,
     },
     "mediocris": {
         "description": "Cumulus mediocris: as tall as it is wide, with several crisp heads.",
+        "environments": ["meadow", "forest", "mountain", "coast", "ocean", "city"],
         "size": [1100.0, 950.0, 800.0], "towers": 6, "dome": 0.5, "wispiness": 0.32, "edge_softness": 0.28,
         "billow_size": 0.13, "optical_depth": 150.0,
     },
     "congestus": {
         "description": "Cumulus congestus: a towering cauliflower heap, much taller than wide.",
+        "environments": ["meadow", "forest", "mountain", "desert", "ocean"],
         "size": [1700.0, 1500.0, 2300.0], "position": [0.0, 0.0, 900.0], "towers": 5, "dome": 0.55, "wispiness": 0.22,
         "edge_softness": 0.22, "billow_size": 0.12, "puffiness": 1.1, "optical_depth": 260.0, "lean": 0.12,
     },
     "thunderhead": {
         "description": "Cumulonimbus: a tower that has hit the ceiling and spread into an ice anvil.",
+        "environments": ["meadow", "mountain", "desert", "ocean"],
         "size": [3800.0, 3300.0, 5200.0], "position": [0.0, 0.0, 900.0], "towers": 5, "dome": 0.45, "wispiness": 0.2,
         "edge_softness": 0.25, "billow_size": 0.07, "puffiness": 1.1, "optical_depth": 320.0, "lean": 0.1, "anvil": 2.2,
     },
@@ -197,17 +203,20 @@ PRESETS: dict[str, dict] = {
     },
     "cumulus_field": {
         "description": "A sky of scattered fair-weather cumulus, 40 km across, sharing one base height.",
+        "environments": ["meadow", "forest", "desert", "coast", "ocean", "city"],
         "kind": "field", "size": [40000.0, 40000.0, 650.0], "coverage": 0.25, "resolution": 160, "towers": 7,
         "wispiness": 0.4, "edge_softness": 0.35, "billow_size": 0.17, "optical_depth": 45.0,
         "light_bounces": 16,
     },
     "stratocumulus": {
         "description": "A lumpy gray and white deck with a few openings, 40 km across.",
+        "environments": ["meadow", "tundra", "wetland", "coast", "ocean", "city"],
         "kind": "layer", "size": [40000.0, 40000.0, 350.0], "position": [0.0, 0.0, 1300.0], "coverage": 0.85,
         "lump_size": 750.0, "optical_depth": 13.0, "edge_softness": 0.5, "wispiness": 0.35, "resolution": 500,
     },
     "cirrus": {
         "description": "Thin high ice cloud drawn into long curved streaks, 70 km across.",
+        "environments": ["forest", "meadow", "mountain", "desert", "tundra", "wetland", "coast", "ocean", "city"],
         "kind": "cirrus", "size": [70000.0, 70000.0, 450.0], "position": [0.0, 0.0, 8500.0], "coverage": 0.45,
         "optical_depth": 1.4, "wispiness": 0.7, "resolution": 1600, "light_bounces": 12,
     },
@@ -220,6 +229,7 @@ PRESETS: dict[str, dict] = {
     },
     "altostratus": {
         "description": "A silky sheet of soft veils at middle height, white from above, thin enough in places for the land to show through. For a camera above, inside or below.",
+        "environments": ["forest", "meadow", "mountain", "tundra", "wetland", "coast", "ocean", "city"],
         "kind": "sheet", "size": [30000.0, 30000.0, 700.0], "position": [0.0, 0.0, 2200.0], "coverage": 0.6, "veils": 7,
         "streak_length": 2000.0, "streak_width": 180.0, "wispiness": 0.9, "edge_softness": 0.18, "optical_depth": 4.0,
         "base_water": 0.4, "undulation": 0.15, "wave_length": 1000.0, "trails": 0.8, "drift": 10.0, "shear": 8.0,
@@ -228,6 +238,7 @@ PRESETS: dict[str, dict] = {
     },
     "cirrostratus": {
         "description": "A thin, wide, milky veil of ice high up, with long combed threads. The sun and the blue come through.",
+        "environments": ["forest", "meadow", "mountain", "desert", "tundra", "wetland", "coast", "ocean", "city"],
         "kind": "sheet", "size": [120000.0, 120000.0, 600.0], "position": [0.0, 0.0, 7500.0], "coverage": 0.8, "veils": 4,
         "streak_length": 9000.0, "streak_width": 900.0, "wispiness": 0.8, "edge_softness": 0.5, "optical_depth": 0.7,
         "base_water": 0.6, "undulation": 0.12, "wave_length": 3000.0, "trails": 1.0, "drift": 20.0, "shear": 6.0,
@@ -258,7 +269,7 @@ def params_from_spec(spec: dict) -> CloudParams:
     name = spec.pop("preset", "fair_weather")
     if name not in PRESETS:
         raise ValueError(f"Unknown cloud preset {name!r}. Known: {sorted(PRESETS)}")
-    values = {k: v for k, v in PRESETS[name].items() if k != "description"}
+    values = environments.values(PRESETS[name])
     values.update(spec)
     values["position"] = [float(v) for v in values.get("position", (0.0, 0.0, 1000.0))]
     values["size"] = [float(v) for v in values.get("size", (900.0, 750.0, 400.0))]
@@ -640,6 +651,8 @@ def _living_shape(p, seed: int) -> tuple:
     wind = math.radians(p.wind_azimuth - p.rotation)
     settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
                     turnover=p.turnover, scud=p.scud, wind=[math.sin(wind), math.cos(wind)])
+    if p.lobe_spread:
+        settings["lobe_spread"] = p.lobe_spread           # left out at 0, so that clouds kept in a cache are still found
     return "living_cumulus", lambda: _one_cloud(evolution.living_cloud, settings), {**settings, "version": LIFE_VERSION}
 
 

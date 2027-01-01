@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import bpy
 
+from .. import leaf_optics
 from .leaf_twigs import hex_rgb
 
 
@@ -124,22 +125,23 @@ def _principled(g: Graph, color, roughness, specular=0.5, normal=None):
     return n.outputs[0]
 
 
-def _thin(g: Graph, out, surface, glow, share) -> None:
-    """Mix a front surface with light that comes through the leaf."""
+def _thin(g: Graph, surface, glow, share):
+    """Mix a front surface with light that comes through the leaf. Returns the shader socket."""
     tr = g.node("ShaderNodeBsdfTranslucent")
     g.set(tr.inputs["Color"], glow)
     mix = g.node("ShaderNodeMixShader")
     g.set(mix.inputs[0], share)
     g.set(mix.inputs[1], surface)
     g.set(mix.inputs[2], tr.outputs[0])
-    g.set(out.inputs["Surface"], mix.outputs[0])
+    return mix.outputs[0]
 
 
-def leaf_material(name: str, p, base_color, autumn: float | None) -> bpy.types.Material:
+def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturation: float = 1.08) -> bpy.types.Material:
     """Blades and needles. ``base_color`` is linear RGB, ``autumn`` 0 (green) to 1 (all turned).
 
     With ``autumn=None`` the season is read from each twig instead, so one material serves the whole
     year: ``base_color`` is then the summer color and new leaves start from ``spring_color``.
+    ``glow_saturation`` is the color strength of the light that comes through, against that of the leaf.
     """
     mat, g, out = _material(name)
     by_twig = autumn is None
@@ -206,6 +208,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None) -> bpy.types.M
 
     # --- autumn: each leaf turns at its own time, margins before veins
     green = 1.0 if by_twig or autumn < 0.2 else 0.0
+    amount = None
     if by_twig and p.autumn_colors and not p.evergreen:
         # every leaf starts at its own time within its twig, and moves along the palette as it dries
         palette = [hex_rgb(h) for h in p.autumn_colors]
@@ -264,6 +267,12 @@ def leaf_material(name: str, p, base_color, autumn: float | None) -> bpy.types.M
         g.set(bump.inputs["Height"], g.add(rib, g.mul(fine_n.outputs[0], 0.07)))
         normal = bump.outputs[0]
     rough = g.add(0.68 - 0.40 * p.gloss, g.add(g.mul(back, 0.22 * p.gloss + 0.05), g.mul(r2, 0.08)))
+    natural = p.natural_leaf_light and not needle
+    if natural:
+        living = leaf_optics.tissue(mat, leaf_optics.LEAF, front, base_color, rough, normal)
+        if amount is None:                          # no leaf turns
+            g.set(out.inputs["Surface"], living)
+            return mat
     share = p.translucency * (0.55 if needle else 1.0)
     # part of the light goes through, so the reflecting part is raised to keep the stated color
     front = g.scale_color(front, 1.08 / (1.0 - share))
@@ -271,13 +280,20 @@ def leaf_material(name: str, p, base_color, autumn: float | None) -> bpy.types.M
 
     hsv = g.node("ShaderNodeHueSaturation")
     g.set(hsv.inputs["Hue"], g.sub(0.5, g.mul(green, 0.014)) if by_twig else 0.5 - 0.014 * green)
-    g.set(hsv.inputs["Saturation"], 1.08)
+    g.set(hsv.inputs["Saturation"], glow_saturation)
     # dry leaves are brown right through and pass no more light than before; those just out are pale as they are
     grown = g.mul(green, g.sub(1.0, g.mul(young, 0.8)))
     g.set(hsv.inputs["Value"], g.add(2.1, g.mul(grown, p.glow - 2.1)))
     g.set(hsv.inputs["Factor"], 1.0)
     g.set(hsv.inputs["Color"], g.scale_color(color, g.sub(1.0, g.mul(vein, 0.35))) if not needle else color)
-    _thin(g, out, surface, hsv.outputs[0], share)
+    painted = _thin(g, surface, hsv.outputs[0], share)
+    if natural:
+        # what has turned keeps its painted color
+        turning = g.node("ShaderNodeMixShader")
+        for socket, value in zip(turning.inputs, (green if by_twig else g.sub(1.0, amount), painted, living)):
+            g.set(socket, value)
+        painted = turning.outputs[0]
+    g.set(out.inputs["Surface"], painted)
     return mat
 
 
@@ -322,7 +338,7 @@ def petal_material(name: str, p) -> bpy.types.Material:
     streak = g.math("ABSOLUTE", g.math("SINE", g.mul(uv.outputs[0], 17.0)))
     color = g.mix(g.mul(g.sub(1.0, streak), 0.10), color, base)
     color = g.scale_color(color, g.add(0.92, g.mul(r2, 0.10)))
-    _thin(g, out, _principled(g, color, 0.55, 0.25), color, 0.48)
+    g.set(out.inputs["Surface"], _thin(g, _principled(g, color, 0.55, 0.25), color, 0.48))
     return mat
 
 
