@@ -204,3 +204,14 @@ def test_upper_lip_keeps_its_red(body):
     young = height(25)
     assert young > height(70) > height(85) > young / 3
     assert age.settings(85)["eyes"]["lip_color"] > .2
+
+
+def test_bare_lips_on_men():
+    from geosky.people import sculpt
+
+    for melanin in (0., .2, .55, .9, 1.):
+        skin = {"melanin": melanin}
+        tone = age.defaults(25, "man", skin, 2)["skin"]["lips"]
+        assert .3 < tone < sculpt.lip_tone(melanin, 2, "man")
+        assert "lips" not in age.defaults(25, "woman", skin, 2)["skin"]
+        assert "lips" not in age.defaults(70, "man", dict(skin, lips=.9), 2)["skin"]

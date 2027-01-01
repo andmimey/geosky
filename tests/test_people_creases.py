@@ -131,8 +131,8 @@ def test_taper_and_fullness():
     f = dict(skin_exterior=np.ones(len(v), bool), upper_lip=np.zeros(len(v), bool),
              lower_lip=np.zeros(len(v), bool))
 
-    def cheeks(age, lean, offset=0):
-        params = creases.CreaseParams(depth=1, age=age, lean=lean, seed=3)
+    def cheeks(age, lean, offset=0, sharpness=None):
+        params = creases.CreaseParams(depth=1, age=age, lean=lean, seed=3, sharpness=sharpness)
         points = v.copy()
         points[5:, 0] += np.sign(points[5:, 0]) * offset * surface.MM
         fields = creases.fields(f, points, places, {}, params, mouth_only=True)
@@ -150,6 +150,16 @@ def test_taper_and_fullness():
         assert not np.allclose(pair[0, :, 0], pair[1, :, 0])
         assert pair[0, :, 1].max() != pair[1, :, 1].max()
     assert cheeks(80, 0)[0][0, z < 0, 1].max() > .1
+    # Even at full sharpness the tuck starts softly and bends back in.
+    nose, lower = cheeks(80, 0, sharpness=1)
+    for high, low, corner in zip(nose, lower, cheeks(80, 0, -4, sharpness=1)[1]):
+        d, amount, turn = low.T
+        path = 29 - d
+        assert path[z == -12] > path[z == -22] + 1
+        assert path[z == -12] > path[z == -2] + 3
+        assert corner[z == -1, 1] < .25 * amount.max()
+        assert amount[(z < -9) & (z > -15)].min() < .55 * amount.max()
+        assert turn.max() < high[:, 2].max()
     for full, lean in zip(cheeks(55, -.5), cheeks(55, 1)):
         assert full[0, :, 2].max() < lean[0, :, 2].max()
         assert z[full[0, :, 1] > 0].min() > z[lean[0, :, 1] > 0].min()

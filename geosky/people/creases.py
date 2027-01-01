@@ -90,6 +90,7 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         sharp = np.clip(.12 + .34 * step(p.age, 28, 83) + .10 * lean + luck, 0, 1)
     tight = .55 + .67 * sharp
     fine = np.random.default_rng([p.seed, 37])
+    curves = np.random.default_rng([p.seed, 38])
     if not mouth_only:
         brow = np.mean([v[places["brow_inner_" + name]].mean(0) for name in ("left", "right")], axis=0) - center
         top_lip = v[places["upper_lip"], 2].max() - center[2]
@@ -153,13 +154,17 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         down = end - z
         extent = 23 + 2*tuck + 2*lean + 3*old
         u = down / extent
-        path = corner + 1.2 + (6 + frown + shift) * (1 - np.exp(-2.6*np.maximum(u, 0)))
+        # Bow out from the dimple, then follow the chin back in.
+        arc = np.pi * np.clip(u, 0, 1)
+        path = corner + .6 + (3 + frown)*u + (5.4 + shift)*np.sin(arc)
         d = out - path
-        spread = step(out - corner, 1.5, 10)
-        along = step(down, 1.3 - 15*spread, 5.5 + 6*spread) * step(u, 1., .27 + .15*spread)
+        spread = step(d, 0, 9)
+        along = step(down, -1 - 12*spread, 8 + 5*spread) * step(u, 1., .31 + .12*spread)
         pouch = (base["marionette"] * (1 - .06*lift) + .45*frown) * (1 - .08*depth)
-        slack = step(abs(u - .53 - .08*tuck), .18, .02)
-        turn = .55 + .67*sharp * step(down, 0., 5.) * step(u, 1., .36) * (1 - .47*slack)
+        # A break in the tuck, without a dent in the flesh beside it.
+        slack = step(abs(u - .46 - .09*tuck), .17, .02)
+        along *= .86 * (1 - .66*slack*step(abs(d), 6, 1))
+        turn = .55 + .53*sharp * step(down, 1., 7.) * step(u, .83, .33) * (1 - slack)
         result["marionette"][rows[side]] = np.column_stack(
             (d, pouch * along * p.depth * clear, turn))[side]
         if mouth_only:
@@ -193,14 +198,17 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
 
         # Short lines pointing away from the red, staggered on each side.
         for i in range(4):
-            upper = i < 2
-            start = (.28, .58, .38, .69)[i] * corner + fine.uniform(-1.3, 1.3)
+            upper = i < 3
+            start = (.21, .43, .68, .49)[i] * corner + fine.uniform(-1.3, 1.3)
             edge = top_lip if upper else low_lip
             edge += (end - edge) * (start / corner)**2
-            length = fine.uniform(8, 13) * (1 if upper else -1)
-            path = [(start + t * (1.35 + shift), edge + length*t) for t in (-.22, .3, .55, 1)]
+            length = fine.uniform(4.5, 9) * (1 if upper else -.72)
+            fan = abs(length) * (.09 + .53*start/corner)
+            bend_out = curves.uniform(-1.3, 1.3)
+            path = [(start + fan*t + bend_out*4*t*(1-t), edge + length*t) for t in (-.14, .2, .7, 1)]
+            power = wear * step(p.age, 37, 80) + controls.get("pucker", 0.)
             add("lip_" + str(i), np.column_stack((out, z)), path,
-                np.array([0, 1, .72, 0]) * fine.uniform(.09, .17) * (1.55 if upper else 1.) * (wear + controls.get("pucker", 0.)), .74, free)
+                np.array([0, .85, 1, .38, 0]) * fine.uniform(.075, .16) * (1 if upper else .42) * power, .47, free)
     # Run from right to left so the round side is the chin.
     bottom = lower[:, 2].min() - center[2] - 8
     front = np.column_stack((x, z))
@@ -255,8 +263,8 @@ def _profile(name, d, depth, shape, ramp, multiply, add, absolute):
         cut = multiply(ramp(t, -1.65, 0.), ramp(t, 1.65, 0.))
     if name in ("nasolabial", "marionette"):
         lower = name == "marionette"
-        rise = add(multiply(.42, ramp(d, -.4, 5.)),
-                   multiply(.72, ramp(d, -1., 11. if lower else 13.)))
+        rise = add(multiply(.42 if lower else .62, ramp(d, -.4, 5.)),
+                   multiply(.72, ramp(d, -1., 11. if lower else 12.)))
         mound = multiply(rise, ramp(d, 24. if lower else 30., 7.))
         # Bring the first millimetre of the roll up against the valley.
         rim = multiply(.081, hard, ramp(d, 0., .95), ramp(d, 2., .95))
@@ -266,9 +274,9 @@ def _profile(name, d, depth, shape, ramp, multiply, add, absolute):
             # A shallow hollow still reads at a distance where the cut is lost.
             hollow = multiply(ramp(d, -2.1, 0.), ramp(d, 2.6, 0.))
             broad = multiply(hollow, add(.54, multiply(-.54, hard)))
-            groove = multiply(-.19, shape, add(broad, multiply(.46, cut), multiply(.86, edge)))
+            groove = multiply(-.19, shape, add(broad, multiply(.46, cut), multiply(.61, edge)))
         else:
-            groove = add(multiply(-.09, shape, soft), multiply(-.235, ramp(shape, .97, 1.22), edge), multiply(-.055, edge))
+            groove = add(multiply(-.09, shape, soft), multiply(-.22, ramp(shape, .97, 1.22), edge), multiply(-.055, edge))
         return multiply(depth, MM, add(mound, groove))
     if name == "chin":
         roll = multiply(ramp(d, -.45, 6.), ramp(d, 18., 6.))

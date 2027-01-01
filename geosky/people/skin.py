@@ -354,7 +354,13 @@ def skin_fields(data):
     front = head | (seg == J["neck"])
     if data.get("shaved", True):
         mask = sculpt.beard_mask(v, g("upper_lip") | g("lower_lip"), g("ears"), g("chin_region"), S(g("upper_lip_region"), 2), fs)
-        f["beard"] = S(mask * front, 2) * (1 - lips) * (1 - S(g("ears"), 1))
+        # Feather the moustache into the cheek and carry the shadow up from the jaw.
+        height = (v[:, 2] - mouth[2]) / fs
+        side = np.clip((v[:, 1] - mouth[1] - .010*fs) / (.040*fs), 0, 1)
+        jaw = .55 * side * np.clip((.015 + .021*side - height) / .025, 0, 1)
+        jaw *= np.clip((height + .055) / .025, 0, 1) * (v[:, 1] < v[g("ears"), 1].min())
+        mask = np.maximum(mask * (1 - .32*perioral), jaw)
+        f["beard"] = S(mask * front, 7) * (1 - lips) * (1 - S(g("ears"), 1))
     else:                                                                   # keep the painted beards of designed faces
         x = np.abs(v[:, 0]); mw = np.abs(v[g("upper_lip") | g("lower_lip")][:, 0]).max(); ear = v[g("ears")]
         ex, ez = np.abs(ear[:, 0]).min(), np.percentile(ear[:, 2], 55)
@@ -370,6 +376,7 @@ def skin_fields(data):
     f["mel"] = 1.0 + 0.22 * under + 0.12 * lids + 0.10 * perioral + 0.08 * knuckles - 0.1 * lips
     f["mel"] = f["mel"] * (1 - 0.55 * palm)
     f["freckle"] = np.clip(face * (0.35 + 0.9 * by_nose + 0.6 * apple) * (1 - lids) * (1 - lips), 0, 1) + 0.25 * (1 - S(head, 2)) * (1 - palm)
+    f["slack"] = np.clip(cheeks + .65*zygo + under - neck, -1, 1)
     f["wr_brow"] = np.clip(forehead + 0.35 * neck, 0, 1)
     f["wr_eye"] = np.clip(S(near_eye & (eye_r < 0.021) & (eye_r > 0.0035), 2) * (1 - lid_rim), 0, 1)
     eye_r = np.minimum(eye_r, 1.0)
@@ -468,7 +475,7 @@ def add_skin_attributes(body, data, cache=None, person=""):
     pupil = data["g_pupils"] > 0
     left, right = [data["verts"][pupil & (data["g_" + side + "_eye"] > 0)].mean(0) for side in ("left", "right")]
     put("sk_inward", np.sign(data["rest"][:, :1]) * _unit(right - left))
-    put("sk_beard", np.stack([f["beard"], f["palm"], 0 * f["palm"]], axis=1))       # reaches the card only if the shader asks for it
+    put("sk_beard", np.stack([f["beard"], f["palm"], f["slack"]], axis=1))       # reaches the card only if the shader asks for it
     full = np.zeros((len(sel), 2), np.float32); full[sel] = uv[corner.ravel()] / TILE
     if "sk_uv" in me.uv_layers:
         me.uv_layers.remove(me.uv_layers["sk_uv"])
@@ -628,12 +635,22 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     lid_line = g.add(g.mul(g.ramp(lid_at, 0.0, 0.30 * MM, 1.0, 0.0), 0.6), g.mul(g.ramp(lid_at, 0.0, 0.9 * MM, 1.0, 0.0), 0.4))
     fold_h = g.add(fold_h, g.mul(lid_line, lid[1], -320 * UM))
     worn = float(np.clip((age - 0.42) / 0.40, 0.0, 1.0))                          # after forty the skin gets slack: a net of fine creases
-    if worn > 0:
+    if worn > 0 or (g.folds and wear):
         net = []
         for a, b, wide, long in ((0.82, 0.57, 3.4 * MM, 15 * MM), (-0.64, 0.77, 4.6 * MM, 18 * MM)):
             across, along = g.add(g.mul(px, a), g.mul(pz, b), g.mul(g.sub(g.noise(P, 60.0, 1.0), 0.5), 5 * MM)), g.sub(g.mul(pz, a), g.mul(px, b))
             net.append(lines(g.combine(g.mul(across, 1.0 / wide), g.mul(along, 1.0 / long), g.mul(py, 30.0)), 0.10, 1.5))
         fold_h = g.add(fold_h, g.mul(g.add(g.mul(net[0], come), g.mul(net[1], come_big, 0.8)), not_lips, -((36 if g.folds else 115) * worn) * UM))
+        if g.folds and wear:
+            # Crossed lines linger under the eyes and on the cheeks. Loose neck
+            # skin bunches across the throat in wider, less regular folds.
+            slack = g.xyz(g.attr("sk_beard", "Vector"))[2]
+            cheek = g.ramp(slack, 0., .85)
+            neck = g.ramp(slack, 0., -.85)
+            loose = lines(g.combine(g.mul(px, 82.), g.mul(py, 77.), g.mul(bent, 275.)), .14)
+            fine = g.add(g.mul(net[0], come), g.mul(net[1], broken, .76))
+            fold_h = g.add(fold_h, g.mul(not_lips, .65*worn + .35*wear, -UM,
+                           g.add(g.mul(cheek, fine, 114.), g.mul(neck, loose, come, 145.))))
     # moles: few, most of them 1 to 3 mm across, uneven in outline, a little raised, none near the middle of the face
     mole_at = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 900.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=1.1 * MM))
     mole_v = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": mole_at, "Scale": 1.0 / (26 * MM)})
@@ -652,10 +669,10 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         lips_at_fold = g.attr("fold_lips")
         folds = lambda names: creases.shader(g, names, lips_at_fold)
         relief = g.add(folds(other), g.mul(folds(early), 1. + .5 * middle), g.mul(folds(["brow"]), 1. - .55 * wear))
-        if middle:
+        if wear:
             across, depth, _ = g.xyz(g.attr("fold_nasolabial", "Vector"))
-            trough = g.ramp(g.math("ABSOLUTE", across), 1.9, 0.)
-            relief = g.add(relief, g.mul(trough, depth, -.23 * middle * MM))
+            trough = g.ramp(g.math("ABSOLUTE", across), 4.6, 0.)
+            relief = g.add(relief, g.mul(trough, depth, -(.22 * wear + .17 * middle) * MM))
         h = g.add(h, g.mul(seen(3*MM), relief))
     disp = g.node("ShaderNodeDisplacement", ins={"Height": h, "Midlevel": 0.0, "Scale": 1.0}).outputs[0]
 
@@ -665,8 +682,8 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
                         vector_type="VECTOR", convert_from="OBJECT", convert_to="WORLD").outputs[0]
         n = g.node("ShaderNodeNewGeometry").outputs["Normal"]
         tangent = g.vec("NORMALIZE", g.vec("SUBTRACT", inward, g.vec("SCALE", n, scale=g.vec("DOT_PRODUCT", n, inward))))
-        slides = [creases.overhang(*g.xyz(g.attr("fold_" + key, "Vector")), g.ramp, g.mul) for key in creases.MOUTH[:2]]
-        slide = g.mul(g.add(*slides), seen(3*MM), g.ramp(lips_at_fold, .36, .04))
+        slide = creases.overhang(*g.xyz(g.attr("fold_nasolabial", "Vector")), g.ramp, g.mul)
+        slide = g.mul(slide, seen(3*MM), g.ramp(lips_at_fold, .36, .04))
         disp = g.vec("ADD", disp, g.vec("SCALE", tangent, scale=slide))
         # A little more blood where the skin turns in on itself.
         hollow = g.mul(seen(3*MM), g.ramp(relief, -.04*MM, -.72*MM))
@@ -692,6 +709,8 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     blot_mid = g.sub(g.noise(P, 170.0, 3.0), 0.5)                                 # 2 to 6 mm
     blot_fine = g.sub(g.noise(P, 620.0, 3.0), 0.5)                                # 0.5 to 1.6 mm
     uneven = g.add(g.mul(blot_big, (0.10 + .07*wear) * zones), g.mul(blot_mid, (.13 + .055 * middle) * zones), g.mul(blot_fine, 0.17 * zones))
+    if g.folds and wear:
+        uneven = g.add(uneven, g.mul(not_lips, zones * wear, g.add(g.mul(blot_big, .14), g.mul(blot_mid, .21))))
     region = g.sub(mel_r, 1.0)                                                  # darker places are less so on dark skin; palms stay light
     region = g.add(g.math("MINIMUM", region, 0.0), g.mul(g.math("MAXIMUM", region, 0.0), 1.0 - 0.65 * m))
     mel = g.add(g.mul(g.add(region, 1.0), m), g.mul(uneven, 0.35 + 0.65 * min(m * 1.6, 1.0)))
@@ -721,6 +740,10 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         rad = g.math("SQRT", g.add(0.055 ** 2, g.mul(foot_mm, foot_mm, 0.10)))
         dot = g.mul(g.ramp(g.math("DIVIDE", pore_d, rad), 0.4, 1.3, 1.0, 0.0), g.ramp(pore_id, 0.42, 0.48, 1.0, 0.0), g.math("DIVIDE", 0.055, rad), g.math("DIVIDE", 0.055, rad))
         absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(grow, beard, g.add(0.55, g.mul(dot, 3.0)))))
+        if spec["aging"]:
+            # Short dark hairs take more red out of the light under pale skin.
+            shade = g.mul(grow, beard * (.10 + .35 * _pale(m)))
+            absorb = g.vec("ADD", absorb, g.vec("SCALE", (1.35, .87, .56), scale=shade))
     absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(g.attr("roots"), ROOTS)))       # of short hair: hair.under_skin
     ax = g.xyz(absorb)
     ramp = g.node("ShaderNodeValToRGB", ins={0: g.mul(mel, 1.0 / MEL_MAX)})

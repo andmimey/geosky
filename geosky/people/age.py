@@ -18,7 +18,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import creases
+from . import creases, sculpt
 from .surface import MM, Figure, step, vertex_normals
 
 F = np.float32
@@ -200,7 +200,7 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
         press(on(s, wide - .003, low + .009), .006, -1.8, (0, 0, 0.8), s)
         # the fold from nose to mouth: full above, and on below the corner of the mouth
         press([on(s, wide - .002, base + .004), on(s, wide + .009, mouth + .006)], .0085, 1.9, (0, 0, -1.4), s)
-        press([corner + [.002 * s, 0, -.003], on(s, wide + .002, mouth - .017)], .0060, -1.0, (0, 0, 0), s)
+        press([corner + [.002 * s, 0, -.003], on(s, wide + .002, mouth - .017)], .0060, -.35 if extra else -1.0, (0, 0, 0), s)
         press(on(s, ex + .021, mouth + .010), .016, -1.0, (0, 0, 0), s)
         # under the eye: a bag, and the rim of the bone below it
         if extra:
@@ -259,7 +259,8 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
             corner = v[lips & (x * s > wide - .0015)].mean(0)
             dx, dy, dz = (v - corner).T / MM
             w = np.exp(-((dx/12)**2 + (dz/15)**2 + (dy/16)**2))
-            move[:, 2] -= MM * .35 * w * skin
+            lift = 1.95 if look == "man" else .25
+            move[:, 2] += MM * lift * w * skin
             pit = np.exp(-(((dx - s*1.8)/3.7)**2 + (dz/3.1)**2 + (dy/6)**2))
             move[:, 1] += MM * .48 * pit * skin
         # Roll the exposed red inward. Compression about a common height
@@ -268,6 +269,11 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
         w = step(abs(x), .027, .011) * step(y-front, .019, .005) * step(abs(z-mouth), .021, .009) * skin
         move[:, 2] -= w * ((.11 + .08*step(seen, 50, 85))*(z-mouth) + .0011)
         move[:, 1] += w * MM * (.42 + .48*step(seen, 55, 85))
+        if look == "man":
+            # Leave the bow high enough to show above the seam when a smile stretches it.
+            bow = step(z - mouth, 0., .006)
+            move[:, 2] += w * MM * 1.65 * bow
+            move[:, 1] -= w * MM * .85 * bow
     return replace(figure, vertices=figure.vertices + k * move @ figure.turned(), rest=figure.rest + k * move)
 
 
@@ -321,16 +327,21 @@ def settings(years, look: str = "woman", seed: int = 0, aging: float = 1.) -> di
 
 def defaults(years, look, skin, seed=0):
     """Read the pace and seed before filling the parameters left out of a portrait."""
-    if years is None:
-        return {"skin": {}, "hair": {}, "eyes": {}}
     values = skin or {}
     if not isinstance(values, dict):
         values = vars(values)
     pace = float(np.clip(values.get("aging", 1.), 0., 1.5))
     # Preserve each caller's original hair draw on the unchanged portraits.
-    if years > 25 and pace:
+    if years is not None and years > 25 and pace:
         seed = int(values.get("seed", seed))
-    return settings(years, look, seed, pace)
+    defaults = settings(years, look, seed, pace) if years is not None else {"skin": {}, "hair": {}, "eyes": {}}
+    if look == "man" and pace and "lips" not in values:
+        # The film over the lip adds red too. Keep some contrast as both layers fade.
+        m = values.get("melanin", .2)
+        tone = sculpt.lip_tone(m, int(values.get("seed", seed)), look)
+        fade = step(years or 25, 35, 75)
+        defaults["skin"]["lips"] = float(.78*tone + .10*fade)
+    return defaults
 
 
 def aged_eyes(base, aged):

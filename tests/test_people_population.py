@@ -219,3 +219,9 @@ def test_origin_means_leave_room_for_size_and_for_the_person(body):
         both = faces({"blend": {"west_african": 1, "north_european": 1}}, sex, bmi=23)
         parts = [faces(n, sex, bmi=23) for n in ("north_european", "west_african")]
         assert np.allclose(both, np.mean(parts, axis=0), atol=1e-6)
+
+
+def test_mens_lips_stay_close_to_their_skin():
+    red = {sex: np.mean([draw(None, {"sex": sex, "age": 30}, seed).skin["lips"] for seed in range(24)]) for sex in ("woman", "man")}
+    assert red["man"] < 0.58 and red["woman"] - red["man"] > 0.15
+    assert draw(None, {"sex": "man", "age": 30, "skin": {"lips": 0.9}}, 3).skin["lips"] == 0.9
