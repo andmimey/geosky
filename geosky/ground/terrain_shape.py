@@ -314,8 +314,9 @@ def crag_mask(grid: Grid, p) -> np.ndarray:
     return smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
 
 
-def cliff_layers(grid: Grid) -> None:
-    """Add layers for steep faces, for the chutes in them and for the fans of loose stone at their feet."""
+def cliff_layers(grid: Grid, p, seed: int) -> None:
+    """Add layers for steep faces, for the chutes in them and for the fans of loose stone at their feet, and those that
+    ``p.snowfields`` and ``p.rockfalls`` ask for."""
     z = erosion.blur(grid.z, max(0.7, 14.0 / grid.cell))
     gy, gx = np.gradient(z, grid.cell)
     grade = np.hypot(gx, gy)
@@ -337,6 +338,88 @@ def cliff_layers(grid: Grid) -> None:
         fall = sample_points(grid, x + dx * length, y + dy * length, loose)
         fan[at] = np.maximum(fan[at], fall * (1.2 - 0.003 * length))
     grid.layers["talus"] = feet * smoothstep(0.12, 0.50, fan)
+    if p.snowfields and p.snow_line is not None:
+        _snow_layers(grid, p, seed, z, gx, gy, hollow)
+    if p.rockfalls:
+        _rockfall_layers(grid, p, seed, z, faces)
+
+
+def _snow_layers(grid: Grid, p, seed: int, z, gx, gy, hollow) -> None:
+    """Add layers for snow on high peaks: ``avalanche``, 1 in the gullies that it comes down; ``catch``, how many meters
+    lower the snow line lies where snow gathers, and below 0 how many higher where it does not stay; and ``cornice``, 1
+    where it hangs over just behind a crest.
+
+    ``z`` are the heights without small steps, ``gx`` and ``gy`` their slopes and ``hollow`` their depth below the land around.
+    """
+    u, v = grid.mesh_axes()
+    # Gullies, drifts and steepness over a hundred meters and more, as one small shelf does not hold a field of snow.
+    basin = erosion.blur(z, 115.0 / grid.cell)
+    north, east = np.gradient(basin, grid.cell)
+    steep = np.hypot(north, east)
+    drainage = smoothstep(0.18, 0.58, grid.layers["flow"])
+    run = smoothstep(2.0, 33.0, basin - z + 13.0 * drainage)
+    grid.layers["avalanche"] = erosion.blur(run, 22.0 / grid.cell).astype(np.float32)
+    drift = noise2(u / 520.0, v / 520.0, seed + 954)
+    catch = 440.0 * run + 510.0 * drift - 225.0 * north / (1.0 + steep)
+    catch = catch - 710.0 * smoothstep(0.63, 1.43, steep)
+    # Snow hangs over where the wind has come up a slope and the ground then drops away. A long slope behind a crest is not enough.
+    az = np.radians(p.wind_direction)
+    dx, dy = np.sin(az), np.cos(az)
+    climb = gx * dx + gy * dy
+    before = sample_points(grid, u - 62 * dx, v - 62 * dy, z)
+    after = sample_points(grid, u + 62 * dx, v + 62 * dy, z)
+    crest = smoothstep(3, 32, z - before) * smoothstep(8, 40, z - after)
+    lip = crest * smoothstep(0.35, -0.21, climb)
+    grid.layers["cornice"] = lip.astype(np.float32)
+    # It fills the small gullies too, and the wind strips the ribs between them, high up as well.
+    pocket = smoothstep(0.5, 11.0, hollow)
+    rib = smoothstep(0.5, 13.0, -hollow)
+    exposed = smoothstep(-0.25, 0.85, climb)
+    scour = rib * (340 + 470 * exposed) * (1 - lip)
+    patch = noise2(u / 142.0, v / 142.0, seed + 955)
+    catch = (0.53 * catch + 255 * pocket + 125 * drainage + 270 * patch + 270 * lip
+             - scour - 230 * smoothstep(0.88, 1.55, np.hypot(gx, gy)) - 85 * exposed)
+    grid.layers["catch"] = catch.astype(np.float32)
+
+
+def from_stage(x, y, p) -> tuple[np.ndarray, np.ndarray]:
+    """Meters to the right of the stage and ahead of it, for someone who looks along ``p.view_direction``."""
+    az = np.radians(p.view_direction)
+    dx, dy = x - p.stage_x, y - p.stage_y
+    return dx * np.cos(az) - dy * np.sin(az), dx * np.sin(az) + dy * np.cos(az)
+
+
+def _rockfall_layers(grid: Grid, p, seed: int, z, faces) -> None:
+    """Add layers for the places in ``p.rockfalls``: ``scar``, 1 where the rock broke away, and ``apron``, 1 where it lies."""
+    u, v = grid.mesh_axes()
+    right, ahead = from_stage(u, v, p)
+    cracks = noise2(u / 85.0, v / 85.0, seed + 955)
+    scar = np.zeros_like(z, np.float32)
+    for x, y, width, length in p.rockfalls:
+        r = np.hypot((right - x + 0.32 * (ahead - y)) / width, (ahead - y) / length)
+        scar = np.maximum(scar, smoothstep(1.08, 0.53, r + 0.18 * cracks))
+    scar *= 0.22 + 0.78 * faces
+    grid.layers["scar"] = scar.astype(np.float32)
+    # What lies at a place came from straight uphill, by the lie of the whole slope and not by its small steps.
+    gy, gx = np.gradient(erosion.blur(z, 72.0 / grid.cell), grid.cell)
+    grade = np.hypot(gx, gy)
+    at = np.nonzero((grade > 0.07) & (grade < 1.20))
+    dx, dy = gx[at] / grade[at], gy[at] / grade[at]
+    apron = np.zeros_like(z, np.float32)
+    for reach in (84.0, 157.0, 235.0, 320.0):
+        loose = erosion.blur(scar, 0.32 * reach / grid.cell)
+        supply = sample_points(grid, u[at] + dx * reach, v[at] + dy * reach, loose)
+        apron[at] = np.maximum(apron[at], supply * (1.7 - 0.003 * reach))
+    grid.layers["apron"] = apron.clip(0, 1) * (1.0 - grid.layers["scar"]) * smoothstep(1.20, 0.53, grade)
+
+
+def fractures(x, y, z, cell, seed: int) -> np.ndarray:
+    """Height to add on a rock face that is split by two sets of slanting joints, the wide one through its beds."""
+    bend = 28.0 * noise2(x / 180.0, y / 180.0, seed + 956)
+    a = noise2((x - 0.50 * y + 0.78 * z + bend) / 105.0, y / 560.0, seed + 957)
+    b = noise2((y - 0.66 * x + 0.43 * z - bend) / 61.0, x / 260.0, seed + 958)
+    cut = 19.0 * smoothstep(0.23, 0.015, np.abs(a)) + 8.0 * smoothstep(0.18, 0.01, np.abs(b))
+    return (6.0 - cut + 12.0 * a) * smoothstep(26.0, 8.0, cell)
 
 
 def ledge_height(x, y, z, cell, seed: int) -> np.ndarray:
@@ -368,11 +451,15 @@ def bed_contacts(seed: int) -> np.ndarray:
     return heights - heights[len(heights) // 2] + 23.0
 
 
-def peak_ledge(x, y, z, cell, seed: int, chute, summit: float) -> tuple[np.ndarray, np.ndarray]:
+STRONG_BEDS = (0.275, 0.505, 0.68)         # how high up a peak the beds lie that still stand out between fields of snow
+
+
+def peak_ledge(x, y, z, cell, seed: int, chute, summit: float, avalanche=None) -> tuple[np.ndarray, np.ndarray]:
     """Height to add on the faces of high peaks, and how clearly the beds still show there, 0 to 1.
 
     The beds dip by six degrees and buckle gently, and two faults throw them out of line. They are lost where a
-    ``chute`` (0 to 1) cuts them and toward the ``summit``, a height in meters.
+    ``chute`` (0 to 1) cuts them and toward the ``summit``, a height in meters. With ``avalanche`` (0 to 1) the peaks are
+    worn by snow: three beds stand out here and there, the others hardly at all, and none where avalanches come down.
     """
     fold = noise2(x / 860.0, y / 860.0, seed + 940)
     joint = noise2(x / 117.0, y / 117.0, seed + 941)
@@ -391,6 +478,11 @@ def peak_ledge(x, y, z, cell, seed: int, chute, summit: float) -> tuple[np.ndarr
     step *= (0.58 * thin + 8.0) * hard * smoothstep(0.44, 0.14, cell / thin)
     # Broken blocks stay even where the edges of the beds are lost.
     bed = (1.0 - chute) * smoothstep(0.94 * summit, 0.65 * summit, z + 40.0 * joint)
+    if avalanche is not None:
+        edge = heights[i]
+        strong = np.isin(edge, heights[np.abs(heights[:, None] - np.multiply(STRONG_BEDS, summit)).argmin(axis=0)])
+        outcrop = smoothstep(-0.24, 0.22, noise2(x / 590.0 + edge / 320.0, y / 760.0, seed + 959))
+        bed *= (0.18 + 0.82 * strong * outcrop) * (1.0 - avalanche)
     blocks = 13.0 * (np.abs(joint) - 0.24) + 5.5 * noise2(x / 31.0, y / 31.0, seed + 944)
     return step * bed + blocks * smoothstep(24.0, 6.0, cell), bed
 

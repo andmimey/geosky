@@ -180,4 +180,98 @@ def test_ledges_meet_between_two_beds():
 
 def test_nothing_new_unless_it_is_asked_for():
     p = terrain.resolve({"preset": "river_valley"})
-    assert not any((p.cliff_bands, p.gravel_bars, p.slope_belts, p.floodplain, p.drifting_mist, p.clear_slopes))
+    assert not any((p.cliff_bands, p.gravel_bars, p.slope_belts, p.floodplain, p.drifting_mist, p.clear_slopes, p.snowfields, p.rockfalls))
+    assert p.split_rock == "none" and p.near_trees is None
+
+
+PEAKS = {**SEEN, "relief": 2000.0, "peaks": 0.55, "snow_line": 650.0, "cliff_bands": True}
+
+
+@pytest.fixture(scope="module")
+def peaks():
+    return terrain.History(PEAKS, seed=7)
+
+
+def changed(history, **options):
+    """The land of ``history`` at its full age with other options that leave its erosion as it is."""
+    usual = history.params
+    history.params = terrain.resolve({**PEAKS, **options})
+    try:
+        return history.terrain(1.0)
+    finally:
+        history.params = usual
+
+
+def places(land):
+    """Meters to the right and ahead of the stage, heights and layers of every point of the land."""
+    from geosky.ground.terrain_shape import from_stage
+    points = land.surface["points"]
+    return *from_stage(points[:, 0], points[:, 1], land.params), points[:, 2], land.surface["layers"]
+
+
+def test_snow_gathers_in_gullies_and_changes_the_peaks_only(peaks):
+    usual, snowy = peaks.terrain(1.0), changed(peaks, snowfields=True)
+    _, ahead, before, _ = places(usual)
+    _, _, after, layers = places(snowy)
+    change = np.abs(after - before)
+    assert change.max() > 10.0
+    assert change[ahead < 0.5 * snowy.params.peaks_distance].max() < 1e-3, "the gorge stays as it was"
+    assert {"catch", "peaks"} <= set(layers) and {"catch", "peaks"}.isdisjoint(usual.surface["layers"])
+    high = (layers["peaks"] > 0.9) & (after > 500.0)
+    flow = layers["flow"]
+    assert layers["catch"][high & (flow > 0.6)].mean() > layers["catch"][high & (flow < 0.2)].mean() + 50.0, "more snow in the gullies"
+
+
+def test_rock_falls_where_it_is_told_to(peaks):
+    place = (500.0, 1700.0, 150.0, 200.0)
+    usual, fallen = peaks.terrain(1.0), changed(peaks, rockfalls=[place])
+    right, ahead, before, _ = places(usual)
+    _, _, after, layers = places(fallen)
+    scar, away = layers["scar"] > 0.3, np.hypot(right - place[0], ahead - place[1])
+    assert scar.any() and away[scar].max() < 400.0, "the scar lies at the place"
+    assert np.median((after - before)[layers["scar"] > 0.8]) < -5.0, "rock is missing there"
+    more = layers["talus"] - usual.surface["layers"]["talus"]
+    blocks = more > 0.3
+    assert blocks.any() and before[blocks].mean() < before[scar].mean(), "and lies below it"
+    assert np.abs(after - before)[away > 1100.0].max() < 1e-3, "nothing changes farther off"
+    with pytest.raises(ValueError, match="rockfalls"):
+        terrain.resolve({**PEAKS, "rockfalls": [[500.0, 1700.0]]})
+
+
+def test_one_side_of_the_rock_is_split(peaks):
+    usual = places(peaks.terrain(1.0))[2]
+    for side, sign in (("right", 1.0), ("left", -1.0)):
+        right, _, after, layers = places(changed(peaks, split_rock=side))
+        change = np.abs(after - usual)
+        assert change[sign * right > 300.0].max() > 5.0 and change[sign * right < 40.0].max() < 1e-3
+        assert layers["split"].max() > 0.9
+    both = places(changed(peaks, split_rock="both"))[3]["split"]
+    assert both[right > 300.0].max() > 0.9 and both[right < -300.0].max() > 0.9
+
+
+def test_single_trees_stand_where_the_camera_sees_groves(peaks):
+    from geosky.ground import terrain_trees
+    camera = {"height": 190.0, "pitch": -2.2, "lens": 33.0}
+    land = changed(peaks, tree_line=445.0, slope_belts=True, near_trees=camera)
+    ground, scale, above = terrain_trees.sites(land, 7)
+    assert len(scale) > 500 and np.array_equal(ground, terrain_trees.sites(land, 7)[0])
+    off = np.abs(land.sampler.height_at(ground[:, 0], ground[:, 1]) - ground[:, 2])
+    assert np.median(off) < 1.5, "they stand on the ground"
+    assert above.min() > 0.5 and ground[:, 2].max() < 445.0 + 200.0, "out of the water and below the tree line"
+    x, y = ground[:, 0] - land.params.stage_x, ground[:, 1] - land.params.stage_y
+    near, far = terrain_trees.reach(land.params)
+    assert np.hypot(x, y).max() <= far * 1.01 and near < far
+    assert np.all(np.abs(x) < y * (18.0 / 33.0 + 0.03) + 30.0), "only in the picture"
+    small = terrain.resolve({**PEAKS, "near_trees": {**camera, "pixels": 600}})
+    assert terrain_trees.reach(small)[1] == pytest.approx(far / 4.0), "a smaller picture needs them less far out"
+    with pytest.raises(ValueError, match="near_trees"):
+        terrain.resolve({**PEAKS, "near_trees": {"height": 190.0}})
+
+
+def test_a_near_tree_is_a_small_mesh_of_its_own():
+    from geosky.ground import terrain_trees
+    one, other = terrain_trees.conifer(3), terrain_trees.conifer(4)
+    assert one.loops.max() == len(one.verts) - 1 and one.loop_start[-1] + one.loop_total[-1] == len(one.loops)
+    assert 15.0 < one.verts[:, 2].max() < 21.0 and np.hypot(*one.verts[:, :2].T).max() < 5.0
+    assert len(one.attributes["gs_needles"]) == len(one.verts)
+    assert one.verts.shape != other.verts.shape or not np.array_equal(one.verts, other.verts)

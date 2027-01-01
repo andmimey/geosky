@@ -34,7 +34,7 @@ from .terrain_covers import layers as cover_layers
 from .terrain_drawn import DRAWN, draw, wide_grids
 from .terrain_mesh import Level, PointSampler, Sampler, grid_normals, mesh_arrays, plan_levels, weld_levels
 from .terrain_noise import noise2
-from .terrain_shape import (MESH_REACH, Grid, build_grids, cliff_layers, crag_mask, crag_relief, ledge_height,
+from .terrain_shape import (MESH_REACH, Grid, build_grids, cliff_layers, crag_mask, crag_relief, fractures, from_stage, ledge_height,
                             match_parent, peak_ledge, rim_rise, sample_axes, sample_points, smoothstep)
 from .terrain_valley import ValleyRun, river_size
 
@@ -73,6 +73,9 @@ class TerrainParams(ParamSet):
     talus_angle: float = P(40.0, 15.0, 70.0, "Steepest slope in degrees that stands without sliding. 33 for loose sand or scree, 40 for soil, 50 to 60 for solid rock faces.", "erosion")
     crags: float = P(0.5, 0.0, 1.0, "Broken rock on faces steeper than about rock_slope: buttresses, gullies and level bands. 0 leaves steep slopes smooth.", "erosion")
     cliff_bands: bool = P(False, doc="Break the steep faces above a river into cliffs and ledges along tilted, folded beds of rock, and gather fans of loose blocks below the gullies. Toward the summits the beds fade into shattered rock. The height of the land changes with it, by tens of meters on a high face. Needs river_width and view_width.", group="erosion")
+    snowfields: bool = P(False, doc="Lay the snow on the peaks at the head of a valley where wind and avalanches leave it: deep in gullies and basins and on ledges, in drifts that hang over behind the crests, and blown off the ribs between them. The rock there is worn smoother, so that only a few bands still cross the faces. Made for peaks of 1 to 2 km. Needs cliff_bands and snow_line; the wind blows along wind_direction.", group="erosion")
+    rockfalls: list = P([], doc="Places on the sides of a valley where the rock has come down and lies in a fan of blocks below its scar. Four numbers in meters for each: how far to the right of the stage it is (to the left below 0) and how far ahead, as seen along view_direction, and its half width across the view and half length along it. [436, 1110, 96, 141] is a scar some 200 m wide. Needs cliff_bands.", group="erosion")
+    split_rock: str = P("none", doc="The side of a valley, seen from the stage along view_direction, whose rock is split by slanting joints into large broken slabs, in place of even ledges. It begins some 200 m beside the stage and ends where the high peaks begin. Needs cliff_bands.", group="erosion", choices=("none", "left", "right", "both"))
     valley_fill: float = P(0.2, 0.0, 1.0, "Sediment laid on valley floors. Raise it for broad, level valley bottoms; 0 keeps them V-shaped.", "erosion")
 
     age: float = P(1.0, 0.0, 1.0, "For valley: how long the river has been at work. 0 is a smooth young upland with a shallow stream, 0.3 a gorge with fresh gullies, 1 a deep valley with sharp ridges and a wide floor. The same seed keeps every ridge and stream in place from age to age, so a series of ages shows the valley being cut.", "erosion")
@@ -111,6 +114,7 @@ class TerrainParams(ParamSet):
     tree_line: float = P(300.0, -2000.0, 3000.0, "Height in meters, measured from the stage, above which no forest grows. The upper edge is ragged by about a tenth of the relief.", "material")
     slope_belts: bool = P(False, doc="Paint the slopes above a river in belts: dense conifers up to about tree_line, open turf from there to the snow, and bare tracks where snow and rock come down. Takes the place of forest. Needs river_width.", group="material")
     floodplain: bool = P(False, doc="Paint the floor of a river valley as floods leave it: damp old channels, scrub, dry grass, and groups of conifers on the higher ground. Needs river_width.", group="material")
+    near_trees: dict | None = P(None, doc="Stand single conifers with boughs in the nearest groves of a valley, where painted ones look flat, and let the painted ones take over farther out. It needs to know the camera, which stands at the stage and looks along view_direction: {\"height\": 190, \"pitch\": -2.2, \"lens\": 33} gives its height in meters, its tilt in degrees and its lens in mm, and \"pixels\" (2400) how wide the picture is. Only trees that this camera can see are made. Needs river_width, view_width, and slope_belts or floodplain.", group="material")
     bare_soil: float = P(0.2, 0.0, 1.0, "Share of the ground where bare earth shows between the plants. 0 for a closed sward, 1 for no turf at all.", "material")
     rock_slope: float = P(38.0, 5.0, 90.0, "Slope in degrees above which bedrock shows. Lower it for barren land, set 90 for no rock.", "material")
     scree: float = P(0.6, 0.0, 1.0, "Strength of loose stones below rock faces and in steep gullies.", "material")
@@ -142,7 +146,8 @@ class TerrainParams(ParamSet):
     visibility: float | None = P(45.0, 1.0, 300.0, "Distance in kilometers at which hills fade fully into the sky. 15 is hazy, 45 a normal clear day, 120 crisp mountain air. Leave empty for no haze. Set the sky before building, since the haze takes its color from it.", "air")
     mist: float = P(0.0, 0.0, 1.0, "Thin mist lying on the floor of a river valley, thickest over the water and gone about 60 m above it. 0.3 softens the far bends of the river, 1 hides them. Needs a river and visibility.", "air")
     drifting_mist: bool = P(False, doc="Break mist into patches that stretch along wind_direction and climb the lower slopes, in place of one even layer. Needs mist.", group="air")
-    clear_slopes: bool = P(False, doc="Keep mist on the valley floor and off the nearest slopes, and take a third of the haze out of the first kilometer, so that near slopes keep their contrast. Needs visibility.", group="air")
+    clear_slopes: bool = P(False, doc="Keep mist on the valley floor and off the nearest slopes, and take a part of the haze out of the first kilometer (near_haze sets how much), so that near slopes keep their contrast. Needs visibility.", group="air")
+    near_haze: float = P(0.65, 0.0, 1.0, "With clear_slopes: the share of the haze that is left in the first half kilometer; it is whole again from 2.5 km. 1 takes only the mist off the near slopes and leaves the haze as it is, 0 makes near rock stand out hard.", "air")
     cloud_shadows: float = P(0.0, 0.0, 1.0, "Share of the land in the soft shadow of clouds that are themselves not seen. 0.2 to 0.3 gives a wide view depth and scale, 0.7 is a mostly cloudy day.", "air")
     cloud_shift: float = P(0.0, -100000.0, 100000.0, "How far the cloud shadows have drifted, in meters along the wind. Pick a value that leaves the subject in the sun; in a sequence add 20 to 40 m per frame.", "air")
 
@@ -244,7 +249,8 @@ class Terrain:
 
     ``surface`` holds the mesh as flat arrays: ``points``, ``sizes`` and ``corners`` of the faces,
     ``layers`` with one value per point for the shader, and ``water``, the height of the water
-    at each point (minus infinity where there is none), or None. On a ball, ``flat`` holds the points as they were before
+    at each point (minus infinity where there is none), or None. Land made for one view also has its ``fan``, the lie of the
+    points around the stage. On a ball, ``flat`` holds the points as they were before
     the land was bent, and the water heights go with those.
     """
 
@@ -265,7 +271,12 @@ def resolve(spec: dict) -> TerrainParams:
         raise ValueError(f"Unknown terrain preset {name!r}. Known: {sorted(PRESETS)}")
     merged = environments.values(PRESETS[name])
     merged.update(values)
-    return TerrainParams.from_dict(merged)
+    p = TerrainParams.from_dict(merged)
+    if any(len(place) != 4 for place in p.rockfalls):
+        raise ValueError(f"Each place in rockfalls needs four numbers, got {p.rockfalls}")
+    if p.near_trees is not None and (missing := {"height", "pitch", "lens"} - set(p.near_trees)):
+        raise ValueError(f"near_trees needs the camera's {sorted(missing)}")
+    return p
 
 
 # ------------------------------------------------------------------------------ generation
@@ -559,21 +570,49 @@ def _cliffs(grids, x, y, cell, z, layers, seed, p):
     layers["bedding"] = np.ones_like(z, np.float32)
     change = 6.0 * talus
     summit = max(float(grids[-1].z.max()), 1.0)
-    az = np.radians(p.view_direction)
+    snow = p.snowfields and p.snow_line is not None
+    if snow:
+        avalanche = view.sample_nested(grids, x, y, "avalanche").clip(0, 1)
+        catch = layers["catch"] = view.sample_nested(grids, x, y, "catch")
+        peaks = layers["peaks"] = smoothstep(0.52, 0.74, from_stage(x, y, p)[1] / p.peaks_distance).astype(np.float32)
+        change -= 42.0 * peaks * avalanche * smoothstep(170.0, 530.0, z) * smoothstep(summit, 0.84 * summit, z)
+        # Snow that hangs over a crest is part of the mesh, so that it throws a shadow.
+        lying = smoothstep(p.snow_line + 320, p.snow_line + 530, z + change + catch)
+        lip = view.sample_nested(grids, x, y, "cornice").clip(0, 1)
+        change += 13.0 * peaks * lip * lying * smoothstep(p.snow_line, p.snow_line + 360, z)
+    if p.rockfalls:
+        scar = layers["scar"] = view.sample_nested(grids, x, y, "scar").clip(0, 1) * smoothstep(25.0, 110.0, above)
+        apron = view.sample_nested(grids, x, y, "apron").clip(0, 1) * smoothstep(6.0, 53.0, above)
+        layers["talus"] = np.maximum(talus, apron)
+        change += 31.0 * apron - 52.0 * scar
+    if p.split_rock != "none":
+        layers["split"] = np.zeros_like(z, np.float32)
     at = np.flatnonzero((faces > 0.0) & (cell < 51.0))
     for i in range(0, at.size, 400000):
         k = at[i:i + 400000]
         u, v, height, width = x.flat[k], y.flat[k], z.flat[k], cell.flat[k]
         ledge = ledge_height(u, v, height, width, seed)
         # The rock changes up the valley: even steps along the gorge, thick and thin beds in the high peaks at its head.
-        along = (u - p.stage_x) * np.sin(az) + (v - p.stage_y) * np.cos(az)
-        head = smoothstep(0.52, 0.74, along / p.peaks_distance)
+        right, ahead = from_stage(u, v, p)
+        head = smoothstep(0.52, 0.74, ahead / p.peaks_distance)
         high = head > 0
         if high.any():
             chute = view.sample_nested(grids, u[high], v[high], "chute").clip(0.0, 1.0)
-            new, bed = peak_ledge(u[high], v[high], height[high], width[high], seed, chute, summit)
+            new, bed = peak_ledge(u[high], v[high], height[high], width[high], seed, chute, summit, avalanche.flat[k[high]] if snow else None)
             ledge[high] += head[high] * (new - ledge[high])
             layers["bedding"].flat[k[high]] = 1.0 - head[high] * (1.0 - bed)
+        stays = 1.0
+        if p.split_rock != "none":
+            beside = {"right": right, "left": -right, "both": np.abs(right)}[p.split_rock]
+            split = smoothstep(45.0, 310.0, beside) * (1.0 - head)
+            layers["split"].flat[k] = split
+            layers["bedding"].flat[k] *= 1.0 - 0.82 * split
+            stays = 1.0 - 0.66 * split
+        if p.rockfalls:
+            stays = stays * (1.0 - scar.flat[k])
+        ledge *= stays
+        if p.split_rock != "none":
+            ledge += split * fractures(u, v, height, width, seed)
         change.flat[k] += ledge * faces.flat[k]
     layers["above"] = above + change
     return z + change
@@ -587,7 +626,7 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     fan = memo["fan"]
     if p.cliff_bands and river is not None:
         for grid in grids:
-            cliff_layers(grid)
+            cliff_layers(grid, p, seed)
     masks = [crag_mask(g, p) for g in grids] if crag_height is not None and p.crags > 0.0 else None
     if masks is not None:
         for grid, mask in zip(grids, masks):
@@ -639,7 +678,7 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     if "rest" in kept:
         layers["rest"] = kept["rest"]
     z = bumps(fan.x, fan.y, fan.cell, z, wet, kept).astype(np.float32)
-    surface = view.fan_arrays(fan, z)
+    surface = {**view.fan_arrays(fan, z), "fan": fan}
     middle = {k: np.append(v.ravel(), v[0].mean()).astype(np.float32) for k, v in layers.items()}
     surface["layers"] = middle
     wet = None if wet is None else np.append(wet.ravel(), -np.inf).astype(np.float32)
@@ -811,6 +850,7 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
     import bpy
     from . import terrain_air as air
     from . import terrain_material as materials
+    from . import terrain_trees
 
     p, surface = terrain.params, terrain.surface
     start = time.perf_counter()
@@ -833,6 +873,8 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
             water.data.materials.append(materials.water_material(p, "water", haze, river=terrain.river is not None))
             target.objects.link(water)
             objects.append(water)
+    if p.near_trees is not None and terrain.river is not None and "fan" in surface and p.world_radius is None:
+        objects += terrain_trees.plant(terrain, seed, haze, target)
     if p.cloud_shadows > 0.0:
         sheet = air.cloud_shadows(p.cloud_shadows, p.relief + 1000.0, p.cloud_shift, p.wind_direction, seed=seed)
         target.objects.link(sheet)
@@ -859,6 +901,14 @@ def _advice(p: TerrainParams, terrain: Terrain, haze) -> list[str]:
         notes.append("The stage is uneven. Raise stage_radius or lower micro_relief.")
     if p.river_width > 0.0 and terrain.river is None:
         notes.append("Rivers need the landform hills, mountains or valley, so river_width had no effect.")
+    cliffs = p.cliff_bands and terrain.river is not None and p.view_width > 0.0
+    for name, asked in (("snowfields", p.snowfields), ("rockfalls", p.rockfalls), ("split_rock", p.split_rock != "none")):
+        if asked and not cliffs:
+            notes.append(f"{name} needs cliff_bands, river_width and view_width, so it had no effect.")
+    if p.snowfields and p.snow_line is None:
+        notes.append("snowfields needs a snow_line, so it had no effect.")
+    if p.near_trees is not None and (terrain.river is None or p.view_width <= 0.0 or p.world_radius is not None):
+        notes.append("near_trees needs river_width and view_width and does not go with world_radius, so no trees were made.")
     if p.world_radius is not None and p.relief > 0.1 * p.world_radius:
         notes.append("The relief is more than a tenth of world_radius, so the ball will look like a lump. Lower relief.")
     if p.world_radius is not None and p.horizon_relief > 0.0:
