@@ -92,6 +92,7 @@ class Person:
         self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
         self.at_rest = parts, strands
         self.locks = None
+        self.cloth = None
         self.folds = None
         self.carrier, self.moved, self.along, self.posed, self.clothes = None, None, [], (None, None), []       # for small movements of a posed body
         self.covered = None                                                 # vertices under the suit, if there is one
@@ -144,24 +145,37 @@ class Person:
             self.carrier = motion.Carrier(self.model, *self.posed, self.figure)
             small = [ob for ob in self.body.children if ob.type == "MESH" and not ob.get("geosky_face")] + list(self.clothes)       # nails, shoes, cloth
             for ob in small:
-                at = np.empty(3 * len(ob.data.vertices), F)
-                ob.data.vertices.foreach_get("co", at)
-                self.along.append((ob, at.reshape(-1, 3), self.carrier.tie(at.reshape(-1, 3))))
+                if ob.type == "CURVE":                                      # the stitching thread
+                    at = np.array([p.co[:3] for s in ob.data.splines for p in s.points], F)
+                    if not len(at):
+                        continue
+                else:
+                    at = np.empty((len(ob.data.vertices), 3), F)
+                    ob.data.vertices.foreach_get("co", at.ravel())
+                self.along.append((ob, at, self.carrier.tie(at)))
         self.moved = moved = self.carrier.at(body)
         self.vertices = moved(self.vertices)
         self.parts = replace(self.parts, sheets=[replace(s, vertices=moved.head(s.vertices)) for s in self.parts.sheets])
         swing = (body or {}).get("swing")
-        if swing and self.hair.swing and any(swing):
+        if (swing and self.hair.swing and any(swing)) or (body and self.cloth is not None):
             for rest, s in zip(self.at_rest[1], self.strands):
                 if s.name == "scalp" and len(s):
                     if self.locks is None:
-                        self.locks = Locks(self.figure, rest.points, self.hair.style)
+                        self.locks = Locks(self.figure, rest.points, self.hair.style, self.cloth)
                     skin = (self.vertices - moved.head(self.figure.vertices)) @ moved.turn[moved._head]
-                    self.locks.move(s.points, swing, self.hair.swing, skin)
+                    self.locks.move(s.points, swing or (0.,) * 12, self.hair.swing, skin)
         self.strands = [replace(s, points=_turned(moved, s.points)) for s in self.strands]
         for ob, at, ties in self.along:
-            ob.data.vertices.foreach_set("co", moved.near(at, ties).astype(F).ravel())
-            ob.data.update()
+            v = moved.near(at, ties).astype(F)
+            if ob.type == "CURVE":
+                stitches = np.c_[v, np.ones(len(v), F)]
+                start = 0
+                for s in ob.data.splines:
+                    s.points.foreach_set("co", stitches[start:start + len(s.points)].ravel())
+                    start += len(s.points)
+            else:
+                ob.data.vertices.foreach_set("co", v.ravel())
+                ob.data.update()
 
     def quads_for(self, camera, resolution, edge: float = 1.0) -> float:
         """About how many quads the skin is divided into when an edge is ``edge`` pixels long."""
@@ -323,8 +337,11 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         cut = suits.Cut(data)
         someone.covered = cut(data["rest"], cut.arm_share) > 0
     if clothes is not None:
-        from .dressing import garments
-        someone.clothes = garments.add(worn, colors=clothes_colors, offset=moved)
+        from .dressing import garments, hair as drape
+        surfaces = []
+        someone.clothes = garments.add(worn, colors=clothes_colors, offset=moved, surfaces=surfaces)
+        scalp = next(s for s in someone.strands if s.name == "scalp")
+        someone.cloth = drape.settle(scalp.points, hair, figure.vertices[figure["ears"]].mean(0), surfaces)
         for ob in someone.clothes:
             _own(ob, name)
     if skin_params.creases > 0:

@@ -115,8 +115,9 @@ LOOK.update(
 )
 
 
-def add(d, fine=0.0, close=False, colors=None, offset=None):
-    """Trousers and tee from an exported pose file ``d``, moved by ``offset`` meters. ``fine`` 1 shows single threads (close-ups only)."""
+def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
+    """Draw the finished clothes, keeping upper meshes and their thickness in ``surfaces`` if given.
+    Move by ``offset`` meters. ``fine`` 1 shows single threads (close-ups only)."""
     if offset is not None:
         d = {k: d[k] + offset if k.endswith("_v") else d[k] for k in d.keys()}
     quads = d["body_quads"][d["body_skin"][d["body_quads"]].all(axis=1)]
@@ -136,6 +137,8 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
         f = finished.get(g) or Finished(d, g, body=(d["body_v"], quads), rounds=2)
         show = (coat.show if g == "tee" else coat.legs) if coat else slice(None)
         ob = mesh(g, f.v, f.tri[show])
+        if surfaces is not None and g == "tee":
+            surfaces.append((f.v, f.tri[show], thick))
         lay = ob.data.uv_layers.new(name="pattern")
         lay.data.foreach_set("uv", f.uv[show].reshape(-1, 2).astype(np.float32).ravel())
         for key in ("seam_d", "hem_d"):
@@ -163,11 +166,14 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
             for name, v, tri in (coat.visible(trim) if coat else f.shirt()):
                 part = mesh(name, v, tri)
                 part.data.materials.append({"edge": curves.materials[0], "stitch": curves.materials[0], "button": pearl}.get(name, poplin))
+                rim = None
                 if name in ("stand", "fall", "placket"):
                     rim = part.modifiers.new("turned edge", "SOLIDIFY")
                     rim.thickness = 0.001 if name == "placket" else 2 * thick
                     rim.offset = 0.0
                 made.append(part)
+                if surfaces is not None:
+                    surfaces.append((v, tri, rim.thickness if rim else 0.0))
     if coat:
         thick = 0.0016
         horn = thread("horn", (0.016, 0.014, 0.013))
@@ -175,6 +181,8 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
             ob = mesh(name, v, tri)
             made.append(ob)
             if name == "horn":
+                if surfaces is not None:
+                    surfaces.append((v, tri, 0.0))
                 ob.data.materials.append(horn)
                 continue
             ob.data.materials.append(wool)
@@ -185,6 +193,8 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
                 ob.data.attributes.new(attr, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
             rim = ob.modifiers.new("wool", "SOLIDIFY")
             rim.thickness = thick if name == "jacket" else 1.6 * thick
+            if surfaces is not None:
+                surfaces.append((v, tri, rim.thickness))
             rim.offset = 0.0
             edge = ob.modifiers.new("edge", "EDGE_SPLIT")
             edge.split_angle = np.radians(70)

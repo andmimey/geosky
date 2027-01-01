@@ -9,7 +9,7 @@ from .surface import step, vertex_normals
 class Locks:
     """Keep the bend and the nearby skin of each hair once, from the still pose."""
 
-    def __init__(self, figure, points, style):
+    def __init__(self, figure, points, style, cloth=None):
         long = style in ("long", "layers", "ponytail")
         # A low root needs room to bend before it meets the neck.
         fraction = .15 if long else .25 if style == "curls" else .50
@@ -23,6 +23,7 @@ class Locks:
         self.give = step(arm, .005, .075) * (1 + .10 * np.sin(90 * x + 55 * y) + .06 * np.sin(110 * y))
         self.x, self.y = x, y
         self.contacts = []
+        self.cloth = []
         if style in ("buzz", "crop", "edged", "slick", "bun"):
             self.give *= 0
             return
@@ -50,11 +51,22 @@ class Locks:
             j = at[pick]
             axis = np.cross(lever[pick], normal[j])[:, :2]
             self.contacts.append((h, j, axis, np.maximum(gap[pick] - .004, 0)))
+            if cloth is not None:
+                # The cloth rides with the nearby skin but has its own tangent planes.
+                r, c = np.nonzero(part[..., 2] < cloth.top + .025)
+                if len(r):
+                    room, out = cloth(part[r, c])
+                    distance = np.full(part.shape[:2], .1)
+                    distance[r, c] = room
+                    take = (c == distance.argmin(1)[r]) & (room < .012)
+                    pick = r[take], c[take]
+                    axis = np.cross(lever[pick], out[take])[:, :2]
+                    self.cloth.append((pick[0], at[pick], out[take], axis, np.maximum(room[take] - .001, 0)))
         self.normal = normal
 
     def move(self, points, swing, amount, skin):
         """Bend a fresh copy in place. Skin is the moving body seen from the head, less its rest position."""
-        if not amount or not any(swing) or not self.give.any():
+        if not self.cloth and (not amount or not any(swing) or not self.give.any()):
             return points
         fast, slow = np.asarray(swing).reshape(2, 6)
         pitch, roll, yaw, lean, up, side = fast[:, None] + (slow - fast)[:, None] * self.slow
@@ -75,6 +87,11 @@ class Locks:
             need = push[j] - gap - np.einsum("ij,ij->i", angle[h], axis)
             along = np.maximum(need, 0) / np.maximum(np.einsum("ij,ij->i", axis, axis), .0001)
             angle[h] += along[:, None] * axis
+        for h, j, out, axis, gap in self.cloth:
+            shift = skin[j]
+            need = np.einsum("ij,ij->i", shift, out) + .20 * np.linalg.norm(shift, axis=1)
+            need -= gap + np.einsum("ij,ij->i", angle[h], axis)
+            angle[h] += axis * (np.maximum(need, 0) / np.maximum(np.einsum("ij,ij->i", axis, axis), .0001))[:, None]
         # Rotate about two axes through the bend. Even a curled end keeps its full length.
         a, b = np.clip(angle.T, -.17, .17)
         c, d, s, t = np.cos(a), np.cos(b), np.sin(a), np.sin(b)
