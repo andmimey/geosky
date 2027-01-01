@@ -23,7 +23,7 @@ MODELS = {
     "halo": dict(base=WOMAN, seed=11, age=23,
                  traits={"height": 0.3, "shoulder_width": 0.1, "hip_width": 0.1, "neck_length": 1.5, "eye_spacing": 2.4, "cheekbone_height": 1.3, "cheekbone_depth": 0.9, "cheek_hollow": 0.8, "nose_width": 0.5, "nose_bridge_height": -0.9,
                          "upper_lip": 1.3, "lower_lip": 1.2, "lip_depth": 1.0, "chin_width": -1.4, "eye_width": 0.9, "brow_ridge": -0.8, "eye_tilt": 0.7, "forehead_height": 0.8},
-                 skin=dict(melanin=0.80, lips=0.85, blood=0.8, freckles=0.0), hair=dict(style="buzz", clip=3.0, pigment=0.97, red=0.05, bleach=0.0, density=1.5, brow_full=0.95, brow_dense=0.8, brow_arch=0.35, brow_lower=2.2, brow_inner=1.0, brow_tail=1.0),
+                 skin=dict(melanin=0.80, lips=0.85, blood=0.8, freckles=0.0), hair=dict(style="buzz", own_line=0.0, clip=3.0, pigment=0.97, red=0.05, bleach=0.0, density=1.5, brow_full=0.95, brow_dense=0.8, brow_arch=0.35, brow_lower=2.2, brow_inner=1.0, brow_tail=1.0),
                  aside={"blink_left": 0.02, "smile_right": 0.03}, sculpt=dict(lean=0.45, cheekbone=0.5, upper_lip=0.4, lower_lip=0.4, lip_border=0.6, cupid_bow=0.5, chin_width=-0.3),
                  eyes=dict(iris=[0.035, 0.020, 0.012])),
     # a long middle of the face, pale straight brows, thin upper lip, ears that show
@@ -37,21 +37,21 @@ MODELS = {
     "kite": dict(base=WOMAN, seed=8, age=26,
                  traits={"height": 0.2, "hip_width": -0.3, "neck_length": 0.8, "shoulder_width": -1.0, "lid_hood": 1.9, "eye_tilt": 1.6, "cheek_width": 0.5, "cheekbone_height": 1.1, "jaw_width": -1.5, "chin_width": -1.2, "nose_bridge_height": -1.2, "nose_width": -0.6,
                          "upper_lip": 0.5, "lower_lip": 0.6, "brow_height": 0.7, "eye_spacing": 0.3, "brow_ridge": -0.6, "midface_length": -0.1},
-                 skin=dict(melanin=0.20, lips=0.65, blood=0.7, freckles=0.1), hair=dict(style="bob", pigment=0.95, part=0, volume=0.25, wave=0.1, layers=0.3, fall=14, red=0.1, brow_full=0.9, brow_dense=0.75, brow_arch=0.15),
+                 skin=dict(melanin=0.20, lips=0.65, blood=0.7, freckles=0.1), hair=dict(style="bob", classic=True, pigment=0.95, part=0, volume=0.25, wave=0.1, layers=0.3, fall=14, red=0.1, brow_full=0.9, brow_dense=0.75, brow_arch=0.15),
                  aside={"frown": -0.06, "jaw_slack": -0.20, "smile_right": 0.03, "blink_right": 0.02}, sculpt=dict(lean=0.3, cheekbone=0.4, lid_hood=0.9, lid_outer=0.3, eye_depth=-0.3, cupid_bow=0.6, lip_border=0.4, chin_width=-0.4),
                  eyes=dict(iris=[0.05, 0.028, 0.015], fold=0.35)),
     # a strong bent nose between dark brows
     "sabre": dict(base=WOMAN, seed=6, age=34,
                   traits={"height": 1.0, "hip_width": 0.2, "waist_width": -1.1, "neck_width": -1.4, "shoulder_width": 0.2, "nose_bend": 2.4, "nose_bridge_height": 1.7, "nose_depth": 1.0, "nose_length": 0.9, "nose_width": -0.7, "face_length": 0.6, "chin_width": -0.9, "jaw_corner": 0.6,
                           "cheek_hollow": 1.0, "upper_lip": 0.5, "lower_lip": 0.8, "brow_height": 0.1, "eye_width": 1.2, "lid_hood": 0.4, "nose_lean": 0.8},
-                  skin=dict(melanin=0.36, lips=0.55, blood=0.75, freckles=0.2), hair=dict(style="long", long=120, part=4, volume=0.5, wave=0.8, pigment=0.90, brow_full=0.9, brow_dense=0.75, brow_arch=0.18, brow_inner=0.4),
+                  skin=dict(melanin=0.36, lips=0.55, blood=0.75, freckles=0.2), hair=dict(style="long", classic=True, long=120, part=4, volume=0.5, wave=0.8, pigment=0.90, brow_full=0.9, brow_dense=0.75, brow_arch=0.18, brow_inner=0.4),
                   aside={"frown": -0.06, "blink_left": 0.02}, sculpt=dict(lean=0.65, nose_bump=0.9, nose_tip=0.4, eye_depth=0.3, brow_bone=-0.3, lid_hood=0.3, lid_outer=0.4, lip_border=0.3, lower_lip=0.3),
                  eyes=dict(iris=[0.07, 0.042, 0.02])),
     # a square jaw under hollow cheeks, eyes in shadow, cropped hair
     "anvil": dict(base=MAN, seed=9, age=27,
                   traits={"height": 1.5, "waist_width": -0.8, "hip_width": -0.6, "neck_width": -1.9, "neck_length": 1.3, "shoulder_width": 1.5, "jaw_corner": 2.0, "jaw_width": -0.9, "cheek_width": -1.0, "chin_width": 0.0, "face_length": 0.8, "cheek_hollow": 2.2, "cheekbone_depth": 0.6, "cheekbone_height": 0.6, "brow_ridge": 1.2, "brow_height": 0.0,
                           "chin_depth": 0.8, "upper_lip": 0.0, "lower_lip": 0.4, "nose_bridge_height": 0.7, "nose_width": -0.6, "eye_width": 0.7, "midface_length": -0.2},
-                  skin=dict(melanin=0.19, lips=0.5, blood=0.95, freckles=0.3, beard=0.5), hair=dict(style="buzz", clip=6.0, pigment=0.68, red=0.12, brow_full=0.85, brow_dense=0.65, brow_arch=0.15, brow_inner=0.4),
+                  skin=dict(melanin=0.19, lips=0.5, blood=0.95, freckles=0.3, beard=0.5), hair=dict(style="buzz", own_line=0.0, clip=6.0, pigment=0.68, red=0.12, brow_full=0.85, brow_dense=0.65, brow_arch=0.15, brow_inner=0.4),
                   aside={"frown": -0.09, "blink_left": 0.02, "smile_right": 0.05}, sculpt=dict(lean=0.75, jaw_corner=0.2, chin_width=0.1, eye_depth=0.2, brow_bone=-0.3, lid_hood=0.4, lid_outer=0.8, larynx=0.7, lower_lip=0.3),
                  eyes=dict(iris=[0.11, 0.15, 0.16])),
     # a long narrow face on a long neck, high cheekbones, very dark skin

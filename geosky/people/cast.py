@@ -286,7 +286,9 @@ def _plain_who(entry: dict, seed: int, group: bool) -> dict:
     hair = _one(entry.get("hair"), rng)
     hair = dict(hair) if isinstance(hair, dict) else {"style": hair} if hair else {}
     luck = rng.random()
-    hair.setdefault("style", ("lob" if luck < 0.6 else "layers") if look == "woman" else "textured" if luck < 0.5 else "side part")
+    hair.setdefault("style", ("lob" if luck < 0.6 else "layers") if look == "woman" else "textured" if luck < 0.3 else "side part")
+    if look == "woman" and hair["style"] == "buzz" and "own_line" not in hair:
+        hair.setdefault("recession", 0.15)                                                         # nothing hides the line then, and it is rounder in women
     dark = float(np.clip(rng.normal(0.42 + 0.75 * skin["melanin"], 0.14), 0.18, 0.95))              # fair hair hardly goes with dark skin
     gray = float(rng.random() < 0.18) * float(rng.uniform(0.2, 0.9))
     age = _one(entry.get("age"), rng)

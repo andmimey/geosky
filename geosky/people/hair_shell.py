@@ -21,22 +21,26 @@ FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hair_shells.npz
 #: share of the hairs of a whole head that is grown to find the outline
 SHARE = 0.05
 #: what each style is made in several sizes of, in millimeters; any other style has one
-SIZES = {"crop": ("length", (14, 32, 52)), "slick": ("length", (20, 45)), "coily": ("afro", (15, 32, 55, 90)), "long": ("long", (130, 230, 340)), "layers": ("long", (150, 230, 320)),
+SIZES = {"crop": ("length", (14, 32, 52)), "slick": ("length", (20, 45)), "coily": ("afro", (15, 32, 55, 90)), "edged": ("afro", (30, 48)), "long": ("long", (130, 230, 340)), "layers": ("long", (150, 230, 320)),
          "ponytail": ("long", (130, 260))}
-BALD = {"crop": (0.0, 0.4, 0.8), "textured": (0.0, 0.4), "side part": (0.0, 0.4), "slick": (0.0, 0.5), "buzz": (0.0, 0.4, 0.8), "coily": (0.0, 0.6)}
+BALD = {"crop": (0.0, 0.4, 0.8), "textured": (0.0, 0.4), "side part": (0.0, 0.4), "swept back": (0.0, 0.4), "edged": (0.0, 0.6), "slick": (0.0, 0.5), "buzz": (0.0, 0.4, 0.8), "coily": (0.0, 0.6)}
 
 
 def key_of(params) -> str:
     """The shell for a head of hair: "crop_32_0.4"."""
     near = lambda steps, value: min(steps, key=lambda s: abs(s - value))
     name, sizes = SIZES.get(params.style, (None, (0,)))
-    return f"{params.style}_{near(sizes, getattr(params, name, 0.0)) if name else 0}_{near(BALD.get(params.style, (0.0,)), params.bald)}"
+    style = params.style
+    if (params.classic and style in ("bob", "long")) or (style == "buzz" and not params.own_line):
+        style += "_classic"
+    return f"{style}_{near(sizes, getattr(params, name, 0.0)) if name else 0}_{near(BALD.get(params.style, (0.0,)), params.bald)}"
 
 
 def keys() -> list[str]:
     """Every shell there is for the styles ``hair.py`` has."""
     styles = hair.HairParams.__dataclass_fields__["style"].metadata["choices"]
-    return [f"{style}_{size}_{bald}" for style in styles for size in SIZES.get(style, (None, (0,)))[1] for bald in BALD.get(style, (0.0,))]
+    return [f"{style}{suffix}_{size}_{bald}" for style in styles for suffix in (("", "_classic") if style in ("bob", "long", "buzz") else ("",))
+            for size in SIZES.get(style, (None, (0,)))[1] for bald in BALD.get(style, (0.0,))]
 
 
 def load(key: str, figure):
@@ -53,10 +57,13 @@ def load(key: str, figure):
 def grow(key: str, figure):
     """The same from the strands."""
     style, size, bald = key.rsplit("_", 2)
+    style, classic, _ = style.partition("_classic")
     params = hair.HairParams.from_dict({"style": style, "bald": float(bald), "baby": 0.0, **({SIZES[style][0]: float(size)} if style in SIZES else {})})
+    if classic:
+        params.classic, params.own_line = True, 0.0
     params.density = SHARE
     strands = [s for s in hair.grow(figure, (), params) if s.name == "scalp"][0]
-    return wrap(strands.points, Nearest(figure.rest[np.flatnonzero(figure["head"])]))
+    return wrap(strands.points, Nearest(figure.rest[np.flatnonzero(figure["head"])]), clipped=style in ("buzz", "edged") and not classic)
 
 
 def save(figure, path: str = FILE) -> dict:
@@ -69,7 +76,7 @@ def save(figure, path: str = FILE) -> dict:
     return out
 
 
-def wrap(points, near, across: int = 26, up: int = 15):
+def wrap(points, near, across: int = 26, up: int = 15, clipped=False):
     """A closed skin around strands: how far they reach from the middle of the head in every direction, open where none are."""
     p = points[:, ::2].reshape(-1, 3)
     roots = points[:, 0]
@@ -123,6 +130,10 @@ def wrap(points, near, across: int = 26, up: int = 15):
     edge = (count < 4) & ~top
     skin_at = near.points[near(v, 1)[1][:, 0]]
     v = np.where(edge[:, None], skin_at + 0.15 * (v - skin_at), v + 0.0035 * lock[:, None] * (v - middle) / np.linalg.norm(v - middle, axis=1, keepdims=True))
+    if clipped:                                                          # the shell of a clipped cut can be thinner than its unevenness
+        far = np.linalg.norm(v - middle, axis=1, keepdims=True)
+        lack = np.linalg.norm(skin_at - middle, axis=1, keepdims=True) + .005 - far
+        v = np.where(edge[:, None], v, v + (v - middle) / far * np.clip(lack, 0, .015))
     deep = np.clip((v[:, 2] - v[:, 2].min()) / 0.10, 0, 1)
     shade = np.exp(0.24 * lock + 0.10 * rng.normal(0, 1, len(v))) * (0.62 + 0.38 * deep)
     return v, np.concatenate([faces[:, [0, 1, 2]], faces[:, [0, 2, 3]]]), near(v, 4), shade, edge

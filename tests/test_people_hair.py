@@ -57,6 +57,9 @@ def test_hair_stays_out_of_the_body_and_off_the_eyes(person, grown, style):
     assert np.isfinite(s.points).all() and len(s) > 5000
     some = s.points[::max(1, len(s) // 300), 2:].reshape(-1, 3)
     assert (inside(person, some) > 2 * MM).mean() < 0.02
+    for side in ("left_eye", "right_eye"):
+        eye = person.vertices[person["pupils"] & person[side]].mean(0)
+        assert np.min(np.linalg.norm(s.points - eye, axis=2)) >= 20 * MM
     if style not in ("long", "tousled", "pixie"):                                 # those may hang before the outer corner of an eye
         for side in ("left_eye", "right_eye"):
             eye = person.vertices[person["pupils"] & person[side]].mean(0)
@@ -230,7 +233,7 @@ def side_lengths(person, strands):
     return [float(np.median(long[beside & (np.abs(root[:, 2] - ears[:, 2].max() - 0.01 * k) < 0.005)]) / MM) for k in range(8)]
 
 
-@pytest.mark.parametrize("style", ("textured", "side part"))
+@pytest.mark.parametrize("style", ("textured", "side part", "curly top"))
 def test_a_short_cut_gets_longer_from_the_ear_up_without_a_step(person, grown, style):
     by_height = side_lengths(person, grown(style))
     assert by_height[0] < 16 and by_height[-1] > 1.8 * by_height[0]
@@ -261,3 +264,67 @@ def test_layers_have_shorter_hair_over_longer(person, grown):
 def test_who_asks_for_no_cut_gets_an_ordinary_one():
     assert hair.usual("woman") == "lob" and hair.usual("man", 4, bald=0.6) == "crop"
     assert {hair.usual("man", seed) for seed in range(12)} == {"side part", "textured"}
+    men = [hair.usual("man", seed) for seed in range(400)]
+    assert set(men) == {"side part", "textured"} and 0.6 < men.count("side part") / 400 < 0.8
+
+
+@pytest.mark.parametrize("style", ("bob", "long", "lob"))
+def test_no_single_long_hair_lies_across_the_forehead(person, grown, style):
+    points = grown(style).points
+    middle, front = person.vertices[person["nose_region"], 0].mean(), person.vertices[person["ears"], 1].min() - 0.03
+    brows = person.vertices[person["left_brow_region"] | person["right_brow_region"], 2].mean()
+    bare = (np.abs(points[..., 0] - middle) < 0.035) & (points[..., 1] < front) & (np.abs(points[..., 2] - brows - 0.015) < 0.010)
+    assert bare.any(1).sum() < 3
+
+
+def test_short_hair_lies_closer_beside_the_head_than_on_top(person, grown):
+    skin = hair.Nearest(person.vertices[person["skin"] & person["head"]])
+    crown, ears = person.vertices[person["skin"], 2].max(), person.vertices[person["ears"], 2].max()
+    for style in ("side part", "textured"):
+        tips = grown(style).points[:, -1]
+        beside = (tips[:, 2] < crown - 0.05) & (tips[:, 2] > ears)
+        assert np.percentile(skin(tips[beside])[0], 95) < 18 * MM        # nothing sticks out behind or over the temples
+
+
+def test_real_curls_wind(grown):
+    def wound(style):
+        p = grown(style).points
+        return np.median(np.linalg.norm(np.diff(p, axis=1), axis=2).sum(1) / np.maximum(np.linalg.norm(p[:, -1] - p[:, 0], axis=1), 1e-3))
+    assert wound("curls") > 1.2 * wound("lob") and wound("curly top") > 1.2 * wound("textured")
+
+
+def test_relaxed_hair_lifts_over_the_crown(person):
+    crown = person.vertices[person["skin"], 2].max()
+    high = [np.percentile(hair.grow(person, params=hair.HairParams(style="bun", relaxed=r, density=0.1, seed=3))[0].points[..., 2], 99.5) - crown for r in (0.0, 1.0)]
+    assert high[1] > high[0] + 5 * MM and high[1] < 35 * MM
+
+
+def test_everybody_has_a_front_line_of_their_own_under_a_buzz_cut(person):
+    rest = person.rest[person["skin"] & person["head"]].astype(float)
+
+    def line(seed, **more):
+        return hair.Hairline(person, hair.HairParams(style="buzz", seed=seed, **more), np.random.default_rng(0))(rest)[0]
+    assert np.abs(line(1) - line(2)).max() > 1 * MM
+    assert np.allclose(line(1, own_line=0.0), line(2, own_line=0.0))
+
+
+def test_an_edged_cut_has_a_straighter_line_than_a_coily_one(person):
+    rest = person.rest[person["skin"] & person["head"]].astype(float)
+    front = lambda style: hair.Hairline(person, hair.HairParams(style=style), np.random.default_rng(0))
+    height = {}
+    for style in ("edged", "coily"):
+        inside, forward, _, _ = front(style)(rest)
+        on = (np.abs(inside) < 0.012) & (forward > 0.95) & (np.abs(rest[:, 0]) < 0.035)
+        height[style] = np.std(rest[on, 2] - inside[on])                 # how much the line goes up and down over the forehead
+    assert height["edged"] < height["coily"]
+
+
+def test_the_shell_of_a_clipped_head_covers_the_skin():
+    from geosky.people import hair_shell
+    figure = Figure.from_model(model.Model())
+    head = np.flatnonzero(figure["head"] & figure["skin"] & ~figure["ears"])
+    normal = vertex_normals(figure.vertices, figure.quads[figure.faces("skin")])[head]
+    v, _, _, _, edge = hair_shell.load("buzz_0_0.0", figure)
+    near = hair.Nearest(figure.rest[head])(v)[1][:, 0]
+    over = ((v - figure.rest[head][near]) * normal[near]).sum(1)[~edge.astype(bool)]
+    assert np.percentile(over, 1) > 1.5 * MM

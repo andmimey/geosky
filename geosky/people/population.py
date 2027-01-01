@@ -82,10 +82,10 @@ _PIGMENT = np.linalg.cholesky(np.array([[1.0, 0.35, 0.30], [0.35, 1.0, 0.45], [0
 _IRIS = np.array([[0.17, 0.20, 0.22], [0.12, 0.15, 0.17], [0.10, 0.13, 0.09], [0.115, 0.095, 0.048], [0.080, 0.045, 0.021], [0.042, 0.021, 0.010]])
 #: cuts for women and men with straight or wavy hair, and with coils. Which of them hair.py knows is asked there.
 #: the shares are guesses: hairdressers' guides say what is asked for, not how often. Names that hair.py does not have yet fall to ``_INSTEAD``
-_CUTS = {"smooth": ({"lob": .25, "layers": .22, "long": .09, "bob": .09, "tousled": .06, "pixie": .08, "ponytail": .16, "bun": .12, "slick": .005, "buzz": .005},
-                    {"textured": .32, "side part": .26, "crop": .12, "buzz": .15, "slick": .06, "long": .03, "bob": .03, "ponytail": .02, "bun": .01}),
-         "coils": ({"coily": .86, "buzz": .14}, {"buzz": .53, "coily": .47})}
-_INSTEAD = {"lob": "bob", "layers": "long", "textured": "crop", "side part": "crop", "tousled": "bob", "pixie": "bob", "long": "bob", "ponytail": "bob", "bun": "bob", "slick": "crop", "coily": "buzz", "buzz": "crop"}
+_CUTS = {"smooth": ({"lob": .22, "layers": .19, "long": .08, "bob": .12, "shag": .06, "pixie": .07, "curls": .06, "ponytail": .11, "bun": .08, "slick": .005, "buzz": .005},
+                    {"textured": .16, "side part": .28, "swept back": .11, "curly top": .09, "edged": .06, "crop": .08, "buzz": .15, "slick": .03, "long": .03, "shag": .02, "ponytail": .02, "bun": .01}),
+         "coils": ({"coily": .86, "buzz": .14}, {"buzz": .45, "coily": .55})}
+_INSTEAD = {"shag": "bob", "curls": "bob", "swept back": "side part", "curly top": "textured", "edged": "coily", "lob": "bob", "layers": "long", "textured": "crop", "side part": "crop", "tousled": "bob", "pixie": "bob", "long": "bob", "ponytail": "bob", "bun": "bob", "slick": "crop", "coily": "buzz", "buzz": "crop"}
 _norm = NormalDist()
 
 
@@ -493,6 +493,8 @@ def _one(plan, seed: int, k: int) -> Who:
     aged = defaults["skin"]
     if "lash_gray" in defaults["hair"]:
         hair["lash_gray"] = defaults["hair"]["lash_gray"]
+    if hair["style"] == "buzz" and "recession" not in (mix.get("hair") if isinstance(mix.get("hair"), dict) else {}):          # nothing hides the line then: rounder in women
+        hair["recession"] *= 0.45 + 0.55 * inside
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))
     pale = float(np.clip(1.25 - 3.0 * melanin, 0, 1))
     skin = {**aged, "melanin": melanin, "seed": seed_own, "beard": round(shaved, 3), "freckles": float(np.clip((0.75 if redhead else 0.1 + 0.55 * luck[8] ** 2 * pale) + 0.3 * old, 0, 1)),
@@ -522,17 +524,17 @@ def _cut(asked, styling: float, texture: float, age: float, u: float, rng, bald:
     styles = there["style"]["choices"]
     given = dict(asked) if isinstance(asked, dict) else {"style": asked} if asked else {}
     numbers = rng.random(12)
-    if given and set(given) <= {style for tables in _CUTS.values() for table in tables for style in table} and "style" not in given:
+    if given and set(given) <= set(styles) and "style" not in given:
         weights, given = _weights(given, styles, "hair"), {}
     elif isinstance(given.get("style"), dict):
         weights = _weights(given.pop("style"), styles, "hair")
     else:
-        coils, k, weights = float(np.clip((texture - 0.42) / 0.25, 0, 1)), years.loose(age), {}
+        coils, k, weights = float(np.clip((texture - 0.42) / 0.18, 0, 1)), years.loose(age), {}
         for kind, much in (("smooth", 1 - coils), ("coils", coils)):
             for table, share in zip(_CUTS[kind], (1 - styling, styling)):
                 for style, w in table.items():
-                    w *= {"long": 1 - 0.75 * k, "layers": 1 - 0.7 * k, "lob": 1 + 0.6 * k, "textured": 1 - 0.6 * k, "side part": 1 + 0.8 * k, "ponytail": 1 - 0.6 * k, "crop": 1 + (1 - styling) * 0.5 * k, "bob": 1 + 0.8 * k, "pixie": 1 + 2 * k, "bun": 1 + 0.3 * k}.get(style, 1.0)
-                    if bald > 0.3 and style not in ("crop", "buzz", "coily"):       # combed or falling hair around a bald crown looks odd
+                    w *= {"edged": 10 * max(texture - .36, 0), "curls": 4 * texture, "curly top": 4 * texture, "swept back": 1.2 - texture, "long": 1 - 0.75 * k, "layers": 1 - 0.7 * k, "lob": 1 + 0.6 * k, "textured": 1 - 0.6 * k, "side part": 1 + 0.8 * k, "ponytail": 1 - 0.6 * k, "crop": 1 + (1 - styling) * 0.5 * k, "bob": 1 + 0.8 * k, "pixie": 1 + 2 * k, "bun": 1 + 0.3 * k}.get(style, 1.0)
+                    if bald > 0.3 and style not in ("crop", "buzz", "coily", "edged"):       # combed or falling hair around a bald crown looks odd
                         style = "crop"
                     while style not in styles:
                         style = _INSTEAD.get(style, "crop")
@@ -541,13 +543,15 @@ def _cut(asked, styling: float, texture: float, age: float, u: float, rng, bald:
     style = given.get("style") or names[min(int(np.searchsorted(p, u * p[-1])), len(names) - 1)]
     a, b, c, d, e, f, g, h = numbers[:8]
     out = {"style": style, "wave": 0.15 + 2.9 * min(texture, 0.75) * (0.7 + 0.6 * a), "volume": 0.55 + 0.35 * b + 0.8 * min(texture, 0.6)}
-    if style in ("textured", "side part"):
+    if style in ("textured", "side part", "swept back", "curly top"):
         out |= {"length": 24 + 12 * a, "shaved": float(np.clip(1.6 * b - 0.9, 0, 1)), "sweep": float(1 if c < 0.6 else -1) * (0.5 + 0.5 * d), "tufts": 0.3 + 0.3 * f}
         if style == "side part":
             out |= {"part": (1 if c < 0.6 else -1) * (24 + 14 * d)}
     elif style in ("crop", "slick"):
         out |= {"length": 14 + 34 * a if styling > 0.5 else 24 + 32 * a, "sides": 0.18 + 0.42 * b, "sweep": float(1 if c < 0.6 else -1) * (0.4 + 0.6 * d), "fringe": float(np.clip(1.5 * e - 0.5, 0, 1)),
                 "tufts": 0.25 + 0.4 * f, "nape": 0.08 + 0.2 * g}
+    elif style == "edged":
+        out |= {"coil": 1.5 + .8 * b, "afro": 30 + 22 * a, "shaved": float(np.clip(1.6 * c - .5, 0, 1))}
     elif style in ("buzz", "coily"):
         coil = float(np.interp(texture, [0.42, 0.65, 0.9, 1.0], [7, 4.2, 2.7, 2.2]))
         long = (16 + 22 * a) if styling > 0.5 else (24 + 34 * a)
