@@ -429,7 +429,7 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     hps = L["neck"] + 0.012                                         # height of the neck point of the pattern
     x_neck = 1.25 * L["x_neck"] + 0.012                             # the seam of the collar; its inner edge lies ``rib`` nearer
     if shirt:
-        x_neck -= 0.017
+        x_neck = L["x_neck"] + 0.005
     # a full chest over narrow shoulders gets a dropped shoulder, or the spare width bunches up under the arm
     x_tip = max(L["x_shoulder"] + 0.012, quarter - 0.078)
     if tank:
@@ -472,7 +472,7 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
             waist = max(waist, (girth(z_waist - 0.060) + 0.025 * shape) / 4)
     elif shirt:                                                     # a tight waist catches on a full seat
         hollow = max(0.70 * m["hips"] - m["waist"], 0) / 100
-        waist += shape * min(0.014, hollow)
+        waist += shape * min(0.014, hollow - 0.005)
     # Leave the last few centimeters straight so the hem does not kick out at the sides.
     knots = [(at_hem, z_hem), (at_hem, z_hem + 0.040), (waist, z_waist), (quarter, z_under)]
     # a waist narrower than the bust is caught there on its way down, with the hem far too high: such a shirt is sewn wide
@@ -509,8 +509,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     neck = {k: bezier((x_neck, hps - short[k]), (x_neck - 0.004, hps - 0.62 * d), (0.60 * x_neck, hps - d), (0, hps - d))
             for k, d in (("front", 1.6 * L["x_neck"] + (0.070 if tank else 0.024)), ("back", 0.40 * L["x_neck"] + 0.010))}
     if shirt:
-        for edge in neck.values():
-            edge[:, 1] += 0.018 * (1 - edge[:, 0] / x_neck)
+        for which, edge in neck.items():
+            raise_by = 0.018 if which == "back" else 0.5 * L["x_neck"]
+            edge[:, 1] += raise_by * (1 - (edge[:, 0] / x_neck) ** 2)
     g = Garment("tee", style)
     y0, y1 = form.reach(z_hem - 0.02, hps, 0.40)
     if over is not None:
@@ -632,6 +633,8 @@ def sleeves(g, m, arm, form, hole, n_hole, h, x_tip, sleeve, oversized):
     else:                                                           # a long one: tapers to the wrist
         end = float((wrist - a) @ axis)
         sleeve = end - start - c + LONG
+        if g.style == "shirt":
+            sleeve -= np.clip(0.025 + 0.005 * (29 - m["_bicep"]), 0.010, 0.050)
         at_wrist = skin[np.abs((skin - a) @ axis - end + 0.03) < 0.012]
         hem_w = max(np.pi * 0.5 * (np.ptp(at_wrist @ e1) + np.ptp(at_wrist @ e2)) + 0.055, 0.215)
     n_un = cells(sleeve, h)

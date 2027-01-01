@@ -538,3 +538,29 @@ def test_formal_shirt_has_one_front_and_firm_cuffs(people, drafts):
         stand = next(v for name, v, _ in parts if name == "stand")
         low, high = np.split(stand, 2)
         assert np.allclose(np.linalg.norm(high - low, axis=1), 0.030)
+
+
+def test_collar_on_a_round_neck():
+    """A neck of known radius and a sloping shoulder, without a cloth solve."""
+    from geosky.people.dressing.finish import Finished
+    a = np.arange(160) * (2 * np.pi / 160)
+    out = np.c_[-np.sin(a), -np.cos(a), np.zeros_like(a)]
+    up = np.array([0., 0., 1.])
+    skin = np.vstack([0.055 * out + h * up for h in np.arange(-0.04, 0.08, 0.002)])
+    base = 0.060 * out + 0.016 * out[:, 1:2] * up
+    f = Finished.__new__(Finished)
+    f.d = dict(body_v=skin, body_skin=np.ones(len(skin), bool))
+    f.v = np.vstack([base + h * (out - up) for h in np.arange(0, 0.060, 0.002)])
+    f.n = np.tile((out + up) / np.sqrt(2), (len(f.v) // len(a), 1))
+    parts = {name: v for name, v, _ in f._collar(base[::5])}
+    low, high = np.split(parts["stand"], 2)
+    room = np.linalg.norm(high[:, :2], axis=1) - 0.055
+    assert room.min() >= 0.005 and room.max() <= 0.008
+    assert high[0, 2] < high[len(high) // 2, 2] - 0.025
+    fall = parts["fall"].reshape(-1, 121, 3)
+    points = fall[-1, [0, -1]] - fall[0, [0, -1]]
+    assert np.allclose(np.linalg.norm(points, axis=1), 0.069, atol=0.0005)
+    assert 80 < np.degrees(np.arctan2(abs(points[:, 0]), -points[:, 2])).sum() < 95
+    assert 0.036 < np.linalg.norm(fall[-1, 60] - fall[0, 60]) < 0.040
+    stitch = parts["stitch"].reshape(-1, 2, 3).mean(1)
+    assert 0.0045 < np.linalg.norm(stitch - fall[-1, 60], axis=1).min() < 0.0055

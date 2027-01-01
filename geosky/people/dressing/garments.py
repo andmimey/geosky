@@ -153,10 +153,10 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
             pearl = thread("button", (0.82, 0.84, 0.85))
             for name, v, tri in f.shirt():
                 part = mesh(name, v, tri)
-                part.data.materials.append({"edge": curves.materials[0], "button": pearl}.get(name, poplin))
+                part.data.materials.append({"edge": curves.materials[0], "stitch": curves.materials[0], "button": pearl}.get(name, poplin))
                 if name in ("stand", "fall", "placket"):
                     rim = part.modifiers.new("turned edge", "SOLIDIFY")
-                    rim.thickness = 0.001
+                    rim.thickness = 0.001 if name == "placket" else 2 * thick
                     rim.offset = 0.0
                 made.append(part)
     return made

@@ -60,6 +60,7 @@ class Finished:
         if self.buttoned:
             self.neck = _neckline(d)
             self._tails()
+            self._waist()
             self._cuffs()
         for _ in range(rounds):
             self._cut()
@@ -92,13 +93,39 @@ class Finished:
             ids = at[self.flat[at, 1] < low + 0.110]
             u, v = self.flat[ids].T
             across = (u - centre) / width(v)
-            z = v + 0.023 * across ** 2 * np.clip((low + 0.110 - v) / 0.080, 0, 1)
+            turn = 0.023 * across ** 2
+            if name == "tee front" and "dart front L" in self.d["tee_seam_names"]:
+                turn += 0.010 * (1 - across ** 2)
+            z = v + turn * np.clip((low + 0.110 - v) / 0.080, 0, 1)
             points, ok = self.onto(k, np.c_[centre + across * width(z), z], 0)
             turned[self.new[ids[ok]]] = points[ok]
         self.v = turned
 
+    def _waist(self):
+        """Let a darted front settle into the hollow below the bust. Leave room over the waistband."""
+        darts = np.char.startswith(self.d["tee_seam_names"], "dart front")
+        if not darts.any():
+            return
+        ties = self.d["tee_ties"][darts[self.d["tee_seam"]]]
+        centre, _, bust = self.v[self.new[ties]].mean(axis=(0, 1))
+        front = self.piece == self.names.index("tee front")
+        ids = self.new[front]
+        x = self.flat[front, 0]
+        across = (x - 0.5 * (x.min() + x.max())) / np.ptp(x)
+        _, y, z = self.v[ids].T
+        under = self.d["body_v"][self.d["body_skin"]]
+        if "trousers_v" in self.d:
+            under = np.vstack([under, self.d["trousers_v"]])
+        under = under[abs(under[:, 0] - centre) < 0.16]
+        levels = np.arange(z.min(), bust + 0.04, 0.015)
+        reach = [under[abs(under[:, 2] - h) < 0.022, 1].min(initial=y.max()) for h in levels]
+        room = np.maximum(0, np.interp(z, levels, reach) - y - 0.014)
+        t = np.clip((bust - z - 0.056) / 0.165, 0, 1)
+        take = 0.038 * t * t * (3 - 2 * t)
+        self.v[ids, 1] += take * room / (take ** 4 + room ** 4 + 1e-16) ** 0.25 * np.exp(-(across / 0.23) ** 4)
+
     def _cuffs(self):
-        """Slide a cuff off the heel of the hand. Gather the spare length in two shallow folds above it."""
+        """Gather the sleeve at the wrist and let the folds die out round the arm."""
         skin = self.d["body_v"][self.d["body_skin"]]
         for name in ("sleeve L", "sleeve R"):
             k = self.names.index(name)
@@ -106,21 +133,25 @@ class Finished:
             centre = self.v[rim].mean(0)
             axis = np.linalg.svd(self.v[rim] - centre, full_matrices=False)[2][-1]
             q = skin - centre
-            q = q[np.linalg.norm(q, axis=1) < 0.085]
+            q = q[np.linalg.norm(q, axis=1) < 0.100]
             ids = self.new[self.piece == k]
             axis *= np.sign((self.v[ids].mean(0) - centre) @ axis)
             z = q @ axis
             r = np.linalg.norm(q - z[:, None] * axis, axis=1)
             # Narrowest slice of the wrist, within reach of the hem.
-            levels = np.arange(0, 0.036, 0.005)
-            lift = min(levels, key=lambda s: np.median(r[abs(z - s) < 0.009]) if np.any(abs(z - s) < 0.009) else np.inf)
+            levels = np.arange(-0.010, 0.036, 0.005)
+            radii = [np.median(r[abs(z - s) < 0.008]) if np.any(abs(z - s) < 0.008) else np.inf for s in levels]
+            lift = levels[np.asarray(radii) <= min(radii) + 0.0005].mean()
             q = self.v[ids] - centre
             z = q @ axis
             out = _unit(q - z[:, None] * axis)
             take = np.clip((0.150 - z) / 0.100, 0, 1) * lift
             folds = np.exp(-((z - 0.078 + 0.010 * out[:, 1]) / 0.014) ** 2)
-            folds += 0.7 * np.exp(-((z - 0.125 - 0.016 * out[:, 0]) / 0.019) ** 2)
-            self.v[ids] += take[:, None] * (axis + 0.10 * out) + 0.006 * folds[:, None] * out
+            side = out[:, 0] if name == "sleeve L" else -out[:, 0]
+            folds *= 0.6 + 0.4 * side
+            folds += 0.8 * np.exp(-((z - 0.126 - 0.022 * side) / 0.018) ** 2) * np.maximum(0, -out[:, 1])
+            folds += np.exp(-((z - 0.245 + 0.028 * out[:, 1]) / 0.017) ** 2) * np.maximum(0, side)
+            self.v[ids] += take[:, None] * axis + (0.10 * abs(take) + 0.006 * folds)[:, None] * out
 
     def _cut(self):
         """Every triangle into four, and the points moved as Loop has it: the surface becomes round and so do the seams in it.
@@ -342,50 +373,93 @@ class Finished:
         return _button(p[0], q[0] - p[0], p[1] - p[0])
 
     def _collar(self, ring):
-        """Roll the collar over a 30 mm stand. Find the outer edge on the shoulders by distance from the roll."""
+        """Lean the stand in towards the neck, then turn the fall over the shoulder seam."""
         up = np.array([0., 0., 1.])
         centre = ring.mean(0)
         way = _unit((ring - centre) * (1, 1, 0))
-        roll = _smooth(ring, True, 7) + 0.030 * up - 0.005 * way
-        # The shoulder drops away sharply at the sides. Follow the neck there, leaving room for a finger.
         skin = self.d["body_v"][self.d["body_skin"]]
         skin = skin[np.linalg.norm(skin - centre, axis=1) < 0.16]
-        for i, (p, out) in enumerate(zip(roll, way)):
+        # The top of the 30 mm stand swings on a circle about its foot.
+        # Stop when it first touches a small ball round a skin vertex.
+        roll = []
+        for p, out in zip(ring, way):
             q = skin - p
-            radius = q @ out
-            room = 0.011 ** 2 - np.sum(q * q, axis=1) + radius ** 2
-            near = room > 0
-            shift = (radius[near] + np.sqrt(room[near])).max(initial=-0.015)
-            roll[i] += min(shift, 0.010) * out
-        roll = _smooth(roll, True, 8)
-        roll = ring + 0.030 * _unit(roll - ring)
+            r, z = q @ out, q[:, 2]
+            cosine = (np.sum(q * q, axis=1) + 0.030 ** 2 - 0.007 ** 2) / np.maximum(0.060 * np.hypot(r, z), 1e-12)
+            hit = (cosine < 1) & (z > 0.012)
+            angle = (np.arctan2(r[hit], z[hit]) + np.arccos(cosine[hit])).max(initial=-0.85)
+            roll.append(p + 0.030 * (np.sin(angle) * out + np.cos(angle) * up))
+        roll = ring + 0.030 * _unit(_smooth(np.array(roll), True, 4) - ring)
         yield _sheet("stand", np.stack([ring, roll])[:, np.r_[0:len(ring), 0]][:, ::-1])
         yield _button(0.5 * (ring[0] + roll[0]), way[0], ring[-1] - ring[1])
 
-        # Leave the stand showing at centre front. Swing the two points out over the chest.
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.vstack([roll, roll[0]]), axis=0), axis=1))]
-        at = np.linspace(0.012, s[-1] - 0.012, 121)
+        at = np.linspace(0.009, s[-1] - 0.009, 121)
 
         def along(curve):
             return np.stack([np.interp(at, s, np.r_[q, q[0]]) for q in curve.T], axis=1)
 
         fold, out = along(roll), _unit(along(way))
-        point = np.clip(1 - np.minimum(at - at[0], at[-1] - at) / 0.085, 0, 1)
-        top = np.flatnonzero((self.v[:, 2] > ring[:, 2].min() - 0.08) & (np.linalg.norm(self.v - centre, axis=1) < 0.20))
+        top = np.flatnonzero((self.v[:, 2] > ring[:, 2].min() - 0.09) & (np.linalg.norm(self.v - centre, axis=1) < 0.18))
+
+        def shoulder(p):
+            i = top[np.argmin(np.sum((self.v[top] - p) ** 2, axis=1))]
+            return p + (0.002 - (p - self.v[i]) @ self.n[i]) * self.n[i]
+
+        # At the back the fall covers the stand and 8 mm of shirt beyond it.
         edge = []
-        for p, u, tip in zip(fold, out, point):
+        for p, u in zip(fold, out):
             q = self.v[top] - p
-            side = np.cross(u, up)
-            swing = np.sign(at.mean() - at[len(edge)]) * 0.029 * tip
-            cost = (np.linalg.norm(q, axis=1) - 0.043 - 0.027 * tip) ** 2 + (q @ side - swing) ** 2
-            cost += np.maximum(0.004 - q @ u, 0) ** 2
-            i = top[cost.argmin()]
+            cost = (np.linalg.norm(q, axis=1) - 0.039) ** 2 + (q @ np.cross(up, u)) ** 2
+            i = top[np.argmin(cost + np.maximum(0.006 - q @ u, 0) ** 2)]
             edge.append(self.v[i] + 0.002 * self.n[i])
-        edge = _smooth(np.array(edge), False, 40)
-        rows = [fold, fold + 0.002 * (out + up), fold + 0.004 * out]
-        for t in np.linspace(0.1, 1, 10):
-            rows.append((1 - t) * rows[2] + t * edge + 0.004 * np.sin(np.pi * t) * (out + up))
-        yield _sheet("fall", np.array(rows))
+        edge = _smooth(np.array(edge), False, 60)
+        across = _unit((ring[-1] - ring[1]) * (1, 1, 0))
+        front = np.cross(across, up)
+        for side in (-1, 1):
+            a = fold if side < 0 else fold[::-1]
+            b = edge if side < 0 else edge[::-1]
+            # A 69 mm point, spread 88 degrees as seen from the front.
+            down = np.sin(np.radians(44)) * side * across - np.cos(np.radians(44)) * up
+            tip = a[0] + 0.069 * down
+            for _ in range(4):
+                depth = np.clip((shoulder(tip) - a[0]) @ front, -0.03, 0.03)
+                tip = a[0] + np.sqrt(0.069 ** 2 - depth ** 2) * down + depth * front
+            n = np.argmax((a[:len(at) // 2] - centre) @ (side * across))
+            for i in range(n):
+                b[i] = shoulder(tip + (b[n] - tip) * i / n)
+            b[0] = tip
+        edge = _smooth(edge, False, 60)
+        rows = [fold, fold + 0.0015 * (out + up), fold + 0.003 * out]
+        bow = 0.002 * np.clip(np.minimum(at - at[0], at[-1] - at) / 0.035, 0, 1)
+        for t in np.linspace(0.05, 1, 20):
+            rows.append((1 - t) * rows[2] + t * edge + bow[:, None] * np.sin(np.pi * t) * (out + up))
+        grid = np.array(rows)
+        fall = _sheet("fall", grid)
+        yield fall
+        yield _topstitch(grid, fall[2])
+
+
+def _topstitch(grid, tri):
+    """Trace the 5 mm line on the fall, turning the corners where the two offsets meet."""
+    v = grid.reshape(-1, 3)
+    edge = np.vstack([grid[:, 0], grid[-1, 1:], grid[-2::-1, -1]])
+    distance = np.full(len(v), np.inf)
+    for p, step in zip(edge, np.diff(edge, axis=0)):
+        q = v - p
+        t = np.clip(q @ step / max(step @ step, 1e-12), 0, 1)
+        distance = np.minimum(distance, np.linalg.norm(q - t[:, None] * step, axis=1))
+    # Each triangle cut by the line gives one short length of thread.
+    a, b = tri, np.roll(tri, -1, axis=1)
+    cut = (distance[a] < 0.005) != (distance[b] < 0.005)
+    a, b = a[cut], b[cut]
+    t = (0.005 - distance[a]) / (distance[b] - distance[a])
+    normals = _unit(np.cross(np.gradient(grid, axis=1), np.gradient(grid, axis=0))).reshape(-1, 3)
+    n = _unit(normals[a] + t[:, None] * (normals[b] - normals[a]))
+    p = v[a] + t[:, None] * (v[b] - v[a]) + 0.0007 * n
+    side = 0.00022 * _unit(np.cross(np.repeat(p[1::2] - p[::2], 2, axis=0), n))
+    i = np.arange(0, 2 * len(p), 4)
+    return "stitch", np.stack([p - side, p + side], axis=1).reshape(-1, 3), np.vstack([np.c_[i, i + 1, i + 2], np.c_[i + 1, i + 3, i + 2]])
 
 
 def _unit(v):
