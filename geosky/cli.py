@@ -3,7 +3,7 @@
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky tree english_oak --age 45        one tree by itself, from four sides
-    geosky plant saguaro --age 130          one cactus, succulent or other plant by itself, from four sides
+    geosky plant saguaro --age 130          one cactus, succulent or climber by itself, from four sides
     geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
     geosky presets [part]                   list presets (species, bark, foliage, clouds, terrain, grass, rocks, water, plants)
     geosky presets grass --environment desert   only those that belong to an environment
@@ -118,10 +118,20 @@ def cmd_plant(a) -> int:
     from .plants.species import find, title
     kind = find(a.species)
     season = float(a.season) if a.season.replace(".", "", 1).isdigit() else a.season
-    spec = {"name": a.name or title(a.species), "seed": a.seed, "season": season, "scale_rod": a.rod,
+    on, trees, azimuths, above = a.on, [], (200, 290, 20, 110), {}
+    if kind["form"] != "climber":
+        if on:
+            raise SystemExit(f"--on is for climbers, and {title(a.species)} stands on the ground")
+    elif on == "wall":
+        on, azimuths = {"type": "wall", "size": [6.0, 4.0], "bearing": 180}, (180, 225, 135, 205)
+    elif on == "ground":                                                  # it is wide and low, so seen from above
+        above = {"elevation": 30}
+    else:                                                                 # what winds needs a stem that it can reach round
+        on, trees = "trees.0", [{"species": "english_oak", "age": 18 if kind["params"].get("hold") == "twine" else 45, "seed": a.seed}]
+    spec = {"name": a.name or title(a.species), "seed": a.seed, "season": season, "scale_rod": a.rod, "trees": trees,
             "plants": [{"species": os.path.abspath(a.species) if a.species.endswith(".json") else a.species, "seed": a.seed,
-                        **({"age": a.age} if a.age is not None else {})}],
-            "cameras": [{"name": f"az{az}", "azimuth": az} for az in ((200, 290, 20, 110) if a.views == 4 else (200,))],
+                        **({"age": a.age} if a.age is not None else {}), **({"on": on} if on else {})}],
+            "cameras": [{"name": f"az{az}", "azimuth": az, **above} for az in azimuths[:a.views]],
             "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
     if "desert" in kind["environments"]:
         spec["ground"] = {"color": [0.33, 0.24, 0.16]}
@@ -337,6 +347,7 @@ def main(argv=None) -> int:
     pl.add_argument("--age", type=float, help="in years, with a fraction if you like")
     pl.add_argument("--seed", type=int, default=1)
     pl.add_argument("--season", default="summer", help="a season, or a time of year from 0 to 1")
+    pl.add_argument("--on", choices=["tree", "wall", "ground"], help="what a climber grows on (default: a tree)")
     pl.add_argument("--views", type=int, default=4, choices=[1, 4])
     pl.add_argument("--quality", choices=["draft", "preview", "final"])
     pl.add_argument("--name")

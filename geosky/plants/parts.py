@@ -118,6 +118,20 @@ class Surface:
 
 
 @dataclass
+class Model:
+    """A small shape for a :class:`Scatter` made with the trees' leaf code: ``arrays`` as a ``TwigMesh`` (trees/leaf_parts.py) gives
+    them. ``materials`` names the material for each number in its ``mat``, so a flower may have petals and a stalk."""
+
+    name: str
+    arrays: dict
+    materials: dict
+
+    @property
+    def triangles(self) -> int:
+        return int(len(self.arrays["tris"]))
+
+
+@dataclass
 class Scatter:
     """Copies of a few small shapes at many places. ``frames`` turn the shape's x, y, z; ``pick`` says which shape each is.
     ``key`` names the set of shapes, so that plants of one kind share it."""

@@ -22,6 +22,7 @@ and 64 samples. `final` is 256 samples.
     geosky native                              build the compiled core (needs Rust; optional, same results, faster)
     geosky tree english_oak --age 45           one tree from four sides (add --rod for a 2 m rod to read its size against)
     geosky plant saguaro --age 130             one cactus or succulent from four sides
+    geosky plant ivy --age 20 [--on wall]      a climber on a tree, on a wall or on the ground
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
     geosky environments                        forest, desert, tundra, city ...: what each has, by part
@@ -69,8 +70,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   of shaded relief: use it when the camera stands within a few meters of the bark, and expect
   the render to take several times longer. For a camera that moves, add `trunk_relief_edge`
   (meters, for example 0.002) so the trunk is divided the same way in every picture.
-- `plants`: a list, written like `trees`, of plants that are neither trees nor grass: cacti and succulents. See "Plants
-  that are neither trees nor grass".
+- `plants`: a list, written like `trees`, of plants that are neither trees nor grass: cacti, succulents and climbers such as
+  ivy, which grow `on` a tree, a rock, a wall or the ground. See "Plants that are neither trees nor grass".
 - `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
   dead branches that came down. It needs the season as a time of year and turns a season word
   into one.
@@ -313,8 +314,8 @@ be filmed this way:
 | --- | --- |
 | `clouds.0.time` | minutes of a cloud's life: turrets rise, roll over, fray and are replaced (`lifetime`, `turret_life`, `shear`, `drift` set the pace). A sheet drifts and its veils slide over each other (`drift`, `shear`, `renewal`) |
 | `grass.wind_time` | seconds of wind: a gust crosses the field and the grass springs back (`gust_strength`, `gust_speed`, `gust_length`, `wind_sway`) |
-| `plants.0.age` | years, with fractions: ribs are added, arms bud and turn up, pads grow on pads, an agave shoots up its mast |
-| `plants.0.season` | 0 to 1: pleats fill after rain, flowers open and wither, fruit ripens |
+| `plants.0.age` | years, with fractions: ribs are added, arms bud and turn up, pads grow on pads, an agave shoots up its mast, ivy climbs its tree |
+| `plants.0.season` | 0 to 1: pleats fill after rain, flowers open and wither, fruit ripens, a creeper turns red and sheds |
 | `rocks.0.age` | 0 to 1: a fresh break, blunt and stained edges, then lichen and moss |
 | `rocks.0.wear` | 0 to 1: the rock loses its corners, then its edges, until it is a ball |
 | `rocks.0.greenery` | 0 to 1: moss takes hold in the hollows, spreads and thickens until only crags are bare |
@@ -385,7 +386,7 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 
 | `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
 | --- | --- | --- | --- | --- |
-| `forest` | `flat` | `wild` | `english_oak`, `beech`, `norway_spruce`, `scots_pine` | `lake`, `pond` |
+| `forest` | `flat` | `wild` | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
 | `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
 | `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
 | `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
@@ -393,7 +394,7 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 | `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
 | `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
 | `ocean` | none | none | none | `sea` (added) |
-| `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel` | `park_lake` |
+| `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
 
     {"environment": "desert",
      "plants": [{"species": "saguaro", "age": 130}, {"species": "prickly_pear", "position": [3, 2]}]}
@@ -428,8 +429,9 @@ sea, beside a dry wash on the stony plain, and on a low rise in the tundra.
 
 ## Plants that are neither trees nor grass
 
-`plants` holds cacti and rosette succulents. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
-`season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`.
+`plants` holds cacti, rosette succulents and climbers. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
+`season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`. A climber also takes `on`,
+what it grows over: see "Plants that climb" below.
 
     {
       "season": 0.39,
@@ -446,8 +448,9 @@ list for each form:
 - `ribbed`: stems with ribs. Columns with or without arms, clusters of columns, barrels and globes.
 - `pads`: flat pads that grow on pads.
 - `rosette`: thick leaves in a spiral around a short stem.
+- `climber`: shoots that hold on to a trunk, a rock, a wall or the ground, or wind round a stem.
 
-`age` is in years and may have a fraction. These plants are slow, and most of what you see is age: a saguaro is 3 cm
+`age` is in years and may have a fraction. Cacti and succulents are slow, and most of what you see is age: a saguaro is 3 cm
 high at 10 years, a meter at 30, and has its first arms after 60. To get a larger plant, raise `age` before you touch a
 parameter. The same seed at another age is the same plant, so an arm at 80 years is the bud that broke through at 70.
 
@@ -477,6 +480,52 @@ pictures of the build, so give a close view of a large scene a build of its own.
 | Leaves too stiff and even | `unruly`, `recurve`, `folded` |
 | An agave that is only a dry stump | it has flowered: lower `age`, raise `flower_age`, or set `flowering` to `none` |
 
+### Plants that climb
+
+`ivy`, `virginia_creeper` and `wisteria` start in the ground at the foot of what they grow `on` and cover it year by year. Shoots
+follow the surface, head up, turn to the light, keep apart from each other and branch where there is room; where the support ends
+they hang. Leaves fill the gaps between leaves. The support is the real one: the wood of the tree as it is drawn, the mesh of the rock,
+the land.
+
+    "plants": [
+      {"species": "ivy", "on": "trees.0", "age": 25, "position": [0, -1], "params": {"rooted": 3}},
+      {"species": "virginia_creeper", "age": 8, "params": {"rooted": 2},
+       "on": {"type": "wall", "size": [6, 3.2], "position": [8, 0], "bearing": 180,
+              "window": {"x": 1, "sill": 1, "width": 0.9, "height": 1.3}}},
+      {"species": "wisteria", "on": "trees.1", "age": 14, "season": 0.345},
+      {"species": "ivy", "position": [3, -2], "age": 5}]
+
+- `on` is `trees.0`, `rocks.0`, `ground` (the default) or a wall written out. Trees and rocks are counted from 0 in the order
+  they are placed; of a scatter of rocks, `rocks.0` is the first. `plants.1`, counted the same way, means what that earlier plant grows on:
+  use it for a second climber on the same wall.
+- `position` is where it comes up: the foot of the support nearest to that point. Leave it out and the plants stand all around a trunk or
+  spread along a wall. On the ground it is the place itself, as for every plant. The parameter `rooted` is how many come up
+  together; use it instead of `count` on a tree, a rock or a wall.
+- A wall is drawn for you: `size` is width and height, `position` the middle of the foot of its front, `bearing` the way the front
+  looks, `face` is `brick` or `plaster`.
+- How a species holds on decides what it can climb. Ivy and Virginia creeper stick to anything. Wisteria winds, so it needs a stem that
+  it can reach round: up to 17 cm in radius unless you change `grasp`. On a wall or an old trunk it stands up knee-high and falls
+  over, as a real one does. Give it a tree of 15 to 25 years.
+- Ivy keeps its leaves. Virginia creeper is red around 0.8 and bare at 0.92. Wisteria flowers from 0.30 to 0.42, fullest at 0.345,
+  just before its leaves.
+- In a `sequence` with `plants.0.age` the support has to stay the same. A tree that gets older in the same film gives the climber other
+  ground each time, and it jumps.
+- On a tree with deep bark seen from close by, give the tree `trunk_relief` as usual: the stems lie on its ridges.
+
+| You see | Change |
+| --- | --- |
+| Too little of the support is covered | a higher `age`, more `rooted`, then `branching`; lower `spacing` if gaps stay between the shoots |
+| It has not got far enough up | `shoot_length` (meters a year), `max_height`; under a dense crown `shade_tolerance` |
+| Straight ropes side by side | raise `wander`, lower `climb` |
+| The outline is too flat, like wallpaper | `loose` 0.1 to 0.3 and `loose_length`; `stand` 0.3 lifts the leaves; for old ivy `bush` |
+| Too shaggy, threads hanging everywhere | lower `loose`, `loose_length` |
+| Leaves lie in rows or look combed | `disorder` 0.5, lower `hang` |
+| Bark or brick shows through the leaves | raise `spurs` and `spur_leaves`, then lower `spacing` |
+| Old stems look like string | raise `girth` |
+| It runs out along every branch of the crown | raise `thinnest` |
+| Wisteria lies on the ground | its support is too thick: a younger tree, or a higher `grasp` |
+| No flowers | `flowers_from` (years), and a season near 0.345 |
+
 ## Reading the report
 
 `report.json` in the output folder has everything: per-tree height, crown width, trunk
@@ -497,4 +546,5 @@ shyness takes 3 seconds to grow to 20 years, half a minute to 40, one minute to 
 
 A cactus or succulent grows in well under a second and is drawn in one to six. An old saguaro or organ pipe with the camera
 a meter away takes 5 to 20 seconds and up to 9 million triangles, before its spines, which are copies. At 100 m any of
-them costs less than 60,000.
+them costs less than 60,000. An ivy of 20 years has 150,000 leaves, which are copies of a few dozen; growing it takes two to three
+seconds, and the tree under it costs more.

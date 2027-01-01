@@ -2,7 +2,8 @@
 
 A form is one way of building a plant. To add one, write a module and add a line to :data:`FORMS`. The module holds
 
-* a :class:`~geosky.paramset.ParamSet` with its parameters, named in the table, and
+* a :class:`~geosky.paramset.ParamSet` with its parameters, named in the table,
+* ``HOLDS_ON = True``, if an entry of the spec may say what the plant is ``on``, and
 * ``grow(p, moment, seed, place)``, which returns the grown plant: any object with
 
   - ``bounds()``: the lowest and highest corner, two rows of x, y, z in the plant's own meters,
@@ -28,6 +29,7 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "ribbed": ("geosky.plants.ribbed", "RibbedParams", "ribbed cactus stems: columns with or without arms, clusters of columns, barrels and globes"),
     "pads": ("geosky.plants.pads", "PadsParams", "cacti built from flat pads that grow on pads"),
     "rosette": ("geosky.plants.rosette", "RosetteParams", "thick leaves in a spiral around a short stem"),
+    "climber": ("geosky.plants.climber", "ClimberParams", "shoots that hold on to a trunk, a rock, a wall or the ground, or wind round a stem"),
 }
 
 
@@ -59,7 +61,8 @@ class Moment:
 class Place:
     """Where a plant grows. ``ground_at(x, y)`` gives heights in the world and is None for a level plane at 0. ``wood`` holds
     the skeletons of the scene's trees, ``stones`` its rocks as Blender objects and ``obstacles`` the solids of the spec. ``copied`` says that the plant is repeated on ground it
-    knows nothing about."""
+    knows nothing about. ``on`` is what the entry names for it to hold on to, a :class:`~geosky.plants.support.Support`, and None for the ground;
+    ``start`` is the ``position`` of that entry, if it has one, to which the plant comes up nearest; ``shade`` is the trees' light field."""
 
     origin: np.ndarray = field(default_factory=lambda: np.zeros(3))
     ground_at: object = None
@@ -67,6 +70,9 @@ class Place:
     stones: list = field(default_factory=list)
     obstacles: list = field(default_factory=list)
     copied: bool = False
+    on: object = None
+    start: object = None
+    shade: object = None
 
     def floor(self, x, y) -> np.ndarray:
         """Height of the ground at ``x``, ``y``, all three counted from the origin."""
