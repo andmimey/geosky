@@ -88,7 +88,10 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   `resolution` 257 while looking for the view and 1025 for the picture: a river is narrower than
   the cells of a coarse mesh and shows in steps. Seen from above, the valley looks most natural with
   `cliff_bands`, `slope_belts`, `floodplain`, `gravel_bars`, `drifting_mist` and `clear_slopes` set to true;
-  all are off unless you ask. `cliff_bands` also needs `view_width`. `world_radius` bends the land into a ball to stand
+  all are off unless you ask. `cliff_bands` also needs `view_width`. With it, `snowfields` lays the snow where wind and
+  avalanches leave it, `rockfalls` takes a list of places where rock has come down, and `split_rock` breaks up the near wall
+  on one side. `near_trees` takes the height, pitch and lens of the camera and stands single conifers in the groves that it
+  sees up close; without it they are painted on. `world_radius` bends the land into a ball to stand
   on, with the origin on top: see "A world to stand on".
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
@@ -99,7 +102,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   set `dryness` or `flower_density` yourself. `natural_leaf_light: true`, here and in a tree's `foliage`,
   gives green leaves the share of light that real ones send back and let through. Plants get darker and no
   longer glow; use it together with the sky's `match_sun`. Trees shown in spring also want
-  `pale_young_leaves: true`, or their new leaves are as dark as those of summer.
+  `pale_young_leaves: true`, or their new leaves are as dark as those of summer. In autumn add `dry_leaf_light: true`, or the
+  leaves that have turned glow; `turn_together: true` colors whole boughs at a time, and `fall_limit` 0.4 keeps the leaves on.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
@@ -135,6 +139,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   `distance` and `side` (-1 left edge, 1 right edge) move it. `altostratus` is a soft silky sheet that a
   camera may fly through and `cirrostratus` a thin milky veil high above it; see "A sheet of cloud".
   `{"preset": "small_world", "around": "rocks.0"}` puts the silky clouds of a planet around a rock.
+  A heap with a `time` that fills the picture wants a `resolution` of 400 to 700 and `lobe_spread` 1, `cauliflower`, `torn_edges`
+  and `broken_base`. Put others behind it with `broken_layer`: `bank` for the distance, `remnants` for thin scraps high up.
+  `sky_haze` fades far clouds into the scene's own sky.
 - `obstacles`: solid shapes that trees grow around and are shaded by: a box, sphere or cylinder,
   or `{"type": "mesh", "file": "barn.obj"}` for a model of your own, read from beside the spec
   (see `geosky/shapes.py`). `avoid` makes shoots turn away before they touch; `cling` makes them
