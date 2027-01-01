@@ -406,6 +406,7 @@ def _one(plan, seed: int, k: int) -> Who:
     other = np.eye(len(w))[int(who_else.choice(len(w), p=t.world))]
     other_sex = float(who_else.random() < 0.5)
     rest = np.sqrt(max(0.0, 1.0 - bias * bias))
+    origins = bias * (w - t.world) + rest * (other - t.world)
     tend = t.middle + bias * (w @ t.means - t.middle) + rest * (other @ t.means - t.middle)
     s = 0.5 + bias * (sex - 0.5) + rest * (other_sex - 0.5)                  # may pass 0 or 1 when the bias is above 1
     inside = min(max(s, 0.0), 1.0)
@@ -505,8 +506,7 @@ def _one(plan, seed: int, k: int) -> Who:
 
     who = Who(seed=seed_own, sex=sex, look="man" if sex >= 0.5 else "woman", ancestry=shares, age=age, build=plan["build"] or _build_word(own_weight), height=height / 1000,
               weight=float(np.exp(heavy) * (height / 1000) ** 2), styling=styling, texture=texture, skin=skin, hair=hair, eyes=eyes, traits=dict(mix.get("traits") or {}), measures=measures,
-              face=np.concatenate([[s - 0.5], get("shape") - t.middle[t.part["shape"]], get("face") - t.middle[t.part["face"]], get("look") - t.middle[t.part["look"]],
-                                   get("head") - t.middle[t.part["head"]]]), _own=(float(mix.get("variety", 0.7)), int(extra.integers(2 ** 31))))
+              face=np.concatenate([[s - 0.5], (1 - s) * origins, s * origins]), _own=(float(mix.get("variety", 0.7)), int(extra.integers(2 ** 31))))
     who.note = _note(who, bias)
     return who
 
@@ -614,7 +614,7 @@ class _Solver:
         self.belly, self.belly_mean = change[row["belly"]], mean[row["belly"]]
         alone = self.belly - self.back @ (self.A @ self.belly)
         self.belly_step = alone / (self.belly @ alone)
-        T, how, _ = named.directions(model)
+        T, how, average = named.directions(model)
         size = np.linalg.norm(how, axis=1)
         mm = {"nose_breadth": change[row["nose_breadth"]], "nose_protrusion": change[row["nose_protrusion"]], "eye_corner_distance": change[row["eye_corner_distance"]],
               **{n: how[T.index(n)] * 1000 for n in ("mouth_width", "lip_height", "jaw_width")}}
@@ -632,10 +632,7 @@ class _Solver:
         solve = G.T @ np.linalg.inv(G @ G.T + 0.01 * np.eye(len(G)))
         k, f = len(self.A), len(face)
         big = np.linalg.norm(face, axis=1)
-        # nose, mouth, lips, eye corners and jaw: given in all, so what head and proportions bring already is taken off; ``look`` comes on top
-        head_part, face_part, look_part = head[1:], solve[:, k:k + f] / big, solve[:, k + f:]
-        exact = lambda z, wanted: z + (wanted - z @ face.T) @ face_part.T
-        off = lambda z: exact(z, 0.0)
+        face_part, look_part = solve[:, k:k + f] / big, solve[:, k + f:]
         more = np.array([how[T.index(n)] * 1000 for n in SEX_MORE])
         both = np.concatenate([face, more])                                  # what is named for the sexes
         G = np.concatenate([self.A, both / np.linalg.norm(both, axis=1)[:, None]])
@@ -644,7 +641,16 @@ class _Solver:
         h, w = t.center.mean(0)
         apart = np.subtract(*[t.at[i] + (h - t.center[i, 0]) * t.slope[i, 0] + (w - t.center[i, 1]) * t.slope[i, 1] for i in (1, 0)])
         men -= apart @ (shape_row @ both.T)                                  # the measures already carry some of it: only what is missing is added
-        self.effect = np.concatenate([head[:1] + (men - head[:1] @ both.T) @ step.T, off(shape_row) - shape_row, face_part.T, look_part.T, off(head_part)])
+        sex = head[:1] + (men - head[:1] @ both.T) @ step.T
+        base = t.means[:, t.part["head"]] @ head[1:] + t.means[:, t.part["look"]] @ look_part.T
+        self.traits, self.how, self.how_size = T, how, size
+        # Change a mean without moving the body, the look, the brows or the profile.
+        held = np.vstack([self.A, self.belly, look, how[T.index("brow_height")], how[T.index("midface_depth")]])
+        free = face - (face @ np.linalg.pinv(held)) @ held
+        jaw = 1000 * average[T.index("jaw_width")]
+        cheeks = mean[row["cheekbone_breadth"]]
+        move = np.linalg.pinv(free)
+        self.effect = np.vstack([sex] + [self._origins(t, i, base, face, move, jaw, cheeks) for i in (0, 1)])
         self.face_rows, self.face_part = face, face_part
         # how much the person's own nose, mouth and lips are drawn out so that ``WITHIN`` is met at the usual variety
         carried = shape_row @ face.T
@@ -653,8 +659,41 @@ class _Solver:
         wide = np.array([WITHIN[n] for n in t.face_names])
         self.more = np.sqrt(np.maximum(wide ** 2 - carried ** 2, 0)) / loose - 1
         self.drawn = named._part(model, "skel_", "body_", "face_", "hand_")
-        self.traits, self.how, self.how_size = T, how, size
         self.dim = model.identity_dim
+
+    def _origins(self, t, i, base, face, step, jaw, cheeks):
+        """Take off what the mean head and body already bring, before drawing anybody.
+
+        North European zeros are the reference. All other face zeros are gaps: mouth in east Europe and south and
+        central Asia, lips in east and south Europe, eye corners and jaw in both and north Africa/Middle East,
+        jaw also in south Asia. Leave those differences to the head and body.
+        """
+        north = t.groups.index("north_european")
+        delta = t.means - t.means[north]
+        height, weight = (delta[:, t.part[key][i]] for key in ("height", "bmi"))
+        shape = delta[:, t.part["shape"]]
+        body = shape + height[:, None] * t.slope[i, 0] + weight[:, None] * t.slope[i, 1]
+        belly = BELLY["weight"] * np.exp(t.means[:, t.part["bmi"][i]])
+        want = np.column_stack([height, body]) / self.size
+        fitted = np.array([self._fit(z.copy(), w, b, {}) for z, w, b in zip(base, want, belly - belly[north])])
+        given = delta[:, t.part["face"]]
+        target = given.copy()
+        # The tables give differences at equal size. Carry the jaw/cheek ratio to smaller faces.
+        # ANSUR cheek breadth is the nearest we have to a width beside each jaw.
+        j, c = t.face_names.index("jaw_width"), t.names.index("cheekbone_breadth")
+        target[:, j] += (jaw + given[:, j]) * np.minimum(body[:, c] - shape[:, c], 0) / (cheeks + shape[:, c])
+        carried = (fitted - fitted[north]) @ face.T
+        return base + np.where(given != 0, target - carried, 0) @ step.T
+
+    def _fit(self, z, want, belly, traits):
+        z += self.back @ (want - self.A @ z)
+        z += self.belly_step * (belly - self.belly @ z)
+        for name, (higher, kept) in (("brow_height", BROWS), ("midface_depth", MIDFACE)):       # no survey of ours has them apart
+            if name not in traits:
+                row = self.how[self.traits.index(name)]
+                row = row / np.linalg.norm(row)
+                z += row * (higher + (kept - 1) * (row @ z))
+        return z
 
     def __call__(self, who: Who) -> np.ndarray:
         variety, seed = who._own
@@ -664,13 +703,7 @@ class _Solver:
         own -= self.back @ (self.A @ own)
         z = z + own + self.face_part @ (self.more * (self.face_rows @ own))
         want = (np.array([who.measures[n] for n in self.names]) - self.zero) / self.size
-        z += self.back @ (want - self.A @ z)
-        z += self.belly_step * (who.measures["belly"] - self.belly_mean - self.belly @ z)
-        for name, (higher, kept) in (("brow_height", BROWS), ("midface_depth", MIDFACE)):       # no survey of ours has them apart
-            if name not in who.traits:
-                row = self.how[self.traits.index(name)]
-                row = row / np.linalg.norm(row)
-                z += row * (higher + (kept - 1) * (row @ z))
+        z = self._fit(z, want, who.measures["belly"] - self.belly_mean, who.traits)
         if who.traits:
             unknown = sorted(set(who.traits) - set(self.traits))
             if unknown:

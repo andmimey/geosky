@@ -187,3 +187,32 @@ def test_a_belly_comes_with_weight_and_years(body):
         assert belly(sex=sex, build="slim", age=30) < 12
         assert belly(sex=sex, build="heavy", age=30) > belly(sex=sex, build="slim", age=30) + 8
         assert belly(sex=sex, bmi=24, age=75) > belly(sex=sex, bmi=24, age=30) + 5
+
+
+@needs_body
+def test_origin_means_leave_room_for_size_and_for_the_person(body):
+    """Pair the seeds so that the same personal draw cancels on the two sides. No meshes needed."""
+    solver = population._Solver(body)
+    names = population.tables().face_names
+
+    def faces(origin, sex, **given):
+        people = group(None, {"ancestry": origin, "sex": sex, "age": 25, **given}, 8, 7)
+        return np.array([solver.face_rows @ solver(p) for p in people])
+
+    for sex in ("woman", "man"):
+        north = faces("north_european", sex)
+        for name, data in population.GROUPS.items():
+            diff = (faces(name, sex) - north).mean(0)
+            for n, value in zip(names, diff):
+                asked = data["face"][n]
+                if asked and n != "jaw_width":
+                    assert abs(value - asked) < 0.35, (sex, name, n, value)
+            if name == "south_asian":                                      # gaps follow the smaller body
+                assert diff[names.index("mouth_width")] < -0.5
+                assert diff[names.index("jaw_width")] < -1
+            if name == "east_asian":                                       # wider jaw, less than at equal size
+                assert 1 < diff[names.index("jaw_width")] < data["face"]["jaw_width"]
+        # At fixed BMI neither part can hit the lower cutoff on its own.
+        both = faces({"blend": {"west_african": 1, "north_european": 1}}, sex, bmi=23)
+        parts = [faces(n, sex, bmi=23) for n in ("north_european", "west_african")]
+        assert np.allclose(both, np.mean(parts, axis=0), atol=1e-6)
