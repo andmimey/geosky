@@ -61,3 +61,23 @@ def test_fuller_brows_keep_their_height(body):
         return len(hair._brows(np.random.default_rng(3), skin, hair.HairParams.from_dict(params)))
     assert count(full) > 1.2 * count({})
     assert abs(gap(body, identity, full) - gap(body, identity)) < 0.5
+
+
+def test_high_inner_brows_settle_without_flattening_every_face(body):
+    from geosky.people import age
+
+    def ends(seed):
+        who = population.draw(body, {"preset": "europe", "sex": "man", "age": 25}, seed)
+        skin = hair._Skin(Figure.from_model(body, who.identity))
+
+        def heights(params):
+            lines = hair._brow_lines(skin, hair.HairParams.from_dict(params))
+            return np.mean([np.polyval(curve, [.1, .9]) for _, _, curve in lines.values()], axis=0)
+
+        return 1000 * (heights({**who.hair, "brow_balance": 0.}) - heights(who.hair))
+
+    inner, tail = ends(0)
+    assert 1.5 < inner < 3.5 and 0 <= tail < 1.
+    assert max(abs(ends(13))) < .5
+    assert age.defaults(25, "man", {})["hair"]["brow_balance"] == 1.
+    assert "brow_balance" not in age.defaults(25, "man", {"aging": 0})["hair"]

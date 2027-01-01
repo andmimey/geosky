@@ -209,7 +209,7 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
             arc = dz + 10.8 - .028 * (dx - 1)**2
             mask = step(abs(dx - 1), 16, 6) * step(y - eye[1], .040, .016) * outside * soft
             roll = bag * np.exp(-(arc / 3.2)**2)
-            hollow = (.78 + .45 * step(seen, 35, 45) * step(seen, 65, 48)) * np.exp(-((arc + 5.6) / 6.3)**2)
+            hollow = (.78 + .85 * step(seen, 35, 48) * step(seen, 63, 51)) * np.exp(-((arc + 5.6) / 6.3)**2)
             move += n * (MM * mask * (roll - hollow))[:, None]
             # Let the inner brow settle too, without drawing it toward the nose.
             press(on(s, ex - .014, ez + .019), .014, shift=(.45, 0, -2.55), side=s)
@@ -278,11 +278,16 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
 
 
 # ---------------------------------------------------------------- skin, hair, eyes
+def _onset(years):
+    """Bring the first folds forward, leaving young and old faces alone."""
+    return 5.5 * step(years, 30, 45) * step(years, 68, 45)
+
+
 def face_age(years, aging, seed=0, look="woman"):
     """Apparent age of the soft tissue. Let people begin to differ after thirty."""
     luck = np.random.default_rng([seed, 52]).random(2)[1]
     pace = 1 + step(years, 30, 45) * (.22 * (luck - .5) + (.015 if look == "man" else -.015))
-    return min(85., 25 + max(0., years - 25) * aging * pace)
+    return min(85., 25 + (max(0., years - 25) + _onset(years)) * aging * pace)
 
 
 def wear(years):
@@ -308,6 +313,8 @@ def settings(years, look: str = "woman", seed: int = 0, aging: float = 1.) -> di
     if aging != 1.:
         skin["aging"] = aging
     if seen > 25:
+        # The fine skin texture starts at .42. Let it come in with the first folds.
+        skin["age"] += aging * _onset(years) / 100
         strength = creases.depths(seen, 0., seed, look)["strength"]
         skin["creases"] = strength
         w = wear(seen)
@@ -335,6 +342,8 @@ def defaults(years, look, skin, seed=0):
     if years is not None and years > 25 and pace:
         seed = int(values.get("seed", seed))
     defaults = settings(years, look, seed, pace) if years is not None else {"skin": {}, "hair": {}, "eyes": {}}
+    if pace:
+        defaults["hair"]["brow_balance"] = 1.
     dry = 0.
     if look == "man" and pace and (years or 25) < 40:
         # Put most of the colour in the soft border on the skin, little in the sharper film.

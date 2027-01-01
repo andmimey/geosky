@@ -215,3 +215,22 @@ def test_bare_lips_on_men():
         assert .3 < tone < sculpt.lip_tone(melanin, 2, "man")
         assert "lips" not in age.defaults(25, "woman", skin, 2)["skin"]
         assert "lips" not in age.defaults(70, "man", dict(skin, lips=.9), 2)["skin"]
+
+
+def test_first_lines_and_heavier_lids_by_forty_five():
+    from geosky.people import creases
+
+    def lines(years, seed):
+        settings = age.settings(years, seed=seed)
+        seen = age.face_age(years, 1., seed)
+        return settings["skin"]["creases"] * creases.depths(seen, 0., seed, "woman")["crow"]
+
+    assert lines(35, 3) < .03
+    assert .08 < lines(45, 3) < lines(70, 3)
+    assert lines(45, 3) != lines(45, 8)
+    middle = age.settings(45, seed=3)
+    assert .48 < middle["skin"]["age"] < .53
+    assert 2.4 < middle["eyes"]["upper_cover"] < 2.6
+    for years in (25, 70):
+        assert age.settings(years)["skin"]["age"] == years / 100
+    assert age.settings(45, aging=0)["skin"]["age"] == .45

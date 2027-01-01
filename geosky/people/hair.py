@@ -86,6 +86,7 @@ class HairParams(ParamSet):
     brow_inner: float = P(0.65, 0.2, 1.5, "How closely the hairs stand at the inner end of the brows, against the middle. Lower fades out toward the nose and looks calmer.", "brows")
     brow_tail: float = P(0.7, 0.3, 1.5, "Width of the outer end of the brows, against the middle.", "brows")
     brow_arch: float = P(0.45, 0.0, 1.0, "1 follows the arch of the body model, 0 is straight.", "brows")
+    brow_balance: float = P(0., 0., 1., "Let the inner end settle where a high brow falls toward the temple.", "brows")
     brow_lower: float = P(-1.0, -5.0, 6.0, "Millimeters the brows sit below the brow line of the body model, below 0 above it. 2 and more is a low, stern brow close to the eye.", "brows")
     brow_length: float = P(8.2, 3.0, 14.0, "Length of the brow hairs in millimeters.", "brows")
     beard: float = P(0.0, 0.0, 25.0, "Length of a beard in millimeters, 0 for none. 2 is a stubble, 8 a short full beard.", "beard")
@@ -682,7 +683,7 @@ def _fringe(rng, skin, line, params, points, root, normal, p, front):
     """The hair just behind the line falls over the forehead: up from the root, over, and down to an uneven end."""
     person, rest = skin.person, skin.rest
     middle, surface = _skull(skin, line)
-    brows = _brow_lines(skin, params)
+    brows = _brow_lines(skin, params, fringe=True)
     top = line(np.array([[line.crown[0], line.ear_y - .10, line.crown[2]]]))[0][0]
     line_z = line.crown[2] - top                                         # height of the hairline in the middle
     x = p[:, 0] - line.crown[0]
@@ -920,7 +921,7 @@ def _baby(rng, skin, line, params, near):
     return Strands("baby", points, (.000021 if tied else .0000165) * rng.uniform(.7, 1.3, n), pigment, _width(7, .04), params.red)
 
 
-def _brow_lines(skin, params):
+def _brow_lines(skin, params, *, fringe=False):
     """The middle line of the brow of each side (1 left, -1 right): where it begins and ends in x, and its height between them."""
     person, x, z = skin.person, skin.rest[:, 0], skin.rest[:, 2]
     fit = {}
@@ -932,6 +933,14 @@ def _brow_lines(skin, params):
         flat = np.r_[-.0035, np.polyfit(inner, np.polyval(ridge, inner), 1)]                     # straight, with a tail that falls a little
         ridge = params.brow_arch * ridge + (1 - params.brow_arch) * flat
         ridge[-1] -= params.brow_lower * MM
+        if params.brow_balance and not fringe:
+            # Tilt a high, falling brow about its tail. Keep the curvature of the arch.
+            pupil = z[person["pupils"] & (x * sign > 0)].mean()
+            height = np.polyval(ridge, .1) - pupil
+            fall = -(ridge[0] + ridge[1]) / (high - low)
+            settle = params.brow_balance * step(height, .013, .016) * step(fall, -.055, .12)
+            ridge[1] += 2.9 * MM * settle
+            ridge[2] -= 2.65 * MM * settle
         fit[sign] = low, high, ridge
     return fit
 

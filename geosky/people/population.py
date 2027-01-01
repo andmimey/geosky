@@ -491,6 +491,8 @@ def _one(plan, seed: int, k: int) -> Who:
     hair |= _cut(mix.get("hair"), styling, texture, age, plan["cut"], cutting, hair["bald"])
     defaults = years.defaults(age, "man" if inside >= 0.5 else "woman", given_skin, seed_own)
     aged = defaults["skin"]
+    if "brow_balance" in defaults["hair"]:
+        hair.setdefault("brow_balance", defaults["hair"]["brow_balance"])
     if "lash_gray" in defaults["hair"]:
         hair["lash_gray"] = defaults["hair"]["lash_gray"]
     given_hair = mix.get("hair") if isinstance(mix.get("hair"), dict) else {}
