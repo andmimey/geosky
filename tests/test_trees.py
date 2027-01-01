@@ -552,3 +552,30 @@ def test_natural_leaf_light_keeps_the_shape_of_every_twig():
     assert not plain.natural_leaf_light and natural.natural_leaf_light and not natural.pale_young_leaves
     assert foliage._model_key(plain, 1, "summer") == foliage._model_key(natural, 1, "summer") == foliage._model_key(pale, 1, "summer")
     assert len({foliage._light_name(p) for p in (plain, natural, pale)}) == 3, "twigs of each kind are kept apart"
+
+
+def test_leaves_can_dry_turn_together_and_stay_on():
+    """Three options for a crown in autumn: none changes the twigs it does not speak of, and none is on by itself."""
+    from geosky.trees import foliage
+
+    def oak(**more):
+        values = {**foliage.PRESETS["oak"], "autumn_progress": 0.9, **more}
+        return foliage.FoliageParams.from_dict({k: v for k, v in values.items() if k != "description"})
+
+    usual = oak()
+    assert not usual.dry_leaf_light and not usual.turn_together and usual.fall_limit == 1.0
+    kinds = [usual, oak(turn_together=True), oak(natural_leaf_light=True), oak(natural_leaf_light=True, dry_leaf_light=True), oak(fall_limit=0.4)]
+    assert len({foliage._model_key(p, 1, "autumn") for p in kinds}) == 1
+    assert len({foliage._light_name(p, "autumn") for p in kinds}) == len(kinds), "twigs of each kind are kept apart"
+    assert foliage._light_name(oak(dry_leaf_light=True), "autumn") == "", "dry leaves are a part of natural leaf light"
+    assert foliage._light_name(oak(fall_limit=0.4), "summer") == "", "leaves fall in autumn only"
+    full, kept = (foliage.season_stage(p, "autumn") for p in (usual, oak(fall_limit=0.4)))
+    assert kept.leaf_share > 0.9 > 0.5 > full.leaf_share, "the leaves stay on"
+    assert kept.limp == full.limp, "and droop and dry all the same"
+    assert foliage.season_stage(oak(fall_limit=0.95), "autumn").leaf_share == full.leaf_share, "a limit not yet reached does nothing"
+
+
+def test_dry_leaves_let_little_light_through():
+    from geosky import leaf_optics
+    assert leaf_optics.DRY_VEIN < leaf_optics.DRY_THROUGH < 0.5 * leaf_optics.DRY_FRONT
+    assert sum(leaf_optics.DRY_MOST) + leaf_optics.DRY_GLOSS < 1.0, "no leaf gives back more than it gets"

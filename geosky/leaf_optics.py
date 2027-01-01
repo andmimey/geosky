@@ -17,6 +17,10 @@ BLADE = ((0.080, 0.160, 0.050), (0.055, 0.125, 0.020))           # blades of gra
 YOUNG = ((0.080, 0.165, 0.055), (0.110, 0.180, 0.045))
 GLOSS = 0.02                                                     # share of the light that the waxy skin mirrors, part of what is reflected
 VARIATION = 0.25                                                 # how far a single leaf may depart from these numbers
+# A leaf that has turned and dried. It keeps its painted color in front and lets little through, least of all along the veins.
+# Shares of that color, and the most that any leaf sends back or lets through in one band. These are estimates too.
+DRY_FRONT, DRY_THROUGH, DRY_VEIN = 0.81, 0.20, 0.10
+DRY_MOST, DRY_GLOSS = (0.46, 0.09), 0.015
 
 
 def tissue(material, shares, color, usual, roughness, normal=None):
@@ -31,7 +35,23 @@ def tissue(material, shares, color, usual, roughness, normal=None):
     ratio = g.vector("MINIMUM", g.vector("MAXIMUM", ratio, (1.0 - VARIATION,) * 3), (1.0 + VARIATION,) * 3)
     gloss = (GLOSS,) * 3
     matte = g.vector("SUBTRACT", g.vector("MULTIPLY", ratio, reflected), gloss)
+    return _layers(g, matte, gloss, passed, roughness, normal)
 
+
+def dried(material, front, blade, vein, roughness):
+    """Shader of a leaf that has turned and dried, added to the nodes of ``material``. Returns its output socket.
+
+    ``front`` is the painted color of the side that is seen and ``blade`` that of the leaf itself. ``vein`` is 1 on the veins
+    and 0 between them.
+    """
+    g = Graph(material, keep=True)
+    matte = g.vector("MINIMUM", g.scale_color(front, DRY_FRONT), (DRY_MOST[0],) * 3)
+    passed = g.vector("MINIMUM", g.scale_color(blade, g.step(vein, 0.0, 1.0, DRY_THROUGH, DRY_VEIN)), (DRY_MOST[1],) * 3)
+    return _layers(g, matte, (DRY_GLOSS,) * 3, passed, roughness, None)
+
+
+def _layers(g, matte, gloss, passed, roughness, normal):
+    """Light sent back by the leaf and by its skin, and light let through: three shares of what comes in."""
     def layer(kind, tint):
         node = g.node(kind)
         g.plug(node.inputs["Color"], tint)

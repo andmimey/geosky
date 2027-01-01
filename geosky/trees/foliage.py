@@ -130,6 +130,8 @@ class FoliageParams(ParamSet):
     glow: float = P(2.1, 0.5, 4.0, "Brightness of the light that comes through a leaf, against the color of its upper side. Raise it for a crown lit from the side or from behind. Only green, grown leaves follow it: young and dry ones stay at 2.1.", "color")
     natural_leaf_light: bool = P(False, doc="Give green leaves the share of light that real ones send back and let through: about 12 and 8 percent in green, and less in red and blue. This makes them darker than most painted colors and keeps crowns from glowing. leaf_color, translucency and glow then count only for leaves that have turned; the differences between single leaves stay. Not for needles.", group="color")
     pale_young_leaves: bool = P(False, doc="With natural_leaf_light, let leaves that have just opened send back and let through more light than grown ones, about 17 and 18 percent in green, as they hold less of the green pigment. They darken as they grow up. Without it they are as dark as summer leaves from the first day.", group="color")
+    dry_leaf_light: bool = P(False, doc="With natural_leaf_light, let leaves that have turned take the light as dry ones do: they let hardly a tenth of it through. Crowns in autumn then have deep shade between their boughs, where painted leaves glow in each other's light. autumn_colors still sets their color.", group="color")
+    turn_together: bool = P(False, doc="Let the leaves of one twig turn at nearly the same time. Boughs then differ more from each other than the leaves on them do, and a crown that turns shows large patches of one color. It counts where the season is a time of year.", group="color")
     gloss: float = P(0.45, 0.0, 1.0, "Shine of the upper side. 0.2 matte (rowan), 0.7 shiny (pear, magnolia).", "color")
     veins: float = P(9.0, 2.0, 30.0, "Side veins along each half of the blade.", "color")
     vein_slope: float = P(0.8, 0.0, 3.0, "Slant of the side veins toward the tip. 0 runs straight out, 1 at 45 degrees.", "color")
@@ -141,6 +143,7 @@ class FoliageParams(ParamSet):
 
     # ------------------------------------------------------------------ season
     autumn_progress: float = P(0.5, 0.0, 1.0, "How far autumn has come, used when the season is autumn. 0.15: a few turned twigs. 0.5: mixed colors, most leaves on. 0.85: all turned, half fallen. 1: nearly bare.", "season")
+    fall_limit: float = P(1.0, 0.0, 1.0, "The autumn_progress at which leaves stop falling. Color, droop and curl go on, so a twig can be dry and curled and still full. 0.4 keeps nearly all leaves on, 1 lets them go as usual.", "season")
     spring_size: float = P(0.6, 0.0, 1.0, "Size of leaves in spring compared with summer. 0 leaves the twigs bare, for trees that flower first.", "season")
     spring_leaves: float = P(1.0, 0.0, 1.0, "Share of leaves already out in spring.", "season")
     flowers: str = P("none", doc="Spring flowers: cherry (hanging clusters of double pink flowers), magnolia (large tulip-shaped flowers), candle (upright white spikes of horse chestnut), umbel (flat cream heads of rowan), catkins.", group="season", choices=("none", "cherry", "magnolia", "candle", "umbel", "catkins"))
@@ -440,7 +443,7 @@ def season_stage(p: FoliageParams, season: str) -> Stage:
         stage.flowers = p.flowers
     elif season == "autumn":
         a = p.autumn_progress
-        stage.leaf_share = 1.0 - 0.95 * np.clip((a - 0.25) / 0.75, 0, 1) ** 1.8
+        stage.leaf_share = 1.0 - 0.95 * np.clip((min(a, p.fall_limit) - 0.25) / 0.75, 0, 1) ** 1.8
         stage.limp = 0.15 + 0.35 * a
     elif season == "winter":
         stage.leaf_share = 0.0
@@ -507,16 +510,24 @@ def _to_mesh(name: str, data: dict, materials: dict[int, object]):
     return mesh
 
 
+# The options that only change how leaves take the light, and the words for them in the names of twigs.
+LIGHT = {"natural_leaf_light": "natural", "pale_young_leaves": "pale", "dry_leaf_light": "dry", "turn_together": "together"}
+
+
 def _model_key(p, seed: int, stage: str) -> str:
     """A short name for the twig models that these parameters make; the models' random numbers come from it too. What only says
-    where twigs stand or how their leaves take the light is left out, so it changes nothing about the twigs themselves."""
-    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "natural_leaf_light", "pale_young_leaves")}
+    where twigs stand, how their leaves take the light or how many of them fall is left out, so it changes nothing else about
+    the twigs."""
+    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "fall_limit", *LIGHT)}
     return hashlib.sha1(json.dumps([shape, seed, stage], sort_keys=True).encode()).hexdigest()[:8]
 
 
-def _light_name(p) -> str:
-    """What sets twigs apart that differ only in how their leaves take the light."""
-    return ("_natural_pale" if p.pale_young_leaves else "_natural") if p.natural_leaf_light else ""
+def _light_name(p, season: str = "") -> str:
+    """What sets twigs apart that differ only in how their leaves take the light and turn, or in how many are left in autumn."""
+    words = [word for option, word in LIGHT.items() if getattr(p, option) and (p.natural_leaf_light or option == "turn_together")]
+    if season == "autumn" and p.fall_limit < p.autumn_progress:
+        words.append(f"kept{p.fall_limit:g}")
+    return "".join("_" + word for word in words)
 
 
 def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
@@ -536,7 +547,7 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     name, p = _resolve(spec)
     stage = season_stage(p, season)
     key = _model_key(p, seed, season)
-    label = f"geosky_{name}_{season}_{key}{_light_name(p)}"
+    label = f"geosky_{name}_{season}_{key}{_light_name(p, season)}"
     conifer = p.leaf_type in NEEDLE_TYPES
     kinds = ("end", "sleeve") if conifer else ("end", "side")
     result = {"end": None, "side": None, "sleeve": None, "side_density": p.side_density, "side_angle": p.side_angle,

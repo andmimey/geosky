@@ -136,6 +136,14 @@ def _thin(g: Graph, surface, glow, share):
     return mix.outputs[0]
 
 
+def _blend(g: Graph, share, one, other):
+    """``other`` by its ``share``, and ``one`` for the rest. Returns the shader socket."""
+    mix = g.node("ShaderNodeMixShader")
+    for socket, value in zip(mix.inputs, (share, one, other)):
+        g.set(socket, value)
+    return mix.outputs[0]
+
+
 def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturation: float = 1.08, fresh: bool = False) -> bpy.types.Material:
     """Blades and needles. ``base_color`` is linear RGB, ``autumn`` 0 (green) to 1 (all turned).
 
@@ -213,12 +221,18 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     if by_twig and p.autumn_colors and not p.evergreen:
         # every leaf starts at its own time within its twig, and moves along the palette as it dries
         palette = [hex_rgb(h) for h in p.autumn_colors]
-        stage = g.sub(g.mul(g.attribute("gs_turned", "INSTANCER").outputs["Factor"], 1.45), g.mul(leaf, 0.45))
-        age = g.math("ADD", g.mul(stage, 0.95), g.add(g.mul(g.sub(r1, 0.5), 0.42), g.mul(g.sub(twig, 0.5), 0.30)), clamp=True)
+        when = g.attribute("gs_turned", "INSTANCER").outputs["Factor"]
+        if p.turn_together:
+            stage, by_leaf, by_shoot = g.add(when, g.mul(g.sub(0.5, leaf), 0.13)), 0.22, 0.12
+            begun = when                            # no leaf turns before its twig does
+        else:
+            begun = stage = g.sub(g.mul(when, 1.45), g.mul(leaf, 0.45))
+            by_leaf, by_shoot = 0.42, 0.30
+        age = g.math("ADD", g.mul(stage, 0.95), g.add(g.mul(g.sub(r1, 0.5), by_leaf), g.mul(g.sub(twig, 0.5), by_shoot)), clamp=True)
         turned = g.scale_color(g.ramp(age, palette), g.add(0.72, g.mul(r2, 0.5)))
         # the green goes from the margin first and stays longest along the veins
         ahead = stage if needle else g.add(stage, g.sub(g.mul(edge, 0.07), g.mul(vein, 0.07)))
-        amount = g.mul(g.smooth(ahead, 0.04, 0.34), g.smooth(stage, 0.0, 0.02))
+        amount = g.mul(g.smooth(ahead, 0.04, 0.34), g.smooth(begun, 0.0, 0.02))
         color = g.mix(amount, color, turned)
         green = g.sub(1.0, amount)
         if not needle:
@@ -279,6 +293,10 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         if amount is None:                          # no leaf turns
             g.set(out.inputs["Surface"], living)
             return mat
+        left = green if by_twig else g.sub(1.0, amount)
+        if p.dry_leaf_light:
+            g.set(out.inputs["Surface"], _blend(g, left, leaf_optics.dried(mat, front, color, vein, rough), living))
+            return mat
     share = p.translucency * (0.55 if needle else 1.0)
     # part of the light goes through, so the reflecting part is raised to keep the stated color
     front = g.scale_color(front, 1.08 / (1.0 - share))
@@ -294,11 +312,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     g.set(hsv.inputs["Color"], g.scale_color(color, g.sub(1.0, g.mul(vein, 0.35))) if not needle else color)
     painted = _thin(g, surface, hsv.outputs[0], share)
     if natural:
-        # what has turned keeps its painted color
-        turning = g.node("ShaderNodeMixShader")
-        for socket, value in zip(turning.inputs, (green if by_twig else g.sub(1.0, amount), painted, living)):
-            g.set(socket, value)
-        painted = turning.outputs[0]
+        painted = _blend(g, left, painted, living)  # what has turned keeps its painted color
     g.set(out.inputs["Surface"], painted)
     return mat
 
