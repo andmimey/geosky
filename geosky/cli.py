@@ -285,6 +285,8 @@ def cmd_person(a) -> int:
     if a.who:
         args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
     if a.clothes and not a.bare:
+        if a.clothes == "suit" and args["shoes"] is None:
+            args["shoes"] = "leather"
         args["clothes"] = _dress(args, a.clothes)
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))

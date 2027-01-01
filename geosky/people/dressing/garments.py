@@ -120,7 +120,12 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
     if offset is not None:
         d = {k: d[k] + offset if k.endswith("_v") else d[k] for k in d.keys()}
     quads = d["body_quads"][d["body_skin"][d["body_quads"]].all(axis=1)]
-    made = []
+    made, finished, coat = [], {}, None
+    if d.get("jacket", False):
+        from .jacket import Jacket
+        finished = {g: Finished(d, g, rounds=2) for g in ("tee", "trousers")}
+        trim = list(finished["tee"].shirt())
+        coat = Jacket(finished["tee"], finished["trousers"], trim)
     for g in ("trousers", "tee"):
         if g + "_v" not in d:
             continue
@@ -128,13 +133,17 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
         k = dict(LOOK.get(style, LOOK[g]))
         k.update((colors or {}).get(style, (colors or {}).get(g, {})))
         thick, tone = k.pop("thick"), k.pop("line")
-        f = Finished(d, g, body=(d["body_v"], quads), rounds=2)
-        ob = mesh(g, f.v, f.tri)
+        f = finished.get(g) or Finished(d, g, body=(d["body_v"], quads), rounds=2)
+        show = (coat.show if g == "tee" else coat.legs) if coat else slice(None)
+        ob = mesh(g, f.v, f.tri[show])
         lay = ob.data.uv_layers.new(name="pattern")
-        lay.data.foreach_set("uv", f.uv.reshape(-1, 2).astype(np.float32).ravel())
+        lay.data.foreach_set("uv", f.uv[show].reshape(-1, 2).astype(np.float32).ravel())
         for key in ("seam_d", "hem_d"):
             ob.data.attributes.new(key, "FLOAT", "POINT").data.foreach_set("value", getattr(f, key).astype(np.float32))
-        ob.data.materials.append(cloth(g, fine=fine, **k))
+        material = cloth(g, fine=fine, **k)
+        if coat and g == "trousers":
+            wool = material
+        ob.data.materials.append(material)
         if close:
             sub = ob.modifiers.new("round", "SUBSURF"); sub.levels = sub.render_levels = 1
             sub.uv_smooth = "NONE"
@@ -142,7 +151,7 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
         edge = ob.modifiers.new("edge", "EDGE_SPLIT"); edge.split_angle = np.radians(70); edge.use_edge_sharp = False       # or the rim's own normals darken the last row of cloth in dots
         curves = bpy.data.curves.new(g + "_thread", "CURVE")
         curves.dimensions = "3D"; curves.bevel_depth = 0.00022; curves.bevel_resolution = 2
-        for p in f.stitches():
+        for p in (() if coat else f.stitches()):
             sp = curves.splines.new("POLY"); sp.points.add(len(p) - 1)
             sp.points.foreach_set("co", np.c_[p, np.ones(len(p))].ravel().astype(np.float32))
         curves.materials.append(thread(g + "_thread", tone))
@@ -151,7 +160,7 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
         if style == "shirt":
             poplin = thread("poplin", k["color"])
             pearl = thread("button", (0.82, 0.84, 0.85))
-            for name, v, tri in f.shirt():
+            for name, v, tri in (coat.visible(trim) if coat else f.shirt()):
                 part = mesh(name, v, tri)
                 part.data.materials.append({"edge": curves.materials[0], "stitch": curves.materials[0], "button": pearl}.get(name, poplin))
                 if name in ("stand", "fall", "placket"):
@@ -159,4 +168,25 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
                     rim.thickness = 0.001 if name == "placket" else 2 * thick
                     rim.offset = 0.0
                 made.append(part)
+    if coat:
+        thick = 0.0016
+        horn = thread("horn", (0.016, 0.014, 0.013))
+        for name, v, tri in coat.pieces():
+            ob = mesh(name, v, tri)
+            made.append(ob)
+            if name == "horn":
+                ob.data.materials.append(horn)
+                continue
+            ob.data.materials.append(wool)
+            uv = coat.pattern() if name == "jacket" else v[tri][:, :, ::2]
+            ob.data.uv_layers.new(name="pattern").data.foreach_set("uv", uv.astype(np.float32).ravel())
+            for attr in ("seam_d", "hem_d"):
+                values = getattr(coat, attr) if name == "jacket" else np.ones(len(v))
+                ob.data.attributes.new(attr, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
+            rim = ob.modifiers.new("wool", "SOLIDIFY")
+            rim.thickness = thick if name == "jacket" else 1.6 * thick
+            rim.offset = 0.0
+            edge = ob.modifiers.new("edge", "EDGE_SPLIT")
+            edge.split_angle = np.radians(70)
+            edge.use_edge_sharp = False
     return made

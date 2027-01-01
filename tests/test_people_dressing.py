@@ -564,3 +564,71 @@ def test_collar_on_a_round_neck():
     assert 0.036 < np.linalg.norm(fall[-1, 60] - fall[0, 60]) < 0.040
     stitch = parts["stitch"].reshape(-1, 2, 3).mean(1)
     assert 0.0045 < np.linalg.norm(stitch - fall[-1, 60], axis=1).min() < 0.0055
+
+
+def test_suit_asks_for_the_shirt_and_leather_shoes(monkeypatch, people):
+    from geosky import cli
+    asked = []
+    monkeypatch.setattr(cli, "run_blender", lambda cmd, args, **kw: asked.append(args["shoes"]) or {})
+    monkeypatch.setattr(dressing, "find", lambda *a, **kw: "kept")
+    monkeypatch.setattr(dressing, "wear", lambda *a, **kw: asked.append((kw["what"], kw["shoes"])) or "kept")
+    assert cli.main(["person", "woman", "--clothes", "suit"]) == 0
+    assert asked == [(("tailored", "shirt", "jacket"), "leather"), "leather"]
+
+
+def test_jacket_closes_at_waist_and_curves_away_over_the_fly():
+    from geosky.people.dressing.jacket import Jacket
+    coat = Jacket.__new__(Jacket)
+    coat.hem, coat.waist, coat.neck = 0.76, 1.08, np.array([0., 0., 1.40])
+    below, button, above = coat.width(np.array([0.76, 1.08, 1.36]))
+    assert button == 0 and 0.045 < below < 0.075 and 0.045 < above < 0.075
+    assert coat.width(0.92) < below / 4
+
+
+def test_suit_flaps_welt_buttons_and_notches():
+    from geosky.people.dressing.jacket import Jacket, _face
+    coat = Jacket.__new__(Jacket)
+    coat.hem, coat.waist, coat.neck = 0.76, 1.08, np.array([0., 0., 1.40])
+    coat.middle = 0.
+    x, z = np.meshgrid(np.arange(-0.17, 0.17, 0.006), np.arange(0.75, 1.42, 0.006))
+    coat.face = coat.back = _face(np.c_[x.ravel(), np.full(x.size, -0.12), z.ravel()])
+    angle = np.linspace(-np.pi, np.pi, 121)
+    coat.fall = np.array([np.c_[r * np.sin(angle), r * np.cos(angle), np.full(121, h)]
+                          for r, h in [(0.06, 1.42), (0.07, 1.38)]])
+    coat.tri, coat.keep = np.empty((0, 3), int), slice(None)
+    coat.v = np.array([[s * 0.22, 0., h] for s in (-1, 1) for h in (0.843, 0.858, 0.873)])
+    coat.cuffs = [(np.arange(i, i + 3), np.array([s * 0.19, -0.03, 0.8]), np.array([0., 0., 1.])) for i, s in [(0, -1), (3, 1)]]
+    parts = list(coat.pieces())
+    assert sum(name == "horn" for name, _, _ in parts) == 8
+    pockets = [np.ptp(v[:, 2]) for name, v, _ in parts if name == "pocket"]
+    assert len(pockets) == 3 and sum(h > 0.04 for h in pockets) == 2
+    for name, v, _ in parts:
+        if name == "collar":
+            assert 0.009 < coat.fall[0, 60, 2] - v.reshape(22, -1, 3)[1, 0, 2] < 0.012
+        if name == "lapel":
+            assert v[:, 2].min() == pytest.approx(coat.waist)
+
+
+def test_lapels_mirror_and_clear_the_front():
+    from geosky.people.dressing.jacket import Jacket
+    coat = Jacket.__new__(Jacket)
+    coat.hem, coat.waist, coat.neck = 0.76, 1.08, np.array([0., 0., 1.40])
+    coat.middle = 0.
+
+    def chest(x, z, lift=0):
+        x, z = np.broadcast_arrays(x, z)
+        return np.stack([x, x ** 2 - 0.12 - lift, z], -1)
+
+    coat.face = chest
+    pair = []
+    for side in (-1, 1):
+        v, tri = next((v, t) for name, v, t in coat.fronts(side) if name == "lapel")
+        a, b, c = v[tri].transpose(1, 0, 2)
+        assert np.cross(b - a, c - a)[:, 1].sum() < 0
+        pair.append(v * [side, 1, 1])
+        # Across the blade, clear both half thicknesses as well as the air gap.
+        x, y, z = v.T
+        blade = (abs(x) - coat.width(z) > 0.040) & (abs(x) - coat.width(z) < 0.050) & (z > 1.29)
+        air = (chest(x, z)[:, 1] - y) / np.sqrt(1 + 4 * x ** 2) - 0.00208
+        assert blade.any() and np.all((air[blade] > 0.002) & (air[blade] < 0.003))
+    np.testing.assert_allclose(*pair, atol=1e-10)

@@ -179,7 +179,7 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 ## People (experimental)
 
 A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes, hair,
-nails and toes. They wear a plain dark suit (`--bare` leaves it off), or real clothes: `--clothes` sews trousers and a T-shirt to the body's own measures.
+nails and toes. They wear a plain dark suit (`--bare` leaves it off), or real clothes: `--clothes` sews them to the body's own measures, by class: `everyday`, `streetwear`, `athletic`, `formal` (a button shirt and tailored trousers) or `suit`.
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels

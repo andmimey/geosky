@@ -581,6 +581,8 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
         bv = frames[at] - back
         put = {"body_v": bv, "body_quads": person.quads, "body_skin": person.skin}
         put.update(pose_and_push(person, pose, bv), shoes=worn_with(shoes))
+        if "jacket" in what:
+            put["jacket"] = True
         if pose == "sit" and seat is not None:
             put["seat_v"], put["seat_tri"] = block(*seat)[0] - back, block(*seat)[1]
         report = {}
