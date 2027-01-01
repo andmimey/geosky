@@ -28,6 +28,7 @@ from . import hair as hair_shapes
 from . import sculpt as shapes
 from .eyes import EyeParams
 from .hair import HairParams
+from .hair_motion import Locks
 from .hands import HandParams
 from .sculpt import SculptParams
 from .shoes import ShoeParams
@@ -90,6 +91,7 @@ class Person:
         self.model, self.body, self.figure, self.parts, self.strands, self.hair = model, body, figure, parts, strands, hair
         self.materials, self.sheets, self.vertices, self.face, self.held = materials, sheets, figure.vertices, None, None
         self.at_rest = parts, strands
+        self.locks = None
         self.folds = None
         self.carrier, self.moved, self.along, self.posed, self.clothes = None, None, [], (None, None), []       # for small movements of a posed body
         self.covered = None                                                 # vertices under the suit, if there is one
@@ -148,6 +150,14 @@ class Person:
         self.moved = moved = self.carrier.at(body)
         self.vertices = moved(self.vertices)
         self.parts = replace(self.parts, sheets=[replace(s, vertices=moved.head(s.vertices)) for s in self.parts.sheets])
+        swing = (body or {}).get("swing")
+        if swing and self.hair.swing and any(swing):
+            for rest, s in zip(self.at_rest[1], self.strands):
+                if s.name == "scalp" and len(s):
+                    if self.locks is None:
+                        self.locks = Locks(self.figure, rest.points, self.hair.style)
+                    skin = (self.vertices - moved.head(self.figure.vertices)) @ moved.turn[moved._head]
+                    self.locks.move(s.points, swing, self.hair.swing, skin)
         self.strands = [replace(s, points=_turned(moved, s.points)) for s in self.strands]
         for ob, at, ties in self.along:
             ob.data.vertices.foreach_set("co", moved.near(at, ties).astype(F).ravel())

@@ -352,3 +352,28 @@ def test_curly_top_is_clipped_after_heavy_loss(person):
     params = hair.HairParams(style="curly top", bald=.7, density=.2)
     p = hair.grow(person, params=params)[0].points
     assert np.percentile(np.linalg.norm(p[:, -1] - p[:, 0], axis=1), 99) < 8 * MM
+
+
+@pytest.mark.parametrize("style", ["bob", "ponytail"])
+def test_swing_keeps_roots_and_length_in_any_order(person, grown, style):
+    from geosky.people import hair_motion, motion
+
+    points = grown(style).points[::200].copy()
+    locks = hair_motion.Locks(person, points, style)
+    film = motion.Motion(3., [("laugh", 1.)], {"seed": 3})
+    skin = np.zeros_like(person.vertices)
+
+    def at(t, amount=1):
+        return locks.move(points.copy(), film(t).body["swing"], amount, skin)
+
+    late = at(1.45)
+    early = at(1.1)
+    assert np.array_equal(at(1.45), late) and np.array_equal(at(1.1), early)
+    assert np.array_equal(at(1.45, 0), points)
+    still = motion.Motion(3., params={"drift": 0, "breath": 0, "wander": 0})
+    assert np.array_equal(locks.move(points.copy(), still(1.).body["swing"], 1, skin), points)
+    fixed = 22 if style == "ponytail" else 1
+    assert np.array_equal(late[:, :fixed], points[:, :fixed])
+    assert np.median(np.linalg.norm(late[:, -1] - points[:, -1], axis=1)) > .5 * MM
+    length = lambda a: np.linalg.norm(np.diff(a, axis=1), axis=2).sum(1)
+    np.testing.assert_allclose(length(late), length(points), rtol=.01)

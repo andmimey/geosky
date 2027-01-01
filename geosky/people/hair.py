@@ -9,7 +9,7 @@ short, with a clipped line; "ponytail" and "bun", tied, softly unless ``relaxed`
 placed from the ears and the crown of the person, so it fits any head. ``thin`` keeps some of the same hairs and
 makes them wider by what is missing, so the head covers and shines the same from near and far.
 
-Not done: hair that moves, braids, long beards. ``face.py`` turns the strands into Blender curves.
+Not done: braids, long beards. ``face.py`` turns the strands into Blender curves.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from .surface import MM, Figure, Nearest, Noise, step, unit, vertex_normals
 #: every cut, those that are tied behind the head, and those with tight coils
 STYLES = ("crop", "ponytail", "bun", "slick", "coily", "buzz", "edged", *haircut.CUTS)
 TIED = ("ponytail", "bun", "slick")
+TAIL_STEPS = 34                      # after the band of a ponytail
 COILS = ("coily", "edged")
 
 
@@ -93,6 +94,7 @@ class HairParams(ParamSet):
     lash_gray: float = P(0.0, 0.0, 1.0, "Share of the lashes without color, 0 to 1. They turn gray later than the head.", "lashes")
     lash_curl: float = P(66.0, 0.0, 85.0, "How steeply the tips of the upper lashes rise, in degrees over the horizontal. 30 is nearly straight.", "lashes")
     seed: int = P(0, 0, None, "Another head of hair with the same settings.")
+    swing: float = P(1., 0., 2., "How loosely the ends swing with a moving head. 0 stiff, 1 natural, 2 loose.", "cut")
 
 
 @dataclass
@@ -613,7 +615,7 @@ def _tied(rng, skin, line, params, root, normal, p):
     spot = r[:, None] * away + rng.normal(0, .0012, (count, 2))
     at_band = knot + spot[:, :1] * across + spot[:, 1:] * over
     path += (at_band - path[:, -1])[:, None] * step(t, .55, 1.0)[None, :, None]
-    more = 34 if params.style == "ponytail" else 46
+    more = TAIL_STEPS if params.style == "ponytail" else 46
     u = np.linspace(0, 1, more + 1)[1:]
     if params.style == "ponytail":
         length = params.long * MM * rng.uniform(.72, 1.05, count) * (1 + .08 * Noise(rng, 2, .004)(spot))

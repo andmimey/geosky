@@ -281,3 +281,12 @@ def test_a_blink_shuts_wherever_the_eye_looks(look, seed, years):
             v = face({"blink": 1}, gaze=gaze)
             assert patch.gap(face.upright(v), face.rows, top, look=(lids.globe.forward @ expression._gaze(*gaze)) @ lids.axes) < 0.1, (side, gaze)
             assert in_sight(face, v, side, 0) == in_sight(face, v, side, 25) == 0, (side, gaze)
+
+
+def test_first_jaw_opening_takes_six_frames():
+    film = play(3, [("laugh", 3.95, {"strength": .9, "bursts": 5})])
+    jaw = film.curves(np.arange(94, 108) / 24)["jaw_open"]
+    assert np.all(np.diff(jaw[:7]) > 0)
+    assert jaw[0] < .01 and jaw[6] > .15
+    assert np.diff(jaw[:7]).max() < .08
+    assert jaw[10] - jaw[8] > .18

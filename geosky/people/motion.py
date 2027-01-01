@@ -35,7 +35,7 @@ Where the timing comes from. Each part of a face has its own; one curve for all 
 Set by eye, without a source: how far head, chest and shoulders go, the order in which cheeks and lids join a smile (0.05 to 0.15 s after the
 corners of the mouth), the length of a jump of the eyes (21 ms and 2.2 ms a degree, a rule of thumb) and how long they rest.
 
-Not done: speech, sound, hair that swings by its own weight, pupils, and the slight turn of the lower lid to the nose in a blink.
+Not done: speech, sound, pupils, and the slight turn of the lower lid to the nose in a blink.
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ class MotionParams(ParamSet):
 class Moment:
     """What to do at one time. ``values`` are controls of ``expression.py``; ``gaze`` degrees to the person's left and up from where the
     eyes rest; ``body``: ``yaw`` (left), ``pitch`` (up), ``roll`` (to the left shoulder) of the head and ``lean`` (forward) of the chest in degrees,
-    ``shoulders`` up in millimeters, ``breath`` as the fill of the chest: 0 after a quiet breath out, 1 after one in."""
+    ``shoulders`` up in millimeters, ``breath`` as the fill of the chest: 0 after a quiet breath out, 1 after one in. The swing tuple carries the recent turns for the hair."""
 
     values: dict
     gaze: tuple
@@ -328,7 +328,14 @@ class Motion:
                 toward("wide_eyes", LAUGH["wide_eyes"], s * eyes * (0.80 + 0.30 * beats))
                 toward("upper_lip_up", LAUGH["upper_lip_up"], s ** 0.7 * open_ * (0.75 + 0.25 * fades) * (0.92 + 0.08 * beats))
                 # between two pushes the teeth nearly meet: a jaw that hangs there leaves a dark slot under the lip
-                toward("jaw_open", LAUGH["jaw_open"], s * open_ * (0.22 * fades + 0.75 * np.clip(beats, 0, 1)))
+                # The jaw starts opening before the first puff of breath. Keep the later beats quick.
+                start, length, force = one["bouts"][0][0]
+                peak = start + .60 * 1.15 * length
+                rise = ease(1 + (t - peak) / .25)
+                first = ease((peak - one["at"] - .02) / .42) * (.22 + .75 * force)
+                jaw = s * open_ * (0.22 * fades + 0.75 * np.clip(beats, 0, 1))
+                jaw += (s * first * rise - jaw) * (1 - ease((t - peak) / .06))
+                toward("jaw_open", LAUGH["jaw_open"], jaw)
                 toward("nose_wrinkle", LAUGH["nose_wrinkle"], s * going)
                 # the head goes back with the first pushes, then sinks forward and comes up again
                 back = ease((t - one["at"]) / 0.42) * (1 - ease((t - one["at"] - 0.50) / 0.75))
@@ -374,7 +381,20 @@ class Motion:
 
     def __call__(self, t: float) -> Moment:
         c = {k: float(v[0]) for k, v in self.curves(t).items()}
-        return Moment({k: c[k] for k in self.rest if c[k]}, (c["gaze_left"], c["gaze_up"]), {k: c[k] for k in BODY})
+        body = {k: c[k] for k in BODY}
+        # Sample backwards so a cut into the film has the same lead-in as a continuous take.
+        ago = np.arange(193) / 96
+        path = self.curves(np.maximum(t - ago, 0))
+        angles = np.radians([path[k] for k in ("pitch", "roll", "yaw", "lean")])
+        # Impulse response of a damped pendulum, for short and long locks. Subtract
+        # today's position for inertia, keep the tilt relative to gravity separately.
+        swing = []
+        for rate in (17., 8.):
+            w = np.sin(rate * ago) * np.exp(-.57 * rate * ago)
+            lag = (angles - angles[:, :1]) @ (w / w.sum())
+            swing.extend((*lag, *(angles[:2, 0] + lag[:2])))
+        body["swing"] = tuple(swing)
+        return Moment({k: c[k] for k in self.rest if c[k]}, (c["gaze_left"], c["gaze_up"]), body)
 
 
 BODY = ("yaw", "pitch", "roll", "lean", "shoulders", "breath")
