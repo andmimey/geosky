@@ -100,9 +100,37 @@ def test_a_shirt_narrower_than_the_bust_is_sewn_wide_enough_to_pass_it(drafts):
     for m, garments in drafts.values():
         tee = garments[1]
         front, back = tee.pieces[:2]
-        round_ = 2 * (front.uv[front.runs["side L"], 0] + back.uv[back.runs["side L"], 0])
+        side = front.runs.get("side L")
+        if side is None:                                              # past the closed dart
+            side = front.runs["side low L"] + front.runs["side up L"][1:]
+        round_ = 2 * (front.uv[side, 0] + back.uv[back.runs["side L"], 0])
         assert round_.min() * tee.info["wide"] >= m["bust"] / 100
         assert tee.info["wide"] < 1.2
+
+
+def test_a_full_bust_gets_a_dart_that_closes_and_leaves_front_and_back_as_long_at_the_side(drafts):
+    seen = set()
+    for m, garments in drafts.values():
+        sewn = garments[1].report()
+        seen.add("dart front L" in sewn)
+        if "dart front L" in sewn:
+            assert abs(sewn["dart front L"][2]) < 0.5
+            front, back = (sum(sewn[f"side {part} L"][k] for part in ("low", "up")) for k in (0, 1))
+            assert abs(front / back - 1) < 0.03
+    assert seen == {True, False}                                        # women and men are both among them
+
+
+def test_short_sleeves_have_room_for_the_arm_at_the_opening(people, drafts):
+    from geosky.people.dressing.measure import cut, girth
+    for look, person in people.items():
+        sleeve = drafts[look][1][1].pieces[2]
+        hem = sleeve.runs["hem"]
+        ring = sleeve.xyz[hem]
+        axes = np.linalg.svd(ring - ring.mean(0), full_matrices=False)[2]
+        arm = person.tris[(person.part[person.tris] == 1).all(axis=1)]
+        skin = cut(person.pose("sew")[0], arm, ring.mean(0), axes[2])
+        ease = np.ptp(sleeve.uv[hem, 0]) - girth(skin @ axes[:2].T)
+        assert 0.040 <= ease <= 0.060
 
 
 def test_the_trousers_waist_fits_the_waist(drafts):
@@ -380,3 +408,23 @@ def test_a_new_file_that_shapes_bodies_makes_new_garments(tmp_path):
     assert len(wardrobe.shapes_a_body(str(tmp_path))) == len(after) + 1
     real = b"".join(wardrobe.shapes_a_body())
     assert b"class Deformer" in real and b"class Model" in real
+
+
+def test_tailored_trousers_have_a_high_narrow_band_and_a_crease_down_each_leg(people, drafts):
+    from geosky.people.dressing.dress import cut, press
+    for look, person in people.items():
+        plain = drafts[look][1][0]
+        _, (g,) = cut(person, ("tailored",), h=0.02)
+        assert g.info["band_z"] > plain.info["band_z"]
+        assert np.ptp(g.pieces[-1].uv[:, 1]) < np.ptp(plain.pieces[-1].uv[:, 1])
+        v = g.arrays()["start"].copy()
+        press(g, v)
+        for p in g.pieces[:4]:
+            row = p.runs["crease"]
+            assert np.ptp(p.uv[row, 0]) < 1e-6
+            assert np.ptp(p.uv[row, 1]) > 0.5
+            edges = {tuple(sorted(pair)) for t in p.tri for pair in zip(t, np.roll(t, 1))}
+            assert all((a, b) in edges for a, b in zip(row, row[1:]))
+            outward = -1 if p.name.startswith("front") else 1
+            assert outward * (v[row[0], 1] - p.xyz[row[0], 1]) > 0.003
+            v = v[len(p.uv):]

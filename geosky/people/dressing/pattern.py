@@ -9,6 +9,7 @@ vertex to vertex. NumPy and SciPy only (no Triangle: its licence forbids commerc
 """
 import numpy as np
 from .geometry import Points, delaunay, monotone
+from .measure import girth as circumference
 
 
 # ---------------------------------------------------------------- curves
@@ -59,7 +60,7 @@ def inside(p, ring):
 class Piece:
     """runs: [(name, curve, edges)] in order round the piece, counter-clockwise."""
 
-    def __init__(self, name, runs, h):
+    def __init__(self, name, runs, h, press=False):
         self.name, self.runs, ring = name, {}, []
         total = sum(n for _, _, n in runs)
         for key, curve, n in runs:
@@ -74,6 +75,15 @@ class Piece:
         grid = grid[inside(grid, ring)]
         dense = np.vstack([ring, 0.5 * (ring + np.roll(ring, -1, axis=0))])
         grid = grid[Points(dense).query(grid)[0] > 0.62 * h]
+        if press:                                                   # one straight row of edges up the grain from mid-hem
+            mid = self.runs["hem"][len(self.runs["hem"]) // 2]
+            x, y = ring[mid]
+            line = np.arange(y + h, -0.035, h)
+            fold = np.c_[np.full(len(line), x), line]
+            strip = np.vstack([fold, fold - (h, 0), fold + (h, 0)])
+            grid = grid[Points(strip).query(grid)[0] > 0.75 * h]
+            self.runs["crease"] = [mid, *range(len(ring), len(ring) + len(line))]
+            grid = np.vstack([strip, grid])
         self.uv = np.vstack([ring, grid])
         tri = delaunay(self.uv)
         tri = tri[inside(self.uv[tri].mean(axis=1), ring)]
@@ -191,14 +201,17 @@ def arched(a, b, up):
     return np.vstack([bezier(a, a + d, a + 1.1 * d + (0, up), a + 2 * d + (0, up)), bezier(a + 2 * d + (0, up), b - 1.1 * d + (0, up), b - d, b)[1:]])
 
 
-def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0):
-    """Plain trousers: two fronts, two backs with a dart each, a waistband in two halves.
+def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0, tailored=False):
+    """Two fronts, two backs with a dart each, a waistband in two halves.
+    With ``tailored``, a higher, narrower band and straight legs marked for pressing.
     ``leg_mid(z)`` is the x of the middle of the left leg in the sewing pose: the pieces lie along the legs.
     ``girth(z)`` measures the body at a level; ``drop`` is how far below the natural waist the band's top sits.
     ``under`` (height, dip, girth, y of the hip joint) is where the band rests under a full belly, lower in front than behind.
     ``ground`` is the height of the ground: below zero for someone in shoes, by their soles. The hem is a little higher in front,
     where it meets the instep; worn, the back ends 2 to 4 cm above the ground, as the leg takes up some length."""
     L = m["_levels"]
+    if tailored:
+        drop, band = 0.010, 0.028
     given = drop
     fork = L["crotch"] - 0.022
     full = max(girth(z) for z in np.linspace(L["hips"] - 0.04, L["hips"] + 0.06, 6))
@@ -222,8 +235,12 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
     if under is not None:
         y_belly, y_loin = form.reach(under[0] - 0.04, under[0] + 0.01, 0.12)
         tilt = {"front": -under[1] * (under[3] - y_belly), "back": max(0.022, under[1] * (y_loin - under[3]))}
+
     knee_v = L["knee"] - fork + 0.02
     knee = max(knee, m["_knee"] / 200 + 0.03) + 0.0
+    if tailored:
+        hem = knee
+        hem_v += 0.012
     f_fork, b_fork = 0.055 * hip + 0.25 * longer, 0.105 * hip + 0.25 * longer
     pieces = {}
     seam_len = {}
@@ -258,13 +275,13 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
         w0, w1 = side[-1], np.array([lean, top + lift])             # waist from the side to the center
         rise = np.vstack([bezier(w1, (0.35 * lean, 0.5 * (min(top, w1[1]) + hip_v)), (0, max(hip_v * 0.8, 0.06))),
                           bezier((0, max(hip_v * 0.8, 0.06)), (0.0, 0.012), (-0.45 * fk, 0.0), (-fk, 0.0))[1:]])
-        pieces[which] = dict(side=side, inseam=inseam, rise=rise, w0=w0, w1=w1, dart=dart, deep=deep, hem=arched(inseam[0], side[0], 0.055 if which == "front" else -0.005))
+        pieces[which] = dict(side=side, inseam=inseam, rise=rise, w0=w0, w1=w1, dart=dart, deep=deep, hem=arched(inseam[0], side[0], (0.025 if tailored else 0.055) if which == "front" else -0.005))
         seam_len[which] = (length(side), length(inseam))
     # the crotch seam has to reach from waist to waist round belly and seat (``way(z)``), or it pulls the band down as it closes
     if way is not None and longer == 0.0:
         short = way(top_z - band) + 0.010 - sum(length(p["rise"]) for p in pieces.values())
         if short > 0.0:
-            return trousers(m, girth, form, leg_mid, h, ease, knee, hem, given, band, clear, way, short, under, ground)
+            return trousers(m, girth, form, leg_mid, h, ease, knee, hem, given, band, clear, way, short, under, ground, tailored)
     n_side = cells(max(seam_len["front"][0], seam_len["back"][0]), h)
     n_in = cells(max(seam_len["front"][1], seam_len["back"][1]), h)
     n_quarter = cells(waist / 4, h)
@@ -275,7 +292,10 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
         w = p["w1"] - p["w0"]
         along = w / np.linalg.norm(w)
         n1 = max(2, n_quarter // 2)
-        runs = [("hem", p["hem"], cells(p["hem"], h)), ("side", p["side"], n_side)]
+        n_hem = cells(p["hem"], h)
+        if tailored:
+            n_hem += n_hem % 2
+        runs = [("hem", p["hem"], n_hem), ("side", p["side"], n_side)]
         if p["dart"] > 0:
             keep = np.linalg.norm(w) - p["dart"]
             a = p["w0"] + along * keep * (n1 / n_quarter)
@@ -291,7 +311,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
             runs += [("waist out", line(p["w0"], p["w0"] + w * (n1 / n_quarter)), n1),
                      ("waist in", line(p["w0"] + w * (n1 / n_quarter), p["w1"]), n_quarter - n1)]
         runs += [("rise", p["rise"], cells(p["rise"], h)), ("inseam", p["inseam"][::-1], n_in)]
-        left = Piece(f"{which} L", runs, h)
+        left = Piece(f"{which} L", runs, h, press=tailored)
         # every level of the piece is moved sideways to the middle of the leg at that level, so that the ties of side seam
         # and inseam pass beside the leg and not through it; the fork stays clear of the middle of the body
         u, w = left.uv.T
@@ -344,7 +364,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
 
 
 # ---------------------------------------------------------------- T-shirt
-def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease=0.105, below_hips=-0.01, sleeve=0.105, clear=0.030, rib=0.020):
+def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease=0.105, below_hips=-0.020, sleeve=0.105, clear=0.030, rib=0.020):
     """A loose T-shirt: front, back, two set-in short sleeves, a neck rib in two halves.
     ``arm`` is (shoulder joint, elbow joint, skin vertices of the left arm) in the sewing pose.
     ``way`` is how much longer a tape over chest and belly, and one over the back, is than the straight drop to the hips.
@@ -362,30 +382,38 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     x_tip = max(L["x_shoulder"] + 0.012, quarter - 0.078)
     z_tip = hps - (x_tip - x_neck) * np.tan(np.radians(min(max(m["shoulder_incl"], 14), 24)))
     z_under = min(L["armpit"] - 0.050, z_tip - 0.19)     # 20 mm higher and two of the men stretch it past what the jersey gives
-    z_hem = L["hips"] + below_hips + 0.028 * curvy
+    z_hem = L["hips"] + below_hips + 0.015 * curvy
     if over is not None:
         z_hem = min(z_hem, over[2] - 0.045)
+    # A shirt that widens over the hips can come in further at the waist.
+    shape = float(np.clip((m["hips"] - m["bust"]) / 6, 0, 1))
     at_hem = quarter
     if over is not None:                                            # wide enough to close round what is worn beneath
-        under = max(girth(z) for z in np.linspace(z_hem - 0.01, z_hem + 0.06, 4))
-        # the trousers' own ease, and the shirt's: less, and the back catches on the seat and piles up in the hollow above it
-        at_hem = max(at_hem, (under + 0.05 + 0.085) / 4)
-    # straight sides: a loose shirt is as wide at the waist as chest and hips need it
+        under = max(girth(z) for z in np.linspace(z_hem - 0.01, max(z_hem + 0.06, L["hips"] + 0.03), 7))
+        at_hem = (under + 0.070) / 4
+    # Bring the sides in below the chest, leaving room to pull the shirt over it.
     z_waist = max(L["waist"] + 0.01, z_hem + 0.10)
-    knots = [(at_hem, z_hem), (0.5 * (at_hem + quarter), z_waist), (quarter, z_under)]
+    waist = max(at_hem - 0.035 - 0.020 * shape, (m["waist"] / 100 + 0.200 - 0.050 * shape) / 4,
+                m["bust"] / (400 + 40 * shape))
+    waist = min(waist, 0.5 * (at_hem + quarter))
+    # Leave the last few centimeters straight so the hem does not kick out at the sides.
+    knots = [(at_hem, z_hem), (at_hem, z_hem + 0.040), (waist, z_waist), (quarter, z_under)]
     # a waist narrower than the bust is caught there on its way down, with the hem far too high: such a shirt is sewn wide
     # and comes in to its own width once it hangs
     wide = float(np.clip((m["bust"] / 100 + 0.030) / (4 * min(x for x, _ in knots)), 1.0, 1.16))
-    more = float(np.clip(share - 0.57, 0, 0.09)) * m["bust"] / 100 / 2     # a front fuller than a back gets more of the width, down to the waist
+    more = float(np.clip(share - 0.57, 0, 0.09)) * m["bust"] / 100 / 2     # a front fuller than a back gets more width, tapering to the hem
     sides = {}
     for which, sign in (("front", 1), ("back", -1)):
-        t = lambda z: float(np.clip((z - z_hem) / (z_waist - z_hem), 0, 1))
+        t = lambda z: float(np.clip((z - z_hem) / (z_under - z_hem), 0, 1))
         sides[which] = through([(x + sign * more * t(z), z) for x, z in knots])
     side = sides["front"]
     # bust or belly takes up length: without it the front hem is lifted and stands off like a bell
     longer = (way[0] - way[1] if way is not None else 0.35 * (m["bust"] - m["waist"] - 20) / 100) + 0.001 * curvy
     dip = float(np.clip(longer, 0, 0.065))
-    half = bezier((0, z_hem - dip), (0.45 * at_hem, z_hem - dip), (0.60 * at_hem, z_hem), (at_hem, z_hem))
+    # a full bust gets a dart from the side seam: it takes the length the front needs over the bust away again at the side
+    take = min(dip, 0.050) if share > 0.56 and dip > 0.015 else 0.0
+    z_dart = min(L["bust"] - 0.010, z_under - 0.045)
+    half = bezier((0, z_hem - dip), (0.45 * at_hem, z_hem - dip), (0.60 * at_hem, z_hem - take), (at_hem, z_hem - take))
     hem = {"front": np.vstack([(half * (-1, 1))[::-1], half[1:]]), "back": line((-at_hem, z_hem), (at_hem, z_hem))}
     n_side, n_sh = cells(side, h), cells(np.hypot(x_tip - x_neck, hps - z_tip), h)
     # above the chest a front is cut shorter than a back, or the difference folds over below the collar
@@ -401,6 +429,15 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
         y0, y1 = min(y0, over[0] + clear - 0.015), max(y1, over[1] - clear + 0.015)
     lift = 0.022
     body = {}
+    if take:
+        a = np.array([np.interp(z_dart, side[:, 1], side[:, 0]), z_dart])
+        low = np.vstack([side[side[:, 1] < z_dart - 1e-4], a])
+        up = np.vstack([a, side[side[:, 1] > z_dart + 1e-4]])
+        n_low = max(2, min(n_side - 2, round(n_side * length(low) / length(side))))
+        tip = np.array([max(0.115, m["bust_points"] / 200 + 0.025), z_dart - 0.5 * take])
+        nd = cells(np.linalg.norm(a - tip), h)
+        side_runs = [("side low L", low - (0, take), n_low), ("dart low L", line(a - (0, take), tip), nd),
+                     ("dart up L", line(tip, a), nd), ("side up L", up, n_side - n_low)]
     mirror = lambda c: (c * (-1, 1))[::-1]
     for which, y in (("front", y0 - clear), ("back", y1 + clear)):
         nn = cells(neck[which], h)
@@ -410,6 +447,9 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
                 ("neck", np.vstack([neck[which], mirror(neck[which])[1:]]), 2 * nn),
                 ("shoulder R", line((-x_neck, hps - short[which]), (-x_tip, z_tip - short[which])), n_sh), ("hole R", mirror(hole[which]), n_hole),
                 ("side R", mirror(sides[which]), n_side)]
+        if take and which == "front":
+            runs[1:2] = side_runs
+            runs[-1:] = [(k[:-1] + "R", mirror(c), n) for k, c, n in side_runs[::-1]]
         p = Piece(f"tee {which}", runs, h).flat(y, dz=lift)
         if which == "back":
             p.tri = p.tri[:, ::-1]
@@ -429,7 +469,6 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     way = (b - a) / np.linalg.norm(b - a)                           # the middle of the arm, which is not the line of its joints
     t = (skin - a) @ way
     if wrist is None:
-        hem_w = width - 0.030
         ends = [0.5 * (q.min(0) + q.max(0)) for q in (skin[np.abs(t - s) < 0.015] for s in (0.11, 0.24))]
         a, b = ends[0] - (ends[1] - ends[0]) * 0.11 / 0.13, ends[1]
     axis = (b - a) / np.linalg.norm(b - a)
@@ -437,7 +476,10 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     e2 = e2 if e2[2] > 0 else -e2
     e1 = np.array([0, -1.0, 0]); e1 -= axis * (e1 @ axis); e1 /= np.linalg.norm(e1)   # to the front
     start = (x_tip - a[0]) / axis[0] + 0.004                        # where the top of the cap lies along the arm
-    if wrist is not None:                                           # a long one: tapers to the wrist
+    if wrist is None:                                               # closer at the opening, by the arm there
+        there = skin[np.abs((skin - a) @ axis - start - c - sleeve) < 0.012]
+        hem_w = circumference(np.c_[there @ e1, there @ e2]) + 0.050
+    else:                                                           # a long one: tapers to the wrist
         end = float((wrist - a) @ axis)
         sleeve = end - start - c + LONG
         at_wrist = skin[np.abs((skin - a) @ axis - end + 0.03) < 0.012]
@@ -514,7 +556,14 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     g.sew("rib R", ribs["front"], "end a", ribs["back"], "end a")
     g.sew("rib L", ribs["front"], "end b", ribs["back"], "end b")
     for tag, sl in (("L", left), ("R", right)):
-        g.sew(f"side {tag}", f, f"side {tag}", b, f"side {tag}")
+        if take:
+            back = b.runs[f"side {tag}"] if tag == "L" else b.runs[f"side {tag}"][::-1]                     # from the hem up
+            for part, some in (("low", back[:n_low + 1]), ("up", back[n_low:])):
+                run = f.runs[f"side {part} {tag}"]
+                g.sew(f"side {part} {tag}", f, run if tag == "L" else run[::-1], b, some)
+            g.sew(f"dart front {tag}", f, f"dart low {tag}", f, f"dart up {tag}", flip=True)
+        else:
+            g.sew(f"side {tag}", f, f"side {tag}", b, f"side {tag}")
         g.sew(f"shoulder {tag}", f, f"shoulder {tag}", b, f"shoulder {tag}")
         g.sew(f"underarm {tag}", sl, "under front", sl, "under back", flip=True)
         for which, p in body.items():                               # the cap runs front: under to top; back: top to under

@@ -385,7 +385,7 @@ def main(argv=None) -> int:
                     'or controls from 0 to 1: \'{"smile": 0.6, "blink_left": 1}\' (geosky/people/expression.py lists them)')
     po.add_argument("--sculpt", help='JSON, bones, lids, lips and nose beyond the traits: \'{"lean": 0.5}\'; `geosky params sculpt` lists them')
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
-    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure")
+    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure,figure_side,figure_back")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
     po.add_argument("--clothes", action="store_true", help="trousers and a T-shirt, sewn and draped to this body (the first time takes minutes)")
     po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')

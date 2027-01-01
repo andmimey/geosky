@@ -25,8 +25,37 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # per area density 1.0 and stiffness divided by density, as the solver's own fabric presets give them
 SUITING = {"fabric": "suiting", "density": 1.0, "young-mod": 5000.0, "poiss-rat": 0.35, "bend": 5.0, "friction": 0.25, "strain-limit": 0.28,
            "shear-scale": 0.10, "contact-gap": 0.0010, "stitch-stiffness": 6.0}
-JERSEY = {"fabric": "firm jersey", "density": 1.0, "young-mod": 1500.0, "poiss-rat": 0.35, "bend": 1.2, "friction": 0.25, "strain-limit": 0.20,
+JERSEY = {"fabric": "firm jersey", "density": 1.0, "shear-scale": 0.15, "young-mod": 500.0, "poiss-rat": 0.35, "bend": 1.2, "friction": 0.25, "strain-limit": 0.20,
           "contact-gap": 0.0010, "stitch-stiffness": 6.0}
+
+
+def press(garment, v):
+    """Press a ridge down each leg after draping. Let it fade into the thigh."""
+    start = 0
+    for piece in garment.pieces:
+        points = v[start:start + len(piece.uv)]
+        start += len(piece.uv)
+        if "crease" not in piece.runs:
+            continue
+        row = piece.runs["crease"]
+        h = piece.uv[row[2], 1] - piece.uv[row[1], 1]
+        # Carry the fold onto the next row on either side, so pressing does not stretch the cloth.
+        x = piece.uv[row[0], 0]
+        width = np.maximum(0.0, 0.36 * h - 0.22 * np.abs(piece.uv[:, 0] - x))
+        row = np.flatnonzero((width > 0) & (piece.uv[:, 1] < -0.035))
+        a, b, c = points[piece.tri].transpose(1, 0, 2)
+        normal = np.zeros_like(points)
+        faces = np.cross(b - a, c - a)
+        # Press across a fold at the knee in one direction, or its two faces pull apart.
+        for k in range(4):
+            if k:
+                faces = normal[piece.tri].mean(axis=1)
+                normal.fill(0)
+            for corners in piece.tri.T:
+                np.add.at(normal, corners, faces)
+        n = normal[row]
+        height = width[row] * np.clip((-piece.uv[row, 1] - 0.035) / 0.16, 0, 1)
+        points[row] += n * (height / np.maximum(np.linalg.norm(n, axis=1), 1e-12))[:, None]
 
 
 def firmness(g):
@@ -116,7 +145,7 @@ def front_share(person, v, tris, m):
 
 
 def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
-    """Measure the person and draft the garments, placed for sewing on the pose "sew"."""
+    """Measure and draft in the sewing pose. Use "tailored" in place of "trousers" for pressed straight legs."""
     m = measure(person)
     v0, _ = person.pose("dress")
     tris = person.collider(v0)[1]
@@ -129,10 +158,10 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
     mids = [0.5 * (p[:, 0].min() + p[:, 0].max()) for p in (np.vstack(loops(v, left, z)) for z in zs)]
     leg_mid = lambda z: np.interp(z, zs, mids)
     out = []
-    if "trousers" in what:
+    if "trousers" in what or "tailored" in what:
         L, y0 = m["_levels"], person.pose("dress")[1][person.J["left_leg"], 1]
-        under = under_belly(v0, legs, m, y0, L["hips"] + 0.03)
-        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, under=under and (*under, y0),
+        under = None if "tailored" in what else under_belly(v0, legs, m, y0, L["hips"] + 0.03)
+        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, tailored="tailored" in what, under=under and (*under, y0),
                             way=lambda z: crotch_way(person, v0, L["crotch"], z, *((under[1], y0) if under else ()))))
     if "tee" in what or "longtee" in what:                          # both are called "tee" in the results
         arm = v[np.unique(tris[(person.part[tris] == 1).all(axis=1)])]
@@ -548,6 +577,8 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
             if "tee back" in a["piece_names"] and pose != "sit":      # someone who sits bends, and cloth may fold there
                 across, any_way = folded_over(v, a["tri"], a["piece"], list(a["piece_names"]).index("tee back"))
                 report[g].update(folded_over_cm2=round(across, 1), turned_over_cm2=round(any_way, 1))
+        if "tailored" in what:
+            press(garments[0], put["trousers_v"])
         np.savez_compressed(f"{out}_{pose}.npz", **put)
         log["poses"][pose] = report
     log["total_s"] = round(time.time() - t0, 1)

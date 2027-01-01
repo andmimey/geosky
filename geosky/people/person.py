@@ -331,7 +331,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     return someone
 
 
-VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure")
+VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure", "figure_side", "figure_back")
 
 
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
@@ -415,6 +415,8 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     tall = someone.vertices[:, 2].max()
     across = 0.5 * (someone.vertices[:, 0].min() + someone.vertices[:, 0].max())
     cameras["figure"] = (np.array([across + 1.5, -6.4, 0.72 * tall]), np.array([across, 0.0, 0.50 * tall]), 112, (1000, 1500), 0.55)
+    cameras["figure_side"] = (np.array([across + 6.4, -0.6, 0.62 * tall]), np.array([across, 0.0, 0.50 * tall]), 112, (1000, 1500), 0.8)
+    cameras["figure_back"] = (np.array([across + 1.0, 6.4, 0.62 * tall]), np.array([across, 0.0, 0.50 * tall]), 112, (1000, 1500), 0.8)
     os.makedirs(out, exist_ok=True)
     report = {**({"who": drawn.to_dict()} if who is not None else {}), "look": look, "seed": seed, "notes": notes, "traits": {k: round(v[1], 2) for k, v in people_traits.measure(model, identity).items()},
               "built_seconds": round(time.time() - started, 1), "images": {}}
