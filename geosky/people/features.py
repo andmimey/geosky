@@ -165,13 +165,16 @@ def shape(model, figure, p, bones=None):
     # Move the lateral orbital rim. The globe keeps its seat between the lids.
     dy -= 1.65 * p.socket * spot(53, 11, -1, 11, 18, 22) * ~ball
     # Leave less breadth for the cheeks when the adult jaw already stands out.
+    crowd = 0.
     cheeks = p.cheeks
     if bones and cheeks > 0:
         params = sculpt.SculptParams.from_dict(bones) if isinstance(bones, dict) else bones
         jaw = sculpt.amounts(params)["jaw_corner"]
         broad = step(jaw, .75, 1.25) * step(cheeks, 0., .4)
+        # A broad jaw leaves little room for full lips close under the nose.
+        crowd = broad * step(-p.philtrum, .1, .85) * step(p.lips, 0., .45)
         cheeks *= 1 - .8 * broad
-        dx -= 1.8 * broad * spot(58, 46, -73, 22, 37, 30)
+        dx -= (1.8 * broad + 1.25 * crowd) * spot(58, 46, -73, 22, 37, 30)
     dx += 2.56 * cheeks * spot(74, 54, -21, 21, 38, 46)
 
     # Turn the whole ear about the canal. Pull the lobe down while lifting its front attachment.
@@ -215,6 +218,7 @@ def shape(model, figure, p, bones=None):
         marks = traits.landmarks(model)["philtrum_length"]
         gap = sum(s * figure.rest[r, a].mean() for r, a, s in marks) / MM
         length += step(gap, 15, 11) * step(-length, 0, 1) * (1 - length)
+        length += 1.5 * crowd * step(gap + length, 15, 13)
     dz -= length * np.exp(-((x / 34)**2 + ((y + 17) / 21)**2)) * step(z, -49, -62) * step(z, -108, -83)
     dz += .17 * p.lips * (z + 71) * mouth
     dz -= .57 * p.balance * spot(0, -20, -71, 18, 14, 5)
@@ -255,14 +259,23 @@ def shape(model, figure, p, bones=None):
     dx += np.clip(.38 * p.span, 0, 1.5) * spot(20, 3, -2, 6, 10, 8) * ~ball
     move = np.zeros_like(v)
     move[rows] = MM * np.column_stack([side * dx, dy, dz])
-    # Move the template ear as a sheet. The fitted head can press its back through the bowl.
-    blend = step(x, 54, 67) * step(y, 62, 76) * step(y, 130, 111) * step(abs(z + 31), 45, 30)
-    for sign in (-1, 1):
-        here = (side == sign) & (blend > 0)
-        ids = rows[here]
-        base = model.template[ids].astype(float)
-        shift = figure.rest[ids] + move[ids] - base
-        move[ids] += blend[here, None] * (ears.together(base, shift, .008) - shift)
+    # Carry the two sides of each thin fold together. Fitting the head can
+    # turn the lower lip inside out at the corner, or push the ear through itself.
+    ear = step(x, 54, 67) * step(y, 62, 76) * step(y, 130, 111) * step(abs(z + 31), 45, 30)
+    corner = step(np.sqrt((x - 23)**2 + (y + 8)**2 + (z + 72.5)**2), 9, 3) * figure["skin"][rows]
+    for blend, width in ((ear, .008), (corner, .003)):
+        for sign in (-1, 1):
+            here = (side == sign) & (blend > 0)
+            ids = rows[here]
+            base = model.template[ids].astype(float)
+            shift = figure.rest[ids] + move[ids] - base
+            change = ears.together(base, shift, width) - shift
+            if blend is corner:
+                # Keep the width that places the crease from nose to mouth with age.
+                lip = (figure["upper_lip"] | figure["lower_lip"])[ids]
+                across = sign * (base + shift)[lip, 0]
+                change[:, 0] += sign * (across.max() - (across + sign * change[lip, 0]).max())
+            move[ids] += blend[here, None] * change
     move[~(figure["skin"] | figure["eyes"] | figure["mouth_sock"])] = 0
     return replace(figure, rest=figure.rest + move, vertices=figure.vertices + move @ figure.turned())
 

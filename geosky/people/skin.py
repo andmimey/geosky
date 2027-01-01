@@ -539,6 +539,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     zones = spec.get("zones", 1.0)
     age = spec.get("age", 0.25)
     wear = float(np.clip((age - .25) / .60 * spec["aging"], 0, 1))
+    middle = float(np.interp(wear, [0., .17, .32, .42, .67, 1.], [0., 0., 1., 1., 0., 0.]))
     P, shift = g.attr("rest", "Vector"), np.zeros(3)
     if spec.get("seed", 0):
         shift = np.random.default_rng(int(spec["seed"])).random(3) * 0.8
@@ -641,7 +642,17 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     h = g.mul(h, spec.get("relief", 1.0) * 1.1)
     if g.folds:
         # Distances follow the cage. Take heights only on the divided skin.
-        h = g.add(h, g.mul(seen(3*MM), creases.shader(g, creases.FOLDS, g.attr("fold_lips"))))
+        # Let the first lines show beside the eyes and nose without deepening a frown.
+        early = ("nasolabial", "crow_0", "crow_1", "crow_2")
+        other = [name for name in creases.FOLDS if name not in early and name != "brow"]
+        lips_at_fold = g.attr("fold_lips")
+        folds = lambda names: creases.shader(g, names, lips_at_fold)
+        relief = g.add(folds(other), g.mul(folds(early), 1. + .5 * middle), g.mul(folds(["brow"]), 1. - .55 * wear))
+        if middle:
+            across, depth, _ = g.xyz(g.attr("fold_nasolabial", "Vector"))
+            trough = g.ramp(g.math("ABSOLUTE", across), 1.9, 0.)
+            relief = g.add(relief, g.mul(trough, depth, -.23 * middle * MM))
+        h = g.add(h, g.mul(seen(3*MM), relief))
     disp = g.node("ShaderNodeDisplacement", ins={"Height": h, "Midlevel": 0.0, "Scale": 1.0}).outputs[0]
 
     # ---- melanin
@@ -663,7 +674,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     blot_big = g.sub(g.noise(P, 28.0, 3.0), 0.5)
     blot_mid = g.sub(g.noise(P, 170.0, 3.0), 0.5)                                 # 2 to 6 mm
     blot_fine = g.sub(g.noise(P, 620.0, 3.0), 0.5)                                # 0.5 to 1.6 mm
-    uneven = g.add(g.mul(blot_big, (0.10 + .07*wear) * zones), g.mul(blot_mid, 0.13 * zones), g.mul(blot_fine, 0.17 * zones))
+    uneven = g.add(g.mul(blot_big, (0.10 + .07*wear) * zones), g.mul(blot_mid, (.13 + .055 * middle) * zones), g.mul(blot_fine, 0.17 * zones))
     region = g.sub(mel_r, 1.0)                                                  # darker places are less so on dark skin; palms stay light
     region = g.add(g.math("MINIMUM", region, 0.0), g.mul(g.math("MAXIMUM", region, 0.0), 1.0 - 0.65 * m))
     mel = g.add(g.mul(g.add(region, 1.0), m), g.mul(uneven, 0.35 + 0.65 * min(m * 1.6, 1.0)))

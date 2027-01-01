@@ -209,7 +209,7 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
             arc = dz + 10.8 - .028 * (dx - 1)**2
             mask = step(abs(dx - 1), 16, 6) * step(y - eye[1], .040, .016) * outside * soft
             roll = bag * np.exp(-(arc / 3.2)**2)
-            hollow = .78 * np.exp(-((arc + 5.6) / 6.3)**2)
+            hollow = (.78 + .45 * step(seen, 35, 45) * step(seen, 65, 48)) * np.exp(-((arc + 5.6) / 6.3)**2)
             move += n * (MM * mask * (roll - hollow))[:, None]
             # Let the inner brow settle too, without drawing it toward the nose.
             press(on(s, ex - .014, ez + .019), .014, shift=(.45, 0, -2.55), side=s)
@@ -281,7 +281,7 @@ def face_age(years, aging, seed=0, look="woman"):
 
 def wear(years):
     """Soft tissue changes sooner than the framework of the face."""
-    return float(np.interp(years, [25, 30, 35, 45, 55, 65, 75, 85], [0., .045, .14, .39, .55, .70, .86, 1.]))
+    return float(np.interp(years, [25, 30, 35, 45, 55, 65, 75, 85], [0., .045, .14, .51, .61, .70, .86, 1.]))
 
 
 def settings(years, look: str = "woman", seed: int = 0, aging: float = 1.) -> dict:
@@ -305,6 +305,10 @@ def settings(years, look: str = "woman", seed: int = 0, aging: float = 1.) -> di
         strength = creases.depths(seen, 0., seed, look)["strength"]
         skin["creases"] = strength
         w = wear(seen)
+        # The ridge tilts as the outer brow sinks. A flatter arch keeps the inner end low.
+        hair["brow_arch"] = .45 - .22 * k**1.7
+        hair["brow_lower"] = -1. + .8 * k
+        hair["brow_inner"] = .65 - .15 * k
         hair["lash_gray"] = .42 * gray * step(seen, 45, 85)
         # A lowered upper lid takes more of the iris than the lower one lets go.
         eyes = dict(upper_cover=1.7 + 1.35*w, lower_cover=.4 - .44*w,

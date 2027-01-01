@@ -137,6 +137,7 @@ def test_the_years_fill_in_eyes_lashes_and_folds():
     assert young["eyes"] == {} and not young["skin"].get("creases")
     assert age.settings(70, aging=0)["eyes"] == {}
     seen = [age.settings(y) for y in (35, 45, 60, 85)]
+    assert seen[0]["eyes"]["upper_cover"] < 2.0 and 2.3 < seen[1]["eyes"]["upper_cover"]
     depths = [s["skin"]["creases"] for s in seen]
     assert 0 < depths[0] < depths[1] < depths[2] < depths[3]
     assert age.settings(60, aging=.7)["skin"]["creases"] < depths[2] < age.settings(60, aging=1.3)["skin"]["creases"]
@@ -173,6 +174,13 @@ def test_brows_settle_and_lips_thin(body):
     for side in ("left", "right"):
         inner, outer = (down[at["brow_" + part + "_" + side]].mean() for part in ("inner", "outer"))
         assert 1 < inner < outer
+
+    def slope(f, years):
+        params = hair.HairParams.from_dict(age.settings(years, seed=3)["hair"])
+        lines = hair._brow_lines(hair._Skin(f), params)
+        return np.array([np.diff(np.polyval(ridge, [.1, .9]))[0] / (.8 * (b - a)) for a, b, ridge in lines.values()])
+
+    assert np.max(abs(slope(old, 85) - slope(young, 25))) < .035
 
     def lips(f):
         return f.rest[at["upper_lip"], 2].max() - f.rest[at["lower_lip"], 2].min()

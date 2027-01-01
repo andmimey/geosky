@@ -493,6 +493,10 @@ def _one(plan, seed: int, k: int) -> Who:
     aged = defaults["skin"]
     if "lash_gray" in defaults["hair"]:
         hair["lash_gray"] = defaults["hair"]["lash_gray"]
+    given_hair = mix.get("hair") if isinstance(mix.get("hair"), dict) else {}
+    for name, usual, low, high in (("brow_arch", 0.45, 0.0, 0.7), ("brow_lower", -1.0, -3.0, 2.0), ("brow_inner", 0.65, 0.2, 1.5)):       # age moves everybody's own brows
+        if name in defaults["hair"] and name not in given_hair:
+            hair[name] = float(np.clip(hair.get(name, usual) + defaults["hair"][name] - usual, low, high))
     if hair["style"] == "buzz" and "recession" not in (mix.get("hair") if isinstance(mix.get("hair"), dict) else {}):          # nothing hides the line then: rounder in women
         hair["recession"] *= 0.45 + 0.55 * inside
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))

@@ -433,8 +433,8 @@ def tuck_in(figure: Figure, points, margin: float = 0.0015) -> np.ndarray:
     through it. What lies too far out goes back, and what is around it goes along, so that teeth and gums keep their form."""
     points = points.copy()
     mouth = _Mouth(figure, points)
-    # the lining is thin and grows out of the lips: it only has to stay inside
-    for rows, least, wide in ((mouth.parts, margin, 0.006), (mouth.lining, min(margin, 0.0006), 0.003)):
+    # Leave room for the lining between vertices where the cheek dents below a corner.
+    for rows, least, wide in ((mouth.parts, margin, 0.006), (mouth.lining, min(margin, 0.0012), 0.003)):
         look = rows[mouth.near[rows]]
         for _ in range(12):
             out, way = mouth.out(points[look])
@@ -494,6 +494,7 @@ class _Lids:
         self.high = (np.linalg.norm(q, axis=1) - self.shell(q)).astype(F)
         self.touch = (step(self.high, 0.0045, 0.0015) * step(self.high, -0.0012, -0.0004)).astype(F)
         self.overlap, self.pulled = 0.0, 0.0
+        self.clearance = self.extra = 0.0
         # a closing lid draws its fold out: the height each point would have if it lay evenly between its neighbors
         inside = np.full(len(v), -1)
         inside[self.near] = np.arange(len(self.near))
@@ -524,6 +525,28 @@ class _Lids:
     def edge(self, p, lift, row):
         return np.interp(self.grid, p[row, 0], lift[row])
 
+    def clear_rim(self, shut, shape):
+        """Carry a sunken edge and the skin beside it over the globe as the lids meet."""
+        p = self.globe.local(shut[self.near])
+        rim = p[self.upper]
+        high = np.linalg.norm(rim, axis=1) - self.shell(rim)
+        # Seen from above or below, the depth between the edges adds to the gap.
+        # Allow half a millimeter for the rounding of the edges on the smooth skin.
+        low = p[self.lower]
+        low = low[np.argsort(low[:, 0])]
+        gap = rim[:, 1] - np.interp(rim[:, 0], low[:, 0], low[:, 1])
+        depth = rim[:, 2] - np.interp(rim[:, 0], low[:, 0], low[:, 2])
+        slope = np.tan(np.radians(25))
+        need = gap + slope * np.maximum(abs(depth), abs(high)) + .52 * MM
+        # Near a corner a degree of turn moves the edge less. Spread the pull over its neighbors.
+        travel = rim[:, 2] - slope * abs(rim[:, 1])
+        angle = np.clip(need / np.maximum(travel, .35 * self.R), 0, np.radians(7))
+        spread = np.exp(-((self.grid[:, None] - rim[:, 0]) / .005)**2)
+        self.extra = ((spread * angle).max(1) * shape).astype(F)
+        lift = np.clip(.48 * MM - high, 0, 1.55 * MM)
+        distance = np.linalg.norm(p[:, None] - rim, axis=2)
+        self.clearance = (lift * np.exp(-(distance / .005)**2)).max(1).astype(F)
+
     def move(self, v, blink, look=None):
         """Bring the lids of ``v`` (all moved by the directions already) to the opening they should have. ``look`` is where the eye looks
         (aside, up, forward), if not where it does at rest: the lids go up and down with it, the upper one most."""
@@ -536,7 +559,8 @@ class _Lids:
         want = np.maximum(now + blink * self.pulled, least) * (1 - blink) - blink * self.overlap
         if look is not None:                                             # the cornea under them lifts lids that just meet: they shut further
             want = want - blink * SHUT_WITH_GAZE * F(np.arccos(np.clip(look[2], -1, 1)))
-        more = np.interp(p[:, 0], self.grid, now - want).astype(F)
+        closing = F(step(blink, .55, 1.))
+        more = np.interp(p[:, 0], self.grid, now - want + closing * self.extra).astype(F)
         a = more * (0.86 * self.up - 0.14 * self.down) + blink ** 2 * self.pinch                   # the upper lid does nearly all of the way
         if look is not None:
             a = a - F(np.arcsin(np.clip(look[1], -1, 1))) * np.maximum((LID_WITH_GAZE[0] * (1 - blink) + 0.6 * blink) * self.up,
@@ -545,7 +569,7 @@ class _Lids:
         p[:, 1], p[:, 2] = p[:, 1] * cos - p[:, 2] * sin, p[:, 2] * cos + p[:, 1] * sin
         # skin that lies on the globe keeps its height over it and never comes nearer than at rest: it rides over the cornea
         wish = self.shell(p, look) + np.maximum(keep, self.high)
-        p *= (1 + self.touch * (wish / r - 1) + blink * self.drawn / r)[:, None]
+        p *= (1 + self.touch * (wish / r - 1) + (blink * self.drawn + closing * self.clearance) / r)[:, None]
         v[self.near] = p @ self.axes.T + self.center
 
 
@@ -607,7 +631,7 @@ class Face:
             top[lids.near] = np.where(lids.top, 1.0, -1.0)
             self.lids[side], close[side] = lids, (patch, top)
         # the lids meet on the smooth surface, not at the vertices: find the overlap that just shuts each eye
-        full = np.array([1.0 if name.startswith("blink") else 0.0 for name in self.names])
+        blink = np.array([1.0 if name.startswith("blink") else 0.0 for name in self.names])
         shape = {side: np.clip(8 * lids.open / lids.open.max(), 0, 1) for side, lids in self.lids.items()}
         # raised brows pull at the outer corner: it closes further
         ends = {side: np.radians(step(lids.grid[-1] - lids.grid, 0.0050, 0.0020) * step(lids.grid[-1] - lids.grid, 0.0, 0.0008) * 3) for side, lids in self.lids.items()}
@@ -616,7 +640,7 @@ class Face:
             for side, lids in self.lids.items():
                 lids.overlap = np.radians(np.mean(reach[side])) * shape[side]
             v = self.upright(self.figure.vertices)
-            v[self.rows] = self._moved(full)
+            v[self.rows] = self._moved(blink)
             for side, (patch, top) in close.items():
                 reach[side][int(patch.gap(v, self.rows, top) <= 0)] = float(np.mean(reach[side]))
         self.closed_degrees = {side: r[1] for side, r in reach.items()}
@@ -630,7 +654,7 @@ class Face:
                     lids.overlap += np.radians(.65 * hood) * shape[side] * step(lids.grid, 0., .008)
         # A low lid can look shut from the front and leave a slit from below.
         # Check the rim itself between the corners before fitting the brow pull.
-        shut = self._moved(full)
+        shut = self._moved(blink)
         for side, lids in self.lids.items():
             p = lids.globe.local(shut[lids.near])
             up, low = (p[row][np.argsort(p[row, 0])] for row in (lids.upper, lids.lower))
@@ -659,6 +683,9 @@ class Face:
                 x = lids.globe.local(self.rest[lids.near])[:, 0]
                 corner = step(lids.grid[-1] - x, .006, .001)
                 lids.drawn += lift * corner * step(lids.high, .004, .001) * step(lids.high, -.003, -.001)
+        shut = self._moved(blink)
+        for side, lids in self.lids.items():
+            lids.clear_rim(shut, shape[side])
         self._keep_in()
 
     def upright(self, vertices):

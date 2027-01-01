@@ -124,6 +124,9 @@ def test_age_is_left_to_age_py():
     young, old = (draw(None, {"sex": "woman", "ancestry": "east_european", "age": y}, 7) for y in (25, 80))
     assert np.array_equal(young.face, old.face) and young._own == old._own
     assert old.skin["age"] == 0.8 and set(age.settings(80)["hair"]) <= set(old.hair)
+    shift = age.settings(80)["hair"]["brow_lower"] + 1                     # on top of the person's own brows
+    assert old.hair["brow_lower"] == pytest.approx(young.hair["brow_lower"] + shift) and "brow_inner" not in young.hair
+    assert draw(None, {"sex": "woman", "age": 80, "hair": {"brow_inner": 0.9}}, 7).hair["brow_inner"] == 0.9
 
 
 @needs_body

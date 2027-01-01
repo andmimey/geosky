@@ -78,8 +78,11 @@ def test_the_two_looks_draw_different_faces():
 
 
 def ear_faults(model, person):
-    """Count reversed triangles and crossings, including the seam with the head."""
-    q = person.quads[person["ears"][person.quads].any(1)]
+    return mesh_faults(model, person, person.quads[person["ears"][person.quads].any(1)])
+
+
+def mesh_faults(model, person, q):
+    """Count reversed triangles and crossings among the given quads."""
     triangles = q[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
     points = person.vertices[triangles]
 
@@ -87,7 +90,7 @@ def ear_faults(model, person):
         return np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
 
     flipped = (normals(points) * normals(model.template[triangles])).sum(1) <= 0
-    # Sweep from lobe to tip. Only test pairs with overlapping boxes and no common vertex.
+    # Sweep from bottom to top. Only test pairs with overlapping boxes and no common vertex.
     low, high = points.min(1), points.max(1)
     order = low[:, 2].argsort()
     z = low[order, 2]
@@ -112,6 +115,35 @@ def ear_faults(model, person):
         for v in (b - np.roll(b, 1, axis=1)).transpose(1, 0, 2):
             clear |= gap(np.cross(u, v))
     return int(flipped.sum()), int((~clear).sum())
+
+
+def check_mouth_and_nose(m, person):
+    # The two lips meet at rest, but neither should fold through itself.
+    for part in ("upper_lip", "lower_lip", "nose_region"):
+        assert mesh_faults(m, person, person.quads[person.faces(part)]) == (0, 0), part
+
+
+@pytest.mark.skipif(not os.path.exists(model.model_path()), reason="the body is not fetched")
+def test_population_mouth_corners():
+    from geosky.people import expression
+
+    m = model.Model()
+    for origin in ("east_asian", "south_asian", "east_african"):
+        mix = dict(sex="woman", age=25, ancestry=origin)
+        who = population.draw_group(m, mix, 3, 17)[0]
+        plain = surface.Figure.from_model(m, who.identity)
+        check_mouth_and_nose(m, features.shape(m, plain, who.features()))
+
+    # Mouth width also places the crease beside the nose in an older face.
+    who = population.draw(m, dict(sex="woman", age=60, ancestry="east_asian"), 430)
+    plain = surface.Figure.from_model(m, age.older(m, who.identity, who.age))
+    head = features.shape(m, plain, who.features())
+    head = age.sag(head, who.age, seed=who.skin["seed"], look=who.look)
+    check_mouth_and_nose(m, head)
+    settled = expression.settle_teeth(head, who.skin["seed"])
+    mouth = expression._Mouth(settled, settled.vertices)
+    # Allow for the cheek dipping between lining vertices below the corner.
+    assert mouth.out(settled.vertices[mouth.lining])[0].max() < -surface.MM
 
 
 def scores(m, person, cover):
@@ -181,9 +213,11 @@ def test_resting_face(look, seed):
         def distance(name):
             return sum(s * head.vertices[r, a].mean() for r, a, s in marks[name]) / surface.MM
 
-        assert distance("philtrum_length") > 12
+        assert distance("philtrum_length") > 13.5
+        assert distance("jaw_width") < 120.5
         assert distance("cheek_width") < 152
     person, report = eyes.settle(head, params=params)
+    check_mouth_and_nose(m, person)
     row = scores(m, person, list(report["cover_mm"].values()))
     assert not faults(row), row
     if look == "woman" and seed == 7:
@@ -244,3 +278,4 @@ def test_age_keeps_the_ear_wall_and_the_blink_closed():
     shut = face({"blink": 1})
     for side in face.lids:
         assert in_sight(face, shut, side, 25) == 0
+        assert in_sight(face, shut, side, -25) == 0
