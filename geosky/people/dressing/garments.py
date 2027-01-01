@@ -40,7 +40,7 @@ class Nodes:
         return self("Math", {0: a, 1: b, 2: c}, operation=op).outputs[0]
 
 
-def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0):
+def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, stripe=False):
     """Woven cloth from the flat pattern: warp and weft as rounded threads, ``pitch`` meters apart. ``twill`` 0 gives a
     plain weave, 1 a two-up-one-down twill; ``rib`` draws the vertical columns of a jersey instead."""
     n = Nodes(name)
@@ -80,6 +80,9 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0):
     tone = n.m("ADD", 0.80, n.m("ADD", n.m("MULTIPLY", n.m("SUBTRACT", over, 0.6), n.m("MULTIPLY", far, 0.5)),
                                 n.m("ADD", n.m("MULTIPLY", blotch, 0.22), n.m("MULTIPLY", dirt, 0.16))))
     tone = n.m("MULTIPLY", tone, n.m("SUBTRACT", 1.0, n.m("MULTIPLY", groove, 0.18)))
+    if stripe:
+        line = n.m("LESS_THAN", n.m("FLOORED_MODULO", s[0], 0.004), 0.0007)
+        tone = n.m("MULTIPLY", tone, n.m("SUBTRACT", 1.0, n.m("MULTIPLY", line, 0.46)))
     c = n("Mix", {"Factor": 1.0, "A": (*color, 1), "B": n("CombineColor", {0: tone, 1: tone, 2: tone}).outputs[0]}, data_type="RGBA", blend_type="MULTIPLY")
     for i in c.inputs:                                              # the Mix node has one set of sockets per type
         if i.name == "A" and i.type == "RGBA":
@@ -146,6 +149,10 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
         material = cloth(g, fine=fine, **k)
         if coat and g == "trousers":
             wool = material
+            if colors and "jacket" in colors:
+                coat_style = dict(k, **colors["jacket"])
+                coat_style.pop("line", None)
+                wool = cloth("jacket", fine=fine, **coat_style)
         ob.data.materials.append(material)
         if close:
             sub = ob.modifiers.new("round", "SUBSURF"); sub.levels = sub.render_levels = 1

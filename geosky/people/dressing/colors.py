@@ -1,0 +1,104 @@
+"""Dyes for sewn clothes. Each row dresses one person, down to either kind of shoe."""
+from dataclasses import dataclass
+from random import Random
+
+from geosky.paramset import P, ParamSet
+
+# Linear RGB. Stripe is the ground of a pinstriped shirt.
+DYES = dict(black=(.014, .015, .018), charcoal=(.044, .048, .055), gray=(.17, .18, .20), navy=(.019, .035, .070),
+            brown=(.064, .034, .022), tan=(.30, .128, .045), camel=(.39, .245, .122), white=(.80, .785, .75),
+            blue=(.49, .64, .78), pink=(.79, .57, .57), lilac=(.62, .54, .73), pearl=(.58, .60, .62),
+            stripe=(.72, .77, .80), denim=(.052, .093, .15), stone=(.46, .407, .33), sand=(.63, .54, .395),
+            olive=(.108, .12, .069), sage=(.245, .315, .245), forest=(.027, .096, .069), wine=(.20, .032, .046),
+            rust=(.432, .098, .046), teal=(.023, .21, .228), cobalt=(.036, .114, .48), red=(.56, .038, .029))
+
+# Weight, name, trousers, top, leather, sneaker. A suit's coat matches its trousers.
+PALETTES = {
+    "suit": [
+        (6, "navy", "navy", "white", "brown", "white"),
+        (4, "marine", "navy", "blue", "tan", "white"),
+        (2, "rose", "navy", "pink", "brown", "gray"),
+        (5, "charcoal", "charcoal", "blue", "black", "gray"),
+        (3, "stripe", "charcoal", "stripe", "black", "white"),
+        (4, "gray", "gray", "white", "brown", "white"),
+        (2, "ash", "gray", "pink", "black", "gray"),
+        (3, "brown", "brown", "blue", "brown", "white"),
+        (3, "black", "black", "white", "black", "black")],
+    "formal": [
+        (5, "white", "charcoal", "white", "black", "white"),
+        (5, "blue", "navy", "blue", "brown", "white"),
+        (3, "gray", "black", "pearl", "black", "gray"),
+        (3, "lilac", "charcoal", "lilac", "black", "gray"),
+        (3, "stripe", "navy", "stripe", "tan", "white"),
+        (3, "camel", "camel", "white", "brown", "white"),
+        (2, "sky", "camel", "blue", "tan", "gray")],
+    "everyday": [
+        (5, "denim", "denim", "white", "tan", "white"),
+        (4, "sage", "charcoal", "sage", "black", "gray"),
+        (4, "stone", "stone", "navy", "brown", "white"),
+        (3, "olive", "olive", "sand", "brown", "black"),
+        (3, "wine", "navy", "wine", "brown", "white"),
+        (2, "rust", "denim", "rust", "tan", "gray"),
+        (2, "slate", "charcoal", "gray", "black", "black"),
+        (2, "teal", "black", "teal", "black", "white")],
+    "streetwear": [
+        (4, "sand", "olive", "sand", "tan", "white"),
+        (4, "black", "black", "charcoal", "black", "black"),
+        (4, "forest", "stone", "forest", "brown", "white"),
+        (3, "wash", "denim", "pearl", "tan", "gray"),
+        (3, "clay", "brown", "stone", "brown", "white"),
+        (2, "cobalt", "charcoal", "cobalt", "black", "white"),
+        (2, "rust", "black", "rust", "black", "black"),
+        (2, "moss", "olive", "sage", "brown", "gray")],
+    "athletic": [
+        (4, "teal", "navy", "teal", "black", "white"),
+        (4, "gray", "black", "gray", "black", "black"),
+        (3, "white", "cobalt", "white", "black", "gray"),
+        (3, "red", "black", "red", "black", "white"),
+        (3, "navy", "navy", "blue", "brown", "white"),
+        (2, "forest", "forest", "pearl", "brown", "gray"),
+        (2, "night", "charcoal", "black", "black", "black")],
+}
+
+
+@dataclass
+class Colors(ParamSet):
+    palette: str = P(None, doc="Name in the outfit's list. Otherwise draw by seed.")
+    trousers: tuple = P(None, doc="Bottoms, including shorts. A dye name or linear RGB.")
+    top: tuple = P(None, doc="Shirt, tee or tank. A dye name or linear RGB.")
+    jacket: tuple = P(None, doc="Coat. Defaults to the trousers.")
+    shoes: tuple = P(None, doc="Upper. A dye name or linear RGB.")
+
+
+def dye(value):
+    if isinstance(value, str) and value in DYES:
+        return DYES[value]
+    if isinstance(value, (tuple, list)) and len(value) == 3 and all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in value):
+        return tuple(value)
+    raise ValueError(f"Expected a dye name or linear RGB, got {value!r}")
+
+
+def choose(outfit, seed, colors=None, model="sneaker"):
+    """Return material settings and the shoe upper. Accept the actual garment names too."""
+    from .wardrobe import OUTFITS
+    bottom, top, *_ = OUTFITS[outfit]
+    values = {"palette": colors} if isinstance(colors, str) else dict(colors or {})
+    for key, role in ((bottom, "trousers"), (top, "top")):
+        if key in values and role != key:
+            values[role] = values.pop(key)
+    pick = Colors.from_dict(values)
+    rows = PALETTES[outfit]
+    if pick.palette is not None:
+        rows = [row for row in rows if row[1] == pick.palette]
+        if not rows:
+            raise ValueError(f"Choose a {outfit} palette from {', '.join(r[1] for r in PALETTES[outfit])}")
+    _, _, legs, upper, leather, sneaker = Random(f"{outfit}/{seed}").choices(rows, [r[0] for r in rows])[0]
+    legs = legs if pick.trousers is None else pick.trousers
+    upper = upper if pick.top is None else pick.top
+    def fabric(value):
+        rgb = dye(value)
+        return dict(color=rgb, line=tuple(x * .88 for x in rgb), stripe=value == "stripe")
+    cloth = {bottom: fabric(legs), top: fabric(upper)}
+    if outfit == "suit" and pick.jacket is not None:
+        cloth["jacket"] = fabric(pick.jacket)
+    return cloth, dye(pick.shoes if pick.shoes is not None else leather if model == "leather" else sneaker)

@@ -98,6 +98,36 @@ def _stud(p, n, size):
     return "horn", p + size / 0.011 * (v - p), t
 
 
+def _shoulders(v, f):
+    """Build up a broad shoulder to the joint, then round the sleeve head over the pad."""
+    from geosky.people import Model
+    model = Model()
+    skin, joints = model(f.d["identity"], None, f.d["rotations"])
+    shift = np.median(f.d["body_v"][:, 0] - skin[:, 0])
+    for tag, side in (("L", 1), ("R", -1)):
+        shoulder = v[_seam(f, "shoulder " + tag)]
+        tip = shoulder[np.argmax(side * shoulder[:, 0])]
+        span = np.ptp(shoulder[:, 0])
+        broad = _ease((span - 0.105) / 0.020)
+        if not broad:
+            continue
+        dx, dy, dz = (v - tip).T
+        reach = np.clip(1 + side * dx / (0.62 * span), 0, 1)
+        head = broad * _ease(1 + dz / 0.115) * _ease(1 - (dy / 0.12) ** 2)
+        # On a full arm the shirt seam may have slipped down the sleeve.
+        # Bring it back up the slope to the shoulder joint.
+        joint = joints[model.J["left_arm" if side > 0 else "right_arm"], 0] + shift
+        over = side * (tip[0] - joint)
+        back = np.clip(over - 0.005, 0, 0.020)
+        line = shoulder[np.argsort(side * shoulder[:, 0])]
+        rise = np.interp(side * tip[0] - back, side * line[:, 0], line[:, 2]) - tip[2]
+        v[:, 0] -= side * back * reach * head
+        pad = 0.023 - 0.013 * _ease((over - 0.025) / 0.020)
+        v[:, 2] += (pad + 0.65 * rise) * reach ** 2 * head
+        join = 0.0018 * head * reach * np.exp(-(f.seam_d / 0.004) ** 2)
+        v -= join[:, None] * f.n
+
+
 class Jacket:
     def __init__(self, shirt, trousers, trim):
         f = shirt
@@ -182,6 +212,7 @@ class Jacket:
         v += canvas[:, None] * (_press(v, tri, canvas == 0, 185) - v)
         # Restore the room taken up by pressing around the bust.
         v[:, :2] += 0.006 * canvas[:, None] * _unit(v[:, :2] - self.neck[:2])
+        _shoulders(v[:len(f.v)], f)
         self.v = v
         self.tri = tri
         self.seam_d = np.r_[seam, np.tile(seam[ids], len(layers))]

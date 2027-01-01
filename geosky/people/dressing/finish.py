@@ -57,6 +57,8 @@ class Finished:
         self.hem_d = np.full(len(keep), 9.0); np.minimum.at(self.hem_d, new, hem_d)
         self.buttoned = str(d.get(g + "_style", "")) == "shirt"
         self.corners = self.uv.copy()                                 # of the triangles before they are cut
+        if g == "trousers" and str(d.get("shoes", "")) and str(d.get("trousers_style")) in ("tailored", "trousers") and "seat_v" not in d:
+            self._hems(d["body_v"][:, 2].min() - 0.001 * float(str(d["shoes"]).split()[1]))
         if self.buttoned:
             self.neck = _neckline(d)
             self._tails()
@@ -75,6 +77,42 @@ class Finished:
         for k in range(3):
             np.add.at(nrm, self.tri[:, k], fn)
         self.n = nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+
+    def _hems(self, ground):
+        """Press each leg over its shoe, keeping the draped opening round the instep."""
+        before = self.v.copy()
+        for tag in ("L", "R"):
+            for panel in ("front", "back"):
+                k = self.names.index(panel + " " + tag)
+                at = np.flatnonzero(self.piece == k)
+                u, h = self.flat[at].T
+                # The border starts along the hem, between the two long seams.
+                rim = np.arange(2 + np.flatnonzero(self.seam_flat[at[1:]] == 0)[0])
+                if u[rim[0]] > u[rim[-1]]:
+                    rim = rim[::-1]
+                rise = h - np.interp(u, u[rim], h[rim])
+                use = rise < 0.24
+                ids = self.new[at[use]]
+                p = before[ids]
+                edge = before[self.new[at[rim]]]
+                if edge[:, 2].min() > ground + 0.09:
+                    continue
+                x = u[use]
+                q = np.stack([np.interp(x, u[rim], a) for a in edge.T], 1)
+                t = np.clip(rise[use] / 0.24, 0, 1)
+                mid = np.sin(np.pi * np.clip((x - u[rim[0]]) / np.ptp(u[rim]), 0, 1))
+                # Leave room for the heel and the wider edge of the sole.
+                q[:, 0] += 0.065 * (x - u[rim].mean())
+                if panel == "back":
+                    q[:, 2] += (ground + 0.012 - q[:, 2]) * mid
+                    q[:, 1] += 0.008 * mid
+                else:
+                    # A single soft break runs up from the instep.
+                    fold = (rise[use] - 0.048 - 0.32 * (x - u[rim].mean())) / 0.014
+                    q[:, 1] -= 0.010 * mid * np.exp(-fold ** 2)
+                q[:, 2] += 0.24 * t
+                blend = (1 - t) ** 2 * (1 + 2 * t)
+                self.v[ids] = p + blend[:, None] * (q - p)
 
     def _tails(self):
         """Turn the sides up along the draped surface so they stay between trousers and hands."""

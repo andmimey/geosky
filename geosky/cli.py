@@ -287,7 +287,20 @@ def cmd_person(a) -> int:
     if a.clothes and not a.bare:
         if a.clothes == "suit" and args["shoes"] is None:
             args["shoes"] = "leather"
+        from .people.dressing.colors import choose
+        from .people.shoes import chosen
+        shoes = chosen(args["shoes"])
+        try:
+            cloth, upper = choose(a.clothes, a.seed, given(a.colors) if a.colors and a.colors.startswith("{") else a.colors,
+                                  shoes.model if shoes else "sneaker")
+        except ValueError as err:
+            print(f"geosky: {err}", file=sys.stderr)
+            return 2
         args["clothes"] = _dress(args, a.clothes)
+        if args["clothes"]:                                                  # after sewing: the kept clothes do not depend on their colors
+            args["clothes_colors"] = cloth
+            if shoes and shoes.color is None:
+                args["shoes"] = dict(shoes.to_dict(), color=upper)
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
@@ -392,6 +405,7 @@ def main(argv=None) -> int:
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
     from .people.dressing.wardrobe import OUTFITS
     po.add_argument("--clothes", nargs="?", const="everyday", choices=OUTFITS, help="sew and drape an outfit (default everyday, first time takes minutes)")
+    po.add_argument("--colors", help='palette for sewn clothes (e.g. navy for suit) or JSON such as {"shirt":"stripe","trousers":"gray","shoes":"black"}')
     po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')
     po.add_argument("--bare", action="store_true", help="without the plain suit")
     po.add_argument("--scale", type=float, default=1.0, help="size of the pictures; 0.5 for a quick look")

@@ -364,12 +364,12 @@ VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure", "figu
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
              hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None, who: dict | str | None = None,
-             sculpt: dict | None = None, clothes: str | None = None, shoes: dict | str | None = None) -> dict:
+             sculpt: dict | None = None, clothes: str | None = None, clothes_colors: dict | None = None, shoes: dict | str | None = None) -> dict:
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
     ``traits.design``; ``skin_params``, ``eyes``, ``hair``, ``hands`` and ``sculpt`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` and ``shoes`` as for ``build``, and
     ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open.
     An explicit sculpt, even {}, keeps the face as given, without the usual bones, brow hair and shadow.
-    ``who`` draws the person from a mix of ``population.py`` instead of ``look``; everything else given here still counts. ``clothes`` is a garment file, as for ``build``."""
+    ``who`` draws the person from a mix of ``population.py`` instead of ``look``; everything else given here still counts. ``clothes`` is a garment file and ``clothes_colors`` its dyes, as for ``build``."""
     import os
     import time
 
@@ -425,7 +425,7 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min() - (footwear.height(shoes) if shoes else 0.0)
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted, clothes=clothes,
+    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted, clothes=clothes, clothes_colors=clothes_colors,
                     details=details, shoes=shoes, shaved=ordinary)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)

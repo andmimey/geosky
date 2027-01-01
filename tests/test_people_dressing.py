@@ -373,6 +373,25 @@ def test_shoes_make_another_garment_cut_to_the_ground_under_them(people):
     assert abs(low[0] - low[1] - (height(white) + 0.018)) < 1e-6        # barefoot the hem stays 18 mm further off the ground
 
 
+@pytest.mark.parametrize("style,sole", [("trousers", 20), ("tailored", 16)])
+def test_back_hems_clear_the_floor_in_shoes(people, style, sole):
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.finish import Finished
+    person = people["man"]
+    g = cut(person, (style,), 0.02, ground=-sole / 1000)[1][0]
+    a = g.arrays()
+    # Start both legs high, as if they caught on the shoe. Move the whole person as the renderer does.
+    shift = np.array([0.3, -0.1, 0.6])
+    d = {"trousers_" + k: v for k, v in a.items()}
+    d.update(trousers_style=style, trousers_v=a["start"] + shift + [0, 0, 0.048],
+             body_v=person.pose("stand")[0] + shift, shoes=f"leather {sole}.0 mm")
+    f = Finished(d, "trousers", rounds=1)
+    for name in ("back L", "back R"):
+        at = (f.piece == f.names.index(name)) & (f.hem_flat == 0)
+        height = f.v[f.new[at], 2].min() - shift[2] + sole / 1000
+        assert 0.010 <= height <= 0.015
+
+
 def test_the_feet_point_down_while_trousers_are_sewn_and_the_body_stays_where_it_is(people):
     person = people[0] if isinstance(people, (list, tuple)) else next(iter(people.values()))
     hips, sole = person.J["hips"], lambda v: v[:, 2].min()
@@ -569,7 +588,7 @@ def test_collar_on_a_round_neck():
 def test_suit_asks_for_the_shirt_and_leather_shoes(monkeypatch, people):
     from geosky import cli
     asked = []
-    monkeypatch.setattr(cli, "run_blender", lambda cmd, args, **kw: asked.append(args["shoes"]) or {})
+    monkeypatch.setattr(cli, "run_blender", lambda cmd, args, **kw: asked.append(args["shoes"]["model"]) or {})
     monkeypatch.setattr(dressing, "find", lambda *a, **kw: "kept")
     monkeypatch.setattr(dressing, "wear", lambda *a, **kw: asked.append((kw["what"], kw["shoes"])) or "kept")
     assert cli.main(["person", "woman", "--clothes", "suit"]) == 0
@@ -632,3 +651,25 @@ def test_lapels_mirror_and_clear_the_front():
         air = (chest(x, z)[:, 1] - y) / np.sqrt(1 + 4 * x ** 2) - 0.00208
         assert blade.any() and np.all((air[blade] > 0.002) & (air[blade] < 0.003))
     np.testing.assert_allclose(*pair, atol=1e-10)
+
+
+def test_dyes_follow_the_seed_and_stay_out_of_the_wardrobe(monkeypatch, people):
+    from geosky import cli
+    from geosky.people.dressing.colors import choose, DYES
+    for outfit in dressing.wardrobe.OUTFITS:
+        choices = [choose(outfit, seed) for seed in range(24)]
+        assert choices == [choose(outfit, seed) for seed in range(24)]
+        assert len({str(c) for c, _ in choices}) >= 4
+    keys, drawn = [], []
+    def wear(identity, turns, what, shoes):
+        keys.append(dressing.key(identity, turns, what, code="same", **dressing.in_shoes(shoes)))
+        return "kept"
+    monkeypatch.setattr(dressing, "find", lambda *a, **kw: "kept")
+    monkeypatch.setattr(dressing, "wear", wear)
+    monkeypatch.setattr(cli, "run_blender", lambda cmd, args, **kw: drawn.append((args["clothes_colors"], args["shoes"]["color"])) or {})
+    for palette in ("navy", '{"shirt":"stripe","jacket":"gray","shoes":"tan"}'):
+        assert cli.main(["person", "man", "--clothes", "suit", "--colors", palette]) == 0
+    assert keys[0] == keys[1]
+    assert drawn[0][0]["tailored"]["color"] == DYES["navy"]
+    cloth, upper = drawn[1]
+    assert cloth["shirt"]["stripe"] and cloth["jacket"]["color"] == DYES["gray"] and upper == DYES["tan"]
