@@ -17,6 +17,13 @@ the same cloud comes back slightly later in its life, so a timelapse is a loop o
 Its shape comes from :mod:`geosky.sky.evolution`. :func:`bake` writes the shape of a later frame
 while the current one renders. A cloud without a time is still and looks as it always did.
 
+A large one that should hold up across the whole picture wants a fine grid and the options for it::
+
+    {"preset": "mediocris", "time": 24.0, "resolution": 700, "lobe_spread": 1, "cauliflower": true, "torn_edges": true, "broken_base": true}
+
+Behind it, ``broken_layer`` makes a broken bank near the skyline and the last scraps of older clouds high up, and
+``visibility`` with ``sky_haze`` lets all of them fade into the sky of the scene with distance.
+
 A sheet (:mod:`geosky.sky.sheet`, presets ``altostratus`` and ``cirrostratus``) is soft on every side and
 made to be flown through. Its ``time`` lets it drift and slide over itself; see "A camera inside a sheet".
 
@@ -92,7 +99,8 @@ from . import evolution, sheet, shell
 # Raise this when density.py changes shape, so that old cache files are not reused.
 SHAPE_VERSION = 7
 # The same for evolution.py, which makes clouds that have a ``time``.
-LIFE_VERSION = 16
+LIFE_VERSION, LAYER_VERSION = 16, 1
+LIFE_OPTIONS = {"lobe_spread": 0.0, "cauliflower": False, "torn_edges": False, "broken_base": False, "fold_mist": 0.03, "fold_limit": None}
 # And for sheet.py, which makes the soft layered sheets, and shell.py, which puts clouds around a ball.
 SHEET_VERSION, SHELL_VERSION = 1, 2
 KINDS = ("heap", "field", "layer", "cirrus", "sheet", "shell")
@@ -151,6 +159,12 @@ class CloudParams(ParamSet):
     drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Of a sheet only the pattern moves, through an area that stays where position puts it; 5 to 20 is right there. The clouds of a shell go around the ball toward the east, whatever wind_azimuth says; there 0.0001 goes once around a ball of 1 m in about nine hours, and a film takes half a minute or more from frame to frame. For a heap leave it at 0, or very small, to keep the cloud in the picture.", "life")
     scud: float = P(0.5, 0.0, 1.0, "How ragged and mottled the underside is, and how many loose shreds hang under it. 0 leaves a smooth plate, 1 is an unsettled base. The base stays at one height. For a cloud with a time.", "life")
     lobe_spread: float = P(0.0, 0.0, 1.0, "How much the bulges of a heap differ in size. 0 gives bulges of much the same size, 1 a few broad heads and many small ones that break the outline. For a cloud with a time.", "life")
+    cauliflower: bool = P(False, doc="Cover the heads that are rising with billows on billows, each size half as wide as the one before, down to three voxels across. Heads that dry out and the side away from the wind stay smoother. Use it for a large cloud seen in full and give it a fine grid, a resolution of 400 to 700. For a heap with a time.", group="life")
+    torn_edges: bool = P(False, doc="Let the cloud come apart where it dries, on old turrets, on the side away from the wind and low on its flanks: the edge breaks up into short tufts with clear air between them. For a heap with a time.", group="life")
+    broken_base: bool = P(False, doc="Break up the underside: it is closed where updrafts feed it, opens between them and toward the sides, and thickens gradually from below. A camera that looks along the base no longer sees a flat plate. For a heap with a time.", group="life")
+    fold_mist: float = P(0.03, 0.0, 1.0, "With cauliflower or torn_edges: how much thin mist fills the deep, narrow folds between the heads, as a share of the density around them. 0.03 leaves them dark, 0.1 lets a little light into them, 1 fills them up.", "life")
+    fold_limit: list | None = P(None, doc="Keep one fold on the front of the cloud, its side toward -y, from getting so deep that it shows as a black hole. Three numbers: the turret to the left of it, the shoulder to the right of it, and the depth in meters to leave, about a fortieth of the cloud's size. Both are counted by birth from the start of the cloud: turret n comes up about n * turret_life / towers minutes into its life and shoulder n about n * 0.19 * turret_life / towers minutes. Empty for none. For a heap with a time.", group="life")
+    broken_layer: str = P("none", doc="Make something else of a heap with a time. bank: a low broken bank of many small clouds with clear lanes between them, for the distance; give it a size that is much wider than deep. remnants: only the last thin scraps near the top of a cloud whose updrafts have died; give it an optical_depth of 2 or 3. Of the other settings only the size, resolution, time and wind_azimuth then shape it.", group="life", choices=("none", "bank", "remnants"))
 
     # ------------------------------------------------------------------- sheet
     veils: int = P(7, 1, 24, "Number of thin veils a sheet or shell is made of, one above the other. 3 or 4 leaves each one visible, 7 gives a body with depth, 12 and more average out to an even white. A thicker sheet can take more: about one for every 100 m. A shell wants 2 to 4.", "sheet")
@@ -162,6 +176,7 @@ class CloudParams(ParamSet):
 
     # -------------------------------------------------------------------- light
     visibility: float = P(120000.0, 0.0, 1000000.0, "Distance in meters at which haze has hidden a cloud. Far clouds take on the color of the sky near the horizon. 120000 is a clean, dry day, 40000 a hazy one. 0 switches haze off, which renders faster and is right for close shots.", "light")
+    sky_haze: bool = P(False, doc="With visibility: take the color of the haze from the sky of the scene itself, just above the horizon behind the cloud, and not from a table for clear air. Far clouds then match a sky with other air, dust or ozone. Rendering takes longer, up to several times.", group="light")
     fade: float = P(0.0, 0.0, 1000000.0, "Sheet: distance in meters from the camera at which the cloud has thinned away to a fiftieth. It takes the place of visibility. A thin sheet that runs on to the horizon melts into whatever sky is behind it, where haze would end in a line of a slightly different color. A thick sheet turns transparent in the distance, so leave it at 0 there.", "light")
     light_bounces: int = P(24, 2, 256, "Times light may scatter inside the cloud. 12 is a quick look with darker hollows, 24 the normal setting, 64 the softest and brightest, at about twice the render time.", "light")
     silver_lining: float = P(0.5, 0.0, 0.8, "Share of the light that droplets send straight on instead of scattering it around. It makes the bright rim of a cloud that stands in front of the sun. With the sun beside or behind the camera the picture hardly depends on it, and 0 renders about twice as fast; the density is adjusted so that the cloud stays as opaque and as bright.", "light")
@@ -278,6 +293,8 @@ def params_from_spec(spec: dict) -> CloudParams:
             raise ValueError(f"{key} needs three numbers, got {values[key]}")
     if min(values["size"]) <= 0:
         raise ValueError(f"size must be positive, got {values['size']}")
+    if values.get("fold_limit") is not None and len(values["fold_limit"]) != 3:
+        raise ValueError(f"fold_limit needs three numbers, got {values['fold_limit']}")
     return CloudParams.from_dict(values)
 
 
@@ -370,14 +387,15 @@ def _cached_volume(name: str, folder: str, make, settings: dict):
 # ----------------------------------------------------------------------------------- material
 
 
-def cloud_material(name: str, extinction: float, visibility: float = 0.0, forward: float = FORWARD_SHARE, fade: float = 0.0):
+def cloud_material(name: str, extinction: float, visibility: float = 0.0, forward: float = FORWARD_SHARE, fade: float = 0.0,
+                   sky_haze: bool = False):
     """The cloud material. ``extinction`` is the scattering coefficient per meter at density 1.
 
     With ``visibility`` above 0, haze between the camera and the cloud is added inside the
     material: what the camera sees of the cloud is dimmed with distance and replaced by the color
     of the sky just above the horizon. Only camera rays see this, so it does not change how light
     moves through the cloud. The extra nodes make a render 1.3 to 1.9 times slower, so switch haze
-    off (0) for close shots.
+    off (0) for close shots. ``sky_haze`` reads that color from the sky of the scene, which is slower still.
 
     ``fade`` above 0 does something simpler in place of that haze: the camera sees the cloud thinner with distance, down to
     a fiftieth at that many meters, and the sky behind it shows through. Light still meets the whole cloud.
@@ -452,7 +470,7 @@ def cloud_material(name: str, extinction: float, visibility: float = 0.0, forwar
             link(shown, lobe.inputs["Color"])
         haze = new("ShaderNodeEmission")
         link(math_node("MULTIPLY", sigma, hidden), haze.inputs["Strength"])
-        _horizon_glow(nt, haze.inputs["Color"])
+        (_sky_glow if sky_haze else _horizon_glow)(mat, haze.inputs["Color"])
         # Cycles skips the side of a mix that has no weight, so other rays never work out the color.
         pick = new("ShaderNodeMixShader")
         link(direct, pick.inputs["Fac"])
@@ -493,7 +511,23 @@ def horizon_radiance(sun_elevation: float) -> np.ndarray:
     return np.array(row).reshape(-1, 3)
 
 
-def _horizon_glow(nt, color_socket) -> None:
+def _sky_glow(mat, color_socket) -> None:
+    """Feed ``color_socket`` with the scene's own sky four degrees above the horizon in the viewing direction."""
+    from ..ground.terrain_material import sky_settings
+    from ..ground.terrain_nodes import Graph
+
+    settings = sky_settings()
+    if settings is None:                            # no sky has been set
+        return _horizon_glow(mat, color_socket)
+    g = Graph(mat, keep=True)
+    sky = g.node("ShaderNodeTexSky", **settings["sky"])
+    sky.sun_disc = False
+    level = g.vector("NORMALIZE", g.vector("MULTIPLY", g.geometry("Incoming"), (-1.0, -1.0, 0.0)))
+    g.plug(sky.inputs["Vector"], g.vector("NORMALIZE", g.vector("ADD", level, (0.0, 0.0, math.tan(math.radians(4.0))))))
+    g.plug(color_socket, g.vector("SCALE", sky.outputs[0], scale=settings["strength"]))
+
+
+def _horizon_glow(mat, color_socket) -> None:
     """Feed ``color_socket`` with the sky just above the horizon in the viewing direction, so that
     haze is bright toward the sun and blue away from it, like the sky behind it.
 
@@ -508,6 +542,7 @@ def _horizon_glow(nt, color_socket) -> None:
     world = bpy.context.scene.world
     nodes = world.node_tree.nodes if world and world.node_tree else []
     strength = next((n.inputs["Strength"].default_value for n in nodes if n.type == "BACKGROUND"), scenery.SKY_GAIN)
+    nt = mat.node_tree
     colors = horizon_radiance(float(info["sun_elevation"])) * strength
     peak = float(colors.max())
     new, link = nt.nodes.new, nt.links.new
@@ -599,7 +634,7 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
     collection = collection or bpy.context.scene.collection
     folder = cache_folder(p)
     material = cloud_material(f"cloud_{p.kind}", p.optical_depth / p.size[2], p.visibility, p.silver_lining,
-                              p.fade if p.kind == "sheet" else 0.0)
+                              p.fade if p.kind == "sheet" else 0.0, p.sky_haze)
     objects, volumes, count = {"heap": _build_heap, "field": _build_field, "layer": _build_layer,
                                "cirrus": _build_cirrus, "sheet": _build_sheet, "shell": _build_shell}[p.kind](p, seed, collection, folder, material)
     prepare_render(p.light_bounces, is_flat(p))
@@ -649,10 +684,15 @@ def _living_shape(p, seed: int) -> tuple:
     settings = _heap_settings(p, p.size, p.resolution, seed)
     settings.pop("anvil")
     wind = math.radians(p.wind_azimuth - p.rotation)
+    if p.broken_layer != "none":
+        settings = dict(size=p.size, resolution=p.resolution, seed=seed, time=round(p.time, 4), wind=[math.sin(wind), math.cos(wind)],
+                        remnants=p.broken_layer == "remnants")
+        return "broken_layer", lambda: _one_cloud(evolution.broken_layer, settings), {**settings, "version": LAYER_VERSION}
     settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
                     turnover=p.turnover, scud=p.scud, wind=[math.sin(wind), math.cos(wind)])
-    if p.lobe_spread:
-        settings["lobe_spread"] = p.lobe_spread           # left out at 0, so that clouds kept in a cache are still found
+    for name, usual in LIFE_OPTIONS.items():
+        if getattr(p, name) != usual:                     # left out otherwise, so that clouds kept in a cache are still found
+            settings[name] = getattr(p, name)
     return "living_cumulus", lambda: _one_cloud(evolution.living_cloud, settings), {**settings, "version": LIFE_VERSION}
 
 
@@ -792,7 +832,7 @@ def _build_field(p, seed, collection, folder, material):
         # Coarse voxels cannot show an edge sharper than themselves, so the far part can be thinner,
         # which renders faster and looks the same.
         volume.materials.append(material if near else cloud_material("cloud_far", 0.4 * p.optical_depth / p.size[2],
-                                                                     p.visibility, p.silver_lining))
+                                                                     p.visibility, p.silver_lining, sky_haze=p.sky_haze))
         objects.append((_place(volume.name, volume, collection, p.position, p.rotation), facts))
         volumes.append(facts)
     return objects, volumes, len(spots)

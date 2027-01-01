@@ -31,11 +31,15 @@ How that is built here
    crease between two bulges the pieces are mixed, so there is no seam where one takes over. The
    noise itself also changes slowly: feature points of the Worley noise circle inside their
    cells, and the gradients of the Perlin noise rotate (Perlin and Neyret, "Flow noise",
-   SIGGRAPH technical sketches 2001). Smaller octaves change faster.
+   SIGGRAPH technical sketches 2001). Smaller octaves change faster. With ``cauliflower`` that skin
+   carries billows that ride on billows, half as wide from one size to the next.
 4. Wind that grows with height leans the thermals over as they climb. New ones start on the upwind
    side, so the cloud grows there and frays downwind. Shearing the cloud's top downwind and moving
    its noise upward over time is also how real-time cloud renderers animate a still cloud
    (Schneider, "Real-time volumetric cloudscapes", GPU Pro 7, 2016).
+5. On request the cloud comes apart where it dries: ``torn_edges`` leaves tufts where a turret is old
+   or the wind blows over the far side, and ``broken_base`` leaves gaps between the feet of the
+   updrafts. :func:`broken_layer` is what remains when a cloud has no updrafts of its own any more.
 
 Times are in minutes, lengths in meters, wind speeds in meters per second.
 """
@@ -255,6 +259,12 @@ def footprint(c: Climate, minutes):
     return (0.55 + 0.45 * smoothstep(x, -0.1, 0.5)) * (1.0 - 0.45 * smoothstep(x, 0.75, 1.0))
 
 
+def column_key(family: int, number: int) -> int:
+    """The key of the head of a thermal: of turret ``number`` (family 1) or shoulder ``number`` (family 2), counted in the
+    order of their births from the start of the cloud. The stages of its column below it have the keys that follow."""
+    return family * 10_000_000 + (int(number) + 5000) * 64
+
+
 def thermals(c: Climate, minutes: float) -> Bulges:
     """The columns of all thermals alive at one moment.
 
@@ -321,7 +331,7 @@ def thermals(c: Climate, minutes: float) -> Bulges:
             n = stages[i]
             q = np.arange(n, -1, -1) / n if family == 1 else np.array([1.0, 0.0])
             number = np.arange(len(q))
-            name = np.int64(family * 10_000_000 + (int(k[i]) + 5000) * 64) + number
+            name = np.int64(column_key(family, k[i])) + number
             z = start_z[i] + (head_z[i] - start_z[i]) * q
             swing = (np.stack([draw(c.seed, name, 7), draw(c.seed, name, 8)], 1) - 0.5) * (0.55 * size[i] * (q < 1))[:, None]
             up_z = np.maximum(z, 0.0)[:, None]
@@ -337,12 +347,14 @@ def thermals(c: Climate, minutes: float) -> Bulges:
     return Bulges(*(np.concatenate(columns) for columns in zip(*parts)))
 
 
-def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: float, spread: float = 0.0) -> tuple[Bulges, np.ndarray]:
+def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: float, spread: float = 0.0,
+         tangent=None) -> tuple[Bulges, np.ndarray]:
     """Bulges carried by the skin of ``parents``, and the local axes of each (n, 3, 3).
 
     Every parent has ``slots`` places. The bulge in a place travels from the top of the parent
     outward to ``reach`` degrees and is then replaced by a new one, which starts from nothing at the
-    top. ``turns`` is the number of replacements for each time the parent's own skin is renewed.
+    top. ``turns`` is the number of replacements for each time the parent's own skin is renewed. ``tangent``
+    is a direction along the skin for each parent that turns with it, to count the places from.
     ``ratio`` holds the smallest and largest size against the parent, and ``spread`` (0 to 1) moves them apart.
     """
     n = len(parents)
@@ -362,7 +374,11 @@ def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: flo
     share = 1.0 / (1.0 / lo + draw(seed, key, slot, lap, 24) * (1.0 / hi - 1.0 / lo))
 
     up = parents.up[owner]
-    side = np.cross(up, np.where(np.abs(up[:, 2:]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]]))
+    if tangent is None:
+        side = np.cross(up, np.where(np.abs(up[:, 2:]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]]))
+    else:
+        # Compass directions will not do for a parent that tips over: as it passes the level, all its bulges would jump.
+        side = tangent[owner]
     side /= np.linalg.norm(side, axis=1, keepdims=True)
     front = np.cross(up, side)
     outward = side * np.cos(around)[:, None] + front * np.sin(around)[:, None]
@@ -436,12 +452,49 @@ def splat(bulges: Bulges, grid: Grid, reach: float) -> tuple[list, list]:
 # ------------------------------------------------------------------------------------- cloud
 
 
+def broken_layer(size, resolution: int, seed: int, *, time: float, wind, remnants: bool) -> tuple[np.ndarray, Grid]:
+    """Density of a cloud without updrafts of its own, its base at z = 0: a bank with clear lanes through it or, with
+    ``remnants``, the last scraps of one.
+
+    Scraps are left near the old tops only, so that grid begins higher up.
+    """
+    width, depth, height = size
+    voxel = max(size) / resolution
+    start = 0.40 if remnants else 0.0
+    lo = np.floor(np.array([-0.5 * width, -0.5 * depth, start * height]) / voxel)
+    hi = np.ceil(np.array([0.5 * width, 0.5 * depth, height]) / voxel)
+    grid = Grid((voxel * lo).astype(np.float32), voxel, tuple(int(n) for n in hi - lo + 1))
+    x, y, z = grid.axes()
+    pts = _lattice(x, y, z)
+    u, v, h = pts[:, 0] / width, pts[:, 1] / depth, pts[:, 2] / height
+    edge = 1.0 - smoothstep(4.0 * (u * u + v * v), 0.35, 1.0)
+    # The bank drifts as a whole. Seen from it, the faster air higher up pulls the clouds apart, outline and curls alike.
+    air = pts.copy()
+    air[:, :2] -= (60.0 * time * 0.46 * h[:, None]) * np.asarray(wind, np.float32)
+    cell = max(0.19 * width, 24 * voxel)
+    plan = air.copy()
+    plan[:, 2] = 0.0
+    lift = Fbm(seed + 80, cell, 3, time, 73.0, 0.55)(plan)
+    cell = max(0.34 * depth, 12 * voxel)
+    patches = Fbm(seed + 81, cell, 3, time, 39.0, 0.64, (1.5, 1.0, 0.85))(air)
+    if remnants:
+        centre = 0.72 + 0.10 * np.tanh(lift)
+        fade = 1.0 - smoothstep(np.abs(h - centre), 0.0, 0.17)
+        wet = smoothstep(patches + 0.48 * lift, 0.40, 2.45)
+    else:
+        top = 0.49 + 0.29 * np.tanh(0.9 * lift) + 0.10 * np.tanh(patches)
+        fade = smoothstep(h, 0.0, 0.20) * smoothstep(top - h, 0.0, 0.14)
+        wet = smoothstep(patches + 0.90 * lift, -0.30, 1.85)
+    return trim((edge * fade * wet).reshape(grid.shape), grid)
+
+
 def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: float = 45.0, turret_life: float = 14.0,
                  shear: float = 0.5, turnover: float = 1.0, wind=(1.0, 0.0), towers: int = 7, dome: float = 0.6,
                  lean=(0.0, 0.0), lumps: float = 1.0, puffiness: float = 1.0, billow_size: float = 0.16,
                  edge_softness: float = 0.3, wispiness: float = 0.35, base_flatness: float = 0.85,
                  base_water: float = 0.45, unevenness: float = 0.35, scud: float = 0.5,
-                 lobe_spread: float = 0.0) -> tuple[np.ndarray, Grid]:
+                 lobe_spread: float = 0.0, cauliflower: bool = False, torn_edges: bool = False,
+                 broken_base: bool = False, fold_mist: float = 0.03, fold_limit=None) -> tuple[np.ndarray, Grid]:
     """Density (about 0 to 1) of a cumulus cloud ``time`` minutes into its life, its base at z = 0.
 
     ``size`` is width, depth and height at maturity, in meters. ``resolution`` counts voxels along
@@ -460,7 +513,8 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
     heads, head_axes = ride(columns, seed + 1, max(1, round(15 * lumps)), (0.34, 0.62), 118.0, 1.0, lobe_spread)
     # Bulges that have slid down to the base evaporate; cut in half by it they would stick out as horns.
     heads.radius *= smoothstep(heads.center[:, 2], -0.02 * scale, 0.10 * scale)
-    knobs, knob_axes = ride(heads, seed + 2, max(1, round(13 * lumps)), (0.24, 0.52), 105.0, 1.6, lobe_spread)
+    tangent = head_axes[:, 1] if cauliflower or torn_edges else None
+    knobs, knob_axes = ride(heads, seed + 2, max(1, round(13 * lumps)), (0.24, 0.52), 105.0, 1.6, lobe_spread, tangent)
     knobs.radius *= smoothstep(knobs.center[:, 2], -0.02 * scale, 0.10 * scale)
     everything = Bulges(*(np.concatenate(parts) for parts in zip(*(
         [getattr(b, f) for f in ("center", "radius", "up", "turned", "key", "dry")] for b in (columns, heads, knobs)))))
@@ -496,11 +550,12 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
 
     near, owners = splat(everything, half, reach)
     dry_grid = _dryness(columns, wide, 0.10 * scale)
+    supply = _supply(columns, half, seed, scale) if broken_base else None
 
     late = float(smoothstep(np.float64(minutes / lifetime), 0.62, 1.0))
     skin = _Skin(everything, axes, near, owners, dry_grid, grid, half, wide, foot, seed, minutes, scale, billow, voxel,
                   h, reach, lifetime, tuple(wind), puffiness, edge_softness, wispiness, base_flatness, base_water,
-                  unevenness, late, scud)
+                  unevenness, late, scud, cauliflower, torn_edges, float(vigor(climate, minutes)), supply)
 
     # Work through the box in bricks and skip those with no cloud near them.
     low = near[0]
@@ -522,12 +577,94 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
 
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(fill, bricks))
-    fill_pits(out, voxel, (0.35 * billow, 0.17 * billow))
-    return trim(np.clip(out, 0.0, 2.0), grid)
+    share = None
+    if cauliflower or torn_edges or broken_base:
+        del skin, near, owners, low, part                  # eight arrays of half the size, before the next one of full size
+        # Only a little of the mist goes into the folds here. Filled to the brim, they would join the small billows and
+        # bridge the gaps between the shreds.
+        share, height = np.ones(grid.shape[2], np.float32), grid.axes()[2] / scale
+        if cauliflower or torn_edges:
+            share -= 0.97 * smoothstep(height, 0.045, 0.16)
+            if fold_mist != 0.03:
+                share += (fold_mist - 0.03) * smoothstep(height, 0.14, 0.16)
+        if broken_base or torn_edges:
+            share *= smoothstep(height, 0.04, 0.14)
+    fill_pits(out, voxel, (0.35 * billow, 0.17 * billow), share)
+    if fold_limit is not None:
+        tower, shoulder, depth = fold_limit
+        _raise_floor(out, grid, columns, scale, column_key(1, tower), column_key(2, shoulder), depth)
+    return trim(np.clip(out, 0.0, 2.0, out=out), grid)
 
 
-def fill_pits(density: np.ndarray, voxel: float, radii) -> None:
+def _raise_floor(density, grid, columns, scale, tower: int, shoulder: int, depth: float) -> None:
+    """Fill the fold between two heads, a ``tower`` on the left and a lower ``shoulder`` on the right, until it is ``depth``
+    meters deep, in place. The heads are given by their keys and the fold is seen from the front, along +Y.
+
+    Light finds no way out of a fold some hundreds of meters deep, and it shows as a black hole. The filling follows the two
+    heads, so it moves with the cloud, and it comes and goes with them.
+    """
+    left, right = (np.flatnonzero(columns.key == key) for key in (tower, shoulder))
+    if not len(left) or not len(right):
+        return
+    left, right = left[0], right[0]
+    # It starts as the tower rises past the shoulder and is gone before the shoulder dries up.
+    strength = smoothstep(columns.center[left, 2] / scale, 0.16, 0.31)
+    strength *= smoothstep(columns.radius[right] / scale, 0.02, 0.063)
+    if strength == 0.0:
+        return
+    cx, cy, cz = 0.25 * columns.center[left] + 0.75 * columns.center[right]
+    voxel = grid.voxel
+    x, y, z = grid.axes()
+    # with room for the two walls and for averaging over them
+    across = slice(*np.searchsorted(x, (cx - 0.24 * scale, cx + 0.24 * scale)))
+    up = slice(*np.searchsorted(z, (cz - 0.25 * scale, cz + 0.25 * scale)))
+    part = density[across, :, up]
+    span = max(1, round(0.08 * scale / voxel))
+    drop = max(1, round(0.04 * scale / voxel))
+    if len(part) <= 2 * span or part.shape[2] <= 2 * drop:
+        return
+
+    # How far one sees in. Adding up the light that is left, and not looking for the first voxel with cloud in it, lets
+    # the depth change smoothly as a thin shred crosses the opening. Mist does not count, and cloud hides what is
+    # behind it within a two-hundredth of the cloud's size.
+    water = np.maximum(part - 0.10, 0.0)
+    np.cumsum(water, axis=1, out=water)
+    water *= voxel / (0.005 * scale)
+    backed = smoothstep(water[:, -1, :], 5.0, 12.0)
+    front = y[0] + voxel * (np.exp(-water).sum(axis=1) + 0.5)
+    # The mouth of the fold lies between the high wall on the left and the shoulder on the right, small bulges averaged
+    # out. Where one sees through between them there is no floor to raise.
+    wall = _blur(front, 0.016 * scale / voxel)
+    middle = np.s_[span:-span, drop:-drop]
+    high = np.s_[:-2 * span, 2 * drop:]
+    low = np.s_[2 * span:, :-2 * drop]
+    lip = 0.5 * (wall[high] + wall[low])
+    excess = front[middle] - lip - depth
+    backed = backed[middle] * backed[high] * backed[low]
+    u = (x[across][span:-span] - cx) / (0.097 * scale)
+    v = (z[up][drop:-drop] - cz) / (0.153 * scale)
+    inside = 1.0 - smoothstep(u[:, None] ** 2 + v[None, :] ** 2, 0.32, 1.0)
+    along = (front[middle] - cy) / scale
+    inside *= smoothstep(along, -0.27, -0.18) * (1.0 - smoothstep(along, 0.10, 0.18))
+
+    # The floor moves by what is too deep and no more, and by less toward the sides, so that no lid forms over the mouth.
+    lift = strength * inside * backed * np.maximum(excess, 0.0) * smoothstep(excess, 0.0, 0.015 * scale)
+    i, k = np.nonzero(lift > 0.0)
+    if not len(i):
+        return
+    rise = lift[i, k, None]
+    i += span
+    k += drop
+    below = y[None, :] - front[i, k, None]
+    skin = max(2.0 * voxel, 0.007 * scale)
+    fill = 0.76 * smoothstep(below + rise, -skin, skin) * smoothstep(rise, 0.0, 2.0 * skin)
+    fill *= 1.0 - smoothstep(water[i, :, k], 3.0, 6.0)
+    part[i, :, k] = np.maximum(part[i, :, k], fill)
+
+
+def fill_pits(density: np.ndarray, voxel: float, radii, share=None) -> None:
     """Fill holes and slits about as wide as one of the ``radii`` (meters) with thin cloud, in place.
+    ``share`` says for each level how much of it to add, 0 to 1.
 
     The skin noise can dig a pit, and three bulges can leave one between them. Hardly any light finds
     its way in and out, so they show as dark specks on a sunlit cloud. In a real cumulus such a gap is
@@ -542,6 +679,8 @@ def fill_pits(density: np.ndarray, voxel: float, radii) -> None:
     for radius in radii:
         cloud, water = (_blur(f, radius / (step * voxel)) for f in fields)
         np.maximum(mist, smoothstep(cloud, 0.70, 0.84) * water / np.maximum(cloud, 1e-3), out=mist)
+    if share is not None:
+        mist *= share[::step]
 
     def slab(i: int) -> None:
         part = density[i * step:(i + 1) * step + (i == len(mist) - 2)]
@@ -573,7 +712,7 @@ def _blur(field: np.ndarray, sigma: float) -> np.ndarray:
     n = max(1, math.ceil(2.5 * sigma))
     weights = np.exp(-0.5 * (np.arange(-n, n + 1) / sigma) ** 2)
     weights = (weights / weights.sum()).astype(np.float32)
-    for axis in range(3):
+    for axis in range(field.ndim):
         field = np.moveaxis(field, axis, 0)
         out = np.zeros_like(field)
         for shift, weight in zip(range(-n, n + 1), weights):
@@ -596,6 +735,22 @@ def _dryness(columns: Bulges, grid: Grid, blur: float) -> np.ndarray:
     return dried / total
 
 
+def _supply(columns: Bulges, grid: Grid, seed: int, scale: float) -> np.ndarray:
+    """How much moist air comes up through the base at each place, 0 to 1. Every thermal has a strength of its own for life."""
+    x, y, _ = grid.axes()
+    wet = np.zeros(grid.shape[:2], np.float32)
+    # The stages of one column have keys that differ in the last six bits only.
+    strength = (0.60 + 0.40 * draw(seed, columns.key // 64, 91)) * (1.0 - 0.80 * columns.dry)
+    for (cx, cy, cz), r, feed in zip(columns.center, columns.radius, strength):
+        # It begins as the column comes up through the base, and ends with the column's width.
+        reach = r + 0.03 * scale
+        amount = feed * smoothstep((r + cz) / scale, 0.0, 0.08) * smoothstep(r / scale, 0.0, 0.08)
+        if abs(cz) < reach and amount > 0.0:
+            d2 = ((x - cx)[:, None] ** 2 + (y - cy)[None, :] ** 2 + cz ** 2) / reach ** 2
+            np.maximum(wet, amount * (1.0 - smoothstep(d2, 0.16, 1.0)), out=wet)
+    return wet
+
+
 class _Skin:
     """Works out the density brick by brick. Holds everything a brick needs, so that threads can share it.
 
@@ -604,7 +759,8 @@ class _Skin:
     """
 
     def __init__(self, bulges, axes, near, owners, dry, grid, half, wide, foot, seed, minutes, scale, billow, voxel, height,
-                 reach, lifetime, wind, puffiness, edge_softness, wispiness, base_flatness, base_water, unevenness, late, scud):
+                 reach, lifetime, wind, puffiness, edge_softness, wispiness, base_flatness, base_water, unevenness, late, scud,
+                 cauliflower, torn_edges, growth, supply):
         self.__dict__.update({k: v for k, v in locals().items() if k != "self"})
         self.center = bulges.center.astype(np.float32)
         self.radius = bulges.radius.astype(np.float32)
@@ -616,12 +772,23 @@ class _Skin:
                 lambda: Fbm(seed + 64, 0.45 * scale, 2, minutes, 60.0),
                 lambda: Fbm(seed + 65, 0.17 * scale, 4, minutes, 16.0, 0.6),
                 lambda: Fbm(seed + 66, 0.20 * scale, 5, minutes, 14.0, 0.62, (1.7, 1.7, 0.8))]
-        jobs += [lambda m=m: moving_worley(seed + 50 + m, round(minutes / (18.0 * 2 ** (-2 * m / 3)), 5)) for m in range(5)]
+        period = 30.0 if cauliflower else 18.0
+        jobs += [lambda m=m: moving_worley(seed + 50 + m, round(minutes / (period * 2 ** (-2 * m / 3)), 5)) for m in range(5)]
         # One octave each, so that they can be made side by side.
         with ThreadPoolExecutor(WORKERS) as pool:
             fibers = pool.submit(Fbm, seed + 63, 0.24 * scale, 5, minutes, 14.0, 0.65, (1.6, 1.6, 0.8))
             self.shape_noise, self.patches, self.water, self.roll, self.outline, self.mottle, self.shreds, *self.lumps = pool.map(lambda job: job(), jobs)
             self.fibers = fibers.result()
+        if cauliflower:
+            # These billows are counted in meters from the tip of their bulge, so they keep their size while it grows.
+            self.up = bulges.up.astype(np.float32)
+            self.tip = self.center + self.up * self.radius[:, None]
+            self.pitch = max(0.13 * scale, 48.0 * voxel)
+        if torn_edges:
+            self.curl = Fbm(seed + 71, 0.16 * scale, 2, minutes, 27.0, 0.55)
+            self.tufts = Fbm(seed + 72, max(0.06 * scale, 15 * voxel), 3, minutes, 17.0, 0.68, (1.18, 1.0, 0.95))
+            self.trails = Fbm(seed + 73, max(0.033 * scale, 10 * voxel), 2, minutes, 13.0, 0.58, (1.25, 1.0, 0.9))
+            self.gaps = Fbm(seed + 74, max(0.046 * scale, 10 * voxel), 2, minutes, 19.0, 0.58)
 
     def brick(self, cut) -> np.ndarray:
         """Density in one box of the grid, given as three slices that start at even indices."""
@@ -651,6 +818,17 @@ class _Skin:
             return np.zeros(size, np.float32)
         floor = base * (0.04 + 0.05 * (1.2 - self.base_flatness) * self.roll(flat).reshape(*shape[:2], 1)) - z
         floor = floor + np.float32(0.018 * self.scud * scale) * mottle
+        if self.supply is not None:
+            # The cloud between the columns ends before the rim, and there every column has a base to itself.
+            lens += np.float32(0.04 * scale) * rim
+            floor = 0.55 * (floor + z) - z
+            # A little of it stays under the wet middle. Farther out it dries up from below and between the columns.
+            edge = smoothstep(around, 0.12, 0.92)
+            feed = self.supply[coarse[:2]][..., None]
+            gap = 1.0 - smoothstep(feed + 0.16 * mottle, 0.04, 0.78)
+            lens += scale * (0.026 + 0.10 * edge + 0.073 * gap)
+            k_lens = np.float32(0.027 * scale)
+            floor += scale * (0.014 * mottle + 0.072 * gap * (0.4 + 0.6 * edge))
         if floor.min() > k_base + 0.1 * scale:
             return np.zeros(size, np.float32)
         rel_h = np.clip(z / self.height, 0.0, 1.0)
@@ -671,9 +849,27 @@ class _Skin:
         # The middle of the base is where new cloud condenses. Torn, it would show dark holes.
         dry *= 1.0 - (1.0 - smoothstep(z / scale, 0.10, 0.30)) * (1.0 - smoothstep(around, 0.8 - 0.3 * self.scud, 1.2 - 0.3 * self.scud))
 
+        if self.cauliflower or self.torn_edges:
+            # One updraft can have a fresh cap and a skirt that is drying out.
+            above = z / (scale * (0.32 + 0.68 * self.growth))
+            rising = smoothstep(above, 0.05, 0.20) * (1.0 - smoothstep(old, 0.12, 0.65))
+            lee = smoothstep(along, -0.04, 0.55)
+            rising *= 1.0 - 0.65 * lee
+        if self.torn_edges:
+            skirt = smoothstep(around, 0.64, 1.06) * (1.0 - smoothstep(above, 0.06, 0.24))
+            stale = smoothstep(old, 0.08, 0.75) * smoothstep(z / scale, 0.01, 0.14)
+            loss = 1.0 - (1.0 - stale) * (1.0 - lee * (1.0 - 0.55 * rising)) * (1.0 - skirt)
+            loss *= 1.0 - (1.0 - smoothstep(around, 0.48, 0.84)) * (1.0 - smoothstep(z / scale, 0.04, 0.15))
+            # Most of the drying is left to the tufts, which keep their water longer.
+            dry *= 1.0 - 0.25 * loss
+        if self.cauliflower:
+            dry *= 1.0 - 0.95 * rising
         calm = (0.4 + 0.6 * smoothstep(rel_h, 0.0, 0.12)) * (1.0 - 0.6 * dry)
         veil_reach = scale * (0.03 + 0.07 * self.edge_softness)
         wide = 1.3 * self.voxel + scale * (0.010 * self.edge_softness + dry * (0.04 + 0.16 * self.edge_softness))
+        if self.cauliflower:
+            calm = smoothstep(above, 0.05, 0.16) * (0.38 + 0.62 * rising) * (1.0 - 0.6 * dry)
+            wide += rising * (1.05 * self.voxel - wide)
         dist = _smooth_min(first, second, np.float32(0.10 * billow))
         owners = [o[coarse] for o in self.owners]
         spots = np.unravel_index(np.arange(first.size), shape)
@@ -686,7 +882,10 @@ class _Skin:
         # The feet of the thermals and the lens are cut off by the flat base, with a rounded rim.
         x, y, z = (axis[c] for axis, c in zip(self.grid.axes(), cut))
         most = 0.84 * self.puffiness * min(11.0 * self.voxel, 1.7 * billow)     # what the fine billows can add up to
-        spots = np.nonzero((dist < 0.8 * most + veil_reach) & (dist > -(0.9 * most + 1.7 * wide)))
+        if self.cauliflower:
+            spots = np.nonzero((np.abs(dist) < 8.0 * self.voxel) & (calm > 0.0))
+        else:
+            spots = np.nonzero((dist < 0.8 * most + veil_reach) & (dist > -(0.9 * most + 1.7 * wide)))
         pts = np.stack([x[spots[0]], y[spots[1]], z[spots[2]]], axis=1)
         dist[spots] += self._billows(owners, tuple((i + 1) // 2 for i in spots), pts, dist[spots], last[spots],
                                      calm[spots], wide[spots], veil_reach, fine=True)
@@ -710,10 +909,53 @@ class _Skin:
         solid = smoothstep(-(dist + dry * scale * shred) / wide, 0.0, 1.0)
         veil = np.clip(1.0 - np.abs(dist) / veil_reach, 0.0, 1.0) * dry * np.clip(fibers - 0.1, 0.0, 1.5) * 0.12
         value = np.maximum(solid * (1.0 - 0.55 * dry), veil)
+        if self.supply is not None:
+            # The droplets have hardly begun to form at the base. Seen along it, even a few percent of the full density hide the sky.
+            thickness = self.scale * (0.055 + 0.036 * self.growth) * (0.78 + 0.36 * _enlarge(np.broadcast_to(rim, shape), size))
+            value *= smoothstep(-floor / thickness, 0.0, 1.0) ** 2
         if self.scud > 0.0:
             value = np.maximum(value, self._scud(x, y, z, floor))
+        if self.torn_edges:
+            self._tear(value, _enlarge(loss, size), dist, x, y, z)
+        if self.supply is not None:
+            # The same goes for the thin film left in the gaps.
+            thin = _enlarge(1.0 - (1.0 - gap) * (1.0 - 0.48 * edge), (*size[:2], 1))
+            value *= 1.0 - thin * (1.0 - smoothstep(z / scale, 0.025, 0.17))
         # Noise can now and then push the skin past the distance that was worked out; fade it out there.
         return value * water * (1.0 - smoothstep(either, 0.70 * reach, 0.96 * reach))
+
+    def _tear(self, value, loss, dist, x, y, z) -> None:
+        """Break the edge of the cloud into tufts where ``loss`` (0 to 1) says that dry air is getting in, in place."""
+        width = 0.066 * self.scale
+        skin = np.nonzero((loss > 0.0) & (dist > -1.35 * width) & (dist < 1.50 * width))
+        if not len(skin[0]):
+            return
+        # The pattern moves with the air around the cloud, which the wind carries on and which sinks. Wide curls bend it.
+        u, v, w = x[skin[0]], y[skin[1]], z[skin[2]]
+        a, b = self.wind
+        seconds = 60.0 * self.minutes
+        air = np.stack([a * u + b * v - 0.55 * seconds, a * v - b * u, w + 0.32 * seconds], axis=1)
+        curl = self.curl(air)
+        air[:, 1] += 0.32 * width * curl
+        air[:, 2] += 0.24 * width * curl
+        wet = self.tufts(air) + 0.35 * curl
+        d = dist[skin] / width
+        amount = loss[skin] * smoothstep(d, -0.48 - 0.87 * self.growth, -0.05)
+        # Dry air cuts channels into the cloud. What is wet between them is dense at the cloud and runs out to a trace of mist.
+        cut = amount * (1.0 - smoothstep(wet - d, 0.65, 2.0))
+        core = value[skin] * (1.0 - smoothstep(cut, 0.12, 0.95)) ** 2
+        pocket = smoothstep(wet - 0.42 * d, -0.15, 1.65)
+        fringe = amount * (1.0 - smoothstep(d, 0.44, 1.0)) * (0.03 * pocket ** 1.5 + 0.12 * pocket ** 5)
+        # farther out the last thin trails
+        outside = d > 0.12
+        far = d[outside]
+        trails = smoothstep(self.trails(air[outside]) + 0.30 * curl[outside], 0.58, 1.94)
+        trails *= smoothstep(far, 0.12, 0.60) * (1.0 - smoothstep(far, 0.88, 1.50))
+        fringe[outside] += 0.022 * amount[outside] * trails ** 2
+        # clear air between the tufts
+        wet = smoothstep(self.gaps(air), -0.65, 0.78)
+        fringe *= 1.0 - smoothstep(d, -0.14, 0.32) * (1.0 - wet)
+        value[skin] = np.maximum(core, fringe)
 
     def _scud(self, x, y, z, below) -> np.ndarray:
         """Thin shreds that hang from the base in a few places or drift just under it, where moist air
@@ -736,6 +978,34 @@ class _Skin:
         out[spots] = 0.24 * self.scud * shred * fade * float(1.0 - smoothstep(self.minutes / self.lifetime, 0.85, 1.0))
         return out
 
+    def _cascade(self, who, offset, weights, pts, calm, fine: bool) -> np.ndarray:
+        """Billows that ride on billows, out from the skin in meters. Each size is half as wide as the one before and 63
+        percent as high, so the small ones have the steeper sides."""
+        total = np.zeros(len(pts), np.float32)
+        bands = range(3, 5) if fine else range(3)
+        unit = np.float32(TILE / CELLS)
+        for owner, delta, weight in zip(who, offset, weights):
+            rows = np.flatnonzero(weight > 1e-4)
+            if not len(rows):
+                continue
+            w = owner[rows]
+            # Read where the point lies on its bulge, which rises and turns. Which sizes are added does not depend on the
+            # time, so nothing pops when a turret shrinks.
+            frame, tip = self.axes[w], self.tip[w]
+            local = np.einsum("nij,nj->ni", frame, pts[rows] - tip)
+            up = np.einsum("ij,ij->i", delta[rows], self.up[w]) / self.radius[w]
+            gain = weight[rows] * calm[rows] * (0.50 + 0.50 * smoothstep(up, -0.10, 0.85))
+            for k in bands:
+                cell = self.pitch * 2.0 ** -k
+                q = local * np.float32(unit / cell) + self.shift[w]
+                noise = _read(self.lumps[k], q[:, 0], q[:, 1], q[:, 2])
+                # Round heads with steep clefts between them, none of them bottomless. A bulge too small for them has lower ones.
+                relief = (_smooth_min(noise, np.float32(0.70), np.float32(0.22)) - 0.30) / 0.18
+                amplitude = 0.0165 * self.scale * 2.0 ** (-2 * k / 3)
+                fit = np.minimum(self.radius[w] / (0.85 * cell), 1.0)
+                total[rows] += gain * fit * amplitude * relief
+        return total
+
     def _billows(self, owners, spots, pts, dist, last, calm, wide, veil_reach, fine: bool) -> np.ndarray:
         """How far the skin is pushed in (above 0) or out at ``pts``, by the noise that the bulges there
         carry with them. ``spots`` indexes ``owners``. The billows are split by size into two passes,
@@ -746,7 +1016,11 @@ class _Skin:
         first one left out, at the distance ``last``, is as near, the billows fade out.
         """
         total = np.zeros(len(pts), np.float32)
-        near = np.flatnonzero(dist < 1.4 * self.puffiness * self.billow + veil_reach)
+        if self.cauliflower:
+            limit = 8.0 * self.voxel if fine else self.reach
+            near = np.flatnonzero((np.abs(dist) < limit) & (calm > 0.0))
+        else:
+            near = np.flatnonzero(dist < 1.4 * self.puffiness * self.billow + veil_reach)
         if not len(near):
             return total
         spots, pts, dist, calm, soft = tuple(i[near] for i in spots), pts[near], dist[near], calm[near], 1.7 * wide[near]
@@ -760,6 +1034,10 @@ class _Skin:
         weights /= weights.sum(axis=0)
         # A mix of unrelated noises is flatter than each of them; most of that is made up for here.
         weights *= smoothstep(room / reach, 0.0, 0.5) * (weights * weights).sum(axis=0) ** -0.35
+        if self.cauliflower:
+            strength = calm * (1.0 - smoothstep(np.abs(dist) / limit, 0.55, 1.0))
+            total[near] = self._cascade(who, offset, weights, pts, strength, fine)
+            return total
         unit = np.float32(TILE / CELLS)
         mixed = np.zeros(len(near), np.float32)
         for w, o, weight in zip(who, offset, weights):

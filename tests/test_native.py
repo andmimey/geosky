@@ -176,6 +176,9 @@ def test_clouds_are_the_same(monkeypatch):
     both(monkeypatch, lambda: density.heap_cloud(**settings))
     settings.pop("anvil")
     both(monkeypatch, lambda: evolution.living_cloud(**settings, time=20.0, wind=[0.6, 0.8]))
+    large = {"cauliflower": True, "torn_edges": True, "broken_base": True, "fold_limit": [8, 31, 40.0]}
+    both(monkeypatch, lambda: evolution.living_cloud(**settings, time=20.0, wind=[0.6, 0.8], **large))
+    both(monkeypatch, lambda: evolution.broken_layer((5000.0, 1500.0, 700.0), 60, 3, time=20.0, wind=(0.6, 0.8), remnants=False))
     both(monkeypatch, lambda: density.layer_cloud(2500.0, 300.0, 40.0, 3))
     both(monkeypatch, lambda: sheet.sheet_cloud((5000.0, 4000.0, 600.0), [60.0, 25.0, 25.0], 3, time=17.0, ring=(0.0, 1500.0)))
 
