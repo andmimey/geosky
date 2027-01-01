@@ -345,13 +345,14 @@ def defaults(years, look, skin, seed=0):
     if pace:
         defaults["hair"]["brow_balance"] = 1.
     dry = 0.
-    if look == "man" and pace and (years or 25) < 40:
-        # Put most of the colour in the soft border on the skin, little in the sharper film.
+    if look == "man" and pace:
+        # Keep most of the color in the soft border. A full film would undo the fade on older men.
         dry = float(step(years or 25, 40, 28))
-        defaults["skin"]["dry_lips"] = dry
         eyes = defaults["eyes"]
-        eyes["lip_color"] = eyes.get("lip_color", .42) * (1 - .75*dry)
-        eyes["lip_wet"] = eyes.get("lip_wet", 1.) * (1 - .72*dry)
+        eyes["lip_color"] = eyes.get("lip_color", .42) * (.55 - .30*dry)
+        if dry:
+            defaults["skin"]["dry_lips"] = dry
+            eyes["lip_wet"] = eyes.get("lip_wet", 1.) * (1 - .72*dry)
     if look == "man" and pace and "lips" not in values:
         # The film over the lip adds red too. Keep some contrast as both layers fade.
         m = values.get("melanin", .2)

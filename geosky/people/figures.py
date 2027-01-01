@@ -61,15 +61,23 @@ class Baked:
             self.iris[figure[side]] = (step(-r, -0.0068, -0.0052) * (v[:, 1] < pupil[1] + 0.006))[figure[side]]
         self.brow = np.zeros(len(v))
 
-    def colors(self, melanin, params: SkinParams, iris, pigment, red, gray, rows):
+    def colors(self, melanin, params: SkinParams, iris, pigment, red, gray, rows, lip_color=.42):
         """Linear RGB of the skin at the points ``rows``, by the mix of ``skin.make_skin`` without what is smaller than a pixel."""
         m, zones = float(melanin), params.zones
         region = self.mel[rows] - 1.0
         mel = (1.0 + np.minimum(region, 0) + np.maximum(region, 0) * (1 - 0.65 * m)) * m + self.lips[rows] * 0.16 * m
-        blood = (1.0 + self.blood[rows] * zones) * (1 - self.lips[rows]) * params.blood + self.lips[rows] * (2.5 + 0.5 * (1 - m))
+        lip_blood, correction = skin.lip_absorption(params, crowd=True)
+        if correction is None:
+            lip_blood = 2.5 + 0.5 * (1 - m)
+        blood = (1.0 + self.blood[rows] * zones) * (1 - self.lips[rows]) * params.blood + self.lips[rows] * lip_blood
         blood = (np.maximum(blood, 0.15) - 1.0) * (1.0 - 0.7 * m)
         deoxy = self.deoxy[rows] * zones * (0.9 - 0.6 * m)
         out = skin.lab_to_linear(skin.picture_lab(mel)) * np.exp(-(blood[:, None] * skin.A_OXY + deoxy[:, None] * skin.A_DEOXY))
+        if correction is not None:
+            # Mean tint through the lip film in face.py, absent on a distant figure.
+            strength = lip_color * (1 - .35 * np.clip((m - .25) / .65, 0, 1))
+            correction -= np.log(1 - strength * np.array([.14, .37, .37]))
+            out *= np.exp(-self.lips[rows, None] * correction)
         eye = self.eye[rows]
         white = np.array([0.42, 0.38, 0.35])                                               # shaded by lids and lashes
         out[eye] = (white + (0.35 * np.asarray(iris, float) - white) * self.iris[rows][:, None])[eye]
@@ -407,7 +415,10 @@ class Stage:
         skin_params = SkinParams.from_dict({**own["skin"], **p.skin})                     
         hair = HairParams.from_dict({**own["hair"], **p.hair})
         iris = p.eyes.get("iris", EyeParams().iris)
-        tint = self.baked.colors(skin_params.melanin, skin_params, iris, hair.pigment, hair.red, hair.gray, rows)
+        film = p.eyes.get("lip_color")
+        if film is None:
+            film = ages.defaults(p.age, p.look, p.skin, p.seed)["eyes"].get("lip_color", .42)
+        tint = self.baked.colors(skin_params.melanin, skin_params, iris, hair.pigment, hair.red, hair.gray, rows, film)
         locks = hair_color(hair.pigment, hair.red, hair.gray)
         inside = np.full(len(v), -1.0)
         if p.suit is not False:

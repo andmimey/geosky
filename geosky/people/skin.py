@@ -108,7 +108,7 @@ def albedo(melanin, blood=1.0, deoxy=0.0, vein=0.0):
 @dataclass
 class SkinParams(ParamSet):
     melanin: float = P(0.2, 0.0, 1.0, "How dark the skin is, even to the eye from 0 (very pale) to 1 (very dark). 0.2 pale, 0.4 olive, 0.55 brown, 0.8 dark brown.", "color")
-    blood: float = P(0.75, 0.0, 2.0, "Blood in the skin in general. Lower is less pink: 0.55 is sallow, 1 is flushed. The lips keep theirs.", "color")
+    blood: float = P(0.75, 0.0, 2.0, "Blood in the skin in general. Lower is less pink: 0.55 is sallow, 1 is flushed. Bare lips follow it.", "color")
     lips: float = P(1.0, 0.2, 1.5, "How red the lips are against the skin. 1 is a full, clear red; most bare lips are nearer 0.6.", "color")
     zones: float = P(0.75, 0.0, 2.0, "Strength of the color that differs by region: red cheeks, nose and ears, shade under the eyes. 0 is a mask; above 1 looks made up.", "color")
     freckles: float = P(0.5, 0.0, 1.0, "How many freckles. They hardly show on dark skin.", "color")
@@ -457,6 +457,7 @@ def flow_on_flat(data, flow, corner, uv):
 def add_skin_attributes(body, data, cache=None, person=""):
     """Write the fields as attributes of the body mesh: vectors sk_a, sk_b, sk_c, sk_w, sk_flow, sk_beard per vertex and the UV map sk_uv."""
     f = skin_fields(data)
+    body["painted_beard"] = float(not data.get("shaved", True))
     me = body.data
     def put(name, values):
         if name in me.attributes:
@@ -542,9 +543,37 @@ def _folds(g, P, age, come, come_big):
     return total, g.mul(trough, g.math("MINIMUM", g.mul(depth, 0.001), 1.0))
 
 
+def lip_absorption(params: SkinParams, crowd=False, painted=False):
+    """Blood for the fine mottling and a broad correction to the color of bare lips."""
+    m = params.melanin
+    wear = float(np.clip((params.age - .25) / .60 * params.aging, 0, 1))
+    blood = (2.5 + 0.5 * (1.0 - m)) * params.lips * (1 - .18*wear)
+    if not params.aging:  # designed portraits
+        return blood, None
+
+    # Mean fields on the body mesh 8 to 12 mm outside the lips, and on the two lips.
+    # The painted beard covers more of the ring than the low shaved one.
+    tone = picture_lab if crowd else base_lab
+    around, lip = lab_to_linear(tone(m * np.array([1 + .091*(1 - .65*m), 1.144])))
+    show = 1 - .7*m
+    absorb = (max(.15, params.blood * (1 + .34*params.zones)) - 1) * show * A_OXY
+    if not crowd and params.beard:
+        cover = .87 if painted else .47
+        absorb += cover * params.beard * (.55*A_HAIR + (.10 + .35*_pale(m))*np.array([1.35, .87, .56]))
+    lab = linear_to_lab(around * np.exp(-absorb))
+
+    # Keep the spread even at the pale end. The transparent film adds its own tint.
+    # On dark skin lips are brown rather than red: less of both steps, or they look painted.
+    red = np.interp(params.lips, [.2, .45, 1.5], [2., 3.6, 19.35]) * (1 - .45*m - .45*max(0., m - .35)) * (1 - .30*wear)
+    red = max(red, 1.4)                                                   # never the color of the skin around them
+    target = lab_to_linear(lab + [-.76*red, red, -1.5*(1 - .6*m) - .12*red])
+    return blood, np.log(lip / target) - (blood - 1)*show*A_OXY
+
+
 def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     """The material. ``mat`` is filled if given, or a new one is made."""
-    spec = (params or SkinParams()).to_dict()
+    params = params or SkinParams()
+    spec = params.to_dict()
     mat = mat or bpy.data.materials.new("skin")
     g = G(mat, folds=spec["creases"] > 0)
     m = float(spec["melanin"])
@@ -731,7 +760,8 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .18*wear), g.add(1.0, g.mul(mott, 0.35 + .34*dry))))
+    lip_blood, correction = lip_absorption(params)
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, lip_blood, g.add(1.0, g.mul(mott, 0.35 + .34*dry))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin
@@ -755,6 +785,12 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
             shade = g.mul(grow, beard * (.10 + .35 * _pale(m)))
             absorb = g.vec("ADD", absorb, g.vec("SCALE", (1.35, .87, .56), scale=shade))
     absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(g.attr("roots"), ROOTS)))       # of short hair: hair.under_skin
+    if correction is not None:
+        if beard:
+            painted = g.node("ShaderNodeAttribute", attribute_type="OBJECT", attribute_name="painted_beard").outputs["Fac"]
+            extra = lip_absorption(params, painted=True)[1] - correction
+            correction = g.vec("ADD", tuple(correction), g.vec("SCALE", tuple(extra), scale=painted))
+        absorb = g.vec("ADD", absorb, g.vec("SCALE", correction, scale=lips))
     ax = g.xyz(absorb)
     ramp = g.node("ShaderNodeValToRGB", ins={0: g.mul(mel, 1.0 / MEL_MAX)})
     el = ramp.color_ramp.elements
