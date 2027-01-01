@@ -503,7 +503,7 @@ def _one(plan, seed: int, k: int) -> Who:
         hair["recession"] *= 0.45 + 0.55 * inside
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))
     pale = float(np.clip(1.25 - 3.0 * melanin, 0, 1))
-    bare = 0.40 + 0.27 * melanin                                          # men's lips stay close to their skin, as in age.defaults
+    bare = (0.40 + 0.27 * melanin) * (1 + 0.18 * aged.get("dry_lips", 0.0))    # men's lips stay close to their skin, as in age.defaults: young ones carry more of the color there
     skin = {**aged, "melanin": melanin, "seed": seed_own, "beard": round(shaved, 3), "freckles": float(np.clip((0.75 if redhead else 0.1 + 0.55 * luck[8] ** 2 * pale) + 0.3 * old, 0, 1)),
             "moles": float(np.clip((0.35 + 1.1 * luck[9]) * (1 + 0.7 * old), 0, 3)), "lips": float(np.clip(inside * bare + 0.76 * (1 - inside) + 0.08 * _near(extra), 0.3, 1.0)), "blood": float(np.clip(1.0 + 0.15 * _near(extra), 0.7, 1.35)),
             "rough": float(np.clip(aged["rough"] + 0.03 * _near(extra), -0.1, 0.2)), **given_skin}

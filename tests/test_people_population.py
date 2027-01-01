@@ -223,5 +223,9 @@ def test_origin_means_leave_room_for_size_and_for_the_person(body):
 
 def test_mens_lips_stay_close_to_their_skin():
     red = {sex: np.mean([draw(None, {"sex": sex, "age": 30}, seed).skin["lips"] for seed in range(24)]) for sex in ("woman", "man")}
-    assert red["man"] < 0.58 and red["woman"] - red["man"] > 0.15
+    assert red["man"] < 0.62 and red["woman"] - red["man"] > 0.15
     assert draw(None, {"sex": "man", "age": 30, "skin": {"lips": 0.9}}, 3).skin["lips"] == 0.9
+    # a young man drawn from a mix has as much color in them as a plain one of the same skin
+    drawn = [draw(None, {"preset": "europe", "sex": "man", "age": 25}, seed).skin for seed in range(24)]
+    plain = [age.defaults(25, "man", {"melanin": skin["melanin"]}, seed)["skin"]["lips"] for seed, skin in enumerate(drawn)]
+    assert abs(np.mean([skin["lips"] for skin in drawn]) - np.mean(plain)) < 0.05
