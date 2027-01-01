@@ -121,7 +121,7 @@ class SkinParams(ParamSet):
     scatter: float = P(0.0036, 0.0, 0.02, "How far light travels inside the skin, in meters. More looks like wax.", "surface")
     seed: int = P(0, 0, None, "Moves freckles, moles and blotches.")
     aging: float = P(1., 0., 1.5, "How quickly the soft parts of the face age after 25. Try 0.7 for younger or 1.3 for older. The seed varies the pace after 30. Zero keeps the earlier portrait style.", "surface")
-    sharpness: float | None = P(None, 0., 1., "Width of the cut in a fold. 0 soft, 1 sharp. Omit for age, leanness and seed to decide.", "surface")
+    sharpness: float | None = P(None, 0., 1., "How sharply the walls of a fold meet. 0 soft, 1 sharp. Omit for age, leanness and seed to decide.", "surface")
     creases: float = P(0., 0., 2., "Depth of face and neck folds on a full person. Age supplies it when omitted. Zero keeps the original skin.", "surface")
 
 
@@ -464,6 +464,10 @@ def add_skin_attributes(body, data, cache=None, person=""):
     at[vert.ravel(), :2] = cs[corner.ravel()]
     at[:, 2] = f["lining"]
     put("sk_flow", at)
+    # Across the face in the posed mesh, pointing toward the nose.
+    pupil = data["g_pupils"] > 0
+    left, right = [data["verts"][pupil & (data["g_" + side + "_eye"] > 0)].mean(0) for side in ("left", "right")]
+    put("sk_inward", np.sign(data["rest"][:, :1]) * _unit(right - left))
     put("sk_beard", np.stack([f["beard"], f["palm"], 0 * f["palm"]], axis=1))       # reaches the card only if the shader asks for it
     full = np.zeros((len(sel), 2), np.float32); full[sel] = uv[corner.ravel()] / TILE
     if "sk_uv" in me.uv_layers:
@@ -655,6 +659,19 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         h = g.add(h, g.mul(seen(3*MM), relief))
     disp = g.node("ShaderNodeDisplacement", ins={"Height": h, "Midlevel": 0.0, "Scale": 1.0}).outputs[0]
 
+    if g.folds:
+        # Keep the slide tangent to the skin. Displacement is in world space.
+        inward = g.node("ShaderNodeVectorTransform", ins={"Vector": g.attr("sk_inward", "Vector")},
+                        vector_type="VECTOR", convert_from="OBJECT", convert_to="WORLD").outputs[0]
+        n = g.node("ShaderNodeNewGeometry").outputs["Normal"]
+        tangent = g.vec("NORMALIZE", g.vec("SUBTRACT", inward, g.vec("SCALE", n, scale=g.vec("DOT_PRODUCT", n, inward))))
+        slides = [creases.overhang(*g.xyz(g.attr("fold_" + key, "Vector")), g.ramp, g.mul) for key in creases.MOUTH[:2]]
+        slide = g.mul(g.add(*slides), seen(3*MM), g.ramp(lips_at_fold, .36, .04))
+        disp = g.vec("ADD", disp, g.vec("SCALE", tangent, scale=slide))
+        # A little more blood where the skin turns in on itself.
+        hollow = g.mul(seen(3*MM), g.ramp(relief, -.04*MM, -.72*MM))
+        fold_red = g.add(fold_red, g.mul(.32, hollow))
+
     # ---- melanin
     warp = g.vec("ADD", P, g.vec("SCALE", g.vec("SUBTRACT", g.noise(P, 700.0, 2.0, "Color"), (0.5, 0.5, 0.5)), scale=0.9 * MM))
     fr = g.node("ShaderNodeTexVoronoi", feature="F1", ins={"Vector": warp, "Scale": 1.0 / (2.6 * MM)})
@@ -687,7 +704,7 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     show = 1.0 - 0.7 * m
     mott = g.add(g.mul(g.sub(g.noise(P, 55.0, 3.0), 0.5), 0.9), g.mul(g.sub(g.noise(P, 240.0, 3.0), 0.5), 0.95), g.mul(g.sub(g.noise(P, 800.0, 2.0), 0.5), 0.95))
     blood = g.add(1.0, g.mul(blood_r, zones), g.mul(fold_red, 0.6), g.mul(mott, zones, g.add(0.6, g.mul(blood_r, 0.5))))
-    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .41*wear), g.add(1.0, g.mul(mott, 0.35))))
+    blood = g.add(g.mul(blood, not_lips, float(spec.get("blood", 1.0))), g.mul(lips, (2.5 + 0.5 * (1.0 - m)) * spec.get("lips", 1.0) * (1 - .18*wear), g.add(1.0, g.mul(mott, 0.35))))
     blood = g.mul(g.sub(g.math("MAXIMUM", blood, 0.15), 1.0), show)               # more or less than ordinary
     deoxy = g.mul(deoxy_r, zones * (0.9 - 0.6 * m), g.add(0.75, g.mul(blot_mid, 1.0)))
     # veins: thin winding lines of a noise, only where the skin is thin
@@ -715,6 +732,8 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         e.position = float(p); e.color = (*map(float, c), 1.0)
     tone = g.node("ShaderNodeSeparateColor", ins={0: ramp.outputs["Color"]}).outputs
     col = g.combine(*[g.math("MULTIPLY", g.math("EXPONENT", g.math("MULTIPLY", ax[i], -1.0)), tone[i]) for i in range(3)])
+    if g.folds:
+        col = g.vec("SCALE", col, scale=g.sub(1., g.mul(.045, hollow)))
     lining = np.array([0.64, 0.25, 0.22]) * np.exp(-max(0.0, m - 0.25) * np.array([0.9, 0.7, 0.6]))
     col = g.mix(sock, col, (*map(float, lining), 1.0))                         # inside of the cheeks
 

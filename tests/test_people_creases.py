@@ -98,6 +98,10 @@ def test_material_matches_clay():
     fields["nasolabial"][:, 2] = np.linspace(.45, 1.2, len(x))
 
     class Graph:
+        def math(self, op, x):
+            assert op == "ABSOLUTE"
+            return abs(x)
+
         ramp = staticmethod(surface.step)
 
         def attr(self, key, kind):
@@ -174,6 +178,12 @@ def test_expression_deepens_local_folds():
 
     rest = folds()
     assert set(rest) == set(creases.FOLDS)
+    params.sharpness = 1.
+    sharp = folds()
+    for i in range(3):
+        key = "forehead_" + str(i)
+        assert np.array_equal(rest[key], sharp[key])
+    params.sharpness = None
     for a in rest.values():
         assert np.isfinite(a).all() and a[abs(a[:, 0]) < 3, 1].max() > 0
     for key, control in (("crow_1", "smile_left"), ("crow_2", "squint"), ("lid", "cheek_raise"),
@@ -190,3 +200,19 @@ def test_first_lines_at_middle_age():
     assert scale(45, "crow") > .05
     assert .5 < scale(45, "nasolabial") < scale(65, "nasolabial")
     assert scale(85, "brow") < .12
+
+
+def test_walls_meet_at_an_edge_and_the_cheek_turns_over():
+    x = np.linspace(-2., 2., 4001)
+    for name, depth in (("nasolabial", 2.7), ("marionette", 2.7), ("chin", .6), ("brow", .16)):
+        a = np.column_stack((x, np.full_like(x, depth), np.full_like(x, 1.22)))
+        h = creases.height({name: a}, np.zeros_like(x)) / surface.MM
+        left, right = np.diff(h[1999:2002]) / .001
+        assert left < -.5*depth and right > .5*depth
+        if name == "nasolabial":
+            assert 1 < np.ptp(x[h < 0]) < 2
+            assert -.85 < h.min() < -.6
+    moved = x - creases.overhang(x, 2.7, 1.22) / surface.MM
+    assert -.5 < np.diff(moved).min() / .001 < 0
+    assert not creases.overhang(x, 1., 1.22).any()
+    assert not creases.overhang(x, 2.7, .885).any()

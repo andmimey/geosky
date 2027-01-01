@@ -86,8 +86,8 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
     bend = rng.uniform(3.4, 4.8)
     sharp = p.sharpness
     if sharp is None:
-        luck = np.random.default_rng([p.seed, 14]).uniform(-.15, .15)
-        sharp = np.clip(.2 + .59 * step(p.age, 28, 83) + .19 * lean + luck, 0, 1)
+        luck = np.random.default_rng([p.seed, 14]).uniform(-.105, .105)
+        sharp = np.clip(.12 + .34 * step(p.age, 28, 83) + .10 * lean + luck, 0, 1)
     tight = .55 + .67 * sharp
     fine = np.random.default_rng([p.seed, 37])
     if not mouth_only:
@@ -102,7 +102,10 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
 
         def add(key, points, line, amounts, width, mask):
             a = _curve(points[side], line, amounts, width, tight)
-            if key in ("trough", "brow"):
+            if key.startswith("lip_"):
+                a[:, 2] *= .62
+                a[:, 1] *= .68
+            if key == "trough":
                 a[:, 2] *= .58
             a[:, 1] *= p.depth * mask[side] * step(abs(a[:, 0]), 24, 18)
             if key not in result:
@@ -139,7 +142,9 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         along = step(t, -.05 - .40*spread, .22) * step(t, tail, .30)
         along *= step(y - back, -6, 1)  # the front of the nose stays smooth
         strength = (base["nasolabial"] + .54 * lift + .14 * frown) * (1 + .09*depth)
-        turn = tight * (1 - .56*step(t, .25, .91)) * (1 - .18*lift)
+        # Short stretches open out where the cheek carries less tension.
+        slack = step(abs(t - .52 - .09*shift), .16, .02)
+        turn = .55 + .67*sharp * step(t, -.06, .19) * step(t, tail, .43) * (1 - .52*slack)
         result["nasolabial"][rows[side]] = np.column_stack(
             (d, strength * along * p.depth * clear, turn))[side]
 
@@ -153,7 +158,8 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         spread = step(out - corner, 1.5, 10)
         along = step(down, 1.3 - 15*spread, 5.5 + 6*spread) * step(u, 1., .27 + .15*spread)
         pouch = (base["marionette"] * (1 - .06*lift) + .45*frown) * (1 - .08*depth)
-        turn = tight * (.54 + .66*step(down, 12., 3.))
+        slack = step(abs(u - .53 - .08*tuck), .18, .02)
+        turn = .55 + .67*sharp * step(down, 0., 5.) * step(u, 1., .36) * (1 - .47*slack)
         result["marionette"][rows[side]] = np.column_stack(
             (d, pouch * along * p.depth * clear, turn))[side]
         if mouth_only:
@@ -206,6 +212,7 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         result[key] = np.zeros_like(v)
         result[key][rows] = a
 
+    chin[:, 2] *= 1 - .26 * step(abs(x - 6*np.sin(bend)), 5., 0.)
     store("chin", chin)
     if mouth_only:
         return result
@@ -218,7 +225,7 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         d = z - brow[2] - high + .002*x*x + wave
         amount = (.24*wear + .22*raised) * step(abs(x), 50-i*4, 18)
         amount *= .72 + .28*np.sin(.13*x + fine.uniform(0, 6))
-        store("forehead_" + str(i), np.column_stack((d, amount, np.full_like(d, tight))))
+        store("forehead_" + str(i), np.column_stack((d, amount, np.full_like(d, .55))))
 
     chin_z = v[places["chin"], 2].min() - center[2]
     for i, drop in enumerate((31, 55)):
@@ -230,22 +237,38 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
     return result
 
 
-def _profile(name, d, depth, shape, ramp, multiply, add):
-    """A broad roll and a narrow cut. Only the cut tightens as the skin dries."""
+def _profile(name, d, depth, shape, ramp, multiply, add, absolute):
+    """Turn the soft hollow into two sloping walls meeting at zero."""
     hard = ramp(shape, .55, 1.22)
-    t = multiply(d, add(1., multiply(5., hard, hard)))
-    cut = multiply(ramp(t, -1.65, 0.), ramp(t, 1.65, 0.))
+    if name in MOUTH or name == "brow":
+        # The slope at zero survives on both sides. Round off at the rim.
+        scale = 2.4 if name in MOUTH[:2] else (.48 if name == "chin" else .12)
+        narrow = add(2.62, multiply(-1.62, ramp(depth, 0., scale)))
+        # Smoothstep runs from one half at the foot to zero at the rim.
+        wall = ramp(multiply(absolute(d), narrow), 1., -1.)
+        valley = multiply(wall, add(.8, multiply(2.4, wall)))
+        soft = multiply(ramp(d, -1.65, 0.), ramp(d, 1.65, 0.), add(1., multiply(-1., hard)))
+        edge = multiply(valley, hard)
+        cut = add(soft, edge)
+    else:
+        t = multiply(d, add(1., multiply(5., hard, hard)))
+        cut = multiply(ramp(t, -1.65, 0.), ramp(t, 1.65, 0.))
     if name in ("nasolabial", "marionette"):
         lower = name == "marionette"
         rise = add(multiply(.42, ramp(d, -.4, 5.)),
                    multiply(.72, ramp(d, -1., 11. if lower else 13.)))
         mound = multiply(rise, ramp(d, 24. if lower else 30., 7.))
+        # Bring the first millimetre of the roll up against the valley.
+        rim = multiply(.081, hard, ramp(d, 0., .95), ramp(d, 2., .95))
+        roll = multiply(.23, hard, ramp(depth, 1., 2.3), ramp(d, 0., 1.8), ramp(d, 6., 1.8))
+        mound = add(mound, rim, roll)
         if lower:
             # A shallow hollow still reads at a distance where the cut is lost.
             hollow = multiply(ramp(d, -2.1, 0.), ramp(d, 2.6, 0.))
-            groove = multiply(-.19, shape, add(multiply(.54, hollow), multiply(.46, cut)))
+            broad = multiply(hollow, add(.54, multiply(-.54, hard)))
+            groove = multiply(-.19, shape, add(broad, multiply(.46, cut), multiply(.86, edge)))
         else:
-            groove = multiply(-.09, shape, cut)
+            groove = add(multiply(-.09, shape, soft), multiply(-.235, ramp(shape, .97, 1.22), edge), multiply(-.055, edge))
         return multiply(depth, MM, add(mound, groove))
     if name == "chin":
         roll = multiply(ramp(d, -.45, 6.), ramp(d, 18., 6.))
@@ -256,16 +279,23 @@ def _profile(name, d, depth, shape, ramp, multiply, add):
     return multiply(depth, MM, add(multiply(.37, shoulder), multiply(-.42, hollow), multiply(-.62, cut)))
 
 
+def overhang(d, depth, shape, ramp=step, multiply=lambda *xs: reduce(mul, xs)):
+    """Draw the cheek over the foot only where there is a tall, steep wall."""
+    return multiply(.39*MM, ramp(depth, 1.35, 2.7), ramp(shape, .98, 1.22),
+                    ramp(d, 0., .41), ramp(d, 3.4, .41))
+
+
 def height(fields, lips):
     """Outward displacement in meters. Interpolate the union of the lip masks along with the triples."""
     total = np.zeros_like(lips, dtype=float)
     for name, values in fields.items():
         active = values[:, 1] > 0
-        total[active] += _profile(name, *values[active].T, step, lambda *xs: reduce(mul, xs), lambda *xs: sum(xs))
+        total[active] += _profile(name, *values[active].T, step, lambda *xs: reduce(mul, xs), lambda *xs: sum(xs), abs)
     return total * step(lips, .36, .04)
 
 
 def shader(g, names, lips):
     """Height for skin.py's graph, with FLOAT_VECTOR point attributes named fold_<name>."""
-    heights = [_profile(name, *g.xyz(g.attr("fold_" + name, "Vector")), g.ramp, g.mul, g.add) for name in names]
+    heights = [_profile(name, *g.xyz(g.attr("fold_" + name, "Vector")),
+                        g.ramp, g.mul, g.add, lambda x: g.math("ABSOLUTE", x)) for name in names]
     return g.mul(g.add(*heights), g.ramp(lips, .36, .04)) if heights else 0.

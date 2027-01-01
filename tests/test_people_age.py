@@ -82,6 +82,10 @@ def test_an_old_face_still_moves(body):
         x = np.linspace(low[0, 0] + 0.003, low[-1, 0] - 0.003, 15)
         assert (np.interp(x, up[:, 0], up[:, 1]) - np.interp(x, low[:, 0], low[:, 1])).max() < 0.5 * MM
     assert np.isfinite(face("laugh")).all()
+    lift = face("slight_smile") - face("rest")
+    for side in ("left", "right"):
+        corner = expression.places(m)["corner_" + side]
+        assert lift[corner, 2].mean() > MM
     for control in ({}, {"smile": 1}, {"frown": 1}, {"lip_press": 1}, {"pucker": 1}):
         v = face.upright(face(control))[face.rows]
         up, low = (np.interp(face.x[5:-5], v[row, 0], v[row, 2]) for row in face.seam)
@@ -186,3 +190,17 @@ def test_brows_settle_and_lips_thin(body):
         return f.rest[at["upper_lip"], 2].max() - f.rest[at["lower_lip"], 2].min()
 
     assert .4 < lips(old) / lips(young) < .65
+
+
+@needs_body
+def test_upper_lip_keeps_its_red(body):
+    m, identity = body
+    at = age.places(m)
+
+    def height(years):
+        z = figure_at(m, identity, years).rest[:, 2]
+        return z[at["upper_lip_top"][0]].mean() - z[at["upper_lip_low"][0]].mean()
+
+    young = height(25)
+    assert young > height(70) > height(85) > young / 3
+    assert age.settings(85)["eyes"]["lip_color"] > .2

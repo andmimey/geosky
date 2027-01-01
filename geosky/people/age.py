@@ -234,7 +234,7 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
         press(v[lobe & (z < z[lobe].min() + .004)].mean(0), .010, 0, (0.3, 0, -3.5), s)
         # two cords in the neck
         neck = [on(s, .011, low - d, .16) for d in (.022, .040, .062)]
-        press(neck, .0050, 2.4, (0, 0, 0), s)
+        press(neck, .008 if extra else .005, .85 if extra else 2.4, (0, 0, 0), s)
     press(on(1, 0, base + .010), .009, 0.4, (0, -0.4, -1.8), where=nose)
     under = v[np.flatnonzero(outside)[np.argmin(np.linalg.norm(v[outside] - [0, y[chin].min() + .034, low - .004], axis=1))]]
     press(under, .020, 0.0, (0, -2.0, -5.0))                             # the throat fills the angle under the chin
@@ -259,15 +259,15 @@ def sag(figure: Figure, years, amount: float = 1.0, aging: float = 1.0, *, seed=
             corner = v[lips & (x * s > wide - .0015)].mean(0)
             dx, dy, dz = (v - corner).T / MM
             w = np.exp(-((dx/12)**2 + (dz/15)**2 + (dy/16)**2))
-            move[:, 2] -= MM * 2.9 * w * skin
+            move[:, 2] -= MM * .35 * w * skin
             pit = np.exp(-(((dx - s*1.8)/3.7)**2 + (dz/3.1)**2 + (dy/6)**2))
-            move[:, 1] += MM * 1.55 * pit * skin
+            move[:, 1] += MM * .48 * pit * skin
         # Roll the exposed red inward. Compression about a common height
         # preserves the order of the two lips, even on a thin mouth.
         front = y[lips].min()
         w = step(abs(x), .027, .011) * step(y-front, .019, .005) * step(abs(z-mouth), .021, .009) * skin
-        move[:, 2] -= w * ((.19 + .13*step(seen, 50, 85))*(z-mouth) + .0011)
-        move[:, 1] += w * MM * (.72 + 1.15*step(seen, 55, 85))
+        move[:, 2] -= w * ((.11 + .08*step(seen, 50, 85))*(z-mouth) + .0011)
+        move[:, 1] += w * MM * (.42 + .48*step(seen, 55, 85))
     return replace(figure, vertices=figure.vertices + k * move @ figure.turned(), rest=figure.rest + k * move)
 
 
@@ -313,7 +313,7 @@ def settings(years, look: str = "woman", seed: int = 0, aging: float = 1.) -> di
         # A lowered upper lid takes more of the iris than the lower one lets go.
         eyes = dict(upper_cover=1.7 + 1.35*w, lower_cover=.4 - .44*w,
                     fold_height=3.2 - 1.6*w, fold=1. - .24*w, hood=w,
-                    lip_color=.42 - .31*w, lip_wet=1. - .38*w, lid_red=.42 - .22*w,
+                    lip_color=.42 - .15*w, lip_wet=1. - .38*w, lid_red=.42 - .22*w,
                     pupil=4. - 1.23*w, veins=1. + .70*w, dullness=float(step(seen, 32, 79)),
                     arcus=float(step(seen, 53, 78) * step(rng.random(), .30, .68)))
     return {"skin": skin, "hair": hair, "eyes": eyes}
