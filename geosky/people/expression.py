@@ -292,8 +292,9 @@ EXPRESSIONS = {
     "blank": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.50, "frown": 0.09},
     "bored": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.80, "frown": 0.08},
     "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08},
-    # The eyes are narrow and the cheeks up: with open eyes over a wide mouth it is a cry. "wide_eyes" keeps the upper lids from sinking, which looks drunk. The corners go wider than the lip goes up, or the mouth is a slot.
-    "laugh": {"smile": 0.95, "cheek_raise": 1.0, "squint": 0.55, "wide_eyes": 0.42, "jaw_open": 0.30, "upper_lip_up": 0.60, "nose_wrinkle": 0.05},
+    # Between breaths the jaw hangs behind the lower lip. The cheeks push up the lids.
+    "laugh": {"smile": .95, "cheek_raise": 1., "squint": .68, "wide_eyes": .29, "dimple": .09,
+              "jaw_open": .28, "jaw_slack": .36, "upper_lip_up": .60, "nose_wrinkle": .05, "brow_outer_up": .08},
     "sad": {"brow_inner_up": 0.75, "frown": 0.38, "chin_raise": 0.30, "blink": 0.20},
     "angry": {"brow_lower": 0.95, "wide_eyes": 0.20, "nose_wrinkle": 0.30, "lip_press": 0.60, "frown": 0.15},
     "surprised": {"brow_inner_up": 0.65, "brow_outer_up": 0.65, "wide_eyes": 0.65, "jaw_open": 0.38},
@@ -774,6 +775,7 @@ class Face:
             if sign > 0:
                 top = np.where(upper, 1.0, np.where(lower, 0.0, step(z, -0.0015, 0.0005)))
                 top[self.seam[0]], top[self.seam[1]] = 1.0, 0.0
+                border = step(z, 0., np.maximum(height, MM)) * soft * top
                 lift[:, 2] = THIN["raise"] * np.clip(height - z, 0, height) * soft * top
                 lift[:, 1] = 0.5 * THIN["flat"] * step(z, 0.013, 0.003) * soft * top
         # The red folds over itself at the seam. Roll the free edges apart
@@ -783,6 +785,16 @@ class Face:
         flat = THIN["flat"] + .001 * step(z, .002, -.003)
         flat += .00225 * roll * lower * step(z, -.008, 0.)
         smile[:, 1] = flat * step(np.abs(z), 0.014, 0.004) * across
+        # On a thin mouth the smile and the lift together can roll almost
+        # all the red out of sight. Measure the middle from the front.
+        red = upper & (np.abs(x) < .004)
+        red &= v[:, 1] < v[red, 1].min() + .009
+        self.red = np.flatnonzero(red)
+        self.red_height = np.ptp(v[red, 2])
+        distance = np.minimum.reduce([np.linalg.norm(v - v[i], axis=1) for i in self.seam[0][[0, -1]]])
+        corners = .0028 * np.exp(-.5 * (distance / .011)**2) * self.skin
+        row = np.flatnonzero((corners > .000001) | (border > 0))
+        self.laugh = row, corners[row].astype(F), border[row].astype(F)
         left = step(x, -0.006, 0.006)[:, None]
         self.thin = []
         for name, move in (("smile_left", smile * left), ("smile_right", smile * (1 - left)), ("upper_lip_up", lift)):
@@ -809,6 +821,14 @@ class Face:
         for k, row, move in self.thin:
             if w[k] > 0.06:                                             # a twitch of one corner takes up slack only
                 v[row] += move * (w[k] * step(w[k], 0.06, 0.40))
+        raised = w[self.names.index("upper_lip_up")]
+        if raised:
+            smile = min(w[self.names.index("smile_left")], w[self.names.index("smile_right")])
+            row, corners, border = self.laugh
+            # Lift the corners with the cheeks. Carry the border up only
+            # as far as needed, leaving the edge over the teeth alone.
+            short = max(0., .64 * self.red_height - np.ptp(v[self.red, 2]))
+            v[row, 2] += (corners + short * border) * step(smile, .45, .95) * step(raised, 0., .60)
         for side, lids in self.lids.items():
             look = None if turn is None else ((lids.globe.forward @ turn) @ lids.axes).astype(F)
             lids.move(v, float(w[self.names.index("blink_" + side)]), look)
@@ -941,7 +961,7 @@ class Face:
             here = (x * s > 0) * step(np.abs(far), 0.011, 0.005) * step(beyond, 0.008, 0.001)
             # Use the length along the curve so the fold fades before
             # the rounded end of the patch can turn it into a hook.
-            self.fold_tail[x * s > 0] = step(i[x * s > 0], len(t) - 1, .55 * len(t))
+            self.fold_tail[x * s > 0] = step(i[x * s > 0], .81 * len(t), .38 * len(t))
             fold, away = np.maximum(fold, here), np.where(x * s > 0, far, away)
             out[here > 0] = np.column_stack([normal[:, 0], np.zeros(len(v)), normal[:, 1]])[here > 0]
         areas["crows_feet"], areas["nasolabial"] = (crow, lines, turn), (fold, away, out)

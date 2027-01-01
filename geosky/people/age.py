@@ -335,19 +335,20 @@ def defaults(years, look, skin, seed=0):
     if years is not None and years > 25 and pace:
         seed = int(values.get("seed", seed))
     defaults = settings(years, look, seed, pace) if years is not None else {"skin": {}, "hair": {}, "eyes": {}}
+    dry = 0.
     if look == "man" and pace and (years or 25) < 40:
-        # Let the skin carry the colour. Even a pale lip looks painted under a red film.
+        # Put most of the colour in the soft border on the skin, little in the sharper film.
         dry = float(step(years or 25, 40, 28))
         defaults["skin"]["dry_lips"] = dry
         eyes = defaults["eyes"]
-        eyes["lip_color"] = eyes.get("lip_color", .42) * (1 - .90*dry)
+        eyes["lip_color"] = eyes.get("lip_color", .42) * (1 - .75*dry)
         eyes["lip_wet"] = eyes.get("lip_wet", 1.) * (1 - .72*dry)
     if look == "man" and pace and "lips" not in values:
         # The film over the lip adds red too. Keep some contrast as both layers fade.
         m = values.get("melanin", .2)
         tone = sculpt.lip_tone(m, int(values.get("seed", seed)), look)
         fade = step(years or 25, 35, 75)
-        defaults["skin"]["lips"] = float(.78*tone + .10*fade)
+        defaults["skin"]["lips"] = float((.78 + .14*dry)*tone + .10*fade)
     return defaults
 
 
