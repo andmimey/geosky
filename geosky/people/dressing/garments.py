@@ -105,6 +105,14 @@ def thread(name, color):
 LOOK = {"trousers": dict(color=(0.070, 0.082, 0.105), pitch=0.00055, twill=1, rough=0.85, sheen=0.25, relief=0.35, thick=0.0010, line=(0.13, 0.15, 0.19)),
         "tee": dict(color=(0.62, 0.60, 0.55), pitch=0.0007, twill=0, rough=0.9, sheen=0.2, relief=0.22, rib=True, thick=0.0009, line=(0.60, 0.58, 0.53))}
 
+LOOK.update(
+    wide=dict(LOOK["trousers"], color=(0.115, 0.125, 0.110), line=(0.15, 0.16, 0.14), pitch=0.00065),
+    oversized=dict(LOOK["tee"], color=(0.37, 0.32, 0.26), line=(0.35, 0.30, 0.24), pitch=0.00085, thick=0.0013),
+    shorts=dict(LOOK["trousers"], color=(0.043, 0.063, 0.091), line=(0.06, 0.08, 0.11), twill=0, pitch=0.0004, thick=0.0006),
+    tank=dict(LOOK["tee"], color=(0.25, 0.34, 0.35), line=(0.22, 0.31, 0.32), pitch=0.0006),
+    tailored=dict(LOOK["trousers"], color=(0.045, 0.048, 0.058), line=(0.06, 0.065, 0.078), pitch=0.00043, sheen=0.32),
+)
+
 
 def add(d, fine=0.0, close=False, colors=None, offset=None):
     """Trousers and tee from an exported pose file ``d``, moved by ``offset`` meters. ``fine`` 1 shows single threads (close-ups only)."""
@@ -112,10 +120,12 @@ def add(d, fine=0.0, close=False, colors=None, offset=None):
         d = {k: d[k] + offset if k.endswith("_v") else d[k] for k in d.keys()}
     quads = d["body_quads"][d["body_skin"][d["body_quads"]].all(axis=1)]
     made = []
-    for g in LOOK:
+    for g in ("trousers", "tee"):
         if g + "_v" not in d:
             continue
-        k = dict(LOOK[g]); k.update((colors or {}).get(g, {}))
+        style = str(d.get(g + "_style", g))
+        k = dict(LOOK.get(style, LOOK[g]))
+        k.update((colors or {}).get(style, (colors or {}).get(g, {})))
         thick, tone = k.pop("thick"), k.pop("line")
         f = Finished(d, g, body=(d["body_v"], quads), rounds=2)
         ob = mesh(g, f.v, f.tri)

@@ -428,3 +428,65 @@ def test_tailored_trousers_have_a_high_narrow_band_and_a_crease_down_each_leg(pe
             outward = -1 if p.name.startswith("front") else 1
             assert outward * (v[row[0], 1] - p.xyz[row[0], 1]) > 0.003
             v = v[len(p.uv):]
+
+
+def test_a_long_rise_starts_close_to_the_ends_of_the_band(people):
+    from geosky.people import traits
+    from geosky.people.dressing.body import Person
+    from geosky.people.dressing.dress import cut
+    look = dict(traits.LOOKS["woman"], waist_width=1.6, hip_width=1.2, chest_depth=1, arm_depth=1, belly_depth=1.6)
+    person = Person(identity=traits.design(people["woman"].m, look, seed=3, variety=0.5))
+    for style in ("trousers", "tailored"):
+        g = cut(person, (style,), 0.02)[1][0]
+        for name, p, a, band, b in g.seams:
+            if name.startswith("waist") and name.endswith("out"):
+                assert abs(p.xyz[a[0], 0] - band.xyz[b[0], 0]) < 0.070
+        if style == "trousers":
+            assert g.info["sew_ease"] > 1.048
+
+
+def test_streetwear_has_straight_legs_a_dropped_shoulder_and_room_at_the_elbow(people, drafts):
+    from geosky.people.dressing.dress import cut
+    for look, person in people.items():
+        m, (legs, shirt) = cut(person, ("wide", "oversized"), 0.02, ground=-0.025)
+        plain, tee = drafts[look][1]
+        assert legs.info["band_z"] > plain.info["band_z"]
+        for p in legs.pieces[:4]:
+            assert np.ptp(p.uv[p.runs["hem"], 0]) > 0.29
+            for edge in ("side", "inseam"):
+                x, z = p.uv[p.runs[edge]].T
+                assert np.ptp(x[z < -0.13]) < 0.001
+        front, sleeve = shirt.pieces[0], shirt.pieces[2]
+        assert front.uv[front.runs["shoulder L"][0], 0] > m["_levels"]["x_shoulder"] + 0.06
+        assert np.ptp(sleeve.uv[sleeve.runs["hem"], 0]) > m["_bicep"] / 100 + 0.09
+        assert np.ptp(front.uv[front.runs["hem"], 0]) <= shirt.info["chest"] / 2 + 0.005
+        assert shirt.info["chest"] > tee.info["chest"] + 0.12
+
+
+def test_shorts_gather_at_the_waist_and_the_tank_has_bound_openings(people):
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.pattern import length
+    for person in people.values():
+        m, (shorts, tank) = cut(person, ("shorts", "tank"), 0.02)
+        for p in shorts.pieces[:4]:
+            assert 0.15 <= length(p.uv[p.runs["inseam"]]) <= 0.18
+            waist = sum(length(p.uv[p.runs[k]]) for k in ("waist in", "waist out"))
+            assert waist > 1.05 * shorts.info["waist"] / 4
+        assert tank.info["chest"] <= max(m["bust"], m["_belly"]) / 100 + 0.04
+        assert not any(p.name.startswith("sleeve") for p in tank.pieces)
+        for edge, strip, count in (("armhole", "binding", 4), ("neck", "rib", 2)):
+            seams = [b.name for name, _, _, b, _ in tank.seams if name.startswith(edge)]
+            assert len(set(seams)) == count and all(name.startswith(strip) for name in seams)
+
+
+def test_clothes_alone_or_by_class_use_the_same_outfit_to_find_and_sew(monkeypatch, people):
+    from geosky import cli
+    asked = []
+    monkeypatch.setattr(cli, "run_blender", lambda *a, **kw: {})
+    monkeypatch.setattr(dressing, "find", lambda *a, **kw: asked.append(kw["what"]) or "kept")
+    monkeypatch.setattr(dressing, "wear", lambda *a, **kw: asked.append(kw["what"]) or "kept")
+    for option, outfit in [([], ("trousers", "tee")), (["everyday"], ("trousers", "tee")), (["streetwear"], ("wide", "oversized")),
+                           (["athletic"], ("shorts", "tank")), (["formal"], ("tailored", "tee"))]:
+        asked.clear()
+        assert cli.main(["person", "woman", "--clothes", *option]) == 0
+        assert asked == [outfit, outfit]

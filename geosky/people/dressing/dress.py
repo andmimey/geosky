@@ -63,7 +63,7 @@ def firmness(g):
     out = []
     for p in g.pieces:
         w = np.zeros(len(p.uv))
-        if p.name.startswith(("band", "rib")):
+        if p.name.startswith(("band", "rib", "binding")):
             w[:] = 1.0
         elif "hem" in p.runs:
             ring = p.uv[p.runs["hem"]]
@@ -145,7 +145,7 @@ def front_share(person, v, tris, m):
 
 
 def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
-    """Measure and draft in the sewing pose. Use "tailored" in place of "trousers" for pressed straight legs."""
+    """Measure and draft in the sewing pose. All cuts keep the names trousers and tee in the solver."""
     m = measure(person)
     v0, _ = person.pose("dress")
     tris = person.collider(v0)[1]
@@ -158,16 +158,18 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
     mids = [0.5 * (p[:, 0].min() + p[:, 0].max()) for p in (np.vstack(loops(v, left, z)) for z in zs)]
     leg_mid = lambda z: np.interp(z, zs, mids)
     out = []
-    if "trousers" in what or "tailored" in what:
+    bottom = next((k for k in what if k in ("trousers", "tailored", "wide", "shorts")), None)
+    top = next((k for k in what if k in ("tee", "longtee", "oversized", "tank")), None)
+    if bottom:
         L, y0 = m["_levels"], person.pose("dress")[1][person.J["left_leg"], 1]
-        under = None if "tailored" in what else under_belly(v0, legs, m, y0, L["hips"] + 0.03)
-        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, tailored="tailored" in what, under=under and (*under, y0),
+        under = None if bottom in ("wide", "tailored") else under_belly(v0, legs, m, y0, L["hips"] + 0.03)
+        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, style=bottom, under=under and (*under, y0),
                             way=lambda z: crotch_way(person, v0, L["crotch"], z, *((under[1], y0) if under else ()))))
-    if "tee" in what or "longtee" in what:                          # both are called "tee" in the results
+    if top:
         arm = v[np.unique(tris[(person.part[tris] == 1).all(axis=1)])]
         more = (j[person.J["left_hand"]],) if "longtee" in what else ()
         out.append(tee(m, form, (j[person.J["left_arm"]], j[person.J["left_elbow"]], arm, *more), (*out[0].info["y"], out[0].info["low"]) if out else None, girth_at,
-                       [drop_way(person, v0, m["_levels"]["hips"], m["_levels"]["shoulder"] - 0.02, side) for side in (-1, 1)], front_share(person, v0, tris, m), h=h))
+                       [drop_way(person, v0, m["_levels"]["hips"], m["_levels"]["shoulder"] - 0.02, side) for side in (-1, 1)], front_share(person, v0, tris, m), h=h, style=top))
     return m, out
 
 
@@ -522,11 +524,16 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
     cloth = {}
     for g in garments:
         a = g.arrays()
+        a["style"] = g.style
         cloth[g.name] = a
         for key in ("uv", "start", "tri", "ties", "seam", "seam_names"):
             data[f"{g.name}_{key}"] = a[key]
         data[f"{g.name}_firm"] = firmness(g)
         fabric = dict(SUITING if g.name == "trousers" else JERSEY)
+        if g.style == "shorts":
+            fabric.update(fabric="shirting")
+        elif g.style == "oversized":
+            fabric.update(weight=0.235, bending=4.8e-6)
         wide = g.info.get("wide", 1.0)                               # sewn that much wider, and shrunk to its cut once it hangs
         if wide > 1.0:
             fabric["strain-limit"] = 0.0                              # the solver takes one or the other
@@ -534,8 +541,16 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
         job["garments"].append({"name": g.name, "param": fabric, "firm": {"bend": 12, "young-mod": 4, "friction": 1.6} if g.name == "trousers" else {"bend": 1.5}, "press": 12.0, **({"wide": wide} if wide > 1.0 else {}),
                                "grip": fabric["friction"] if g.name == "trousers" else 0.0,       # or they slide off a waist that is not narrower than the hips
                                "slide": 0.0 if g.name != "trousers" else 0.13 if "sit" in poses else fabric["friction"]})    # sitting down, less of it, or they ride up to the knees
+        if g.style == "shorts":
+            # A pronounced waist holds soft elastic. On straight hips it needs a firmer grip.
+            soft = m["waist"] < 0.75 * m["hips"]
+            job["garments"][-1]["firm"] = {"young-mod": 0.15 if soft else 0.85, "bend": 5, "friction": 1.6 if soft else 2.5}
     job["ease-rest-shape"] = 0.0 if any("wide" in x for x in job["garments"]) else 1.0     # the solver cannot do it beside a shrinking garment
     job["timeline"] = timeline(job)
+    # Let the waist close without tension, then draw it in while the cloth falls, before it grips.
+    if garments and "sew_ease" in garments[0].info:
+        scale = garments[0].info["sew_ease"]
+        job["timeline"]["garments"]["trousers"]["shrink-x"] = [(0, scale), (sew + hold, scale), (sew + hold + fall * 2 / 3, 1.0)]
     name = name or os.path.basename(out)
     t1 = time.time()
     r, info = solve(data, job, out=out, limit=limit)
@@ -564,6 +579,7 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
         report = {}
         for g, a in cloth.items():
             v = r[g][i] - back
+            put[g + "_style"] = a["style"]
             put.update({f"{g}_v": v, f"{g}_tri": a["tri"], f"{g}_uv": a["uv"], f"{g}_piece": a["piece"], f"{g}_ties": a["ties"],
                         f"{g}_seam": a["seam"], f"{g}_piece_names": a["piece_names"], f"{g}_seam_names": a["seam_names"], f"{g}_border": a["border"]})
             gap = np.linalg.norm(v[a["ties"][:, 0]] - v[a["ties"][:, 1]], axis=1)
