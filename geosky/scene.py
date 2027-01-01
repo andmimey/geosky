@@ -65,12 +65,16 @@ def set_sky(
     ozone: float = 1.0,
     altitude: float = 0.0,
     sun_size: float = 0.545,
+    match_sun: bool = False,
 ) -> dict:
     """Physical sky with a sun lamp that matches it.
 
     The sky texture lights the scene from all directions; the sun itself is a lamp, which
     samples cleanly on leaves and inside clouds. ``strength`` scales the sky and
     ``sun_strength`` the lamp, so 1.0 and 1.0 is a clear day.
+    With ``match_sun`` the brightness and color of the lamp come from the sky model itself, so
+    sunlight and skylight stand in its own proportion at any elevation and in any air. This is
+    measured on a small card, a second or two for each new sky. ``strength`` then scales the lamp too.
     Returns a dict with the sun vector and settings; it is also stored on the scene.
     """
     scene = bpy.context.scene
@@ -117,8 +121,16 @@ def set_sky(
         scene.collection.objects.link(lamp_obj)
     lamp = lamp_obj.data
     lamp.angle = math.radians(sun_size)
-    lamp.energy = SUN_GAIN * sun_strength * _sun_transmittance(sun_elevation, air, aerosol)
-    lamp.color = _sun_color(sun_elevation, air, aerosol)
+    if match_sun:
+        from .sky import daylight
+
+        rgb, sky_card = daylight.sunlight(world, vec)
+        peak = max(rgb)
+        lamp.energy = peak * sun_strength
+        lamp.color = tuple(c / peak for c in rgb) if peak else (1.0, 1.0, 1.0)
+    else:
+        lamp.energy = SUN_GAIN * sun_strength * _sun_transmittance(sun_elevation, air, aerosol)
+        lamp.color = _sun_color(sun_elevation, air, aerosol)
     # A sun lamp shines along its local -Z, so point local +Z at the sun.
     lamp_obj.rotation_euler = vec.to_track_quat("Z", "Y").to_euler()
     lamp_obj.location = vec * 100.0
@@ -130,6 +142,8 @@ def set_sky(
         "strength": strength,
         "sun_strength": sun_strength,
     }
+    if match_sun:
+        info.update(sun_rgb=rgb, sky_card=sky_card)
     scene["geosky_sky"] = info
     return info
 
