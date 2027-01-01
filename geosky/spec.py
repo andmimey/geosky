@@ -17,7 +17,8 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
          "area": {"center": [14, 6], "radius": 8}, "spacing": 3.5, "age_range": [12, 25]},
         {"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [40, 0]}
       ],
-      "plants": [{"species": "saguaro", "age": 130, "position": [-9, 4]}],   # neither trees nor grass; written like trees
+      "plants": [{"species": "saguaro", "age": 130, "position": [-9, 4]},    # neither trees nor grass; written like trees
+                 {"species": "ivy", "on": "trees.0", "age": 20}],            # a climber, and what it grows on
       "grass": {"preset": "meadow"},
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulders", "center": [6, -4]}],
@@ -365,16 +366,26 @@ def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: s
 
 def expand_plants(entries: list, seed: int, season, notes: list, base_dir: str | None = None) -> list[dict]:
     """One dict per plant, scattered and lined up as trees are. Plants know no season words, only the time of year, and their age may
-    have a fraction."""
+    have a fraction. One that is ``on`` a tree, a rock or a wall has a ``position`` only if its entry gives one, and takes up no room."""
+    from .plants.support import check
+
     word = SEASON_TIMES.get(season, season)
     named = [{"species": e} if isinstance(e, str) else dict(e) for e in entries]
     ages = [((e.get("lineup") or {}).get("ages") or [None], e.get("age_range")) for e in named]
     said: list = []
-    plants = expand_trees([{**e, "entry": n} for n, e in enumerate(named)], seed, word, said, base_dir)
+    held = [e.get("on") not in (None, "ground") for e in named]
+    for n, e in enumerate(named):
+        many = [key for key in ("count", "area", "lineup", "copies") if e.get(key)] if held[n] else []
+        if many:
+            raise ValueError(f"plants[{n}]: {many[0]} is for plants on the ground. For several on one support set \"params\": {{\"rooted\": 3}}, or write an entry for each")
+    plants = expand_trees([{**e, "entry": n, **({"spacing": 0.0} if held[n] else {})} for n, e in enumerate(named)], seed, word, said, base_dir)
     notes += [note.replace("trees[", "plants[") for note in said]
     turn: dict = {}
-    for plant in plants:
+    for place, plant in enumerate(plants):
         n = plant.pop("entry")
+        check(plant.get("on"), place, f"plants[{n}]")
+        if held[n] and "position" not in named[n]:
+            plant.pop("position")
         turn[n] = turn.get(n, -1) + 1
         lineup, between = ages[n]
         if lineup[0] is not None:                       # a line of trees counts whole years

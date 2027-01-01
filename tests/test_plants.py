@@ -19,6 +19,12 @@ def grow(name, age=None, season=0.4, seed=3, **params):
     return kind["module"].grow(kind["params"], Moment(kind["age"] if age is None else age, season), seed, Place())
 
 
+def full_age(name):
+    """An age to look at a species in. A climber on open ground covers a hundred square meters when it is old, so a young one has to do."""
+    kind = species.SPECIES[name]
+    return min(kind["age"], 8) if kind["form"] == "climber" else kind["age"]
+
+
 def eyes(plant, away=None):
     """A camera with the plant in the picture, or one ``away`` meters from it."""
     lo, hi = plant.bounds()
@@ -32,8 +38,8 @@ def surfaces(plant, view):
 
 
 def body(plant, view):
-    """The points of the plant's own skin: its stems, pads or leaves."""
-    return next(s for s in surfaces(plant, view) if s.material in ("skin", "pad", "leaf")).points
+    """The points of the plant's own skin: its stems, pads or thick leaves."""
+    return next(s for s in surfaces(plant, view) if s.material in ("skin", "pad", "leaf", "bark")).points
 
 
 def apart(a, b, count=250):
@@ -57,7 +63,7 @@ def test_every_species_names_its_form_and_where_it_grows(name):
 
 @pytest.mark.parametrize("name", KINDS)
 def test_a_seed_gives_the_same_plant_and_another_seed_another(name):
-    a, b, c = grow(name, seed=3), grow(name, seed=3), grow(name, seed=4)
+    a, b, c = (grow(name, age=full_age(name), seed=seed) for seed in (3, 3, 4))
     view = eyes(a)
     for one, two in zip(a.parts(view), b.parts(view), strict=True):
         assert np.array_equal(one.points, two.points)
@@ -84,10 +90,11 @@ def test_a_seedling_is_small_and_whole(name, age):
 def test_nothing_jumps_as_a_plant_grows(name):
     """The surface at 30.1 lies on the surface at 30.0 but for a tenth of a year's growth, and a tenth of that time moves it a tenth
     as far. A part that appeared or vanished at once would show in the last step, which is nine hours."""
-    for age in (0.35 * species.SPECIES[name]["age"], species.SPECIES[name]["age"]):
+    for age in (0.35 * full_age(name), full_age(name)):
         a = grow(name, age=age)
-        view = Eyes.filling(*a.bounds(), pixels=400)
-        size = np.linalg.norm(a.bounds()[1] - a.bounds()[0])
+        # near enough to draw every shoot of a climber. What is left out of a distant one is in test_climbers.py
+        view = Eyes.filling(*a.bounds(), pixels=6000 if species.SPECIES[name]["form"] == "climber" else 400)
+        size = max(np.linalg.norm(a.bounds()[1] - a.bounds()[0]), 1.3)    # a young vine is small and grows two meters a year
         old = body(a, view)
         for step, most in ((0.1, 0.2), (0.01, 0.025), (0.001, 0.004)):
             new = body(grow(name, age=age + step), view)
@@ -96,21 +103,28 @@ def test_nothing_jumps_as_a_plant_grows(name):
 
 
 @pytest.mark.parametrize("name", KINDS)
-def test_spines_and_teeth_come_and_go_slowly(name):
-    """What stands on the skin grows in and falls off; none appears at its full size."""
-    age = species.SPECIES[name]["age"]
+def test_spines_and_teeth_and_leaves_come_and_go_slowly(name):
+    """What stands on the skin grows in and falls off; none appears at its full size. Leaves and flowers that open in spring are
+    counted against those of early May and of summer."""
+    age = full_age(name)
+    full: dict = {}
+    for season in (0.35, 0.6):
+        plant = grow(name, age=age, season=season)
+        for p in plant.parts(eyes(plant, 4.0)):
+            if isinstance(p, Scatter):
+                full[p.name] = max(full.get(p.name, 0.0), p.scale.sum())
     for season in (0.3, 0.6):
         a, b = grow(name, age=age, season=season), grow(name, age=age, season=season + 0.003)
         view = eyes(a, 4.0)
         for one in a.parts(view):
             if isinstance(one, Scatter):
                 two = next(p for p in b.parts(view) if p.name == one.name)
-                assert abs(two.scale.sum() - one.scale.sum()) < 0.01 * one.scale.sum() + 3 * one.scale.max()
+                assert abs(two.scale.sum() - one.scale.sum()) < 0.01 * max(one.scale.sum(), full.get(one.name, 0.0)) + 3 * one.scale.max()
 
 
 @pytest.mark.parametrize("name", KINDS)
 def test_the_year_turns_without_a_step(name):
-    age = species.SPECIES[name]["age"]
+    age = full_age(name)
     a, b = grow(name, age=age, season=1.0), grow(name, age=age + 1, season=0.0)
     view = eyes(a)
     for one, two in zip(a.parts(view), b.parts(view), strict=True):

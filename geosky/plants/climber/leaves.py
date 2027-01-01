@@ -11,9 +11,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..trees.topology import unit_hash
+from ...trees.topology import unit_hash
 from .crowd import Crowd
-from .support import UP, unit
+from ..parts import UP, unit
 
 #: seasons after which the place of an old leaf carries leaves again, on a short side shoot
 LATER = 1
@@ -48,8 +48,8 @@ def _square(v: np.ndarray, axis: np.ndarray) -> np.ndarray:
 
 
 def set_out(climber, length: float) -> Leaves:
-    """The leaves of a grown :class:`~geosky.climbers.grow.Climber`, whose blades are ``length`` meters long."""
-    from .grow import AIR, BUSH
+    """The leaves of a grown :class:`~geosky.plants.climber.growth.Climber`, whose blades are ``length`` meters long."""
+    from .growth import AIR, BUSH
 
     n, p, light = climber.nodes, climber.p, climber.light
     slots = 1 + p.spur_leaves

@@ -9,10 +9,12 @@ import bpy
 import numpy as np
 
 from ..trees.build import _euler_xyz, _instancer_nodes, hidden_collection, mesh_object
+from ..trees.foliage import _to_mesh
 from ..trees.mesh import MeshData
 from . import materials, species
 from .forms import Moment, Place
-from .parts import Eyes, Scatter, Surface
+from .parts import Eyes, Model, Scatter, Surface
+from .support import Supports
 
 
 def eyes_of(cameras, resolution) -> Eyes | None:
@@ -25,9 +27,10 @@ def eyes_of(cameras, resolution) -> Eyes | None:
 
 
 class Plant:
-    """One plant of a spec in the scene. It is grown once and may be drawn again when the cameras are known."""
+    """One plant of a spec in the scene. It is grown once and may be drawn again when the cameras are known. ``beside`` are surfaces
+    to draw with it, such as the wall it is on."""
 
-    def __init__(self, entry: dict, place: Place, collection):
+    def __init__(self, entry: dict, place: Place, collection, beside: list | None = None):
         found = species.resolve(entry)
         self.entry, self.place, self.notes = entry, place, list(found["notes"])
         self.name, self.params, self.collection = entry["name"], found["params"], collection
@@ -40,7 +43,9 @@ class Plant:
         collection.objects.link(self.root)
         self.objects: list = []
         self.copies: list = []                                            # Blender's instances of it, where a spec asks for copies
-        self.report = {"species": self.kind, "form": found["form"], "age_years": round(self.moment.age, 2), "position": [round(float(v), 2) for v in place.origin],
+        self.beside = beside or []
+        on = {"on": entry["on"] if isinstance(entry["on"], str) else "wall"} if place.on is not None else {}
+        self.report = {"species": self.kind, "form": found["form"], **on, "age_years": round(self.moment.age, 2), "position": [round(float(v), 2) for v in place.origin],
                        **self.body.facts(), "notes": self.notes}
 
     def draw(self, eyes: Eyes | None = None) -> None:
@@ -50,7 +55,7 @@ class Plant:
             eyes = Eyes.filling(*self.body.bounds(), pixels=250.0)
         else:
             eyes = eyes.seen_from_copies([(c.location, c.rotation_euler[2], c.scale[0]) for c in self.copies], self.place.origin)
-        parts = self.body.parts(eyes)
+        parts = self.body.parts(eyes) + self.beside
         old = {o["geosky_part"]: o for o in self.objects}
         for part in parts:
             made = _scatter(f"{self.name}_{part.name}", part, self.params, self.kind, self.collection) if isinstance(part, Scatter) \
@@ -95,7 +100,11 @@ def _shapes(part: Scatter, params, kind: str):
         return ready
     group = hidden_collection(name)
     for i, shape in enumerate(part.shapes):
-        _surface(f"{name}_{i:04d}", shape, params, kind, group)
+        if isinstance(shape, Model):
+            made = _to_mesh(f"{name}_{i:04d}", shape.arrays, {k: materials.make(material, params, kind) for k, material in shape.materials.items()})
+            group.objects.link(bpy.data.objects.new(f"{name}_{i:04d}", made))
+        else:
+            _surface(f"{name}_{i:04d}", shape, params, kind, group)
     return group
 
 
@@ -138,14 +147,25 @@ class Standing:
             camera.data.clip_start = min(camera.data.clip_start, max(0.1 * gap, 1e-4))
 
 
-def stand(entries: list[dict], collection, ground_at=None, wood=(), stones=(), obstacles=()) -> Standing:
-    """Grow the plants of a spec, as :func:`geosky.spec.normalize` lists them, and stand them on the ground."""
-    plants = []
+def stand(entries: list[dict], collection, ground_at=None, wood=(), stones=(), obstacles=(), trees=()) -> Standing:
+    """Grow the plants of a spec, as :func:`geosky.spec.normalize` lists them, and stand them on the ground or on what they hold on to.
+    ``trees`` are the scene's grown trees as (tree, resolved spec, entry), in the order of ``wood``."""
+    plants, supports = [], Supports(trees, wood, stones, ground_at)
     for entry in entries:
-        spot = [float(v) for v in entry["position"]]
+        found, on, start, notes = species.resolve(entry), entry.get("on"), entry.get("position"), []
+        climbs = getattr(found["module"], "HOLDS_ON", False)
+        if on is not None and not climbs:
+            notes, on = [f"{entry['name']}: on ignored, since this plant stands on the ground"], None
+        if on is not None and on != "ground":
+            bpy.context.view_layer.update()                               # where the rocks are
+        held = supports.of(on, entry["name"], getattr(found["params"], "thinnest", 0.05))
+        spot = [float(v) for v in (start or (0.0, 0.0))]
         z = spot[2] if len(spot) > 2 else (float(np.ravel(ground_at(spot[0], spot[1]))[0]) if ground_at else 0.0)
-        place = Place(np.array([spot[0], spot[1], z]), ground_at, list(wood), list(stones), list(obstacles), bool(entry.get("copies")))
-        plant = Plant(entry, place, collection)
+        place = Place(np.array([spot[0], spot[1], z]) if held is None else held.foot, ground_at, list(wood), list(stones), list(obstacles), bool(entry.get("copies")))
+        if climbs:
+            place.on, place.start, place.shade = held, start, supports.shade()
+        plant = Plant(entry, place, collection, [held.drawn(place.origin)] if isinstance(on, dict) else None)
+        plant.notes += notes
         plant.draw()
         plants.append(plant)
     return Standing(plants)

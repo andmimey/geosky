@@ -156,7 +156,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         spec["trees"] = _out_of_water(spec["trees"], sampler, report["notes"])
 
     # ---- trees
-    exclusions = []
+    exclusions, grown = [], []
     if spec["trees"]:
         from .trees import sim, tree
         env = sim.Environment(ground_at=height_at)
@@ -240,7 +240,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if spec["plants"]:
         from .plants import build as plants
         with timed("plants"):
-            standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"])
+            standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"],
+                                    [(t, res, tspec) for tspec, (t, res) in zip(spec["trees"], grown)])
             for entry, plant in zip(spec["plants"], standing.plants):
                 if entry.get("copies"):
                     plant.copies = _copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed)

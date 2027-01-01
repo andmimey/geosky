@@ -6,11 +6,11 @@
     {"species": "english_oak", "age": 60, "seed": 3,
      "position": [0, 0], "trunk_relief": 4,
      "params": {"clear_trunk": 4.5}}],
-  "climbers": [
+  "plants": [
     {"species": "ivy", "on": "trees.0", "age": 22,
-     "bearing": 190, "plants": 3},
+     "position": [-0.2, -1], "params": {"rooted": 3}},
     {"species": "virginia_creeper", "age": 8,
-     "plants": 2, "start": [-1.3, 1.1],
+     "position": [3.1, 0.2], "params": {"rooted": 2},
      "on": {"type": "wall", "size": [4, 2.8],
             "position": [4.4, 0.5], "bearing": 195,
             "window": {"x": 0.6, "sill": 0.9,

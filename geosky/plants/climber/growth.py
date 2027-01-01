@@ -28,12 +28,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..trees.store import Store
-from ..trees.topology import unit_hash
+from ...trees.store import Store
+from ...trees.topology import unit_hash
+from ..parts import UP, unit
+from ..support import Support
 from .axes import Shoots
 from .crowd import SHARE, AROUND, Crowd
 from .params import ClimberParams
-from .support import UP, Support, unit
 
 CLING, TWINE, FREE, BUSH = range(4)
 #: shoots that hold on to nothing
@@ -95,18 +96,15 @@ class Light:
 
 
 class Growth:
-    """What grew: its nodes as arrays (``plant.pos``, ``plant.until`` ...) and its leaves. ``years`` seasons are worked out, and
-    ``length`` is the length of its blades in meters."""
+    """What grew: its nodes as arrays (``grown.pos``, ``grown.until`` ...) and its leaves. ``years`` seasons are worked out."""
 
-    def __init__(self, climber: "Climber", length: float, species: str = ""):
+    def __init__(self, climber: "Climber"):
         from .leaves import set_out
 
         self.params, self.support, self.seed, self.years = climber.p, climber.support, climber.seed, climber.year
-        self.species, self.length = species, float(length)
-        self.leaves = set_out(climber, self.length)
+        self.leaves = set_out(climber, climber.p.leaf_length)
         self.last = climber.last_leaf()
         self.nodes = {name: getattr(climber.nodes, name).copy() for name in NODES}
-        self.notes = climber.notes
 
     def __getattr__(self, name):
         nodes = self.__dict__.get("nodes") or {}
@@ -118,21 +116,11 @@ class Growth:
         return len(self.nodes["pos"])
 
 
-def grow(spec: dict | str, support: Support, light: Light | None = None) -> Growth:
-    """Grow a climber on a support. ``spec`` holds ``species``, ``age``, ``seed``, ``plants`` (how many stand together),
-    ``bearing`` or ``start`` (where at its foot they come up) and ``params`` that differ from the species' own."""
-    from .moment import seasons
-    from .species import get
-
-    spec = {"species": spec} if isinstance(spec, str) else dict(spec)
-    species = get(spec.get("species", "ivy"))
-    params = ClimberParams.from_dict({**species["params"], **(spec.get("params") or {})})
-    length = float({**species["foliage"], **(spec.get("foliage") or {})}["leaf_length"])
-    where = spec.get("start", spec.get("bearing"))
-    climber = Climber(params, support, int(spec.get("seed", 0)), where, int(spec.get("plants", 1)), light)
-    climber.notes += params.notes
-    climber.grow(seasons(float(spec.get("age", species["age"]))))
-    return Growth(climber, length, spec.get("species", "ivy"))
+def climb(p: ClimberParams, support: Support, years: int, seed: int = 0, at=None, light: Light | None = None) -> Growth:
+    """Grow a climber over a support for a number of seasons. ``at`` is the place ``x``, ``y`` that it comes up nearest to."""
+    climber = Climber(p, support, seed, at, light)
+    climber.grow(years)
+    return Growth(climber)
 
 
 def spur_years(node: np.ndarray, p: ClimberParams, seed: int) -> np.ndarray:
@@ -157,7 +145,7 @@ def _any_square(v: np.ndarray) -> np.ndarray:
 class Climber:
     """A plant, or several of one kind on the same support, while it grows."""
 
-    def __init__(self, params: ClimberParams, support: Support, seed: int = 0, where=None, plants: int = 1, light: Light | None = None):
+    def __init__(self, params: ClimberParams, support: Support, seed: int = 0, at=None, light: Light | None = None):
         self.p, self.support, self.seed = params, support, int(seed)
         self.light = light or Light()
         self.step = params.internode / max(1, int(np.ceil(params.internode / STEP - 1e-9)))
@@ -173,11 +161,10 @@ class Climber:
         self.year = 0
         self.foot = 0.0
         self.living = self.ends = np.zeros(0)
-        self.notes: list[str] = []
         #: the way a shoot sets out in, until its first step, since it is not that of the node it starts from
         self.starts: dict[int, np.ndarray] = {}
         rng = np.random.default_rng([self.seed, 5081])
-        self._plant(support.start(where, int(plants), rng), rng)
+        self._plant(support.start(at, params.rooted, rng), rng)
 
     # ------------------------------------------------------------------ setting out
     def _plant(self, places: np.ndarray, rng) -> None:

@@ -64,6 +64,38 @@ SPECIES: dict[str, dict] = {
                    "flower_age": 3.5, "flower_from": 0.02, "flower_time": 0.27, "stalk_height": 0.86, "stalk_radius": 0.007, "flower_length": 0.029, "flower_count": 110,
                    "flower_color": "#ecc43e", "bud_color": "#bcae52"},
     },
+    "ivy": {
+        "description": "Common ivy (Hedera helix). Evergreen; climbs by rootlets straight up trunks and walls, with lobed leaves that become plain ones on the bushy flowering shoots of an old plant.",
+        "form": "climber", "environments": ["forest", "city", "coast"], "age": 18,
+        "params": {},
+    },
+    "virginia_creeper": {
+        "description": "Virginia creeper (Parthenocissus quinquefolia). Climbs walls and trunks by tendrils with pads; its leaves of five leaflets turn scarlet in early autumn and fall.",
+        "form": "climber", "environments": ["city", "forest"], "age": 9,
+        "params": {"shoot_length": 1.5, "settle": 2.5, "max_height": 18, "spacing": 0.1, "branching": 0.55, "climb": 0.8, "wander": 0.6, "shade_tolerance": 0.6, "leaders": 4,
+                   "thinnest": 0.05, "loose": 0.06, "loose_length": 0.9, "stiff": 0.22, "bush": 0.0, "tip_radius": 0.0016, "girth": 0.05, "fuse": 0.15,
+                   "holdfast": "pads", "internode": 0.075, "evergreen": False, "spurs": 0.75, "spur_life": 14, "spur_leaves": 2, "stalk": 1.05, "tilt": 0.5,
+                   "hang": 0.85, "disorder": 0.4, "size_variation": 0.25, "calendar": "creeper", "leaf_type": "fan", "leaf_length": 0.098, "leaf_width": 0.46, "widest": 0.58,
+                   "base_point": 1.05, "tip_point": 1.25, "teeth": 9, "tooth_depth": 0.03, "fold": 0.16, "curl": 0.45, "roll": 0.2, "ruffle": 0.02, "stalk_width": 0.0018,
+                   "leaf_color": "#4a6a36", "spring_color": "#7d8c42", "autumn_colors": ["#8a6a2c", "#c4401f", "#b3201c", "#94161c", "#6d1420"], "underside_color": "#8fa07c",
+                   "underside": 0.32, "color_variation": 0.65, "translucency": 0.42, "gloss": 0.4, "veins": 8.0, "vein_slope": 0.8, "vein_width": 0.01, "vein_color": "#a9b27a",
+                   "vein_contrast": 0.4, "stalk_color": "#9a5a45", "shoot_color": "#654d3c", "shoot_radius": 0.003, "skin_color": "#736355", "skin_color2": "#615245", "lenticels": 0.5,
+                   "lenticel_width": 0.003, "lenticel_height": 0.004, "crust": "fibrous", "crust_start": 0.012, "crust_full": 0.05, "crust_color": "#76695b", "crust_color2": "#615548",
+                   "ridge_width": 0.015, "ridge_length": 0.25, "furrow_depth": 0.004, "lichen": 0.1, "algae": 0.1},
+    },
+    "wisteria": {
+        "description": "Chinese wisteria (Wisteria sinensis). Winds round stems and branches and cannot climb a bare wall; hanging lilac flower clusters open in early May before the feathery leaves.",
+        "form": "climber", "environments": ["city", "forest"], "age": 14,
+        "params": {"hold": "twine", "pitch": 50, "shoot_length": 2.2, "max_height": 16, "spacing": 0.24, "branching": 0.45, "side_angle": 50, "side_vigor": 0.6, "wander": 0.35,
+                   "shade_tolerance": 0.6, "leaders": 2, "thinnest": 0.008, "loose": 0.8, "loose_length": 1.1, "stiff": 0.45, "bush": 0.0, "tip_radius": 0.0022,
+                   "girth": 0.35, "fuse": 0.0, "holdfast": "none", "internode": 0.085, "evergreen": False, "spur_life": 18, "stalk": 0.22, "tilt": 0.7, "hang": 0.55,
+                   "stand": 0.6, "disorder": 0.5, "flowers": "racemes", "flowers_from": 6, "flowering": 0.75, "flower_length": 0.27, "calendar": "wisteria", "leaf_type": "pinnate",
+                   "leaf_length": 0.24, "leaf_width": 0.36, "widest": 0.36, "base_point": 0.6, "tip_point": 1.5, "leaflet_length": 0.3, "fold": 0.14, "roll": 0.25, "ruffle": 0.03,
+                   "droop": 0.45, "stalk_width": 0.0022, "leaf_color": "#587339", "spring_color": "#8f8f4a", "autumn_colors": ["#8c913c", "#bfa83a", "#cda838", "#a88a3a"],
+                   "underside_color": "#8fa277", "underside": 0.5, "translucency": 0.45, "gloss": 0.35, "veins": 8.0, "vein_slope": 0.8, "vein_width": 0.01, "vein_color": "#a9b27a",
+                   "vein_contrast": 0.55, "stalk_color": "#8c9455", "shoot_color": "#61593c", "shoot_radius": 0.004, "skin_color": "#89857d", "skin_color2": "#79746c", "stripes": 0.4,
+                   "lenticels": 0.45, "lenticel_width": 0.004, "lenticel_height": 0.003, "crust": "none", "lumps": 0.5, "algae": 0.15},
+    },
 }
 
 FIELDS = ("description", "form", "environments", "age", "params", "based_on")

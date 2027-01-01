@@ -1,10 +1,16 @@
-"""What a climber grows on, as plain arrays. NumPy only.
+"""What a plant can hold on to, as plain arrays: what ``on`` means in an entry of ``plants``. No Blender.
+
+    "on": "trees.0"        a tree of the scene, counted from 0 in the order they are placed
+    "on": "rocks.0"        a rock
+    "on": "plants.0"       the same support as an earlier plant
+    "on": "ground"         the land, which is also what a plant is on that names nothing
+    "on": {"type": "wall", "size": [6, 3.2], "position": [8, 0], "bearing": 180, "window": {"x": 1, "sill": 1, "width": 0.9, "height": 1.3}}
 
 Every support answers the same few questions, so that growth does not have to know what it is on:
 
 ``near(points)``     the closest place on the surface, the way out of it there, and how far away it is
 ``axis(points)``     which way the stem at a place runs and how thick it is: what a twiner winds round
-``start(where)``     the foot of the support, where a climber comes out of the ground
+``start(at)``        the foot of the support, where a climber comes out of the ground
 ``carry(...)``       where places on the surface have gone, when the support itself has moved with the season
 
 ==================  =====================================================================
@@ -22,14 +28,31 @@ from types import SimpleNamespace
 import numpy as np
 
 from ..shapes import _closest_on_triangles, _index_boxes
+from .parts import UP, Surface, unit
 
-UP = np.array([0.0, 0.0, 1.0])
 #: queries answered at a time, which bounds the memory they take
 BATCH = 40_000
+#: keys of a wall that is written out, and what its front can be made of
+WALL = ("type", "size", "position", "bearing", "thickness", "window", "face")
+FACES = ("brick", "plaster")
 
 
-def unit(v: np.ndarray) -> np.ndarray:
-    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+def check(on, place: int, name: str) -> None:
+    """Raise an error if ``on`` of the plant ``name``, the ``place``-th of the scene, names nothing that a plant can hold on to."""
+    if on in (None, "ground"):
+        return
+    if isinstance(on, dict):
+        if on.get("type", "wall") != "wall":
+            raise ValueError(f"{name}.on: a support written out has to be a wall, not {on.get('type')!r}")
+        unknown = sorted(set(on) - set(WALL))
+        if unknown:
+            raise ValueError(f"{name}.on: unknown key(s) {', '.join(unknown)} in a wall (known: {', '.join(WALL)})")
+        if on.get("face", "brick") not in FACES:
+            raise ValueError(f"{name}.on: a wall has a face of {' or '.join(FACES)}, not {on['face']!r}")
+        return
+    part, _, index = str(on).partition(".")
+    if part not in ("trees", "rocks", "plants") or not index.isdigit() or (part == "plants" and int(index) >= place):
+        raise ValueError(f"{name}.on: {on!r} is nothing to hold on to; use trees.N, rocks.N, ground, a wall, or plants.N for what an earlier plant is on")
 
 
 class Boxes:
@@ -144,7 +167,13 @@ class Support:
         """How far what is drawn stands out from the surface at places on it, such as the ridges of deep bark."""
         return np.zeros(len(points))
 
-    def start(self, where, count: int, rng) -> np.ndarray:
+    @property
+    def foot(self) -> np.ndarray:
+        """The middle of its foot, where a plant on it has its origin."""
+        raise NotImplementedError
+
+    def start(self, at, count: int, rng) -> np.ndarray:
+        """Where ``count`` plants come up at its foot: around the side where ``at`` is, a place ``x``, ``y``, or spread out without one."""
         raise NotImplementedError
 
 
@@ -201,21 +230,30 @@ class Triangles(Support):
         near = gap < self.reach
         return SimpleNamespace(foot=foot, normal=normal, gap=np.where(near, gap, np.inf), face=np.where(near, face, -1))
 
-    def start(self, where, count: int, rng) -> np.ndarray:
-        """``where``: a compass bearing from the middle of the support; several plants stand around that side."""
+    def _low(self) -> np.ndarray:
+        """Its corners at the height of the ground."""
         height = self.points[:, 2] - self.ground(self.points)
         low = np.abs(height - 0.04) < max(0.06, 0.6 * self.reach)
         if not low.any():
             low = height < np.sort(height)[min(len(height) - 1, 40)] + 1e-9
-        at = self.points[low]
-        middle = self._middle(at)
-        bearing = np.degrees(np.arctan2(at[:, 0] - middle[0], at[:, 1] - middle[1]))
-        far = np.linalg.norm(at[:, :2] - middle, axis=1)
+        return self.points[low]
+
+    @property
+    def foot(self) -> np.ndarray:
+        x, y = self._middle(self._low())
+        return np.array([x, y, self.ground(np.array([[x, y, 0.0]]))[0]])
+
+    def start(self, at, count: int, rng) -> np.ndarray:
+        low = self._low()
+        middle = self._middle(low)
+        bearing = np.degrees(np.arctan2(low[:, 0] - middle[0], low[:, 1] - middle[1]))
+        far = np.linalg.norm(low[:, :2] - middle, axis=1)
+        side = None if at is None else float(np.degrees(np.arctan2(at[0] - middle[0], at[1] - middle[1])))
         out = []
-        for turn in _spread(where, count, rng):
+        for turn in _spread(side, count, rng):
             off = np.abs((bearing - turn + 180.0) % 360.0 - 180.0)
             here = off < max(8.0, off.min() + 1.0)
-            out.append(at[here][np.argmax(far[here])])
+            out.append(low[here][np.argmax(far[here])])
         return np.array(out)
 
     def _middle(self, at: np.ndarray) -> np.ndarray:
@@ -223,11 +261,11 @@ class Triangles(Support):
         return 0.5 * (at[:, :2].min(axis=0) + at[:, :2].max(axis=0))
 
 
-def _spread(where, count: int, rng) -> np.ndarray:
+def _spread(side, count: int, rng) -> np.ndarray:
     """Bearings of several plants: around the side asked for, or all around when none is."""
-    if where is None:
+    if side is None:
         return rng.uniform(0.0, 360.0) + np.arange(count) * 360.0 / count + rng.normal(0.0, 18.0, count)
-    return float(where) + (np.arange(count) - 0.5 * (count - 1)) * min(70.0, 300.0 / count) + (rng.normal(0.0, 8.0, count) if count > 1 else 0.0)
+    return side + (np.arange(count) - 0.5 * (count - 1)) * min(70.0, 300.0 / count) + (rng.normal(0.0, 8.0, count) if count > 1 else 0.0)
 
 
 class Wood(Triangles):
@@ -369,8 +407,9 @@ class Wall(Support):
     kind = "wall"
 
     def __init__(self, size=(6.0, 3.5), position=(0.0, 0.0), bearing: float = 180.0, thickness: float = 0.3, window=None,
-                 ground_at=None, reach: float = 0.12, buried: float = 0.3):
+                 face: str = "brick", ground_at=None, reach: float = 0.12, buried: float = 0.3):
         super().__init__(ground_at)
+        self.face = face
         self.width, self.height = float(size[0]), float(size[1])
         self.thickness, self.buried, self.reach, self.bearing = float(thickness), float(buried), float(reach), float(bearing)
         turn = np.radians(bearing)
@@ -436,17 +475,30 @@ class Wall(Support):
         l, r, s, e = self.window
         return (p[:, 0] > l - margin) & (p[:, 0] < r + margin) & (p[:, 2] > s - margin) & (p[:, 2] < e + margin)
 
-    def start(self, where, count: int, rng) -> np.ndarray:
-        """``where``: meters to the right of the middle of the wall, or a list with one such number for each plant."""
-        if where is None:
-            spots = (np.arange(count) + 0.5) / count - 0.5 + rng.normal(0.0, 0.08 / count, count)
-            spots = spots * self.width
-        else:
-            spots = np.resize(np.atleast_1d(np.asarray(where, np.float64)), count) + (0.0 if np.size(where) >= count else (np.arange(count) - 0.5 * (count - 1)) * 0.5)
+    @property
+    def foot(self) -> np.ndarray:
+        return self.origin.copy()
+
+    def start(self, at, count: int, rng) -> np.ndarray:
+        if at is None:
+            spots = self.width * ((np.arange(count) + 0.5) / count - 0.5 + rng.normal(0.0, 0.08 / count, count))
+        else:                                                               # half a meter apart, along the wall
+            spots = (np.asarray(at, np.float64)[:2] - self.origin[:2]) @ self.right[:2] + (np.arange(count) - 0.5 * (count - 1)) * 0.5
         spots = np.clip(spots, -0.5 * self.width + 0.05, 0.5 * self.width - 0.05)
-        at = self.origin + spots[:, None] * self.right
-        at[:, 2] = self.ground(at) + 0.02
-        return at
+        foot = self.origin + spots[:, None] * self.right
+        foot[:, 2] = self.ground(foot) + 0.02
+        return foot
+
+    def drawn(self, origin) -> Surface:
+        """The wall itself, in meters from ``origin``. Each face has corners of its own, so that edges stay sharp, and ``gs_wall``
+        is the place on the face in meters: along it, and up."""
+        corners, faces = self.mesh()
+        points = corners[np.array(faces)].reshape(-1, 3)
+        normal = np.cross(points[1::4] - points[0::4], points[2::4] - points[0::4])
+        x, y, z = self._own(points).T
+        across, flat = np.repeat(np.abs(unit(normal) @ self.right) > 0.7, 4), np.repeat(np.abs(unit(normal)[:, 2]) > 0.7, 4)
+        place = np.stack([np.where(across, y, x), np.where(flat, y, z), np.zeros(len(points))], axis=1)
+        return Surface.of("wall", self.face, points - np.asarray(origin, float), np.arange(len(points)), {"gs_wall": place})
 
     def mesh(self) -> tuple[np.ndarray, list]:
         """Corners and faces of the wall, to draw it."""
@@ -495,20 +547,86 @@ class Land(Support):
         foot[:, 2] = self.ground(foot)
         return SimpleNamespace(foot=foot, normal=normal, gap=np.where(gap < self.reach, gap, np.inf), face=np.zeros(len(points), np.int64))
 
-    def start(self, where, count: int, rng) -> np.ndarray:
-        """``where``: a place ``[x, y]`` that the plants stand around, 0.4 m apart or so."""
-        middle = np.asarray((0.0, 0.0) if where is None else where, np.float64)[:2]
+    @property
+    def foot(self) -> np.ndarray:
+        return np.array([0.0, 0.0, self.ground(np.zeros((1, 3)))[0]])
+
+    def start(self, at, count: int, rng) -> np.ndarray:
+        """The plants stand around ``at``, 0.4 m apart or so."""
+        x, y = self.foot[:2] if at is None else np.asarray(at, np.float64)[:2]
         far = 0.35 * np.sqrt(np.arange(count))
         turn = np.arange(count) * np.radians(137.5) + rng.uniform(0.0, 6.28)
-        at = np.stack([middle[0] + far * np.cos(turn), middle[1] + far * np.sin(turn), np.zeros(count)], axis=1)
-        at[:, 2] = self.ground(at)
-        return at
+        foot = np.stack([x + far * np.cos(turn), y + far * np.sin(turn), np.zeros(count)], axis=1)
+        foot[:, 2] = self.ground(foot)
+        return foot
 
 
-def wall_from(spec: dict, ground_at=None) -> Wall:
-    """A wall from its entry in a spec: ``{"type": "wall", "size": [6, 3.5], "position": [0, 0], "bearing": 180, "window": {...}}``."""
-    known = ("size", "position", "bearing", "thickness", "window")
-    unknown = set(spec) - {*known, "type", "face"}
-    if unknown:
-        raise ValueError(f"unknown key(s) in a wall: {sorted(unknown)}; known: {', '.join(known)}, face")
-    return Wall(**{k: v for k, v in spec.items() if k in known}, ground_at=ground_at)
+def wall_from(on: dict, ground_at=None) -> Wall:
+    """A wall as it is written out in a spec."""
+    return Wall(**{k: v for k, v in on.items() if k != "type"}, ground_at=ground_at)
+
+
+def triangles_of(obj) -> tuple[np.ndarray, np.ndarray]:
+    """The surface of a Blender object where it stands in the world."""
+    data = obj.data
+    points = np.empty(3 * len(data.vertices), np.float32)
+    data.vertices.foreach_get("co", points)
+    corners = np.empty(len(data.loops), np.int32)
+    data.loops.foreach_get("vertex_index", corners)
+    start, total = np.empty(len(data.polygons), np.int32), np.empty(len(data.polygons), np.int32)
+    data.polygons.foreach_get("loop_start", start)
+    data.polygons.foreach_get("loop_total", total)
+    matrix = np.array(obj.matrix_world)
+    return points.reshape(-1, 3).astype(np.float64) @ matrix[:3, :3].T + matrix[:3, 3], fan(corners, start, total)
+
+
+class Supports:
+    """What the plants of one scene hold on to, each made once. ``trees`` are its grown trees as (tree, resolved spec, entry), ``wood``
+    their skeletons as they are shown, ``stones`` its rocks as Blender objects."""
+
+    def __init__(self, trees=(), wood=(), stones=(), ground_at=None):
+        self.trees, self.wood, self.stones, self.ground_at = list(trees), list(wood), list(stones), ground_at
+        self.ready: dict = {}
+        self.given: list = []                                             # the support of each plant so far
+
+    def of(self, on, name: str, thinnest: float = 0.05) -> Support | None:
+        """The support ``on`` of the next plant, None for the ground. ``thinnest`` is the radius of the thinnest branches it follows."""
+        held = None
+        if isinstance(on, dict):
+            held = wall_from(on, self.ground_at)
+        elif on not in (None, "ground"):
+            part, index = str(on).split(".")
+            pool = {"trees": self.trees, "rocks": self.stones, "plants": self.given}[part]
+            if int(index) >= len(pool):
+                raise ValueError(f"{name}: there is no {on} in the scene; it has {len(pool)} {part}")
+            key = (on, round(thinnest, 4))
+            held = pool[int(index)] if part == "plants" else self.ready.get(key)
+            if held is None and part == "rocks":
+                held = Triangles(*triangles_of(self.stones[int(index)]), self.ground_at)
+            elif held is None and part == "trees":
+                from ..trees.bark import resolve
+
+                tree, found, entry = self.trees[int(index)]
+                # what is drawn has branches a little thinner than those a plant follows
+                held = Wood(tree.skeleton(), found["mesh"], int(entry["seed"]), self.ground_at, thinnest=0.8 * thinnest, now=self.wood[int(index)],
+                            bark=resolve(found["bark"]), relief=float(entry.get("trunk_relief") or 0.0))
+            if part != "plants":
+                self.ready[key] = held
+        self.given.append(held)
+        return held
+
+    def shade(self):
+        """The light under the crowns of the trees, down to the ground, or None where there are none."""
+        from ..trees.light import LightField
+
+        if "shade" not in self.ready:
+            leaves = [tree.leaf_points(tree.planted + tree.age) for tree, _, _ in self.trees]
+            field = None
+            if sum(len(points) for points, _ in leaves):
+                points, area = (np.concatenate(rows) for rows in zip(*leaves))
+                low, high = points.min(axis=0), points.max(axis=0)
+                field = LightField(max(0.3, float((high - low).max()) / 60.0))
+                # what lies outside the field counts as open sky, so it has to reach the ground and out to where the shade ends
+                field.build(points, area, extents=[(np.array([low[0], low[1], min(float(tree.origin[2]) for tree, _, _ in self.trees) - 0.5]), high)])
+            self.ready["shade"] = field
+        return self.ready["shade"]

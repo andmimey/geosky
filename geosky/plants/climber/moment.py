@@ -1,6 +1,6 @@
 """A climber as it stands at one age, on one day of the year. NumPy only.
 
-Growth (grow.py) gives each piece of stem the moment it was made, counted in seasons of growth. The moment to show
+Growth (growth.py) gives each piece of stem the moment it was made, counted in seasons of growth. The moment to show
 is on the same clock: a plant of age 6 in the middle of its growing season is at 5.5, and at 6 from the end of that season
 until the next one starts. Everything here is a smooth function of that number and of the time of year, so an age or a
 season that changes a little changes the plant a little: tips lengthen, leaves open from nothing, a leaf's color turns on its own
@@ -14,11 +14,11 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ..trees.phenology import Calendar, _ramp, extension, leaf_fall_time
-from ..trees.topology import unit_hash
+from ...trees.phenology import Calendar, _ramp, extension, leaf_fall_time
+from ...trees.topology import unit_hash
 from .axes import Shoots
-from .grow import AIR, CLING, TWINE, spur_years
-from .support import UP, unit
+from .growth import AIR, CLING, TWINE, spur_years
+from ..parts import UP, unit
 
 CALENDARS: dict[str, Calendar] = {
     "ivy": Calendar("Evergreen, growing from late April to September; the oldest leaves go in early summer.",
@@ -65,7 +65,7 @@ class Stems:
 
 def clock(cal: Calendar, age: float, season: float) -> float:
     """The moment on the clock of growth."""
-    return max(float(age) - 1.0, 0.0) + float(extension(cal, float(season)))
+    return max(float(age) - 1.0 + float(extension(cal, float(season))), 0.0)
 
 
 def seasons(age: float) -> int:
@@ -91,7 +91,7 @@ def _leaf_years(plant, now: float) -> np.ndarray:
     past = np.maximum(now - n.until, 0.0)
     first = np.minimum(past, p.leaf_life if p.evergreen else 1.0)
     later = np.clip(past - 1.0, 0.0, spur_years(np.arange(len(n)), p, plant.seed)) * p.spur_leaves
-    return 0.55 * plant.length ** 2 * size * (first + later)
+    return 0.55 * p.leaf_length ** 2 * size * (first + later)
 
 
 def _stems(plant, now: float, age: float) -> tuple[Stems, np.ndarray]:
@@ -167,21 +167,9 @@ def _leaves(plant, stems: Stems, where: np.ndarray, now: float, age: float, seas
         falls = leaf_fall_time(cal, np.clip(0.75 * rand(3) + 0.25 * rank, 0.0, 0.9999))
         opened = opened * np.where(season < 0.5 * cal.leaf_out[0], 0.0, _ramp(falls - season, 0.0, 0.004))
     node = where[leaf.node]
-    keep = np.ones(len(leaf), bool)
-    grow = 1.0
-    if p.simplify > 0.0:
-        # leave out leaves by their number, each fading as its turn comes, and let the others cover for them
-        keep_share = 1.0 - p.simplify
-        order = unit_hash(leaf.key, plant.seed + 77)
-        grow = np.clip((keep_share * 1.06 - order) / 0.06, 0.0, 1.0) / np.sqrt(keep_share)
-        keep = grow > 0.0
-        grow = grow[keep]
-    keep &= (node >= 0) & (opened > 0.02)
-    if p.simplify > 0.0:
-        grow = np.clip((keep_share * 1.06 - order[keep]) / 0.06, 0.0, 1.0) / np.sqrt(keep_share)
-    node = node[keep]
-    open_ = opened[keep]
-    size = leaf.size[keep] * open_ * grow
+    keep = (node >= 0) & (opened > 0.02)
+    node, open_ = node[keep], opened[keep]
+    size = leaf.size[keep] * open_
     # the stalk lengthens with the blade
     stem, thick = stems.pos[node], stems.radius[node]
     offset = leaf.offset[keep]
@@ -225,7 +213,7 @@ def _flowers(plant, stems: Stems, where: np.ndarray, age: float, season: float) 
     size = 0.72 + 0.5 * unit_hash(rows, plant.seed + 66)
     # none where it would lie on the ground
     size = size * _ramp((base[:, 2] - plant.support.ground(base)) / (p.flower_length * size), 1.0, 1.3)
-    size = size * ready * _ramp(stage, -0.02, 0.10)
+    size = size * ready * _ramp(stage, -0.02, 0.25)
     keep = size > 1e-3
     return SimpleNamespace(base=base[keep], way=way[keep], size=size[keep], stage=stage[keep], key=rows[keep], light=stems.light[node][keep])
 

@@ -6,33 +6,67 @@ has its upper side toward +X, as the trees' twigs do, and is made of the same pa
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import numpy as np
 
-from ..trees.foliage import FoliageParams
-from ..trees.leaf_outline import FlatLeaf, simple_leaf
-from ..trees.leaf_parts import LEAF, PART, PETAL, X, Y, Z, Path, TwigMesh, blade, curved_path, petal, spindle, square_to, tube, unit
-from ..trees.leaf_twigs import Stage, TwigBuilder, outlines
+from ...trees.foliage import FoliageParams
+from ...trees.leaf_outline import FlatLeaf, simple_leaf
+from ...trees.leaf_parts import LEAF, PART, PETAL, X, Y, Z, Path, TwigMesh, blade, curved_path, petal, spindle, square_to, tube, unit
+from ...trees.leaf_twigs import Stage, TwigBuilder, hex_rgb, outlines
+from ..parts import Model
+from .params import ClimberParams, foliage
 
 #: petals of a second color
 WING = 4
+#: how finely a model is made, from a leaf that is a few pixels long to one that fills the picture
+LEVELS = ("speck", "low", "medium", "high")
+#: different models of each leaf, flower cluster and holdfast
+VARIANTS, CLUSTERS, HOLDS = 6, 3, 6
 #: steps from the lobed leaf of climbing ivy to the plain one of its flowering shoots
 RIPENESS = (0.0, 0.33, 0.67, 1.0)
 #: moments in the life of a flower cluster that are modeled
 STAGES = 14
+#: the material of each kind of triangle
+MATERIALS = {LEAF: "blade", PART: "trim", PETAL: "standard", WING: "wing"}
 
 
-def leaf_models(p: FoliageParams, plain: dict | None, count: int, seed: int) -> list[list[TwigMesh]]:
-    """``count`` leaves for each step in RIPENESS, or for the one kind there is."""
-    out = []
-    for step, ripe in enumerate(RIPENESS if plain else (0.0,)):
-        rng = np.random.default_rng([seed, 40, step])
-        q = p
-        if plain and ripe >= 1.0:
-            q = replace(p, **plain)
-        out.append([_leaf(q, rng, ripe) for _ in range(count)])
-    return out
+def ripens(p: ClimberParams) -> bool:
+    """Whether its leaves change their shape on flowering shoots, as those of ivy do."""
+    return p.leaf_type == "palmate" and p.bush > 0.0
+
+
+def _model(name: str, mesh: TwigMesh) -> Model:
+    arrays = mesh.arrays()
+    return Model(name, arrays, {int(k): MATERIALS[int(k)] for k in np.unique(arrays["mat"])})
+
+
+def leaves(p: ClimberParams, level: str, step: int = 0) -> list[Model]:
+    """The leaf in all its variants, at one step in RIPENESS."""
+    ripe = RIPENESS[step]
+    shape = foliage(p, "medium" if level == "speck" else level, plain=ripe >= 1.0)
+    made = [_leaf(shape, np.random.default_rng([40, step, k]), ripe) for k in range(VARIANTS)]
+    return [_model("leaf", _speck(m) if level == "speck" else m) for m in made]
+
+
+def area(p: ClimberParams) -> float:
+    """Square meters of one leaf of the usual size."""
+    return float(_leaf(foliage(p, "low"), np.random.default_rng([40, 0, 0])).leaf_area)
+
+
+def _speck(leaf: TwigMesh) -> TwigMesh:
+    """Two triangles with the length and the area of a leaf, for one that is seen a few pixels long."""
+    a, m = leaf.arrays(), TwigMesh()
+    long, rand = float(a["verts"][:, 2].max()), float(a["rand"][0])
+    wide = 2.0 * _area(a) / long
+    m.begin_leaf(np.zeros(3), Z, rand)
+    points = np.array([[0.0, 0.0, 0.0], [0.15 * wide, 0.5 * wide, 0.42 * long], [0.0, 0.0, long], [0.15 * wide, -0.5 * wide, 0.42 * long]])
+    m.add(points, [[0, 2, 1], [0, 3, 2]], points[:, 1:] / long + 1e-4, LEAF, rand, [0.0, 0.7, 0.9, 0.7])
+    m.end_leaf()
+    return m
+
+
+def _area(arrays: dict) -> float:
+    a, b, c = (arrays["verts"][arrays["tris"][:, k]] for k in range(3))
+    return float(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1).sum())
 
 
 def _leaf(p: FoliageParams, rng, ripe: float = 0.0) -> TwigMesh:
@@ -118,10 +152,26 @@ def _hand(m: TwigMesh, p: FoliageParams, build: TwigBuilder, rng, rand: float) -
 
 
 # -------------------------------------------------------------------------- flowers
-def raceme(p: FoliageParams, length: float, stage: float, seed: int, variant: int) -> TwigMesh:
+def racemes(p: ClimberParams, level: str, step: int) -> list[Model]:
+    """A flower cluster in all its variants, at one of the STAGES of its life."""
+    stage = step / (STAGES - 1)
+    if level == "speck":
+        return [_model("raceme", _hint(p, stage, k)) for k in range(CLUSTERS)]
+    return [_model("raceme", raceme(foliage(p, level), p.flower_length, stage, k)) for k in range(CLUSTERS)]
+
+
+def _hint(p: ClimberParams, stage: float, variant: int) -> TwigMesh:
+    """A cluster far off: a tapering tuft in the color of its petals."""
+    m, out, rng = TwigMesh(), 0.35 + 0.65 * min(stage / 0.35, 1.0), np.random.default_rng([44, variant])
+    color = 0.5 * (np.array(hex_rgb(p.petal_color)) + hex_rgb(p.petal_base_color)) * (0.55 + 0.35 * min(stage / 0.3, 1.0))
+    spindle(m, np.zeros(3), Z, p.flower_length * out * rng.uniform(0.9, 1.0), 0.13 * p.flower_length * out, tuple(color), "low", blunt=0.6)
+    return m
+
+
+def raceme(p: FoliageParams, length: float, stage: float, variant: int) -> TwigMesh:
     """A hanging cluster of pea flowers. It opens from its base downward: ``stage`` 0 is a cone of buds, about 0.5 is full
     flower, and at 1 the last flowers at its tip are dropping."""
-    rng = np.random.default_rng([seed, 41, variant])               # the same cluster at every stage
+    rng = np.random.default_rng([41, variant])               # the same cluster at every stage
     m = TwigMesh()
     out = 0.35 + 0.65 * min(stage / 0.35, 1.0)                      # it lengthens as it opens
     path = curved_path(np.zeros(3), Z, length * out, rng, bend=0.18, steps=10)
@@ -167,9 +217,15 @@ def _pea_flower(m: TwigMesh, at, axis, down, size: float, opened: float, limp: f
 
 
 # ------------------------------------------------------------------------ holdfasts
-def rootlets(detail: str, seed: int, variant: int) -> TwigMesh:
+def holdfasts(p: ClimberParams, level: str) -> list[Model]:
+    """What holds a stem on, in all its variants."""
+    make = pads if p.holdfast == "pads" else rootlets
+    return [_model("hold", make(level, k)) for k in range(HOLDS)]
+
+
+def rootlets(detail: str, variant: int) -> TwigMesh:
     """A tuft of short brown rootlets that leave the stem on both sides and lie down on the support (toward -X)."""
-    rng = np.random.default_rng([seed, 42, variant])
+    rng = np.random.default_rng([42, variant])
     m = TwigMesh()
     for i in range({"low": 5, "medium": 13, "high": 22}[detail]):
         side = 1.0 if i % 2 else -1.0
@@ -182,9 +238,9 @@ def rootlets(detail: str, seed: int, variant: int) -> TwigMesh:
     return m
 
 
-def pads(detail: str, seed: int, variant: int) -> TwigMesh:
+def pads(detail: str, variant: int) -> TwigMesh:
     """A small tendril that leaves the stem to one side (+Y) and ends in branches with round pads pressed on the support."""
-    rng = np.random.default_rng([seed, 43, variant])
+    rng = np.random.default_rng([43, variant])
     m = TwigMesh()
     length = rng.uniform(0.020, 0.034)
     main = curved_path(np.array([0.002, 0.0, 0.0]), unit(Y + 0.35 * Z + 0.1 * X), length, rng, bend=0.35, toward=-X, pull=0.25, steps=6)
@@ -198,6 +254,3 @@ def pads(detail: str, seed: int, variant: int) -> TwigMesh:
         end = arm.points[-1]
         spindle(m, np.array([-0.0002, end[1], end[2]]), X, 0.0009, 0.0013, (0.17, 0.09, 0.05), "low", blunt=0.6)
     return m
-
-
-__all__ = ["PART", "PETAL", "RIPENESS", "STAGES", "WING", "leaf_models", "pads", "raceme", "rootlets"]
