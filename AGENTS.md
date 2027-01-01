@@ -98,7 +98,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
   set `dryness` or `flower_density` yourself. `natural_leaf_light: true`, here and in a tree's `foliage`,
   gives green leaves the share of light that real ones send back and let through. Plants get darker and no
-  longer glow; use it together with the sky's `match_sun`.
+  longer glow; use it together with the sky's `match_sun`. Trees shown in spring also want
+  `pale_young_leaves: true`, or their new leaves are as dark as those of summer.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only

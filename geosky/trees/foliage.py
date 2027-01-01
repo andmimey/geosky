@@ -129,6 +129,7 @@ class FoliageParams(ParamSet):
     translucency: float = P(0.42, 0.0, 0.8, "Share of light that passes through a leaf. Thin leaves (beech, birch, maple) 0.45, leathery ones (olive, magnolia) 0.25.", "color")
     glow: float = P(2.1, 0.5, 4.0, "Brightness of the light that comes through a leaf, against the color of its upper side. Raise it for a crown lit from the side or from behind. Only green, grown leaves follow it: young and dry ones stay at 2.1.", "color")
     natural_leaf_light: bool = P(False, doc="Give green leaves the share of light that real ones send back and let through: about 12 and 8 percent in green, and less in red and blue. This makes them darker than most painted colors and keeps crowns from glowing. leaf_color, translucency and glow then count only for leaves that have turned; the differences between single leaves stay. Not for needles.", group="color")
+    pale_young_leaves: bool = P(False, doc="With natural_leaf_light, let leaves that have just opened send back and let through more light than grown ones, about 17 and 18 percent in green, as they hold less of the green pigment. They darken as they grow up. Without it they are as dark as summer leaves from the first day.", group="color")
     gloss: float = P(0.45, 0.0, 1.0, "Shine of the upper side. 0.2 matte (rowan), 0.7 shiny (pear, magnolia).", "color")
     veins: float = P(9.0, 2.0, 30.0, "Side veins along each half of the blade.", "color")
     vein_slope: float = P(0.8, 0.0, 3.0, "Slant of the side veins toward the tip. 0 runs straight out, 1 at 45 degrees.", "color")
@@ -509,8 +510,13 @@ def _to_mesh(name: str, data: dict, materials: dict[int, object]):
 def _model_key(p, seed: int, stage: str) -> str:
     """A short name for the twig models that these parameters make; the models' random numbers come from it too. What only says
     where twigs stand or how their leaves take the light is left out, so it changes nothing about the twigs themselves."""
-    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "natural_leaf_light")}
+    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "natural_leaf_light", "pale_young_leaves")}
     return hashlib.sha1(json.dumps([shape, seed, stage], sort_keys=True).encode()).hexdigest()[:8]
+
+
+def _light_name(p) -> str:
+    """What sets twigs apart that differ only in how their leaves take the light."""
+    return ("_natural_pale" if p.pale_young_leaves else "_natural") if p.natural_leaf_light else ""
 
 
 def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
@@ -530,7 +536,7 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     name, p = _resolve(spec)
     stage = season_stage(p, season)
     key = _model_key(p, seed, season)
-    label = f"geosky_{name}_{season}_{key}{'_natural' if p.natural_leaf_light else ''}"
+    label = f"geosky_{name}_{season}_{key}{_light_name(p)}"
     conifer = p.leaf_type in NEEDLE_TYPES
     kinds = ("end", "sleeve") if conifer else ("end", "side")
     result = {"end": None, "side": None, "sleeve": None, "side_density": p.side_density, "side_angle": p.side_angle,
@@ -545,8 +551,9 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
         return result
 
     autumn = p.autumn_progress if season == "autumn" and not p.evergreen else 0.0
-    base = hex_rgb(p.spring_color if season == "spring" and not p.evergreen else p.leaf_color)
-    materials = {LEAF: shading.leaf_material(label + "_leaf", p, base, autumn),
+    fresh = season == "spring" and not p.evergreen
+    base = hex_rgb(p.spring_color if fresh else p.leaf_color)
+    materials = {LEAF: shading.leaf_material(label + "_leaf", p, base, autumn, fresh=fresh),
                  STEM: shading.stem_material(label + "_stem", p),
                  PETAL: shading.petal_material(label + "_petal", p),
                  PART: shading.part_material(label + "_part")}
@@ -592,7 +599,7 @@ class YearTwigs:
         self.name, self.p = _resolve(spec)
         p = self.p
         key = _model_key(p, seed, "year")
-        self.label = f"geosky_{self.name}_year_{key}{'_natural' if p.natural_leaf_light else ''}"
+        self.label = f"geosky_{self.name}_year_{key}{_light_name(p)}"
         conifer = p.leaf_type in NEEDLE_TYPES
         self.kinds = {END: "end", SLEEVE: "sleeve"} if conifer else {END: "end", SIDE: "side"}
         self.placement = {"side_density": p.side_density, "side_angle": p.side_angle, "level": p.level, "scale": p.scale,

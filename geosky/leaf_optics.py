@@ -10,6 +10,11 @@ from .ground.terrain_nodes import Graph
 
 LEAF = ((0.055, 0.120, 0.045), (0.030, 0.080, 0.015))            # leaves of trees and herbs
 BLADE = ((0.080, 0.160, 0.050), (0.055, 0.125, 0.020))           # blades of grass
+# A leaf that has just opened. It holds less of the green pigment than a grown one and is thinner and paler for it. These are the
+# shares of LEAF worked out again with about 60 percent of its pigment (Kubelka and Munk's two streams of light, with the same
+# scattering), in rounded numbers. Less blue passes than that gives, 4.5 percent in place of 7, as the yellow pigments take it too.
+# They are estimates, like the others.
+YOUNG = ((0.080, 0.165, 0.055), (0.110, 0.180, 0.045))
 GLOSS = 0.02                                                     # share of the light that the waxy skin mirrors, part of what is reflected
 VARIATION = 0.25                                                 # how far a single leaf may depart from these numbers
 
@@ -17,12 +22,12 @@ VARIATION = 0.25                                                 # how far a sin
 def tissue(material, shares, color, usual, roughness, normal=None):
     """Shader of living green tissue, added to the nodes of ``material``. Returns its output socket.
 
-    ``shares`` is ``LEAF`` or ``BLADE``. ``color`` is the painted color at each point and ``usual`` the one it varies
-    around: where the paint is lighter or darker than usual, so is the leaf, by a quarter at most.
+    ``shares`` is ``LEAF`` or ``BLADE``, or two sockets with such colors. ``color`` is the painted color at each point and
+    ``usual`` the one it varies around: where the paint is lighter or darker than usual, so is the leaf, by a quarter at most.
     """
     g = Graph(material, keep=True)
     reflected, passed = shares
-    ratio = g.vector("DIVIDE", color, tuple(usual))
+    ratio = g.vector("DIVIDE", color, usual if hasattr(usual, "is_output") else tuple(usual))
     ratio = g.vector("MINIMUM", g.vector("MAXIMUM", ratio, (1.0 - VARIATION,) * 3), (1.0 + VARIATION,) * 3)
     gloss = (GLOSS,) * 3
     matte = g.vector("SUBTRACT", g.vector("MULTIPLY", ratio, reflected), gloss)

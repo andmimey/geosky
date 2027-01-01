@@ -136,12 +136,13 @@ def _thin(g: Graph, surface, glow, share):
     return mix.outputs[0]
 
 
-def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturation: float = 1.08) -> bpy.types.Material:
+def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturation: float = 1.08, fresh: bool = False) -> bpy.types.Material:
     """Blades and needles. ``base_color`` is linear RGB, ``autumn`` 0 (green) to 1 (all turned).
 
     With ``autumn=None`` the season is read from each twig instead, so one material serves the whole
     year: ``base_color`` is then the summer color and new leaves start from ``spring_color``.
     ``glow_saturation`` is the color strength of the light that comes through, against that of the leaf.
+    ``fresh`` says that all leaves have just opened and ``base_color`` is that of spring.
     """
     mat, g, out = _material(name)
     by_twig = autumn is None
@@ -269,7 +270,12 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     rough = g.add(0.68 - 0.40 * p.gloss, g.add(g.mul(back, 0.22 * p.gloss + 0.05), g.mul(r2, 0.08)))
     natural = p.natural_leaf_light and not needle
     if natural:
-        living = leaf_optics.tissue(mat, leaf_optics.LEAF, front, base_color, rough, normal)
+        shares, usual = leaf_optics.LEAF, base_color
+        if p.pale_young_leaves and (by_twig or fresh):
+            new = young if by_twig else 1.0
+            shares = [g.mix(new, grown, opening) for grown, opening in zip(leaf_optics.LEAF, leaf_optics.YOUNG)]
+            usual = g.mix(new, base_color, hex_rgb(p.spring_color))
+        living = leaf_optics.tissue(mat, shares, front, usual, rough, normal)
         if amount is None:                          # no leaf turns
             g.set(out.inputs["Surface"], living)
             return mat
