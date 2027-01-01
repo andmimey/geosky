@@ -9,19 +9,23 @@ under the rock and in gullies, and grass stays greener where water gathers.
 
 from __future__ import annotations
 
+import math
+
 from . import terrain_covers as covers
 from .terrain_nodes import Graph
 
 SLOPE = "geosky_slope"      # steepness in degrees / 90
 FLOW = "geosky_flow"        # 0 on ridges, 1 in the main drainage lines
 HOLLOW = "geosky_hollow"    # -1 on crests, 0 on even ground, 1 in hollows
+TALUS = "geosky_talus"      # 1 on the fans of loose blocks below a cliff
+BEDDING = "geosky_bedding"  # 1 where a cliff shows its beds, 0 where the rock is shattered
 GRAVEL = "geosky_gravel"    # 1 on the bed and bars of a river
 DAMP = "geosky_damp"        # 1 in old channels on a valley floor
 ABOVE = "geosky_above"      # height in meters above the river's water
 REST = "geosky_rest"        # height the textures are laid out by, for land whose height changes with age
 SHORE = "geosky_shore"      # height in meters above the nearest pond, lake or sea and the reach of its waves
 DRY = "geosky_dry"          # 0 in and beside that water, 1 where grass can grow
-GROUND_LAYERS = {"slope": SLOPE, "flow": FLOW, "hollow": HOLLOW, "gravel": GRAVEL, "damp": DAMP, "above": ABOVE,
+GROUND_LAYERS = {"slope": SLOPE, "flow": FLOW, "hollow": HOLLOW, "talus": TALUS, "bedding": BEDDING, "gravel": GRAVEL, "damp": DAMP, "above": ABOVE,
                  "rest": REST, "shore": SHORE, "dry": DRY, "wash": covers.WASH, "stony": covers.STONY, "moist": covers.MOIST, "raised": covers.RAISED}
 # On the water surface:
 DEPTH = "geosky_depth"      # water depth in meters
@@ -82,6 +86,7 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     flow = g.attribute(FLOW)
     hollow = g.attribute(HOLLOW)
     damp = g.attribute(DAMP) if river else 0.0
+    cliffs = river and p.cliff_bands
 
     # Shared noises, from field-sized patches down to grain.
     broad = g.noise(pos, 1.0 / 95.0, 4.0, 0.55, distortion=0.4)
@@ -148,12 +153,14 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         color, relief_fine = _boulders(g, p, pos, broad, g.step(distance, 30.0, 90.0), color, relief_fine)
 
     # -------------------------------------------------------------------------------- forest
-    if p.forest > 0.0:
+    if p.forest > 0.0 and not (river and p.slope_belts):
         color, relief_fine = _forest(g, p, pos, height, slope, flow, patch, color, relief_fine, river)
+    if river and p.floodplain:
+        color, relief_fine = _floodplain(g, pos, broad, patch, damp, color, relief_fine)
 
     # -------------------------------------------------------------------------- river gravel
     if river:
-        color, relief_fine, wet_bank = _river_gravel(g, pos, patch, tuft, color, relief_fine)
+        color, relief_fine, wet_bank = _river_gravel(g, pos, patch, tuft, color, relief_fine, p.gravel_bars)
         roughness = g.mix_value(wet_bank, roughness, 0.28)
 
     # --------------------------------------------------------------------- scree and rock
@@ -168,6 +175,9 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     steep = g.add(slope, ragged, g.mul(hollow, -7.0))
     loose = g.add(slope, ragged, g.mul(hollow, 10.0), g.mul(flow, 6.0))
     scree_mask = g.mul(g.step(loose, p.rock_slope - 9.0, p.rock_slope - 3.0), p.scree)
+    if cliffs:
+        debris = g.mul(g.attribute(TALUS), g.step(slope, 44.0, 25.0))
+        scree_mask = g.math("MAXIMUM", scree_mask, debris)
     large, _, _ = g.split(g.voronoi(pos, 1.7, output="Color"))
     small, _, _ = g.split(g.voronoi(pos, 7.0, output="Color"))
     # Slides of different age and stone size lie side by side, drawn out down the slope.
@@ -177,6 +187,10 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     scree_dark, scree_light = (SCREE_DARK, SCREE_LIGHT) if stone is None else (covers.scaled(stone, 0.62), covers.scaled(stone, 1.42))
     scree = g.mix(g.add(g.mul(large, 0.35), g.mul(small, 0.35), 0.10, age), g.scale_color(scree_dark, 0.75), scree_light)
     scree_relief = g.add(g.mul(g.voronoi(pos, 1.7), -0.30), g.mul(g.voronoi(pos, 7.0), -0.08))
+    if cliffs:
+        blocks = g.voronoi(pos, 0.47)
+        scree = g.scale_color(scree, g.step(g.add(slides, g.mul(blocks, 0.18)), 0.44, 0.72, 1.0, 0.52))
+        scree_relief = g.sub(scree_relief, g.mul(debris, blocks, 0.75))
     # Little of the sky reaches the bottom of a gully between the loose blocks.
     scree = g.scale_color(scree, g.step(hollow, 0.15, 1.1, 1.0, 0.74))
     color = g.mix(scree_mask, color, scree)
@@ -184,11 +198,18 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     relief_fine = g.mix_value(scree_mask, relief_fine, scree_relief)
 
     rock, rock_relief = _bedrock(g, pos, broad, patch, hollow, flow, stone)
+    if cliffs:
+        # By the true height, since the ledges are part of the mesh.
+        bedded, steps = _strata(g, g.geometry("Position"), broad, patch, rock, rock_relief)
+        bed = g.attribute(BEDDING)
+        rock, rock_relief = g.mix(bed, rock, bedded), g.mix_value(bed, rock_relief, steps)
     rock_mask = g.step(steep, p.rock_slope - 1.5, p.rock_slope + 2.5)
     color = g.mix(rock_mask, color, rock)
     relief_fine = g.mix_value(rock_mask, relief_fine, rock_relief)
     seep = g.step(g.add(hollow, g.mul(flow, 0.6), g.mul(g.sub(ledges, 0.5), 1.6)), 0.45, 1.30)
     roughness = g.mix_value(rock_mask, roughness, g.mix_value(seep, g.step(tuft, 0.3, 0.7, 0.66, 0.90), 0.38))
+    if river and p.slope_belts:
+        color, relief_fine = _belts(g, p, pos, height, slope, flow, hollow, broad, ledges, patch, color, relief_fine)
 
     # ------------------------------------------------------------------------------- snow
     if p.snow_line is not None:
@@ -296,8 +317,67 @@ def _forest(g: Graph, p, pos, height, slope, flow, patch, color, relief, river: 
     return g.mix(mask, color, trees), g.mix_value(mask, relief, crowns)
 
 
-def _river_gravel(g: Graph, pos, patch, tuft, color, relief):
-    """Bars and bed of a river: cobbles, strips of sand, dark and wet along the water. Also returns the wet part."""
+def _groves(g: Graph, pos, patch, thick, color, relief):
+    """Groups of conifers, small ones between taller ones, where ``thick`` is above about a half. Returns color and relief."""
+    x, y, _ = g.split(pos)
+    flat = g.combine(x, y, 0.0)
+    shade = g.noise(flat, 1.0 / 32.0, 3.0, 0.6)
+    tall = g.step(g.voronoi(flat, 1.0 / 10.5), 0.12, 0.69, 1.0, 0.0)
+    young = g.step(g.voronoi(flat, 1.0 / 4.7), 0.08, 0.64, 1.0, 0.0)
+    tips = g.math("MAXIMUM", g.mul(tall, g.add(0.35, shade)), g.mul(0.66, young))
+    groups = g.add(g.mul(g.sub(shade, 0.5), 1.8), g.mul(g.sub(patch, 0.5), 1.2))
+    trees = g.mix(g.add(0.32, groups, g.mul(tips, 0.62)), (0.008, 0.015, 0.010), (0.045, 0.084, 0.032))
+    cover = g.step(g.add(thick, groups, g.mul(tips, 0.30)), 0.38, 0.67)
+    crowns = g.add(g.mul(tips, 4.5), g.mul(groups, 3.5), 2.0)
+    return g.mix(cover, color, trees), g.mix_value(cover, relief, crowns)
+
+
+def _floodplain(g: Graph, pos, broad, patch, damp, color, relief):
+    """A valley floor as floods leave it: damp swales, open gravel, and higher ground where trees can close up."""
+    above = g.attribute(ABOVE)
+    high = g.step(above, 0.45, 2.6)
+    terrace = g.noise(pos, 1.0 / 205.0, 4.0, 0.57, distortion=0.55)
+    green = g.add(g.mul(damp, 0.85), g.mul(g.sub(broad, 0.5), 2.4), g.mul(patch, 0.42))
+    grass = g.mix(g.add(g.mul(terrace, 0.65), green), (0.226, 0.169, 0.073), (0.072, 0.121, 0.038))
+    scrub = g.step(g.add(damp, g.mul(patch, 1.4), g.sub(broad, 0.5)), 0.88, 1.22)
+    grass = g.mix(scrub, grass, (0.025, 0.058, 0.022))
+    ground = g.mix(high, (0.108, 0.091, 0.064), grass)
+    banks = g.add(g.mul(0.45, patch), g.mul(1.8, scrub), g.mul(1.4, terrace))
+    stands = g.add(g.mul(g.sub(terrace, 0.5), 4.5), g.mul(g.sub(broad, 0.5), 2.2), g.mul(damp, -0.88), g.mul(high, 0.53))
+    ground, banks = _groves(g, pos, patch, stands, ground, banks)
+    floor = g.mul(g.step(above, 0.0, 0.24), g.step(above, 8.0, 27.0, 1.0, 0.0))
+    return g.mix(floor, color, ground), g.mix_value(floor, relief, banks)
+
+
+def _belts(g: Graph, p, pos, height, slope, flow, hollow, broad, ledges, patch, color, relief):
+    """Forest that climbs the sheltered slopes, cut by snow chutes, with open turf above the last trees. Returns color and relief."""
+    _, north, _ = g.split(g.geometry("Normal"))
+    line = p.tree_line
+    open_top = line + 0.64 * ((p.snow_line or 1.8 * line) - line)
+    broken = g.add(g.mul(g.sub(broad, 0.5), 330.0), g.mul(g.sub(ledges, 0.5), 225.0), g.mul(g.sub(patch, 0.5), 94.0))
+    cold = g.add(height, g.mul(north, 95.0), g.mul(hollow, -64.0), broken)
+    chute = g.step(g.add(flow, g.mul(hollow, 0.34)), 0.64, 0.96)
+    grass = g.mix(g.step(g.add(broad, g.mul(hollow, 0.07)), 0.38, 0.62), (0.146, 0.109, 0.046), (0.069, 0.122, 0.032))
+    grass = g.scale_color(grass, g.step(patch, 0.35, 0.65, 0.63, 1.25))
+    # A few steps of bare rock do not leave a whole spur bare: only the steepest faces and the paths of falling rock
+    # interrupt a low stand.
+    stand = g.noise(pos, 1.0 / 180.0, 4.0, 0.56, distortion=0.45)
+    shelter = g.add(g.mul(g.sub(stand, 0.5), 2.2), g.mul(hollow, 0.12))
+    stands = g.add(g.step(cold, line - 50, line + 60, 1.18, -0.65), shelter,
+                   g.step(slope, 38.0, 58.0, 0.0, -1.15), g.mul(chute, -0.96))
+    grows = g.mul(g.step(slope, 45.0, 61.0, 1.0, 0.0), g.step(cold, open_top - 50, open_top + 33, 1.0, 0.0),
+                  g.step(g.attribute(ABOVE), 7.0, 21.0), g.invert(g.mul(chute, 0.70)))
+    if p.cliff_bands:
+        grows = g.mul(grows, g.invert(g.step(g.attribute(TALUS), 0.34, 0.94)))
+    cover, hills = _groves(g, pos, patch, stands, grass, g.add(g.mul(ledges, 1.4), g.mul(patch, 0.4)))
+    return g.mix(grows, color, cover), g.mix_value(grows, relief, hills)
+
+
+def _river_gravel(g: Graph, pos, patch, tuft, color, relief, overgrown: bool = False):
+    """Bars and bed of a river: cobbles, strips of sand, dark and wet along the water. Also returns the wet part.
+
+    With ``overgrown`` banks there is dark soil under bushes along the water wherever no fresh gravel lies.
+    """
     amount = g.add(g.attribute(GRAVEL), g.mul(g.sub(patch, 0.5), 0.55), g.mul(g.sub(tuft, 0.5), 0.35))
     mask = g.step(amount, 0.42, 0.62)
     large, tint, _ = g.split(g.voronoi(pos, 3.2, output="Color"))
@@ -314,6 +394,13 @@ def _river_gravel(g: Graph, pos, patch, tuft, color, relief):
     stones = g.mix(g.mul(herbs, 0.75), stones, TURF_GREEN)
     wet = g.step(g.add(g.attribute(ABOVE), g.mul(g.sub(patch, 0.5), 0.5), g.mul(g.sub(lanes, 0.5), 0.8)), 0.10, 0.62, 1.0, 0.0)
     stones = g.scale_color(stones, g.step(wet, 0.0, 1.0, 1.0, 0.46))
+    if overgrown:
+        # Cobbles below the waterline still show through the shallow margins.
+        earth = g.mix(g.step(lanes, 0.41, 0.60), (0.034, 0.038, 0.021), (0.084, 0.074, 0.047))
+        fringe = g.step(g.add(g.attribute(ABOVE), g.mul(g.sub(drift, 0.5), 2.7)), 0.0, 0.90, 1.0, 0.0)
+        color = g.mix(fringe, color, earth)
+        stones = g.mix(g.mul(fringe, 0.72), stones, earth)
+        wet = g.mul(wet, 0.46)
     bumps = g.add(g.mul(g.voronoi(pos, 3.2), -0.12), g.mul(g.voronoi(pos, 13.0), -0.035))
     return g.mix(mask, color, stones), g.mix_value(mask, relief, bumps), g.mul(mask, wet)
 
@@ -340,14 +427,25 @@ def _stony_soil(g: Graph, pos, patch, tuft, tone_of=None):
 
 def _wind_ripples(g: Graph, pos, p):
     """Fine asymmetric ripples across the wind, a hand's width apart."""
-    import math
-
     az = math.radians(p.wind_direction)
     down = g.vector("DOT_PRODUCT", pos, (math.sin(az), math.cos(az), 0.0), output=1)
     bend = g.mul(g.noise(pos, 1.4, 3.0, 0.5), 0.55)
     phase = g.mul(g.add(down, bend), 7.0)
     wave = g.math("PINGPONG", phase, 0.5)
     return g.mul(g.math("POWER", g.mul(wave, 2.0), 1.4), 0.012)
+
+
+def _strata(g: Graph, pos, broad, patch, rock, relief):
+    """Rock in thin beds with broken vertical joints, for the risers of larger steps. Returns color and relief."""
+    x, y, z = g.split(pos)
+    level = g.add(z, g.mul(x, 0.13), g.mul(y, -0.065), g.mul(g.sub(broad, 0.5), 42.0), g.mul(g.sub(patch, 0.5), 4.0))
+    hardness = g.noise(g.combine(g.mul(x, 0.05), g.mul(y, 0.05), level), 1.0 / 13.0, 3.0, 0.54)
+    ledge = g.step(hardness, 0.47, 0.55)
+    split = g.voronoi(g.combine(x, y, g.mul(z, 0.22)), 1.0 / 23.0, feature="DISTANCE_TO_EDGE")
+    solid = g.step(split, 0.025, 0.105)
+    block = g.mul(solid, ledge)
+    stone = g.scale_color(rock, g.add(0.46, g.mul(solid, 0.29), g.mul(block, 0.43)))
+    return stone, g.add(g.mul(relief, 0.38), g.mul(solid, 1.05), g.mul(block, 1.65))
 
 
 def _bedrock(g: Graph, pos, broad, patch, hollow, flow, stone=None):
@@ -401,6 +499,19 @@ def sky_settings() -> dict | None:
     return {"sky": {k: getattr(sky, k) for k in names}, "strength": background.inputs["Strength"].default_value}
 
 
+def haze_for(p, river: bool) -> dict | None:
+    """What :func:`add_haze` needs for the air over the land and its water, or None if there is no haze."""
+    sky = sky_settings() if p.visibility is not None else None
+    if sky is None:
+        return None
+    haze = {"sky": sky, "visibility": p.visibility, "mist": p.mist if river else 0.0}
+    if p.clear_slopes:
+        haze["clear_slopes"] = True
+    if p.drifting_mist:
+        haze["mist_wind"] = p.wind_direction
+    return haze
+
+
 def add_haze(g: Graph, surface, haze: dict):
     """Fade a surface toward the color of the sky at the horizon with distance.
 
@@ -418,11 +529,20 @@ def add_haze(g: Graph, surface, haze: dict):
     sky.name = "geosky_haze_sky"
     g.plug(sky.inputs["Vector"], g.vector("NORMALIZE", g.combine(x, y, 0.045)))
     distance = g.node("ShaderNodeLightPath").outputs["Ray Length"]
+    clear = haze.get("clear_slopes")
+    if clear:
+        # Even above the mist, a little bright horizon light veils nearby cliffs.
+        distance = g.mul(distance, g.step(distance, 420.0, 2450.0, 0.65, 1.0))
     per_meter = 3.9 / (haze["visibility"] * 1000.0)
     # Blue light scatters most, so dark hills turn blue before they turn pale.
     kept = [g.math("EXPONENT", g.mul(distance, -per_meter * k)) for k in (0.72, 0.95, 1.45)]
     if haze.get("mist", 0.0) > 0.0:
-        left = _mist(g, haze["mist"])
+        left = _mist(g, haze["mist"], haze.get("mist_wind"))
+        if clear:
+            # The water itself lies at height 0 and has no slope, so it keeps its mist.
+            away = g.node("ShaderNodeCameraData").outputs["View Distance"]
+            hill = g.math("MAXIMUM", g.step(g.attribute(ABOVE), 6.0, 42.0), g.step(g.attribute(SLOPE), 0.13, 0.39))
+            left = g.mix_value(g.mul(hill, g.step(away, 1100.0, 3100.0, 1.0, 0.0)), left, 1.0)
         kept = [g.mul(k, left) for k in kept]
     lost = [g.invert(k) for k in kept]
     mean_lost = g.math("MAXIMUM", g.mul(g.add(*lost), 1.0 / 3.0), 1e-5)
@@ -436,16 +556,40 @@ def add_haze(g: Graph, surface, haze: dict):
     return g.mix_shader(g.mul(mean_lost, seen), surface, glow.outputs[0])
 
 
-def _mist(g: Graph, amount: float):
+def _mist(g: Graph, amount: float, wind: float | None = None):
     """Share of the light that comes through the mist on a valley floor, for a camera well above it.
 
     The mist thins out exponentially with height above the river, so the length of the way through it
-    follows from the height of the ground that is seen and the steepness of the line of sight.
+    follows from the height of the ground that is seen and the steepness of the line of sight. It lies in
+    one even layer, or with ``wind``, a compass bearing in degrees, in patches drawn out along the wind.
     """
     x, y, _ = g.split(g.geometry("Position"))
-    _, _, climb = g.split(g.geometry("Incoming"))
+    dx, dy, climb = g.split(g.geometry("Incoming"))
     above = g.math("MAXIMUM", g.attribute(ABOVE), 0.0)
-    banks = g.step(g.noise(g.combine(x, y, 0.0), 1.0 / 330.0, 5.0, 0.6, distortion=0.4), 0.36, 0.66, 0.25, 1.75)
+    if wind is None:
+        banks = g.step(g.noise(g.combine(x, y, 0.0), 1.0 / 330.0, 5.0, 0.6, distortion=0.4), 0.36, 0.66, 0.25, 1.75)
+    else:
+        # The same wisps cross water, bars and trees, and thicker patches spill up the sides.
+        az = math.radians(wind)
+
+        def bank(u, v):
+            along = g.add(g.mul(u, math.sin(az)), g.mul(v, math.cos(az)))
+            across = g.sub(g.mul(u, math.cos(az)), g.mul(v, math.sin(az)))
+            sheet = g.noise(g.combine(g.mul(along, 0.38), across, 17.0), 1.0 / 260.0, 4.0, 0.55, distortion=0.5)
+            wisp = g.noise(g.combine(u, v, 31.0), 1.0 / 95.0, 3.0, 0.6)
+            return g.add(sheet, g.mul(g.sub(wisp, 0.5), 0.4))
+
+        # At a shallow angle the line of sight crosses more than one wisp, so it is looked at in three places.
+        # The far end alone can cut a sharp trench through the mist above shaded ground.
+        rise = g.math("MAXIMUM", climb, 0.08)
+        samples = []
+        for meters, weight in ((6.0, 0.46), (28.0, 0.35), (68.0, 0.19)):
+            length = g.math("DIVIDE", meters, rise)
+            value = bank(g.add(x, g.mul(dx, length)), g.add(y, g.mul(dy, length)))
+            samples.append(g.mul(g.step(value, 0.385, 0.62), weight))
+        patch = g.add(*samples)
+        banks = g.mix_value(patch, 0.22, 2.0)
+        above = g.mul(above, g.mix_value(patch, 0.65, 0.40))
     depth = g.mul(g.math("EXPONENT", g.mul(above, -1.0 / MIST_HEIGHT)), banks,
                   g.math("DIVIDE", 0.13 * amount, g.math("MAXIMUM", climb, 0.05)))
     seen = g.node("ShaderNodeLightPath").outputs["Is Camera Ray"]
@@ -485,12 +629,10 @@ def water_material(p, name: str, haze: dict | None = None, river: bool = False):
     sea = waves.Sea(wind=wind, wind_toward=p.wind_direction, fetch=60.0 if river else 1500.0)
     return look.water_material(look.Look(optics=optics.with_sight(p.water_clarity, p.water_silt), waves=waves.Waves(sea, 7, 0.0, waves.PATCHES[1]),
                                          foam=0.0, light_net=0.0 if river else 0.5, patchiness=0.6, lanes=60.0, sun_height=_sun_height(),
-                                         river={"width": p.river_width, "white_water": p.white_water} if river else None), name, haze)
+                                         river={"width": p.river_width, "white_water": p.white_water, "bars": p.gravel_bars} if river else None), name, haze)
 
 
 def _sun_height() -> float:
     """Sine of the sun's elevation in the current scene, not less than a low evening sun has."""
-    import math
-
     sky = sky_settings()
     return max(math.sin(sky["sky"]["sun_elevation"]), 0.05) if sky else 0.5

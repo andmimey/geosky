@@ -125,3 +125,59 @@ def test_height_above_the_river_has_no_step(history):
         # It rises and falls with the ground, plus a slow climb away from the floor, and nothing else.
         assert np.abs(np.diff(made["above"]) - np.diff(made["z"])).max() < 0.5
         assert made["above"][[0, -1]].min() > 60.0 and made["above"].min() < 0.0
+
+
+def test_gravel_bars_lay_the_river_out_in_pools_and_runs(history):
+    usual = history._river(1.0)
+    asked = terrain.History({**SMALL, "gravel_bars": True}, seed=7)
+    river = asked._river(1.0)
+    assert np.all(np.diff(river.water) >= 0.0), "the water still runs downhill"
+    assert np.std(river.main / river.width) > 1.3 * np.std(usual.main / usual.width), "wide pools and narrow runs"
+    assert len(river.threads) == 1, "one side arm around the islands"
+    assert np.all(np.abs(river.offset) <= river.floor.min(axis=0)), "the channel stays on the valley floor"
+    # Plants have taken a good part of the gravel, and the bed under the water has kept its own.
+    s = np.repeat(river.s[len(river.s) // 3: len(river.s) // 2], 41)
+    across = np.tile(np.linspace(-3.0, 3.0, 41), len(s) // 41) * np.interp(s, river.s, river.width)
+    dry = []
+    for one in (usual, river):
+        bed = one.shape(np.full(s.size, 1e3), s, np.interp(s, one.s, one.offset) + across)
+        above = bed["z"] > bed["water"]
+        dry.append(bed["gravel"][above].mean())
+        assert bed["gravel"][bed["water"] - bed["z"] > 1.0].mean() > 0.9
+    assert dry[1] < 0.8 * dry[0]
+
+
+SEEN = {**SMALL, "resolution": 257, "view_width": 60.0}
+
+
+def test_cliff_bands_leave_the_river_alone():
+    usual = terrain.generate(terrain.resolve(SEEN), 7)
+    rocky = terrain.generate(terrain.resolve({**SEEN, "cliff_bands": True}), 7)
+    a, b = usual.surface["points"], rocky.surface["points"]
+    assert a.shape == b.shape and np.array_equal(a[:, :2], b[:, :2])
+    change, above = np.abs(a[:, 2] - b[:, 2]), usual.surface["layers"]["above"]
+    assert change.max() > 15.0, "cliffs and ledges on the steep faces"
+    assert change[above < 5.0].max() < 1e-3, "the river and its banks stay"
+    layers = rocky.surface["layers"]
+    assert layers["talus"].max() > 0.5 and 0.0 <= layers["talus"].min() and layers["talus"].max() <= 1.0
+    assert {"talus", "bedding"}.isdisjoint(usual.surface["layers"])
+    # Plants and cameras are placed with the sampler. It has to know about the ledges.
+    near = np.flatnonzero((np.hypot(*(b[:, :2].T - [[rocky.params.stage_x], [rocky.params.stage_y]])) < 2500.0) & (change > 1.0))[::50]
+    assert near.size > 20
+    assert np.median(np.abs(rocky.sampler.height_at(b[near, 0], b[near, 1]) - b[near, 2])) < 2.0
+
+
+def test_ledges_meet_between_two_beds():
+    """The step of one bed and that of the next come to the same height halfway between them: no crack runs along the face."""
+    x, y = np.zeros(20001), np.zeros(20001)
+    z = np.linspace(200.0, 1200.0, 20001)
+    add, bed = terrain.peak_ledge(x, y, z, np.full_like(z, 2.0), 7, np.zeros_like(z), 5000.0)
+    assert np.abs(np.diff(add)).max() < 1.0 and np.ptp(add) > 20.0
+    assert np.all((bed >= 0.0) & (bed <= 1.0))
+    lost, _ = terrain.peak_ledge(x, y, z, np.full_like(z, 2.0), 7, np.ones_like(z), 5000.0)
+    assert np.ptp(lost) < 0.5 * np.ptp(add), "a chute cuts through the beds"
+
+
+def test_nothing_new_unless_it_is_asked_for():
+    p = terrain.resolve({"preset": "river_valley"})
+    assert not any((p.cliff_bands, p.gravel_bars, p.slope_belts, p.floodplain, p.drifting_mist, p.clear_slopes))

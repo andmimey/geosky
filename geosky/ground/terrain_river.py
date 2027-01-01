@@ -198,6 +198,8 @@ class River:
         reach = np.clip((12.0 + 3.0 * p.river_braiding) * full, 40.0, None)
         turns = np.cumsum(step / smooth_line(reach, 200.0 / step))
         turns = turns - np.interp(self._origin(), s, turns) + shift
+        if p.gravel_bars:
+            turns += 0.27 * noise2(turns * 0.83, np.full_like(turns, 5.7), seed + 517)
         phase = 2.0 * np.pi * (turns + 0.35 * noise2(turns * 0.41, np.full_like(turns, 1.7), seed + 511))
         swing = np.clip(0.75 + 0.8 * noise2(turns * 0.55, np.full_like(turns, 6.3), seed + 512), 0.15, 1.0)
         most = 0.30 * reach                       # wider swings than this would cut themselves off
@@ -206,6 +208,9 @@ class River:
         short = 2.0 * np.pi * (3.1 * turns + 0.45 * noise2(turns * 2.3, np.full_like(turns, 9.6), seed + 515))
         wriggle = np.clip(0.85 + 0.7 * noise2(turns * 1.7, np.full_like(turns, 3.8), seed + 516), 0.35, 1.0) * np.sin(short)
         self.offset = self.offset + p.river_meander * (1.0 - self.grown) * np.minimum(room, 0.045 * reach) * wriggle
+        if p.gravel_bars:
+            self.offset += p.river_meander * self.grown * np.minimum(0.12 * room, 0.024 * reach) * wriggle
+            self.offset = np.clip(self.offset, -room, room)
         self.lean = np.gradient(self.offset, step)
         # The middle line of the channel in river coordinates, so that distances can be taken square to it.
         arc = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(self.offset), step))])
@@ -218,7 +223,7 @@ class River:
         self.chord = smooth_line(self.offset, 0.24 * reach.mean() / step)
         # ------------------------------------------------------------------- side channels
         self.threads = []
-        if p.river_braiding > 0.0:
+        if p.river_braiding > 0.0 and not p.gravel_bars:
             count = 1 + int(round(5 * p.river_braiding))
             for k in range(count):
                 # Side channels leave the main one and join it again once or twice in every bend.
@@ -237,6 +242,20 @@ class River:
         # No stream keeps one width: it spreads out in some places and squeezes through in others.
         self.main = self.main * (1.0 + 0.45 * noise2(turns * 3.1, np.full_like(turns, 5.2), seed + 513)
                                  + 0.25 * noise2(turns * 8.3, np.full_like(turns, 7.4), seed + 514))
+        if p.gravel_bars:
+            # Long pools between narrow runs. Carry a share of the flow straight across
+            # the inside of some bends, leaving a lens of higher gravel between the two arms.
+            pool = noise2(turns * 2.6, np.full_like(s, 4.1), seed + 518)
+            spread = np.clip(self.main / self.width + 0.32 + 1.15 * pool, 0.53, 1.95)
+            self.main = self.width * spread
+            if braiding > 0:
+                gap = self.chord - self.offset
+                share = _smoothstep(0.15, 1.15, np.abs(gap) / self.width)
+                split = np.sign(gap) * np.minimum(1.22 * np.abs(gap), self.band)
+                line = smooth_line(self.offset + split * share, 0.46 * self.width.mean() / step)
+                wide = self.width * (0.30 + 0.44 * share) * min(1.0, 2.2 * braiding)
+                self.threads = [(line, np.gradient(line, step), np.maximum(wide, 0.5))]
+                self.main *= 1.0 - 0.24 * share
         # ------------------------------------------------------------------- long profile
         self.level = level
         self.dam = None
@@ -308,11 +327,21 @@ class River:
 
         # The channel. On the inside of a bend the bank gives way to a bar that rises slowly.
         half = 0.5 * main
+        if p.gravel_bars:
+            # Scour and deposits on one bank need not match the other. Move the edge of
+            # the bed and the foot of the gravel bar together, leaving the course alone.
+            side_key = np.sign(d) * 2.7
+            run = v / p.river_width
+            cut = noise2(run / 0.85, side_key, self.seed + 578) + 0.5 * noise2(run / 0.32, side_key, self.seed + 579)
+            half = half + 0.14 * main * np.tanh(3.0 * cut)
         q = d / half
         outer = np.sign(d) * bend                 # 1 on the outside of a tight bend, -1 inside
         bar = band * (0.55 + 0.45 * np.clip(-outer * 2.0, -1.0, 1.0))
         w = p.river_width
         bar = bar * np.clip(1.0 + 1.3 * noise2(s / (4.5 * w + 1.0), np.sign(d) * 3.3, self.seed + 573), 0.15, None) + (0.03 + 0.17 * self.grown) * main
+        if p.gravel_bars:
+            # A steep cut bank can come down to the water with almost no beach.
+            bar *= np.clip(0.60 - 0.95 * outer, 0.16, 1.35)
         rim = np.maximum(np.abs(d) - half, 0.0) / np.maximum(bar, 1e-3)
         chord = 1.35 * (np.interp(s, self.s, self.chord) - offset)
         depth_in = np.where(chord * (n - offset) > 0.0, np.abs(chord) - half, 0.0)
@@ -344,6 +373,17 @@ class River:
         bed = level - depth * np.clip(1.0 - q * q, 0.0, None) * (1.0 + 0.6 * np.sign(d) * bend * np.minimum(np.abs(q), 1.0))
         ground = np.where(np.abs(q) < 1.0, np.minimum(bed, ground), ground)
         gravel = np.where(np.abs(q) < 1.0, 1.0, gravel)
+        if p.gravel_bars:
+            high = (ground - level) / bank
+            overgrown = _smoothstep(0.06, 0.48, high + 0.45 * lobes + 0.24 * flood) * _smoothstep(0.0, 0.15, high)
+            gravel *= 1.0 - 0.92 * overgrown
+            # Only some bends have fresh deposits. Inside a split, keep the
+            # broad island of cobbles while the outer bank grows over.
+            deposit = 0.44 * lobes + 0.33 * flood - 0.58 * outer
+            deposit += noise2(s / (3.1 * w), np.sign(d) * 2.9, self.seed + 581)
+            island = _smoothstep(0.16, 0.62, depth_in / main) * _smoothstep(1.08, 0.70, inner)
+            exposed = _smoothstep(0.12, 0.53, deposit + 0.58 * island)
+            gravel *= np.maximum(exposed, _smoothstep(0.02, -0.36, ground - water))
 
         # Beyond the floor the natural slopes take over.
         run = np.maximum(blend * side, 2.0 * main)

@@ -314,6 +314,87 @@ def crag_mask(grid: Grid, p) -> np.ndarray:
     return smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
 
 
+def cliff_layers(grid: Grid) -> None:
+    """Add layers for steep faces, for the chutes in them and for the fans of loose stone at their feet."""
+    z = erosion.blur(grid.z, max(0.7, 14.0 / grid.cell))
+    gy, gx = np.gradient(z, grid.cell)
+    grade = np.hypot(gx, gy)
+    faces = smoothstep(0.42, 0.96, grade)
+    grid.layers["faces"] = faces.astype(np.float32)
+    # Gather rock from chutes uphill. The farther the fall, the wider the fan at its foot.
+    hollow = erosion.blur(z, 44.0 / grid.cell) - z
+    # The chutes are measured before the ledges are added, which have hollows of their own.
+    stream = smoothstep(0.22, 0.62, grid.layers["flow"])
+    grid.layers["chute"] = smoothstep(1.0, 9.0, hollow + 4.0 * stream).astype(np.float32)
+    source = faces * (0.24 + 0.76 * smoothstep(-2.0, 6.0, hollow))
+    feet = smoothstep(0.14, 0.40, grade) * (1.0 - smoothstep(0.63, 0.95, grade))
+    at = np.nonzero(feet > 0)
+    x, y = grid.x0 + at[1] * grid.cell, grid.y0 + at[0] * grid.cell
+    dx, dy = gx[at] / grade[at], gy[at] / grade[at]
+    fan = np.zeros_like(grade, np.float32)
+    for length in (38.0, 84.0, 156.0):
+        loose = erosion.blur(source, 0.24 * length / grid.cell)
+        fall = sample_points(grid, x + dx * length, y + dy * length, loose)
+        fan[at] = np.maximum(fan[at], fall * (1.2 - 0.003 * length))
+    grid.layers["talus"] = feet * smoothstep(0.12, 0.50, fan)
+
+
+def ledge_height(x, y, z, cell, seed: int) -> np.ndarray:
+    """Height to add on a rock face so that it stands in steps.
+
+    Folded beds weather back to cliffs and ledges on two scales, and joints break their edges. ``cell`` is the size of
+    the mesh cells at each point; steps too small for them are left out.
+    """
+    fold = noise2(x / 520.0, y / 520.0, seed + 940)
+    joint = noise2(x / 117.0, y / 117.0, seed + 941)
+    bed = z + 0.13 * x - 0.065 * y + 86.0 * fold + 14.0 * joint
+    result = 0.0
+    for i, (span, rise) in enumerate(((114.0, 72.0), (41.0, 17.0))):
+        # Soften the riser before it gets narrower than a pair of mesh cells.
+        phase = (bed / span + 0.17 * i) % 1.0
+        width = np.clip(1.25 * cell / span, 0.095, 0.42)
+        step = smoothstep(0.5 - width, 0.5 + width, phase) - phase
+        hardness = noise2(bed / (2.4 * span), x / 310.0 + y / 470.0, seed + 942 + i)
+        result += rise * step * smoothstep(-0.58, 0.32, hardness) * smoothstep(0.44, 0.14, cell / span)
+    blocks = 11.0 * (np.abs(joint) - 0.24) + 4.5 * noise2(x / 31.0, y / 31.0, seed + 944)
+    return result + blocks * smoothstep(22.0, 6.0, cell)
+
+
+def bed_contacts(seed: int) -> np.ndarray:
+    """Heights in meters of the edges between beds of rock, lowest first. Runs of thick beds give way to thinner ones."""
+    rng = np.random.default_rng([seed, 945])
+    spans = np.concatenate([rng.permutation([44, 69, 96, 128, 176, 83]) for _ in range(64)])
+    heights = np.cumsum(spans, dtype=np.float32)
+    return heights - heights[len(heights) // 2] + 23.0
+
+
+def peak_ledge(x, y, z, cell, seed: int, chute, summit: float) -> tuple[np.ndarray, np.ndarray]:
+    """Height to add on the faces of high peaks, and how clearly the beds still show there, 0 to 1.
+
+    The beds dip by six degrees and buckle gently, and two faults throw them out of line. They are lost where a
+    ``chute`` (0 to 1) cuts them and toward the ``summit``, a height in meters.
+    """
+    fold = noise2(x / 860.0, y / 860.0, seed + 940)
+    joint = noise2(x / 117.0, y / 117.0, seed + 941)
+    strike = x - 0.27 * y + 58.0 * joint
+    slip = 37.0 * smoothstep(-720.0, -675.0, strike) - 24.0 * smoothstep(140.0, 218.0, strike)
+    level = z + 0.098 * x - 0.045 * y + 61.0 * fold + 9.0 * joint + slip
+    # Measured from the nearest edge between two beds, and zero halfway to the next on either side.
+    heights = bed_contacts(seed)
+    i = np.searchsorted(0.5 * (heights[1:] + heights[:-1]), level).clip(1, len(heights) - 2)
+    d = level - heights[i]
+    below, above = heights[i] - heights[i - 1], heights[i + 1] - heights[i]
+    thin = np.minimum(below, above)
+    half = np.clip(1.2 * cell, 0.09 * thin, 0.42 * thin)
+    step = smoothstep(-half, half, d) - 0.5 - np.clip(d / np.where(d < 0.0, below, above), -0.5, 0.5)
+    hard = smoothstep(-0.62, 0.28, noise2(level / 235.0, x / 370.0 + y / 490.0, seed + 942))
+    step *= (0.58 * thin + 8.0) * hard * smoothstep(0.44, 0.14, cell / thin)
+    # Broken blocks stay even where the edges of the beds are lost.
+    bed = (1.0 - chute) * smoothstep(0.94 * summit, 0.65 * summit, z + 40.0 * joint)
+    blocks = 13.0 * (np.abs(joint) - 0.24) + 5.5 * noise2(x / 31.0, y / 31.0, seed + 944)
+    return step * bed + blocks * smoothstep(24.0, 6.0, cell), bed
+
+
 def crag_relief(x, y, z, p, seed: int, narrowest, widest: float) -> np.ndarray:
     """Height to add on a rock face at full strength.
 

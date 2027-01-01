@@ -34,8 +34,8 @@ from .terrain_covers import layers as cover_layers
 from .terrain_drawn import DRAWN, draw, wide_grids
 from .terrain_mesh import Level, PointSampler, Sampler, grid_normals, mesh_arrays, plan_levels, weld_levels
 from .terrain_noise import noise2
-from .terrain_shape import (MESH_REACH, Grid, build_grids, crag_mask, crag_relief, match_parent, rim_rise, sample_axes,
-                            sample_points, smoothstep)
+from .terrain_shape import (MESH_REACH, Grid, build_grids, cliff_layers, crag_mask, crag_relief, ledge_height,
+                            match_parent, peak_ledge, rim_rise, sample_axes, sample_points, smoothstep)
 from .terrain_valley import ValleyRun, river_size
 
 LANDFORMS = ("hills", "mountains", "valley", "dunes", "lake", "coast", "desert_plain", "sand_sea", "tundra")
@@ -72,6 +72,7 @@ class TerrainParams(ParamSet):
     softness: float = P(0.4, 0.0, 1.0, "How much soil creep has rounded the slopes. High gives smooth, wide hills with few gullies, low gives crisp spurs and gullies. Use 0.3 to 0.6 for hills, below 0.1 for mountains.", "erosion")
     talus_angle: float = P(40.0, 15.0, 70.0, "Steepest slope in degrees that stands without sliding. 33 for loose sand or scree, 40 for soil, 50 to 60 for solid rock faces.", "erosion")
     crags: float = P(0.5, 0.0, 1.0, "Broken rock on faces steeper than about rock_slope: buttresses, gullies and level bands. 0 leaves steep slopes smooth.", "erosion")
+    cliff_bands: bool = P(False, doc="Break the steep faces above a river into cliffs and ledges along tilted, folded beds of rock, and gather fans of loose blocks below the gullies. Toward the summits the beds fade into shattered rock. The height of the land changes with it, by tens of meters on a high face. Needs river_width and view_width.", group="erosion")
     valley_fill: float = P(0.2, 0.0, 1.0, "Sediment laid on valley floors. Raise it for broad, level valley bottoms; 0 keeps them V-shaped.", "erosion")
 
     age: float = P(1.0, 0.0, 1.0, "For valley: how long the river has been at work. 0 is a smooth young upland with a shallow stream, 0.3 a gorge with fresh gullies, 1 a deep valley with sharp ridges and a wide floor. The same seed keeps every ridge and stream in place from age to age, so a series of ages shows the valley being cut.", "erosion")
@@ -83,6 +84,7 @@ class TerrainParams(ParamSet):
     river_braiding: float = P(0.3, 0.0, 1.0, "How far the river is split into shallow side channels between gravel bars. 0 is one channel between grassy banks, 0.3 one main channel with a few side arms, 0.8 the wide gravel plain of a glacier river.", "river")
     river_floor: float = P(150.0, 0.0, 3000.0, "Width in meters of the level valley floor the river has laid out near the stage. It narrows upstream. 5 to 10 times river_width looks natural; more for a braided river.", "river")
     river_shift: float = P(0.0, -20.0, 20.0, "Moves the bends down the valley (negative) or up it (positive), counted in bends. Change it by a few hundredths from frame to frame and the river wanders over its floor as a real one does over centuries.", "river")
+    gravel_bars: bool = P(False, doc="Lay the river out as long wide pools and narrow runs with uneven banks, and lead a side arm around islands of gravel where a bend leaves room; river_braiding sets how wide that arm is. Fresh gravel then lies on the islands and inside some of the bends, and elsewhere dark soil and plants come down to the water. Needs river_width.", group="river")
     lake_dam: float = P(0.0, 0.0, 300.0, "Height in meters of a natural dam (old glacier debris or a rockfall) across the river's valley, 0 for none. The valley behind it fills with a lake up to this depth, and the river runs out over the dam.", "river")
     lake_distance: float = P(800.0, -5000.0, 5000.0, "Distance in meters from the stage up the river to the dam. The lake lies beyond it.", "river")
 
@@ -107,6 +109,8 @@ class TerrainParams(ParamSet):
     scrub: float = P(0.4, 0.0, 1.0, "Rushes and low bushes painted as dark clumps a few meters wide. They give open land its grain from about 100 m outward and fade out closer to the camera, where real plants belong; 0 for lawn and mown pasture.", "material")
     forest: float = P(0.0, 0.0, 1.0, "Conifer forest painted on slopes and valley sides below tree_line, as seen from half a kilometer and more: 0.3 for scattered stands, 0.7 for wooded slopes with clearings, 1 for closed forest. It leaves out rock, avalanche tracks and river gravel, and fades out closer to the camera, where real trees belong.", "material")
     tree_line: float = P(300.0, -2000.0, 3000.0, "Height in meters, measured from the stage, above which no forest grows. The upper edge is ragged by about a tenth of the relief.", "material")
+    slope_belts: bool = P(False, doc="Paint the slopes above a river in belts: dense conifers up to about tree_line, open turf from there to the snow, and bare tracks where snow and rock come down. Takes the place of forest. Needs river_width.", group="material")
+    floodplain: bool = P(False, doc="Paint the floor of a river valley as floods leave it: damp old channels, scrub, dry grass, and groups of conifers on the higher ground. Needs river_width.", group="material")
     bare_soil: float = P(0.2, 0.0, 1.0, "Share of the ground where bare earth shows between the plants. 0 for a closed sward, 1 for no turf at all.", "material")
     rock_slope: float = P(38.0, 5.0, 90.0, "Slope in degrees above which bedrock shows. Lower it for barren land, set 90 for no rock.", "material")
     scree: float = P(0.6, 0.0, 1.0, "Strength of loose stones below rock faces and in steep gullies.", "material")
@@ -137,6 +141,8 @@ class TerrainParams(ParamSet):
     # -------------------------------------------------------------------- air
     visibility: float | None = P(45.0, 1.0, 300.0, "Distance in kilometers at which hills fade fully into the sky. 15 is hazy, 45 a normal clear day, 120 crisp mountain air. Leave empty for no haze. Set the sky before building, since the haze takes its color from it.", "air")
     mist: float = P(0.0, 0.0, 1.0, "Thin mist lying on the floor of a river valley, thickest over the water and gone about 60 m above it. 0.3 softens the far bends of the river, 1 hides them. Needs a river and visibility.", "air")
+    drifting_mist: bool = P(False, doc="Break mist into patches that stretch along wind_direction and climb the lower slopes, in place of one even layer. Needs mist.", group="air")
+    clear_slopes: bool = P(False, doc="Keep mist on the valley floor and off the nearest slopes, and take a third of the haze out of the first kilometer, so that near slopes keep their contrast. Needs visibility.", group="air")
     cloud_shadows: float = P(0.0, 0.0, 1.0, "Share of the land in the soft shadow of clouds that are themselves not seen. 0.2 to 0.3 gives a wide view depth and scale, 0.7 is a mostly cloudy day.", "air")
     cloud_shift: float = P(0.0, -100000.0, 100000.0, "How far the cloud shadows have drifted, in meters along the wind. Pick a value that leaves the subject in the sun; in a sequence add 20 to 40 m per frame.", "air")
 
@@ -544,12 +550,44 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
     return surface, Sampler(levels, water), water
 
 
+def _cliffs(grids, x, y, cell, z, layers, seed, p):
+    """Heights with ledges cut into the steep faces and loose rock below them. The river and its banks stay as they are."""
+    above = layers["above"]
+    faces = view.sample_nested(grids, x, y, "faces").clip(0.0, 1.0) * smoothstep(17.0, 85.0, above)
+    talus = view.sample_nested(grids, x, y, "talus").clip(0.0, 1.0) * smoothstep(5.0, 35.0, above)
+    layers["talus"] = talus
+    layers["bedding"] = np.ones_like(z, np.float32)
+    change = 6.0 * talus
+    summit = max(float(grids[-1].z.max()), 1.0)
+    az = np.radians(p.view_direction)
+    at = np.flatnonzero((faces > 0.0) & (cell < 51.0))
+    for i in range(0, at.size, 400000):
+        k = at[i:i + 400000]
+        u, v, height, width = x.flat[k], y.flat[k], z.flat[k], cell.flat[k]
+        ledge = ledge_height(u, v, height, width, seed)
+        # The rock changes up the valley: even steps along the gorge, thick and thin beds in the high peaks at its head.
+        along = (u - p.stage_x) * np.sin(az) + (v - p.stage_y) * np.cos(az)
+        head = smoothstep(0.52, 0.74, along / p.peaks_distance)
+        high = head > 0
+        if high.any():
+            chute = view.sample_nested(grids, u[high], v[high], "chute").clip(0.0, 1.0)
+            new, bed = peak_ledge(u[high], v[high], height[high], width[high], seed, chute, summit)
+            ledge[high] += head[high] * (new - ledge[high])
+            layers["bedding"].flat[k[high]] = 1.0 - head[high] * (1.0 - bed)
+        change.flat[k] += ledge * faces.flat[k]
+    layers["above"] = above + change
+    return z + change
+
+
 def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     """A mesh fitted to one view; see :mod:`geosky.ground.terrain_view`."""
     if "fan" not in memo:
         memo["fan"] = view.plan_fan((p.stage_x, p.stage_y), p.view_direction, p.view_width, p.resolution,
                                     0.008 * p.size, 1.3 * p.size, MESH_REACH)
     fan = memo["fan"]
+    if p.cliff_bands and river is not None:
+        for grid in grids:
+            cliff_layers(grid)
     masks = [crag_mask(g, p) for g in grids] if crag_height is not None and p.crags > 0.0 else None
     if masks is not None:
         for grid, mask in zip(grids, masks):
@@ -571,6 +609,8 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
             add, own = draw(x, y, cell, p, seed)
             z = (z + add - datum).astype(np.float32)
         z, extra, wet = _with_river(river, x, y, z, kept)
+        if p.cliff_bands and river is not None:
+            z = _cliffs(grids, x, y, cell, z, extra, seed, p)
         if p.stage_radius > 0.0:
             z = _graded(z, x, y, p)
         return z, {**own, **extra}, wet
@@ -774,11 +814,7 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
 
     p, surface = terrain.params, terrain.surface
     start = time.perf_counter()
-    haze = None
-    if p.visibility is not None:
-        sky = materials.sky_settings()
-        if sky is not None:
-            haze = {"sky": sky, "visibility": p.visibility, "mist": p.mist if terrain.river is not None else 0.0}
+    haze = materials.haze_for(p, terrain.river is not None)
     target = collection or bpy.context.scene.collection
     mesh = _mesh("terrain", surface["points"], surface["sizes"], surface["corners"])
     layers = dict(surface["layers"])

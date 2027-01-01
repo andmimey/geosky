@@ -43,7 +43,7 @@ class Look:
     sun_height: float = 0.5          # sine of the sun's elevation
     laid: bool = False               # the mesh carries the layers of geosky.water.body.surface
     seed: int = 0
-    river: dict | None = None        # for a river: its "width" and "white_water"
+    river: dict | None = None        # for a river: its "width", "white_water", and "bars" for one laid out in pools and runs
 
 
 def mesh(name: str, points: np.ndarray, sizes: np.ndarray, corners: np.ndarray, layers: dict):
@@ -174,6 +174,10 @@ def _river_runs(g, look: Look):
     length = 1.0 / max(3.0 * look.river["width"], 6.0)
     runs = g.noise(g.combine(g.mul(along, length), g.mul(beside, 2.2 * length), 0.0), 1.0, 4.0, 0.62)
     riffle = g.step(g.add(runs, g.mul(steep, 0.4)), 0.46, 0.64, 0.25, 1.9)
+    if look.river.get("bars"):
+        # A deep pool mirrors the sky and the slopes, and the shallows between two pools are ruffled.
+        shallow = g.step(g.attribute(DEPTH), 0.12, 0.80, 0.18, 0.0)
+        riffle = g.step(g.add(runs, shallow, g.mul(steep, 0.30)), 0.49, 0.68, 0.12, 2.20)
     white = None
     if look.river["white_water"] > 0.0:
         # Streaks a few meters long, drawn out along the current.
