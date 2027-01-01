@@ -581,7 +581,7 @@ def _gaze(left, up):
 
 
 #: what a full smile and a fully raised lip take off the height of the red, on top of what the body model does, and off its fullness in meters
-THIN = {"smile": 0.17, "raise": 0.18, "flat": 0.00065}
+THIN = {"upper": 0.20, "lower": 0.12, "raise": 0.18, "flat": 0.00065}
 
 
 class Face:
@@ -753,14 +753,18 @@ class Face:
             height = np.interp(x, slot, np.convolve(np.pad(edge, 1, "edge"), [0.25, 0.5, 0.25], "valid"))
             # Carry the skin just outside the lip along, so the border stays smooth.
             soft = across * step(up - height, 0.012, 0.0)
-            smile[:, 2] -= sign * THIN["smile"] * np.clip(up, 0, height) * soft
+            smile[:, 2] -= sign * THIN["upper" if sign > 0 else "lower"] * np.clip(up, 0, height) * soft
             if sign > 0:
                 top = np.where(upper, 1.0, np.where(lower, 0.0, step(z, -0.0015, 0.0005)))
                 top[self.seam[0]], top[self.seam[1]] = 1.0, 0.0
                 lift[:, 2] = THIN["raise"] * np.clip(height - z, 0, height) * soft * top
                 lift[:, 1] = 0.5 * THIN["flat"] * step(z, 0.013, 0.003) * soft * top
-        # The thicker lower lip rolls back farther as the smile spreads.
-        flat = THIN["flat"] + .00075 * step(z, .002, -.003)
+        # The red folds over itself at the seam. Roll the free edges apart
+        # a little and draw the lower one back under the upper one.
+        roll = step(np.abs(x) / width, .72, .38)
+        smile[:, 2] += roll * (.0004 * upper - .0008 * lower) * step(abs(z), .008, .001) * across
+        flat = THIN["flat"] + .001 * step(z, .002, -.003)
+        flat += .00225 * roll * lower * step(z, -.008, 0.)
         smile[:, 1] = flat * step(np.abs(z), 0.014, 0.004) * across
         left = step(x, -0.006, 0.006)[:, None]
         self.thin = []

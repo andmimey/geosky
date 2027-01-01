@@ -81,8 +81,8 @@ def draw(seed, variety=0.5, population=False, given=(), sculpt=None):
             held.update(fields)
     face = Features(**{p["name"]: min(1., 2 * variety) * _draw(seed, p["name"]) for p in Features().describe()
                        if p["name"] not in held and (not population or p["group"] != "size")})
-    fixed = {"mouth_width", "upper_lip", "lower_lip", "lip_height", "jaw_width", "chin_width"}
-    face.fit_mouth = float(not population and not fixed.intersection(given))
+    fixed = {"mouth_width", "upper_lip", "lower_lip", "lip_height", "jaw_width", "chin_width", "lip_depth"}
+    face.fit_mouth = float(not population and not fixed.intersection(given) and not (sculpt and "lip_corner" in sculpt))
     face.cleft = max(0., face.cleft)
     # A low outer corner and a sagging lower lid together read as distress.
     face.droop = min(face.droop, 2 + min(0., face.tilt))
@@ -233,7 +233,7 @@ def shape(model, figure, p, bones=None):
 
     # Keep the height of full lips. Draw the corners in a little on a very wide
     # mouth, carrying the lining with them. Broaden a taper below the cheeks.
-    if params and params.jaw_balance and p.fit_mouth:
+    if p.fit_mouth:
         marks = traits.landmarks(model)
 
         def measure(name):
@@ -242,7 +242,14 @@ def shape(model, figure, p, bones=None):
         full = step(measure("lip_height") * (1 + .17*p.lips), 15, 18)
         wide = step(measure("mouth_width"), 51, 57) * step(measure("nose_width"), 49, 46)
         narrow = step(measure("jaw_width") / measure("cheek_width"), .90, .82)
-        fit = params.jaw_balance * p.fit_mouth * full
+        # A short mouth can already stand well forward. Take the extra
+        # fullness out of both lips and let the corners spread a little.
+        small = step(measure("mouth_width"), 51, 46)
+        mound = small * step(measure("lip_depth") + 1.5*p.fullness, 5.5, 8) * p.fit_mouth
+        dy += 2.1 * mound * spot(0, -21, -72, 22, 13, 13)
+        dx += 1.25 * mound * step(x, 0, 23) * mouth
+
+        fit = (params.jaw_balance if params else 0.) * p.fit_mouth * full
         dx -= 1.9 * fit * wide * step(x, 0, 23) * spot(25, -8, -72, 18, 20, 15)
         dx += fit * narrow * step(x, 0, 20) * (2.6 * spot(24, 0, -106, 22, 23, 16)
                                                + 2.4 * spot(49, 36, -99, 21, 31, 17))
@@ -281,7 +288,8 @@ def shape(model, figure, p, bones=None):
     # Carry the two sides of each thin fold together. Fitting the head can
     # turn the lower lip inside out at the corner, or push the ear through itself.
     ear = step(x, 54, 67) * step(y, 62, 76) * step(y, 130, 111) * step(abs(z + 31), 45, 30)
-    corner = step(np.sqrt((x - 23)**2 + (y + 8)**2 + (z + 72.5)**2), 9, 3) * figure["skin"][rows]
+    radius = np.sqrt((x - 23)**2 + (y + 8)**2 + (z + 72.5)**2)
+    corner = step(radius, 9 + 5*p.fit_mouth, 3) * figure["skin"][rows]
     for blend, width in ((ear, .008), (corner, .003)):
         for sign in (-1, 1):
             here = (side == sign) & (blend > 0)
@@ -294,6 +302,11 @@ def shape(model, figure, p, bones=None):
                 lip = (figure["upper_lip"] | figure["lower_lip"])[ids]
                 across = sign * (base + shift)[lip, 0]
                 change[:, 0] += sign * (across.max() - (across + sign * change[lip, 0]).max())
+                if p.fit_mouth:
+                    # Ease the pull into the cheek. Tuck the seam back a little
+                    # more below than above, so the upper lip overlaps it.
+                    tuck = spot(24, -8, -73.5, 4.5, 6, 3.6)[here]
+                    change[:, 1] += MM * p.fit_mouth * tuck
             move[ids] += blend[here, None] * change
     move[~(figure["skin"] | figure["eyes"] | figure["mouth_sock"])] = 0
     return replace(figure, rest=figure.rest + move, vertices=figure.vertices + move @ figure.turned())

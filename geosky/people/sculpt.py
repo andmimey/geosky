@@ -342,10 +342,16 @@ def defaults(model, identity, look, seed, age, given, skin, hair, aged):
     from . import traits
     size = traits.measure(model, identity)
     bones = usual(look, seed, age, _heaviness(size))
+    # On a tapering face a high cheekbone already leaves a hollow below it.
+    taper = size["jaw_width"][0] / size["cheek_width"][0]
+    high = step(size["cheekbone_height"][0] / MM, -24, -21)
+    lean = bones["lean"] * step(taper, .89, .82) * high
+    if lean:
+        bones["cheek_hollow"] = -.95 * lean
+        bones["cheek_fat"] = .65 * lean
     hair = {**brow_hair(look), **hair}
     if bones.get("jaw_balance"):
         # Let the brow sit closer to a wide eye on a face that tapers sharply.
-        taper = size["jaw_width"][0] / size["cheek_width"][0]
         high = step(size["brow_height"][1], 1., 2.5) * step(size["eye_width"][1], 1., 2.3)
         lower = float(bones["jaw_balance"] * high * step(taper, .90, .82))
         if lower:
