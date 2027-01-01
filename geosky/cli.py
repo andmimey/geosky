@@ -27,13 +27,13 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENTRY = os.path.join(ROOT, "geosky", "blender_entry.py")
-MIN_BLENDER = (4, 2)
+MIN_BLENDER = (5, 0)
 
 
 def find_blender() -> str:
     path = os.environ.get("GEOSKY_BLENDER") or shutil.which("blender")
     if not path:
-        sys.exit("geosky: Blender not found. Install Blender 4.2 or newer, or set GEOSKY_BLENDER to its path.")
+        sys.exit("geosky: Blender not found. Install Blender 5.0 or newer, or set GEOSKY_BLENDER to its path.")
     return path
 
 

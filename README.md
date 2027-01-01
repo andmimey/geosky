@@ -44,7 +44,7 @@ its life, an oak through a year, a valley being cut by its river.
 
 ## Start
 
-You need Blender (tested with 5.3) on your path, and Python 3.10 or later with NumPy.
+You need Blender 5.0 or later (tested with 5.3) on your path, and Python 3.10 or later with NumPy.
 
 ```
 git clone https://github.com/andmimey/geosky
@@ -324,6 +324,7 @@ than silently drawn.
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
 | `geosky/plants/` | Cacti and succulents: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
+| `geosky/sky/daylight.py`, `geosky/leaf_optics.py` | How strong the sun is against its sky, read from a white card; how much light green leaves send back and let through |
 | `geosky/water/body.py`, `basin.py` | Ponds, lakes and the sea: parameters and presets; where they lie on the land |
 | `geosky/water/waves.py`, `surf.py`, `optics.py`, `sheet.py`, `look.py` | Wind waves; breakers on a beach; the color of water; the mesh; the material of all water |
 | The rest of `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |

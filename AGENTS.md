@@ -75,7 +75,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   dead branches that came down. It needs the season as a time of year and turns a season word
   into one.
 - `sky`: the sun (`sun_elevation`, `sun_azimuth`), the air, and `high_clouds` (0.2 a few wisps,
-  1 a milky veil) for thin streaks of ice cloud behind everything.
+  1 a milky veil) for thin streaks of ice cloud behind everything. `match_sun: true` takes the strength and
+  color of the sun from the sky model itself, so that light and shade stand in their natural proportion;
+  the sun is then stronger than usual, so set the exposure again.
 - `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
   steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject. Land with
   a `visibility` is hazy, and the trees and rocks on it fade into the distance with it.
@@ -83,7 +85,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   upland) to 1 (a deep valley, a braided river, snow on the peaks). See it with a camera that
   follows the water: `"cameras": [{"along": "river", "height": 140, "lens": 33}]`. Use
   `resolution` 257 while looking for the view and 1025 for the picture: a river is narrower than
-  the cells of a coarse mesh and shows in steps. `world_radius` bends the land into a ball to stand
+  the cells of a coarse mesh and shows in steps. Seen from above, the valley looks most natural with
+  `cliff_bands`, `slope_belts`, `floodplain`, `gravel_bars`, `drifting_mist` and `clear_slopes` set to true;
+  all are off unless you ask. `cliff_bands` also needs `view_width`. `world_radius` bends the land into a ball to stand
   on, with the origin on top: see "A world to stand on".
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
@@ -91,7 +95,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `grass`: sown on the terrain, or on its own ground if there is no terrain. It is limited to
   what the main camera sees and thins out with distance. Trunks are kept clear for you. It
   follows the scene's season (browner in autumn and winter, no flowers in winter) unless you
-  set `dryness` or `flower_density` yourself.
+  set `dryness` or `flower_density` yourself. `natural_leaf_light: true`, here and in a tree's `foliage`,
+  gives green leaves the share of light that real ones send back and let through. Plants get darker and no
+  longer glow; use it together with the sky's `match_sun`.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
