@@ -97,3 +97,27 @@ def test_a_still_cloud_does_not_depend_on_the_life_settings():
 def test_bake_asks_for_a_time():
     with pytest.raises(ValueError):
         clouds.bake({"preset": "mediocris", "cache_dir": "unused"})
+
+
+def test_bulges_of_many_sizes():
+    """Bulges differ more in size with ``lobe_spread``, and the cloud still changes without jumps and keeps its base."""
+    climate = evolution.Climate(SIZE, 8, 60.0, 16.0, 7, 0.6, (0.0, 0.0), (1.0, 0.0), 0.5, 1.0)
+    columns = evolution.thermals(climate, 25.0)
+    sizes = []
+    for spread in (0.0, 1.0):
+        bulges, _ = evolution.ride(columns, 9, 15, (0.34, 0.62), 118.0, 1.0, spread)
+        grown = bulges.radius[bulges.radius > 0.0]
+        sizes.append(np.percentile(grown, 95) / np.percentile(grown, 25))
+    assert sizes[1] > 1.2 * sizes[0]
+    now, soon, later = (on_lattice(*cloud(t, lobe_spread=1.0)) for t in (25.0, 25.05, 25.5))
+    assert np.abs(soon - now).mean() < 0.25 * np.abs(later - now).mean()
+    assert abs(base_height(*cloud(25.0, lobe_spread=1.0)) - base_height(*cloud(25.0))) <= 2 * cloud(25.0)[1].voxel
+
+
+def test_a_cloud_without_spread_is_the_cloud_it_was():
+    """At 0 the shape is the same, and so is what its file in a cache is named after."""
+    assert np.array_equal(cloud(25.0, resolution=48)[0], cloud(25.0, resolution=48, lobe_spread=0.0)[0])
+    asked = ({**more, "preset": "mediocris", "time": 20.0} for more in ({}, {"lobe_spread": 0.0}, {"lobe_spread": 0.5}))
+    settings = [clouds._living_shape(clouds.params_from_spec(spec), 3)[2] for spec in asked]
+    assert settings[0] == settings[1] and "lobe_spread" not in settings[0]
+    assert settings[2]["lobe_spread"] == 0.5

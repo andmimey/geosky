@@ -337,12 +337,13 @@ def thermals(c: Climate, minutes: float) -> Bulges:
     return Bulges(*(np.concatenate(columns) for columns in zip(*parts)))
 
 
-def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: float) -> tuple[Bulges, np.ndarray]:
+def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: float, spread: float = 0.0) -> tuple[Bulges, np.ndarray]:
     """Bulges carried by the skin of ``parents``, and the local axes of each (n, 3, 3).
 
     Every parent has ``slots`` places. The bulge in a place travels from the top of the parent
     outward to ``reach`` degrees and is then replaced by a new one, which starts from nothing at the
     top. ``turns`` is the number of replacements for each time the parent's own skin is renewed.
+    ``ratio`` holds the smallest and largest size against the parent, and ``spread`` (0 to 1) moves them apart.
     """
     n = len(parents)
     owner = np.repeat(np.arange(n), slots)
@@ -355,6 +356,8 @@ def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: flo
     polar = np.radians(reach) * (way ** 0.72) * (0.85 + 0.3 * draw(seed, key, slot, lap, 23))
     swell = smoothstep(way, 0.0, 0.38) * (1.0 - smoothstep(way, 0.66, 1.0))
     lo, hi = ratio
+    if spread:                                       # from lumps less than half as large to heads a sixth larger
+        lo, hi = lo * (1.0 - 0.60 * spread), hi * (1.0 + 0.18 * spread)
     # A power law favors small bulges, as real clouds have many more small lumps than large ones.
     share = 1.0 / (1.0 / lo + draw(seed, key, slot, lap, 24) * (1.0 / hi - 1.0 / lo))
 
@@ -370,6 +373,10 @@ def ride(parents: Bulges, seed: int, slots: int, ratio, reach: float, turns: flo
     big = parents.radius[owner]
     radius = big * share * swell
     depth = 0.72 + 0.20 * draw(seed, key, slot, lap, 25)
+    if spread:
+        # Small bulges would be buried in their parents. They break the surface when full grown, with their centers still
+        # inside, so that they come and go smoothly.
+        depth += spread * np.maximum(1.0 - 0.50 * share - depth, 0.0)
     center = parents.center[owner] + normal * (big * depth)[:, None]
     # New skin on a bulge wells up where it points, a little toward the sky.
     rising = normal + 0.45 * up
@@ -433,7 +440,8 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
                  shear: float = 0.5, turnover: float = 1.0, wind=(1.0, 0.0), towers: int = 7, dome: float = 0.6,
                  lean=(0.0, 0.0), lumps: float = 1.0, puffiness: float = 1.0, billow_size: float = 0.16,
                  edge_softness: float = 0.3, wispiness: float = 0.35, base_flatness: float = 0.85,
-                 base_water: float = 0.45, unevenness: float = 0.35, scud: float = 0.5) -> tuple[np.ndarray, Grid]:
+                 base_water: float = 0.45, unevenness: float = 0.35, scud: float = 0.5,
+                 lobe_spread: float = 0.0) -> tuple[np.ndarray, Grid]:
     """Density (about 0 to 1) of a cumulus cloud ``time`` minutes into its life, its base at z = 0.
 
     ``size`` is width, depth and height at maturity, in meters. ``resolution`` counts voxels along
@@ -449,10 +457,10 @@ def living_cloud(size, resolution: int, seed: int, *, time: float, lifetime: flo
     climate = Climate((w, d, h), seed, lifetime, turret_life, towers, dome, tuple(lean), tuple(wind), shear, turnover)
 
     columns = thermals(climate, minutes)
-    heads, head_axes = ride(columns, seed + 1, max(1, round(15 * lumps)), (0.34, 0.62), 118.0, 1.0)
+    heads, head_axes = ride(columns, seed + 1, max(1, round(15 * lumps)), (0.34, 0.62), 118.0, 1.0, lobe_spread)
     # Bulges that have slid down to the base evaporate; cut in half by it they would stick out as horns.
     heads.radius *= smoothstep(heads.center[:, 2], -0.02 * scale, 0.10 * scale)
-    knobs, knob_axes = ride(heads, seed + 2, max(1, round(13 * lumps)), (0.24, 0.52), 105.0, 1.6)
+    knobs, knob_axes = ride(heads, seed + 2, max(1, round(13 * lumps)), (0.24, 0.52), 105.0, 1.6, lobe_spread)
     knobs.radius *= smoothstep(knobs.center[:, 2], -0.02 * scale, 0.10 * scale)
     everything = Bulges(*(np.concatenate(parts) for parts in zip(*(
         [getattr(b, f) for f in ("center", "radius", "up", "turned", "key", "dry")] for b in (columns, heads, knobs)))))

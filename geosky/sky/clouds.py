@@ -150,6 +150,7 @@ class CloudParams(ParamSet):
     shear: float = P(0.5, 0.0, 10.0, "How much faster the wind blows 1 km above the base than at the base, in m/s, toward wind_azimuth. In a sheet or shell the upper veils slide over the lower ones at this pace; 5 to 10 is right in a sheet. In a heap older and taller turrets lean over more. 0.3 to 0.8 bends the cloud gently, 2 tears its top away.", "life")
     drift: float = P(0.0, 0.0, 40.0, "Wind speed at the base in m/s. The whole cloud moves by this times its age toward wind_azimuth, starting from position at time 0. Of a sheet only the pattern moves, through an area that stays where position puts it; 5 to 20 is right there. The clouds of a shell go around the ball toward the east, whatever wind_azimuth says; there 0.0001 goes once around a ball of 1 m in about nine hours, and a film takes half a minute or more from frame to frame. For a heap leave it at 0, or very small, to keep the cloud in the picture.", "life")
     scud: float = P(0.5, 0.0, 1.0, "How ragged and mottled the underside is, and how many loose shreds hang under it. 0 leaves a smooth plate, 1 is an unsettled base. The base stays at one height. For a cloud with a time.", "life")
+    lobe_spread: float = P(0.0, 0.0, 1.0, "How much the bulges of a heap differ in size. 0 gives bulges of much the same size, 1 a few broad heads and many small ones that break the outline. For a cloud with a time.", "life")
 
     # ------------------------------------------------------------------- sheet
     veils: int = P(7, 1, 24, "Number of thin veils a sheet or shell is made of, one above the other. 3 or 4 leaves each one visible, 7 gives a body with depth, 12 and more average out to an even white. A thicker sheet can take more: about one for every 100 m. A shell wants 2 to 4.", "sheet")
@@ -650,6 +651,8 @@ def _living_shape(p, seed: int) -> tuple:
     wind = math.radians(p.wind_azimuth - p.rotation)
     settings.update(time=round(p.time, 4), lifetime=p.lifetime, turret_life=p.turret_life, shear=p.shear,
                     turnover=p.turnover, scud=p.scud, wind=[math.sin(wind), math.cos(wind)])
+    if p.lobe_spread:
+        settings["lobe_spread"] = p.lobe_spread           # left out at 0, so that clouds kept in a cache are still found
     return "living_cumulus", lambda: _one_cloud(evolution.living_cloud, settings), {**settings, "version": LIFE_VERSION}
 
 
