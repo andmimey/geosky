@@ -189,11 +189,11 @@ class Margin:
     def uneven(self, x, y) -> np.ndarray:
         """Small ups and downs of the ground, about -1 to 1."""
         out = 0.0
-        for k, (wide, share) in enumerate(((2.3, 0.85), (0.95, 0.65), (0.40, 0.40), (0.17, 0.16))):
+        for k, (wide, share) in enumerate(((2.3, 0.85), (0.95, 0.65), (0.40, 0.34), (0.17, 0.09))):
             out = out + share * noise2(x / wide, y / wide, self.seed + 5541 + k)
-        # Tussocks stand close together in some places and are missing in others.
-        heads = np.clip(noise2(x / 0.30, y / 0.30, self.seed + 5549) - 0.02, 0.0, None) * ease(-0.15, 0.25, noise2(x / 1.9, y / 1.9, self.seed + 5550))
-        return out + 1.9 * heads
+        # Tussocks stand close together in some places and are missing in others. Their sides stay flat enough to be earth: anything steeper is taken for rock.
+        heads = ease(0.0, 0.55, noise2(x / 0.44, y / 0.44, self.seed + 5549)) * ease(-0.15, 0.25, noise2(x / 1.9, y / 1.9, self.seed + 5550))
+        return out + 0.42 * heads
 
     def ground(self, x, y, z) -> np.ndarray:
         if self.under is not None:
