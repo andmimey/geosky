@@ -194,7 +194,8 @@ class Reeds:
         # upper leaves unroll last
         out = ramp(s["grown"][stem], 0.02 + 0.50 * order, 0.42 + 0.58 * order)
         dry = self._dry(s, stem, share if not foot else 0.25 + 0.5 * order)
-        falls = 0.88 + 0.55 * draw(1)
+        # most blades of a reed are on the ground by the middle of winter, the low ones first; leaves from the foot only rot away
+        falls = 0.84 + 0.13 * order + 0.24 * draw(1) if not foot else 0.88 + 0.55 * draw(1)
         kept = 1.0 - ramp(p.leaf_fall - draw(2), -0.02, 0.02) * ramp(s["time"], falls, falls + 0.03)
         tall = s["tall"][stem]
         drowned = ramp(share * tall - np.maximum(s["at"].depth[stem], 0.0), -0.02, 0.06) if not foot else 1.0

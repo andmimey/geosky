@@ -1,7 +1,7 @@
 """A stand of one species: many shoots from creeping roots, each with a place of its own. Pure NumPy.
 
 Places come from a net of cells laid over the ground. Each cell holds one place at most, and its number belongs to it for good, so a stand that
-widens or thins keeps the shoots it has. :class:`Ground` finds the places of a stand: a round patch that creeps outward with the years,
+widens or thins keeps the shoots it has. :func:`spots` finds the places of a stand: a round patch that creeps outward with the years,
 or, for a plant that is ``in`` a water, all ground along that water where the species can live, with gaps between its patches.
 """
 
