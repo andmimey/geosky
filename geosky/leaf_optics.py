@@ -15,6 +15,8 @@ BLADE = ((0.080, 0.160, 0.050), (0.055, 0.125, 0.020))           # blades of gra
 # scattering), in rounded numbers. Less blue passes than that gives, 4.5 percent in place of 7, as the yellow pigments take it too.
 # They are estimates, like the others.
 YOUNG = ((0.080, 0.165, 0.055), (0.110, 0.180, 0.045))
+# A leaf that yellows before its time: half of its green pigment is gone and the yellow ones show. An estimate too.
+WORN = ((0.150, 0.190, 0.050), (0.140, 0.165, 0.025))
 GLOSS = 0.02                                                     # share of the light that the waxy skin mirrors, part of what is reflected
 VARIATION = 0.25                                                 # how far a single leaf may depart from these numbers
 # A leaf that has turned and dried. It keeps its painted color in front and lets little through, least of all along the veins.

@@ -407,6 +407,13 @@ ash and maple, 80 for birch and rowan, 200 for spruce and pine, 400 for redwood.
 - What dies falls, and so do long thin twigs with next to no leaves. `dead_wood` keeps a share of it standing.
 - The lower limbs of pines, redwoods and eucalypts go, up to a share `clear_bole` of the height.
 - The trunk grows by narrow rings (`ring_width`), and a kink from its youth swings out as it thickens.
+- A species with one leader (redwood, spruce, fir, larch) keeps it, and its bole straightens. An old pine stays crooked.
+- Short leafy shoots sit along its thin old wood (`short_shoots`, 0.3). They fill the crown in depth, so that an old oak has as many
+  leaves over every square meter of ground as a young one. Conifers have none, nor trees that are dense without: ash, maples,
+  horse chestnut, plane, Lombardy poplar.
+- Its leaves differ by where they grew: darker and shinier in the sun, thin and pale in the shade (`sun_leaves`, 0.7), and from
+  August on, when `season` is a time of year, some boughs yellow early (`worn_leaves`, up to 0.1). These three stand under
+  `"foliage"` and can be set for a tree of any age.
 
 Set `full_grown` above the age of a tree to have it grow on as a young one: that is how trees of any age grew before.
 
@@ -416,7 +423,7 @@ An old tree takes half a minute to five to grow, and a scene is built many times
 `"keep_trees": "grown"` in the spec, `--keep-trees grown` on the command line, or `GEOSKY_TREES` in the environment. Trees are
 found again by what their growth depends on (species and `params`, seed, age, place, `events`, the ground, obstacles and
 trees around them, geosky's own growth code), so change what you like: season, leaves, bark and camera grow nothing anew. An old
-oak takes 5 to 8 MB. The folder can be copied to another machine, and emptied at any time.
+oak takes 5 to 8 MB, and twice that when `season` is a time of year, since the start of its last year is kept as well. The folder can be copied to another machine, and emptied at any time.
 
 ### Pruning and surroundings
 

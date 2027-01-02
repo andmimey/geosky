@@ -36,16 +36,22 @@ THIN = 0.014
 TIPS_PER_METER, BARE = 0.45, 0.5
 #: an old crown stops at this many times ``reach``; a branch on a limb, and a branch on that, get these shares of it
 FULL_REACH, WITHIN = 1.65, (0.6, 0.33)
+#: the most that all that makes one limb longer than another comes to
+WIDEST = 1.35
 #: how much lower the crown ends at its rim than in its middle, as a share of its height
 DOME = 0.22
-#: how much of the growth of a year is left where the crown has come to its limits: enough to renew its twigs
-REST = 0.06
+#: growth that is left where the crown has come to its limits, in meters a year and at most this share of what a shoot grows. It
+#: renews the twigs: a rim that stopped altogether would lose them one by one. The price is that the crown goes on spreading.
+REST, REST_SHARE = 0.03, 0.06
 #: share of all leaves from which a branch has a crown of its own, which keeps apart from the other crowns of the tree
 OWN_CROWN = 0.012
-#: the gap that these crowns keep, as a share of the width of the whole
-GAP = 0.04
-#: how fast bends in thick wood even out: after a century a bend of about three radii is gone
-EASE = 0.04
+#: the gap that these crowns keep, as a share of the width of the whole, or of its height if that is less
+GAP = 0.044
+#: years after which an old tree leans no further, or one of four centuries would lie at 20 degrees
+SETTLED = 180
+#: how fast bends in thick wood even out: after a century a bend of about three radii is gone. And how many more times a year
+#: that is done along the trunk of a species with one leader, so that its bole is straight over some meters
+EASE, PLUMB = 0.04, 6
 #: years that dead wood stands, and how many more for every meter of its radius: a twig for four, a limb of 10 cm for thirty
 STANDS = 3.0, 550.0
 #: length of leafy shoot that a growing tip of an old tree counts for in the shade: its twig is no longer than in a young
@@ -95,17 +101,28 @@ def spread(rng, parent: np.ndarray, order: np.ndarray) -> np.ndarray:
     return parent + rng.normal(0.0, 1.0, len(parent)) * np.array(SPREAD)[np.minimum(order, len(SPREAD) - 1)]
 
 
+def one_leader(side_vigor: float) -> float:
+    """How far a tree with this ``side_vigor`` is one leader with its branches: 0 for an oak or beech, 1 for a redwood or fir."""
+    return float(np.clip((0.75 - side_vigor) / 0.35, 0.0, 1.0))
+
+
+def leads(tree, order: np.ndarray) -> np.ndarray:
+    """True for the nodes of a trunk whose leader nothing but its height stops: that of an old conifer. Were it to fall to chance,
+    a branch would take its place, and the bole would bend there."""
+    return (order == 0) & (one_leader(tree._side_vigor()) > 0.4)
+
+
 def limits(tree, order: np.ndarray, out: np.ndarray, height: np.ndarray) -> np.ndarray:
     """How far growth has slowed down at every node of an old crown, 1 for not at all. ``out`` is the way from the trunk."""
     p, N, old = tree.p, tree.nodes, tree.old
     rel = N.pos - tree.origin
     own = np.clip(p.broken_crown * N.extent, -1.2, 0.3)
-    wide = tree.habit.reach(rel[:, 0], rel[:, 1]) * np.exp(own)
+    wide = np.minimum(tree.habit.reach(rel[:, 0], rel[:, 1]) * np.exp(own), WIDEST)
     tall = tree.habit.tall * np.exp(0.3 * np.minimum(own, 0.1))
     # a leader that has gone over to one side is a limb like the others
     aside = np.hypot(rel[:, 0], rel[:, 1])
     # a tree with one leader to the top stays a spire: its branches get shorter upward
-    spire = np.clip((0.75 - tree._side_vigor()) / 0.35, 0.0, 1.0) * np.clip(height / p.max_height, 0.0, 1.0)
+    spire = one_leader(tree._side_vigor()) * np.clip(height / p.max_height, 0.0, 1.0)
     wide = wide * (1.0 - 0.65 * spire)
     far = np.where(order == 0, old ** 0.5 * np.maximum(aside - 0.12 * np.maximum(height, 0.0), 0.0), out) / (p.reach * wide ** old)
     fall = 1.0 / (1.0 + far ** 3) * np.clip(1.0 - old * (far / FULL_REACH) ** 4, 0.0, 1.0)
@@ -115,8 +132,10 @@ def limits(tree, order: np.ndarray, out: np.ndarray, height: np.ndarray) -> np.n
         beside = path_sum(N.parent, length * (order >= level)) / (FULL_REACH * part * p.reach * np.exp(own))
         fall *= np.clip(1.0 - old * min(p.broken_crown, 1.0) * beside ** 4, 0.0, 1.0)
     top = p.max_height * (tall * (1.0 - DOME * np.minimum(aside / (FULL_REACH * p.reach), 1.3) ** 2)) ** old
-    # what is left at these limits renews the twigs, and ends a fifth further out: or a century of it would add meters
-    rest = REST * old * np.clip(6.0 - 5.0 * np.maximum(far / FULL_REACH, height / top), 0.0, 1.0)
+    # most of a crown that is wide and low is at the limit of its height, and needs more to renew its twigs, but not beyond its rim
+    low = min(max((p.reach / (0.4 * p.max_height)) ** 2, 1.0), 2.5)
+    within = np.clip(6.0 - 6.0 * far / FULL_REACH, 0.0, 1.0) * np.clip(6.0 - 5.0 * height / top, 0.0, 1.0)
+    rest = min(REST / p.shoot_length, REST_SHARE) * (1.0 + (low - 1.0) * within) * old
     return np.maximum(fall * np.clip(1.0 - (np.maximum(height, 0.0) / top) ** 2, 0.0, 1.0), rest)
 
 
@@ -145,12 +164,13 @@ def part_crowns(tree, rng, topo, leafy: np.ndarray) -> None:
     """The crowns of the limbs of one old tree knock against each other as those of neighbors do, and keep a gap. The small
     one gives way more, so that in time a few limbs carry the crown and what was crowded between them is gone."""
     p, N = tree.p, tree.nodes
-    tips = N.tip == 1
+    tips = (N.tip == 1) & ~leads(tree, tree._rank_order(topo))
     at = np.nonzero(leafy | tips)[0]
     owner, part = crowns(tree, topo, leafy)
     # half of an even round crown lies within 0.71 of its radius
     wide = 2.83 * float(np.median(np.hypot(*(N.pos[at] - N.pos[at].mean(axis=0))[:, :2].T)))
-    gap = min(GAP * wide, 1.5) * p.broken_crown * tree.old
+    tall = float(N.pos[:, 2].max() - tree.origin[2])
+    gap = min(GAP * min(wide, tall), 1.5) * p.broken_crown * tree.old
     reach = gap * np.clip((0.03 / np.maximum(part[at], 1e-6)) ** 0.25, 0.6, 1.5) * tips[at]
     if len(np.unique(owner[at])) < 2 or gap <= 0.0:
         return
@@ -163,9 +183,9 @@ def part_crowns(tree, rng, topo, leafy: np.ndarray) -> None:
 
 
 def lean(tree, every: int = 5) -> None:
-    """Let the whole tree go over a little to its own side, a step every few years."""
+    """Let the whole tree go over a little to its own side, a step every few years, until it has settled."""
     N, habit = tree.nodes, tree.habit
-    if tree.age % every or habit.slant <= 0.0:
+    if tree.age % every or habit.slant <= 0.0 or tree.age > tree.p.full_grown + SETTLED:
         return
     omega = np.zeros((len(N), 3))
     omega[N.parent == 0] = np.array([-np.sin(habit.leans), np.cos(habit.leans), 0.0]) * habit.slant * tree.old * every
@@ -183,10 +203,12 @@ def straighten(tree, topo) -> None:
     inside = np.nonzero(topo.is_main & (after >= 0) & (N.parent > 0) & (N.radius > 0.03) & topo.is_main[parent])[0]
     if len(inside) == 0:
         return
-    ease = np.minimum(EASE * tree.old * (N.radius[inside] / length[inside]) ** 2, 0.25)[:, None]
-    bent = along.copy()
-    bent[inside] += ease * (along[parent[inside]] + along[after[inside]] - 2.0 * along[inside])
-    bent[inside] /= np.maximum(np.linalg.norm(bent[inside], axis=1, keepdims=True), 1e-9)
+    bent, trunk = along.copy(), inside[topo.order[inside] == 0]
+    for k in range(1 + round(PLUMB * one_leader(tree.p.side_vigor))):
+        at = trunk if k else inside
+        ease = np.minimum(EASE * tree.old * (N.radius[at] / length[at]) ** 2, 0.25)[:, None]
+        bent[at] += ease * (bent[parent[at]] + bent[after[at]] - 2.0 * bent[at])
+        bent[at] /= np.maximum(np.linalg.norm(bent[at], axis=1, keepdims=True), 1e-9)
     moved = np.zeros_like(pieces)
     moved[inside] = (bent - along)[inside] * length[inside, None]
     N.pos = N.pos + path_sum(N.parent, moved)

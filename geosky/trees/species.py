@@ -105,7 +105,7 @@ SPECIES: dict[str, dict] = {
         "params": {"full_grown": 35, "calendar": "temperate_free", "shoot_length": 0.9, "max_height": 32, "reach": 8.0, "side_vigor": 0.7, "branch_angle": 30,
                    "branch_angle_variation": 5, "upward": 1.6, "clear_trunk": 0.4, "shed_threshold": 0.2,
                    "node_spacing": 0.15, "crook": 0.06, "sag": 0.2, "phototropism": 0.3, "irregularity": 0.15, "ground_clearance": 0.3},
-        "bark": "poplar", "foliage": "poplar",
+        "bark": "poplar", "foliage": {"preset": "poplar", "short_shoots": 0.0},
     },
     "weeping_willow": {
         "description": "Weeping willow (Salix x sepulcralis). An upright trunk with arching limbs and long curtains of shoots that hang to the ground.",
@@ -126,7 +126,7 @@ SPECIES: dict[str, dict] = {
                    "maturity_age": 30, "branch_angle": 55, "crook": 0.22, "clear_trunk": 3.5, "node_spacing": 0.15,
                    "shed_threshold": 0.16, "sag": 0.6, "irregularity": 0.35, "ground_clearance": 2.2},
         "mesh": {"flare": 1.6, "flare_height": 0.6},
-        "bark": "plane", "foliage": "plane",
+        "bark": "plane", "foliage": {"preset": "plane", "short_shoots": 0.0},
     },
     "linden": {
         "description": "Common linden, or lime (Tilia x europaea). A tall, dense, regular dome whose lower branches arch down.",
@@ -163,7 +163,7 @@ SPECIES: dict[str, dict] = {
                    "side_vigor_mature": 1.0, "maturity_age": 25, "branch_angle": 45, "tip_radius": 0.004,
                    "node_spacing": 0.18, "budbreak": 0.35, "upward": 0.9, "sag": 0.9, "shed_threshold": 0.25,
                    "clear_trunk": 3.0, "shade_cast": 0.35, "pipe_exponent": 2.6},
-        "bark": "ash", "foliage": "ash",
+        "bark": "ash", "foliage": {"preset": "ash", "short_shoots": 0.0},
     },
     "norway_maple": {
         "description": "Norway maple (Acer platanoides). Paired branches and a dense, even, rounded crown on a short trunk.",
@@ -172,7 +172,7 @@ SPECIES: dict[str, dict] = {
         "params": {"full_grown": 40, "clear_bole": 0.06, "phyllotaxis": "opposite", "shoot_length": 0.55, "max_height": 24, "reach": 5.5, "side_vigor": 0.75,
                    "side_vigor_mature": 1.05, "maturity_age": 20, "branch_angle": 50, "shade_cast": 0.4,
                    "shed_threshold": 0.12, "node_spacing": 0.14, "budbreak": 0.4, "clear_trunk": 2.2},
-        "bark": "maple", "foliage": "maple",
+        "bark": "maple", "foliage": {"preset": "maple", "short_shoots": 0.0},
     },
     "japanese_maple": {
         "description": "Japanese maple (Acer palmatum). A small garden tree with a low forking trunk and fine twigs in level layers.",
@@ -183,7 +183,7 @@ SPECIES: dict[str, dict] = {
                    "tip_radius": 0.0014, "clear_trunk": 0.6, "crook": 0.25, "lateral_planar": 0.5, "budbreak": 0.4,
                    "shed_threshold": 0.12, "light_cell": 0.2, "upward": 0.2, "ground_clearance": 0.4},
         "mesh": {"flare": 1.4, "flare_height": 0.2},
-        "bark": "maple", "foliage": "japanese_maple",
+        "bark": "maple", "foliage": {"preset": "japanese_maple", "short_shoots": 0.0},
     },
     "horse_chestnut": {
         "description": "Horse chestnut (Aesculus hippocastanum). Thick paired twigs, a tall domed crown, lower branches that droop and turn up at the ends.",
@@ -194,7 +194,7 @@ SPECIES: dict[str, dict] = {
                    "budbreak": 0.4, "branch_angle": 55, "sag": 1.1, "upward": 0.9, "leaf_load": 0.12,
                    "shade_cast": 0.5, "clear_trunk": 2.5, "pipe_exponent": 2.65, "ground_clearance": 1.6},
         "mesh": {"flare": 1.7, "flare_height": 0.6},
-        "bark": "chestnut", "foliage": "chestnut",
+        "bark": "chestnut", "foliage": {"preset": "chestnut", "short_shoots": 0.0},
     },
     "japanese_cherry": {
         "description": "Japanese flowering cherry (Prunus serrulata). A vase of stiffly ascending limbs on a short trunk, pink in spring.",
@@ -306,7 +306,7 @@ SPECIES: dict[str, dict] = {
         "description": "Coast redwood (Sequoia sempervirens). A very tall straight trunk, thick and flared at the foot, with branches that stay short for its height and dip a little.",
         "environments": ["forest", "coast"],
         "age": 60,
-        "params": {"full_grown": 80, "clear_bole": 0.3, "calendar": "conifer", "phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 2, "interwhorl": 0.8,
+        "params": {"full_grown": 80, "character": 0.5, "clear_bole": 0.3, "calendar": "conifer", "phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 2, "interwhorl": 0.8,
                    "shoot_length": 0.95, "max_height": 75, "reach": 2.6, "side_vigor": 0.34, "twig_vigor": 0.78, "branch_angle": 80,
                    "horizontal": 0.8, "upward": 0.0, "leaf_years": 4, "shed_threshold": 0.14, "clear_trunk": 5.0, "sag": 4.0,
                    "reaction_wood": 0.4, "lateral_planar": 0.8, "node_spacing": 0.16, "irregularity": 0.4, "ground_clearance": 1.5,

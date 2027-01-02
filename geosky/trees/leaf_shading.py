@@ -13,10 +13,17 @@ Everything is computed from attributes stored in the twig meshes; there are no i
 
 from __future__ import annotations
 
+from statistics import NormalDist
+
 import bpy
 
 from .. import leaf_optics
 from .leaf_twigs import hex_rgb
+
+#: what the color of a leaf is multiplied by when it grew in deep shade, and in full sun (``sun_leaves``)
+SHADE_LEAF, SUN_LEAF = (1.10, 1.12, 1.02), (0.90, 0.86, 0.84)
+#: the middle and the spread of the noise that picks the worn boughs, with what each leaf adds to it
+WORN_MIDDLE, WORN_SPREAD = 0.5, 0.11
 
 
 class Graph:
@@ -175,14 +182,28 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         old = tint(c)
         return g.mix(young, old, tint(hex_rgb(p.spring_color))) if by_twig else old
 
-    shade = leafy(lambda c: (c[0] * 0.66, c[1] * 0.75, c[2] * 0.74))
-    sunny = leafy(lambda c: (min(c[0] * 1.30, 1.0), min(c[1] * 1.12, 1.0), c[2] * 0.92))
+    thick = 0.0 if needle else p.sun_leaves
+    dim, full = (tuple(a + thick * (b - a) for a, b in zip(*tints)) for tints in (((0.66, 0.75, 0.74), SHADE_LEAF), ((1.30, 1.12, 0.92), SUN_LEAF)))
+    shade = leafy(lambda c: (c[0] * dim[0], c[1] * dim[1], c[2] * dim[2]))
+    sunny = leafy(lambda c: (min(c[0] * full[0], 1.0), min(c[1] * full[1], 1.0), c[2] * full[2]))
     lit = g.math("ADD", g.smooth(light, 0.05, 0.85), g.mul(g.sub(r1, 0.5), 0.7 * spread), clamp=True)
     color = g.mix(lit, shade, sunny)
     bright = g.add(1.0 - 0.36 * spread, g.add(g.mul(r2, 0.36 * spread), g.mul(twig, 0.36 * spread)))
     color = g.scale_color(color, bright)
     # some leaves lean yellow, a few are older and duller
     color = g.mix(g.smooth(r3, 0.70, 1.0, 0.0, 0.30 * spread), color, leafy(lambda c: (min(c[0] * 1.9, 1.0), min(c[1] * 1.35, 1.0), c[2] * 0.7)))
+
+    worn = None
+    if p.worn_leaves > 0.0 and not needle:
+        # boughs yellow together: the same slow noise through the crown for every leaf on them, and leaves in the shade go first
+        place = g.node("ShaderNodeTexNoise", noise_dimensions="3D")
+        g.set(place.inputs["Vector"], g.node("ShaderNodeObjectInfo").outputs["Location"])
+        g.set(place.inputs["Scale"], 0.55)
+        g.set(place.inputs["Detail"], 1.0)
+        tired = g.add(place.outputs[0], g.add(g.mul(g.sub(r1, 0.5), 0.16), g.mul(g.sub(0.5, light), 0.08)))
+        least = WORN_MIDDLE + WORN_SPREAD * NormalDist().inv_cdf(1.0 - p.worn_leaves)
+        worn = g.smooth(tired, least - 0.02, least + 0.06)
+        color = g.mix(worn, color, leafy(lambda c: (min(c[0] * 2.3, 1.0), min(c[1] * 1.5, 1.0), c[2] * 0.7)))
 
     if not needle:
         # faint mottling and a few small brown flecks, different on every leaf
@@ -194,6 +215,8 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         g.set(noise.inputs["Detail"], 3.0)
         color = g.scale_color(color, g.smooth(noise.outputs[0], 0.30, 0.70, 1.0 - 0.16 * spread, 1.0 + 0.12 * spread))
         fleck = g.mul(g.smooth(noise.outputs[0], 0.735, 0.76), g.smooth(r2, 0.45, 0.8))
+        if worn is not None:                        # and brown margins on those that are worn
+            fleck = g.math("MAXIMUM", fleck, g.mul(worn, g.smooth(g.add(noise.outputs[0], g.mul(edge, 0.3)), 0.72, 0.84)))
         color = g.mix(g.mul(fleck, 0.7 * min(spread, 1.0)), color, (0.10, 0.062, 0.026))
 
     # --- veins
@@ -282,6 +305,8 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         g.set(bump.inputs["Height"], g.add(rib, g.mul(fine_n.outputs[0], 0.07)))
         normal = bump.outputs[0]
     rough = g.add(0.68 - 0.40 * p.gloss, g.add(g.mul(back, 0.22 * p.gloss + 0.05), g.mul(r2, 0.08)))
+    if thick > 0.0:
+        rough = g.sub(rough, g.mul(g.sub(1.0, back), g.smooth(light, 0.3, 0.9, 0.0, 0.14 * thick)))
     natural = p.natural_leaf_light and not needle
     if natural:
         shares, usual = leaf_optics.LEAF, base_color
@@ -289,6 +314,11 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
             new = young if by_twig else 1.0
             shares = [g.mix(new, grown, opening) for grown, opening in zip(leaf_optics.LEAF, leaf_optics.YOUNG)]
             usual = g.mix(new, base_color, hex_rgb(p.spring_color))
+        if worn is not None:
+            shares = [g.mix(worn, fit, tired) for fit, tired in zip(shares, leaf_optics.WORN)]
+            usual = g.mix(worn, usual, leafy(lambda c: (min(c[0] * 2.3, 1.0), min(c[1] * 1.5, 1.0), c[2] * 0.7)))
+        if thick > 0.0:
+            shares = [shares[0], g.scale_color(shares[1], g.smooth(light, 0.1, 0.9, 1.0 + 0.35 * thick, 1.0 - 0.25 * thick))]
         living = leaf_optics.tissue(mat, shares, front, usual, rough, normal)
         if amount is None:                          # no leaf turns
             g.set(out.inputs["Surface"], living)
