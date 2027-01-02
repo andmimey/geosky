@@ -20,6 +20,14 @@ BROWN = np.array([0.30, 0.215, 0.125])
 ROOT = np.array([0.20, 0.19, 0.085])
 
 
+def withers(dryness: float) -> float:
+    """1 in any field that has withered blades, falling to 0 as ``dryness`` does below 0.04.
+
+    Ordinary turf holds a few dead blades, brown tips and dry spots however green it is, and that share does not follow
+    ``dryness``. Multiplied by this, it is gone in a field that was asked for without any."""
+    return min(1.0, max(0.0, dryness) / 0.04)
+
+
 def shift_green(color, hue: float, dryness: float = 0.0, lightness: float = 1.0) -> np.ndarray:
     """Move a leaf color along the natural range of greens.
 

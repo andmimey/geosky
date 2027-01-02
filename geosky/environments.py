@@ -15,14 +15,14 @@ WHAT: dict[str, str] = {
     "wetland": "Low ground under shallow water, bogs and pond margins.",
     "coast": "Beach, dunes and the land behind them.",
     "ocean": "Open sea.",
-    "city": "Parks, lawns and street trees. There is no paving and there are no buildings yet.",
+    "city": "Squares, streets and walls, parks and street trees. There are no buildings yet.",
 }
 
 ENVIRONMENTS = tuple(WHAT)
 
 #: What a spec gets for each part it leaves out. Water goes with the land chosen here and is left out with it.
 CHOICES: dict[str, dict] = {
-    "forest": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 42.0, "sun_azimuth": 150.0}, "grass": {"preset": "wild"}},
+    "forest": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 42.0, "sun_azimuth": 150.0}, "floor": {"preset": "leaf_litter"}, "grass": {"preset": "woodland"}},
     "meadow": {"terrain": {"preset": "meadow"}, "sky": {"sun_elevation": 38.0, "sun_azimuth": 135.0}, "grass": {"preset": "meadow"}},
     "mountain": {"terrain": {"preset": "mountains"}, "sky": {"sun_elevation": 34.0, "sun_azimuth": 240.0, "altitude": 1800.0}, "grass": {"preset": "wild"}},
     "desert": {"terrain": {"preset": "stony_desert"}, "sky": {"sun_elevation": 26.0, "sun_azimuth": 245.0, "aerosol": 0.7}, "grass": {"preset": "desert_tufts"}},
@@ -32,8 +32,18 @@ CHOICES: dict[str, dict] = {
     "coast": {"terrain": {"preset": "coast"}, "sky": {"sun_elevation": 36.0, "sun_azimuth": 200.0}, "grass": {"preset": "wild"},
               "water": {"preset": "sea"}},
     "ocean": {"sky": {"sun_elevation": 30.0, "sun_azimuth": 215.0}, "water": {"preset": "sea"}},
-    "city": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 40.0, "sun_azimuth": 140.0}, "grass": {"preset": "park"}},
+    "city": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 40.0, "sun_azimuth": 140.0}, "paving": {"preset": "square"}},
 }
+
+#: Thin high cloud for a sky the spec leaves empty: a bare sky is rare. It is painted on the sky and costs no time. A spec that speaks
+#: of clouds in any way (``clouds``, ``sky.high_clouds``, an overcast, a dusk) gets none of it.
+HIGH_CLOUDS: dict[str, float] = {"forest": 0.2, "meadow": 0.25, "mountain": 0.2, "desert": 0.12, "tundra": 0.3, "wetland": 0.3, "coast": 0.25,
+                                 "ocean": 0.25, "city": 0.2}
+OWN_SKY = ("high_clouds", "overcast", "dusk")
+
+#: The cover of the ground where a spec brings land or grass of its own. Paving and the floor of a wood go only with the land chosen here.
+OWN_LAND: dict[str, dict] = {"forest": {"grass": {"preset": "wild"}}, "city": {"grass": {"preset": "park"}}}
+COVERS = ("floor", "paving")
 
 #: Said in the notes as well when the land was chosen here.
 HINTS = {"coast": "the sea lies to the north, so give the camera an azimuth near 200 to look over it"}
@@ -60,10 +70,20 @@ def fill(spec: dict) -> dict:
     if name not in ENVIRONMENTS:
         raise ValueError(f"Unknown environment {name!r}. Known: {', '.join(ENVIRONMENTS)}")
     out, chosen = dict(spec), []
-    for part, choice in CHOICES[name].items():
+    choices = CHOICES[name]
+    if name in OWN_LAND and any(part in spec for part in ("terrain", "island", "ground", "grass", *COVERS)):
+        choices = {**{k: v for k, v in choices.items() if k not in COVERS}, **OWN_LAND[name]}
+        if spec.get("floor") or spec.get("wood"):
+            choices["grass"] = CHOICES[name].get("grass", choices["grass"])
+    sky = spec.get("sky")
+    if "clouds" not in spec and sky is not False and not (isinstance(sky, dict) and any(key in sky for key in OWN_SKY)):
+        choices = {**choices, "sky": {**choices.get("sky", {}), "high_clouds": HIGH_CLOUDS[name]}}
+    for part, choice in choices.items():
         said = spec.get(part)
         if part == "terrain" and part not in spec and any(spec.get(other) not in (None, False) for other in ("island", "ground")):
             continue                                                   # the scene stands on something else
+        if part == "floor" and part not in spec and spec.get("wood"):
+            continue                                                   # a wood brings its own
         if part == "water" and out.get("terrain") != CHOICES[name].get("terrain"):
             continue
         if part not in spec:
@@ -77,7 +97,7 @@ def fill(spec: dict) -> dict:
         elif part in ("terrain", "grass") and (said is True or isinstance(said, dict) and "preset" not in said):
             out[part] = {**choice, **(said if isinstance(said, dict) else {})}
             chosen.append(f"{part} {_words(choice)} with the values given")
-    note = f"environment {name!r} chose {'; '.join(chosen)}" if chosen else f"environment {name!r} chose nothing: the spec has its own {', '.join(CHOICES[name])}"
+    note = f"environment {name!r} chose {'; '.join(chosen)}" if chosen else f"environment {name!r} chose nothing: the spec has its own {', '.join(choices)}"
     if name in HINTS and out.get("terrain") == CHOICES[name]["terrain"]:
         note += f". Note that {HINTS[name]}"
     out["environment"] = {"name": name, "notes": [note]}

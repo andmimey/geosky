@@ -1,0 +1,12 @@
+{
+  "name": "sunlit_wood", "seed": 9, "season": "summer", "keep_trees": "grown",
+  "sky": {"sun_elevation": 27, "sun_azimuth": 15, "match_sun": true, "aerosol": 2, "sun_disc": true},
+  "air": {"preset": "mist", "visibility": 0.6, "top": 28, "forward": 0.78},
+  "terrain": {"preset": "flat", "relief": 1.2, "feature_size": 40, "horizon_relief": 0, "rim": 52},
+  "wood": {"preset": "redwood", "spacing": 6.3, "crown": 1, "gaps": 0, "reach": 400, "sun_lanes": 5, "sun_lane_width": 10.5,
+           "trunks": [[-4.7, 9.4, 0.95], [6.9, 10.2, 1.0], [-8.6, 13.5, 0.7], [-1.9, 19.5, 0.8], [11.5, 15.5, 0.9], [2.2, 27, 0.6], [-6.2, 26, 0.95], [8.8, 24, 0.55],
+                      [-13.5, 20, 0.85], [15.5, 27, 0.7], [-0.8, 38, 0.9], [4.6, 41, 0.45]]},
+  "floor": {"preset": "redwood", "ferns": 1.1, "fern_drifts": 0.6},
+  "cameras": {"location": [0, 0], "eye_height": 1.5, "look_at": [0, 30, 7.5], "lens": 28},
+  "render": {"resolution": [1920, 1038], "exposure": "meter", "volume_bounces": 2}
+}

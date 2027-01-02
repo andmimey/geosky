@@ -1,0 +1,11 @@
+{
+  "name": "snow_meadow", "seed": 6, "season": "winter",
+  "sky": {"sun_elevation": 12, "sun_azimuth": 225, "match_sun": true},
+  "terrain": {"preset": "meadow"},
+  "trees": [{"species": "english_oak", "age": 70, "position": [-4, 9]}],
+  "rocks": [{"preset": "boulder", "size": 2.6, "x": -3.4, "y": 0.6}],
+  "grass": {"preset": "meadow", "natural_leaf_light": true},
+  "snow": {"preset": "fresh"},
+  "cameras": {"location": [4.5, -7.5], "eye_height": 1.6, "lens": 28, "look_at": [-3.6, 4, 1.6]},
+  "render": {"resolution": [1500, 1000], "exposure": 0.9}
+}

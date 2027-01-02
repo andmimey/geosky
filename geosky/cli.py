@@ -3,6 +3,10 @@
     geosky sew scene.json                   sew the clothes of a scene without Blender
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
+    geosky develop render.exr --look print  make a PNG from a finished render
+    geosky light scene.json light.png       where the sun gets in between the trees of a spec, in a minute and without Blender
+    geosky looks                            list lenses and films
+    geosky match picture.png reference.jpg  compare two pictures, or --fit a look from an EXR
     geosky tree english_oak --age 45        one tree by itself, from four sides
     geosky plant saguaro --age 130          one cactus, succulent or climber by itself, from four sides
     geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
@@ -10,6 +14,7 @@
     geosky presets grass --environment desert   only those that belong to an environment
     geosky environments                     list the environments, what a scene gets that names one, and the presets of each
     geosky params [part]                    list parameters with ranges and meanings
+    geosky advise scene.json                what the picture is likely to give away, read off the spec
     geosky reference                        write docs/reference.md
     geosky skeletons out.png [species ...]  fast growth previews without Blender
     geosky doctor                           check that Blender is found and new enough, and whether the compiled core is in use
@@ -67,6 +72,9 @@ def cmd_build(a) -> int:
         spec = json.load(f)
     out = a.out or os.path.join("out", str(spec.get("name", os.path.splitext(os.path.basename(a.spec))[0])))
     frames = _frame_list(getattr(a, "frames", None))
+    if getattr(a, "keep_trees", None):
+        from .trees.keep import FOLDER
+        os.environ[FOLDER] = os.path.abspath(a.keep_trees)
     if frames and not spec.get("sequence"):
         print("geosky: --frames is for a spec with a sequence; this one has none", file=sys.stderr)
         return 2
@@ -94,6 +102,8 @@ def _brief(report: dict) -> dict:
         return report
     brief = {"name": report["name"], "images": {k: v["path"] for k, v in report["images"].items()},
              "blend": report.get("blend"), "seconds": report["seconds"].get("total"), "notes": report["notes"]}
+    if report.get("advice"):
+        brief["advice"] = report["advice"]
     if "sequence" in report:
         brief["pictures"] = {k: v["pictures"] for k, v in report["images"].items() if "pictures" in v}
         brief["built"] = report["sequence"]["built"]
@@ -126,7 +136,8 @@ def cmd_tree(a) -> int:
 
 
 def cmd_plant(a) -> int:
-    from .plants.species import find, title
+    from .plants.scatter import lives_in_water
+    from .plants.species import find, resolve, title
     kind = find(a.species)
     season = float(a.season) if a.season.replace(".", "", 1).isdigit() else a.season
     on, trees, azimuths, above = a.on, [], (200, 290, 20, 110), {}
@@ -146,6 +157,10 @@ def cmd_plant(a) -> int:
             "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
     if "desert" in kind["environments"]:
         spec["ground"] = {"color": [0.33, 0.24, 0.16]}
+    if lives_in_water(resolve({"species": a.species})):                   # it needs a pond, and is looked at from its bank
+        spec.update(terrain={"preset": "meadow"}, water={"preset": "pond", "at": [0, 0], "radius": 5.0, "depth": 1.5}, grass={"preset": "park", "flower_density": 4.0, "natural_leaf_light": True})
+        spec["plants"][0]["in"] = "water.0"
+        spec["cameras"] = [{**camera, "elevation": 12 if kind["form"] == "reeds" else 28} for camera in spec["cameras"]]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(spec, f)
     a.spec, a.no_render, a.full, a.verbose = f.name, False, False, False
@@ -203,6 +218,34 @@ def cmd_presets(a) -> int:
             print(f"geosky: {a.part!r} has no presets", file=sys.stderr)
             return 1
     print(json.dumps(out or cat, indent=1))
+    return 0
+
+
+def cmd_advise(a) -> int:
+    """What a spec is likely to give away as a picture, read off the spec alone."""
+    from . import advice, spec as specs
+    with open(a.spec) as f:
+        lines = advice.advise(specs.normalize(json.load(f), os.path.dirname(os.path.abspath(a.spec))))
+    print("\n".join(lines) if lines else "nothing to say: see \"What makes it look real\" in AGENTS.md for what a spec cannot show")
+    return 0
+
+
+def cmd_light(a) -> int:
+    """Where the sun gets in between the trees of a spec."""
+    from . import spec as specs
+    from .develop.finish import save_png
+    from .trees import sunlight
+    with open(a.spec) as f:
+        spec = specs.normalize(json.load(f), os.path.dirname(os.path.abspath(a.spec)))
+    if a.keep_trees:
+        spec["keep_trees"] = os.path.abspath(a.keep_trees)
+    try:
+        picture, facts = sunlight.look(spec)
+    except ValueError as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return 2
+    save_png(a.out, picture)
+    print(json.dumps({"picture": os.path.abspath(a.out), **facts}, indent=1))
     return 0
 
 
@@ -362,10 +405,106 @@ def cmd_person(a) -> int:
     return 1 if "error" in result else 0
 
 
+def cmd_develop(a) -> int:
+    from .develop import develop_file, exr, looks, match
+
+    try:
+        if a.command == "looks":
+            for name, look in looks.LOOKS.items():
+                print(f"{name:16} {look['description']}")
+            return 0
+        if a.command == "match":
+            reference = match._load(a.reference)
+            if a.fit:
+                look, before, after = match.fit(exr.color(exr.read(a.picture)), reference)
+                with open(a.out or "look.json", "w") as f:
+                    json.dump(look, f, indent=2)
+                    f.write("\n")
+                report = {"look": a.out or "look.json", "before": before, "after": after}
+            else:
+                report = match.compare(match._load(a.picture), reference)
+                if a.out:
+                    with open(a.out, "w") as f:
+                        json.dump(report, f, indent=2)
+                        f.write("\n")
+            if not a.json:
+                if a.fit:
+                    print(f"Saved the look to {report['look']}.")
+                    print(f"At {after['width']} pixels wide the score went from {before['score']:.2f} to {after['score']:.2f}.")
+                    print(f"Exposure compensation is {look['compensation']:+.2f} stops.")
+                    print(f"Temperature is {look['film']['temperature']:+.0f} mired and saturation is {look['film']['saturation']:.2f}.")
+                    shadows, highlights = look["film"]["shadows"], look["film"]["highlights"]
+                    print(f"Split tones are [{shadows[0]:+.3f}, {shadows[1]:+.3f}] in shadows "
+                          f"and [{highlights[0]:+.3f}, {highlights[1]:+.3f}] in highlights.")
+                    print(f"Grain is {look['film']['grain']:.4f} and blue hue is {look['film']['blue_hue']:+.1f} degrees.")
+                    for note in after["notes"]:
+                        print(note)
+                    hue = match._hue_difference(after["picture"], after["reference"])
+                    if hue:
+                        print(hue)
+                    print(f"At the limit are {', '.join(after['limits'])}." if after["limits"] else "No setting reached its limit.")
+                else:
+                    print(match.summary(report))
+                return 0
+        else:
+            look = a.look
+            if look.endswith(".json"):
+                with open(look) as f:
+                    look = json.load(f)
+            elif look.lstrip().startswith("{"):
+                look = json.loads(look)               # a look written out on the command line
+            look = looks.resolve(look)
+            if a.exposure is not None:
+                look["exposure"] = "meter" if a.exposure == "meter" else float(a.exposure)
+            for setting in a.set:
+                path, sep, text = setting.partition("=")
+                if not sep or not text:
+                    raise ValueError("--set needs a setting such as film.grain=0.02")
+                try:
+                    value = json.loads(text)
+                except json.JSONDecodeError:
+                    value = text
+                for name in reversed(path.split(".")):
+                    value = {name: value}
+                look = looks._merge(look, value)
+            path = a.out or os.path.splitext(a.exr)[0] + ".png"
+            report = {"path": path, **develop_file(a.exr, path, look, seed=a.seed, frame=a.frame)}
+        print(json.dumps(report, indent=2))
+        return 0
+    except (OSError, ValueError, TypeError) as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return 2
+
+
 def main(argv=None) -> int:
     from . import environments
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
+    adv = sub.add_parser("advise", help="what a spec is likely to give away as a picture, before anything is built")
+    adv.add_argument("spec")
+    adv.set_defaults(fn=cmd_advise)
+    light = sub.add_parser("light", help="where the sun gets in between the trees of a spec, without Blender")
+    light.add_argument("spec")
+    light.add_argument("out", nargs="?", default="light.png", help="the picture: the first camera's view of lit air above, the ground from above below it")
+    light.add_argument("--keep-trees", metavar="FOLDER", help="keep the grown trees in this folder: a build that names it then finds them there")
+    light.set_defaults(fn=cmd_light)
+    sub.add_parser("looks", help="list the looks for developing a render").set_defaults(fn=cmd_develop)
+    dev = sub.add_parser("develop", help="develop a scene-linear EXR into a PNG")
+    dev.add_argument("exr")
+    dev.add_argument("--look", default="natural", help="look name, JSON file or inline JSON object")
+    dev.add_argument("--exposure", help="stops before compensation, or meter")
+    dev.add_argument("--seed", type=int, default=0, help="seed for grain and dither")
+    dev.add_argument("--frame", type=int, default=0, help="frame number for grain and dither")
+    dev.add_argument("--set", nargs="+", action="extend", default=[], metavar="KEY=VALUE")
+    dev.add_argument("--out", help="PNG path (by default beside the EXR)")
+    dev.set_defaults(fn=cmd_develop)
+    match = sub.add_parser("match", help="compare display pictures or fit a look to a reference")
+    match.add_argument("picture")
+    match.add_argument("reference")
+    match.add_argument("--fit", action="store_true", help="take an EXR as the first picture and fit a look")
+    match.add_argument("--out", help="save the comparison as JSON, or with --fit save the look (default look.json)")
+    match.add_argument("--json", action="store_true", help="print the full measurements as JSON")
+    match.set_defaults(fn=cmd_develop)
     sew = sub.add_parser("sew", help="sew clothes from a scene or a build's sew.json")
     sew.add_argument("spec")
     sew.set_defaults(fn=cmd_sew)
@@ -376,6 +515,7 @@ def main(argv=None) -> int:
     b.add_argument("--no-render", action="store_true", help="build and save the .blend only")
     b.add_argument("--no-blend", action="store_true", help="do not save a .blend file")
     b.add_argument("--frames", help="for a spec with a sequence: build only these pictures, as 1-12 or 1,5,9")
+    b.add_argument("--keep-trees", metavar="FOLDER", help="keep grown trees in this folder, so that the next build need not grow them again")
     b.add_argument("--full", action="store_true", help="print the whole report instead of the short one")
     b.add_argument("--verbose", action="store_true", help="show Blender's own output")
     b.set_defaults(fn=cmd_build)
@@ -389,6 +529,7 @@ def main(argv=None) -> int:
     t.add_argument("--name")
     t.add_argument("--out")
     t.add_argument("--no-blend", action="store_true")
+    t.add_argument("--keep-trees", metavar="FOLDER", help="keep grown trees in this folder, so that the next build need not grow them again")
     t.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the tree, to read its size against")
     t.set_defaults(fn=cmd_tree)
     pl = sub.add_parser("plant", help="one plant that is neither tree nor grass by itself: `geosky presets plants` lists them")

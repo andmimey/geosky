@@ -18,6 +18,15 @@ def test_a_minimal_spec_gets_its_defaults():
     assert out["notes"] == []
 
 
+def test_a_picture_is_developed_unless_the_spec_says_no():
+    assert specs.normalize({})["look"] == specs.DEFAULT_LOOK == "natural"
+    assert specs.normalize({"look": "print"})["look"] == "print"
+    assert specs.normalize({"look": False})["look"] is False
+    assert specs.normalize({"look": {"preset": "print", "film": {"grain": 0.0}}})["notes"] == []
+    with pytest.raises(ValueError):
+        specs.normalize({"look": "no_such_look"})
+
+
 def test_an_unknown_key_is_reported_and_not_silently_drawn():
     out = specs.normalize({"tree": ["english_oak"]})
     assert any("unknown key 'tree'" in note for note in out["notes"])

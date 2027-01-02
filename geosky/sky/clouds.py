@@ -91,7 +91,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .. import environments
+from .. import cache, environments
 from ..paramset import P, ParamSet
 from . import density as fields
 from . import evolution, sheet, shell
@@ -183,7 +183,7 @@ class CloudParams(ParamSet):
 
     # ----------------------------------------------------------------- detail
     resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a shell, across the ball (300 for a draft, 640 for a ball that fills the picture); for a layer or a sheet, across the detailed middle. A sheet with the camera inside wants voxels of 5 to 8 m: twice detail_radius divided by this.", "detail")
-    cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file, or the system temp folder if the file is unsaved.", group="detail")
+    cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file; for an unsaved file the folder named by GEOSKY_CACHE, or the system temp folder.", group="detail")
 
 
 PRESETS: dict[str, dict] = {
@@ -301,6 +301,24 @@ def params_from_spec(spec: dict) -> CloudParams:
 # ------------------------------------------------------------------------------ density cache
 
 
+def shared_folder() -> str:
+    """The folder for the files of an unsaved scene: ``GEOSKY_CACHE`` if that is set, otherwise ``geosky_cache`` in the system's
+    temp folder. On a machine with several users that folder belongs to whoever built a cloud first, and nobody else can write
+    there: they get a folder of their own beside it."""
+    named = os.environ.get("GEOSKY_CACHE")
+    if named:
+        return os.path.join(named, "clouds")
+    folder = os.path.join(tempfile.gettempdir(), "geosky_cache")
+    if os.path.isdir(folder) and not os.access(folder, os.W_OK):
+        import getpass
+        try:
+            mine = getpass.getuser()
+        except (KeyError, OSError):
+            mine = str(os.getpid())
+        folder = f"{folder}_{mine}"
+    return folder
+
+
 def cache_folder(p: CloudParams) -> str:
     """The folder for OpenVDB files, created if needed."""
     import bpy
@@ -310,7 +328,7 @@ def cache_folder(p: CloudParams) -> str:
     elif bpy.data.filepath:
         folder = os.path.join(os.path.dirname(bpy.data.filepath), "geosky_cache")
     else:
-        folder = os.path.join(tempfile.gettempdir(), "geosky_cache")
+        folder = shared_folder()
     os.makedirs(folder, exist_ok=True)
     return folder
 
@@ -347,6 +365,7 @@ def _cached_file(name: str, folder: str, make, settings: dict) -> tuple[str, boo
     path = os.path.join(folder, f"{name}_{hashlib.sha1(key.encode()).hexdigest()[:12]}.vdb")
     if os.path.exists(path):
         return path, True
+    cache.before_work(f"the cloud grid {os.path.basename(path)}")
     vdb = make()
     vdb.name = "density"
     vdb.gridClass = openvdb.GridClass.FOG_VOLUME
@@ -524,13 +543,16 @@ def horizon_radiance(sun_elevation: float) -> np.ndarray:
 
 def _sky_glow(mat, color_socket) -> None:
     """Feed ``color_socket`` with the scene's own sky four degrees above the horizon in the viewing direction."""
-    from ..ground.terrain_material import sky_settings
+    from ..ground.terrain_material import sky_light, sky_settings
     from ..ground.terrain_nodes import Graph
 
     settings = sky_settings()
     if settings is None:                            # no sky has been set
         return _horizon_glow(mat, color_socket)
     g = Graph(mat, keep=True)
+    if settings["state"] is not None:
+        g.plug(color_socket, g.vector("SCALE", sky_light(g, settings, 0.0), scale=settings["strength"]))
+        return
     sky = g.node("ShaderNodeTexSky", **settings["sky"])
     sky.sun_disc = False
     level = g.vector("NORMALIZE", g.vector("MULTIPLY", g.geometry("Incoming"), (-1.0, -1.0, 0.0)))
@@ -548,13 +570,18 @@ def _horizon_glow(mat, color_socket) -> None:
     import bpy
 
     from .. import scene as scenery
+    from . import states
 
     info = scenery.sky_info()
     world = bpy.context.scene.world
     nodes = world.node_tree.nodes if world and world.node_tree else []
     strength = next((n.inputs["Strength"].default_value for n in nodes if n.type == "BACKGROUND"), scenery.SKY_GAIN)
     nt = mat.node_tree
-    colors = horizon_radiance(float(info["sun_elevation"])) * strength
+    state = states.current()
+    if state is None:
+        colors = horizon_radiance(float(info["sun_elevation"])) * strength
+    else:
+        colors = states.color_toward(state, float(info["sun_azimuth"]) + np.array(HORIZON_AZIMUTHS, float), 4.0) * strength
     peak = float(colors.max())
     new, link = nt.nodes.new, nt.links.new
     geometry = new("ShaderNodeNewGeometry")

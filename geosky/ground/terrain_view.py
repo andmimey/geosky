@@ -141,6 +141,22 @@ def sample_nested(grids: list[Grid], x: np.ndarray, y: np.ndarray, layer: str | 
     return out.reshape(shape)
 
 
+def read_fan(fan: Fan, values: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Values of the points of a fan at any places, straight in between."""
+    dx, dy = np.asarray(x, np.float64) - fan.center[0], np.asarray(y, np.float64) - fan.center[1]
+    r = np.hypot(dx, dy)
+    angle = fan.angle[0] + np.mod(np.arctan2(dx, dy) - fan.angle[0], 2.0 * np.pi)
+    row = np.searchsorted(fan.radius, r).clip(1, len(fan.radius) - 1) - 1
+    turn = np.append(fan.angle, fan.angle[0] + 2.0 * np.pi)
+    col = np.searchsorted(turn, angle, side="right").clip(1, len(fan.angle)) - 1
+    u = (angle - turn[col]) / (turn[col + 1] - turn[col])
+    v = np.clip((r - fan.radius[row]) / (fan.radius[row + 1] - fan.radius[row]), 0.0, 1.0)
+    after = (col + 1) % len(fan.angle)
+    low = values[row, col] * (1.0 - u) + values[row, after] * u
+    high = values[row + 1, col] * (1.0 - u) + values[row + 1, after] * u
+    return (low * (1.0 - v) + high * v).astype(np.float32)
+
+
 def small_bumps(x: np.ndarray, y: np.ndarray, cell: np.ndarray, widest: float, seed: int) -> np.ndarray:
     """Bumps from ``widest`` meters down to a few cells, for ground seen from close by.
 

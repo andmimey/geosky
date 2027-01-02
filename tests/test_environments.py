@@ -92,6 +92,17 @@ def test_it_never_overrides_the_spec():
     assert part["terrain"] == {"preset": "stony_desert", "washes": 0.9}
 
 
+def test_an_empty_sky_gets_thin_high_cloud_and_a_sky_of_ones_own_does_not():
+    assert specs.normalize({"environment": "meadow"})["sky"]["high_clouds"] == environments.HIGH_CLOUDS["meadow"]
+    assert "high_clouds 0.25" in specs.normalize({"environment": "meadow"})["notes"][0]
+    assert specs.normalize({"environment": "meadow", "sky": {"sun_elevation": 12}})["sky"]["high_clouds"] == environments.HIGH_CLOUDS["meadow"]
+    for own in ({"clouds": [{"preset": "cumulus_field"}]}, {"clouds": None}, {"sky": {"high_clouds": 0.0}}, {"sky": {"overcast": True}},
+                {"sky": {"dusk": True}}):
+        sky = specs.normalize({"environment": "meadow", **own})["sky"]
+        assert sky.get("high_clouds", 0.0) == own.get("sky", {}).get("high_clouds", 0.0), own
+    assert set(environments.HIGH_CLOUDS) == set(environments.ENVIRONMENTS)
+
+
 def test_water_comes_only_with_the_land_that_was_chosen():
     assert specs.normalize({"environment": "ocean"})["water"]["body"] == [{"preset": "sea"}]
     assert specs.normalize({"environment": "ocean"})["terrain"] is None

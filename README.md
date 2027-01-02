@@ -97,17 +97,27 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Part | Presets | Where |
 | --- | --- | --- |
 | Trees | 32 species, from English oak to umbrella thorn | `geosky/trees/` |
-| Bark | 21 kinds | `geosky/trees/bark*.py` |
+| Bark | 22 kinds | `geosky/trees/bark*.py` |
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
+| Skies | the clear sky of any hour, an overcast, a dusk | `geosky/sky/states.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
 | Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
+| Water plants | common reed, bulrush, white water lily, each in the depth of water it lives in | `geosky/plants/` |
+| Ferns and desert shrubs | male fern, bracken; creosote bush, big sagebrush, brittlebush, ocotillo | `geosky/plants/` |
 | Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
-| Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
+| Grass and wildflowers | lawn, park, meadow, lush spring growth, dry field, wild, desert tufts, tundra; ten small flowers and five tall field plants, each sown in its own patches or set at a place in the picture | `geosky/ground/grass*.py`, `field*.py` |
+| Cereals | bearded wheat in drill rows, green to ripe, from the ear at the lens to the horizon | `geosky/ground/cereals.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
+| Desert ranges | ridges that branch into spurs, gullies, beds of hard rock and fans of gravel behind a desert plain | `geosky/ground/terrain_range.py` |
+| Snow and frost | fresh, dusting, deep, windblown, thaw, by the season and a snow line; hoar frost that the morning sun melts | `geosky/ground/snow*.py`, `frost*.py` |
+| Paving | setts in rows and arcs, flagstones, slabs, asphalt, a street with curbs and gutters, a square; moss, weeds and puddles where they belong | `geosky/ground/paving*.py` |
+| Walls | brick in real bonds, ashlar, coursed stone, rubble, dry stone, board-marked concrete; climbers grow on them | `geosky/ground/walls*.py` |
+| Woods | redwood, spruce, pine, beech, mixed: tall and suppressed trees, glades and lanes for the sun, small trees below | `geosky/trees/wood*.py` |
+| Forest floor | leaf litter of the trees that stand there, by the season; needles, moss, roots, twigs and bare earth; fallen trunks, shed branchlets, drifts of ferns | `geosky/ground/forest_floor.py`, `fallen.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |
-| Ponds, lakes, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon; waves and surf that move with time | `geosky/water/` |
+| Ponds, lakes, rivers, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon, surf on a beach or among rocks; rivers that run over riffles and pools; all of it moves with time | `geosky/water/` |
 | Drops of water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
 
 `geosky environments` lists them by where they belong: forest, meadow, mountain, desert, tundra, wetland, coast, ocean, city.
@@ -163,6 +173,7 @@ Each part can be built at one moment and filmed through many.
 | Clouds | `time`, in minutes of the cloud's life: turrets rise, roll over, fray and are replaced; high sheets drift and slide over themselves |
 | Grass | `wind_time`, in seconds: a gust crosses the field and the grass springs back |
 | Cacti and succulents | `age`, in years, and `season`: arms bud, pads grow on pads, pleats fill after rain, flowers open |
+| Water plants and ferns | `season`: reeds come up green, flower, turn to straw and break; fronds unroll, rust and fall over; lilies open. They bend in the wind of the grass (`grass.wind_time`) |
 | Climbers | `age`, in years: shoots find their way over what they grow on, hold on and thicken. `season`: leaves come, turn and fall, wisteria flowers |
 | Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss. `wear` goes on from there until the rock is a ball, and `greenery` covers it |
 | Terrain | `age` of a `river_valley`: the river cuts its valley, worked out by erosion |
@@ -350,11 +361,13 @@ than silently drawn.
 | `geosky/trees/species.py` | The species presets |
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
-| `geosky/plants/` | Cacti, succulents and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
+| `geosky/plants/` | Cacti, succulents, water plants, ferns, shrubs and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/sky/daylight.py`, `geosky/leaf_optics.py` | How strong the sun is against its sky, read from a white card; how much light green leaves send back and let through |
 | `geosky/water/body.py`, `basin.py` | Ponds, lakes and the sea: parameters and presets; where they lie on the land |
 | `geosky/water/waves.py`, `surf.py`, `optics.py`, `sheet.py`, `look.py` | Wind waves; breakers on a beach; the color of water; the mesh; the material of all water |
+| `geosky/water/breakers.py`, `profile.py`, `spray.py` | Unequal waves that curl over, spill and run up the sand; the drops they throw up |
+| `geosky/water/river.py`, `stream.py`, `current.py`, `things.py` | A river that runs: its bed, its flow, its waves; what rocks and trunks do to water |
 | The rest of `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |

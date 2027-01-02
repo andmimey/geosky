@@ -8,7 +8,8 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "season": "summer",                  # spring, summer, autumn or winter: trees and grass follow it.
                                            # Or a time of year from 0 to 1 (0.3 late April, 0.85 early November)
       "environment": "meadow",             # fills in terrain, sky and grass where the spec has none (geosky/environments.py)
-      "sky": {"sun_elevation": 35, "sun_azimuth": 140},
+      "sky": {"sun_elevation": 35, "sun_azimuth": 140},        # or {"overcast": true}, {"sun_azimuth": 280, "dusk": "streaks"}
+      "air": "haze",                       # haze, mist or fog that the scene really stands in (geosky/sky/air.py)
       "terrain": {"preset": "meadow"},     # or false for a flat plane
       "island": {"preset": "meadow"},      # instead of terrain: a floating island of soil and rock
       "trees": [
@@ -17,11 +18,18 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
          "area": {"center": [14, 6], "radius": 8}, "spacing": 3.5, "age_range": [12, 25]},
         {"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [40, 0]}
       ],
+      "wood": {"preset": "redwood", "sun_lanes": 5},     # a whole wood instead of single trees: tall and suppressed ones, glades, lanes
+                                           # toward the sun, small trees below and a floor (geosky/trees/wood.py)
       "plants": [{"species": "saguaro", "age": 130, "position": [-9, 4]},    # neither trees nor grass; written like trees
                  {"species": "ivy", "on": "trees.0", "age": 20}],            # a climber, and what it grows on
       "grass": {"preset": "meadow"},
+      "snow": {"preset": "fresh", "depth": 0.2},   # or "by_season"; see geosky/ground/snow.py
+      "frost": "hoar",                     # white grass in the morning, gone where the sun has reached
+      "paving": {"preset": "setts", "size": [20, 6]},        # hard ground, and walls on it; lists for several
+      "walls": [{"preset": "brick", "size": [12, 2.2], "position": [0, 8], "bearing": 180}],   # a climber can be "on": "walls.0"
+      "floor": {"preset": "beech_wood"},   # the floor of a wood: leaf litter, moss, roots, twigs, bare earth
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
-      "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "rocks": [{"preset": "boulder", "center": [6, -4]}],
       "people": [                          # a person, and a group; see geosky/people/cast.py
         {"look": "woman", "pose": "walk", "clothes": "everyday", "position": [3, -6], "look_at": "main"},
         {"count": 12, "area": {"center": [20, 30], "radius": 15}}
@@ -36,6 +44,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "render": {"quality": "preview", "resolution": [1600, 1200]},
       "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
       "scale_rod": true,
+      "keep_trees": "grown",               # a folder that grown trees are kept in, so that the next build need not grow them again
       "sequence": {"frames": 24, "vary": {"clouds.0.time": [30, 45]}}   # a film: see below
     }
 
@@ -63,8 +72,11 @@ from . import environments
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
-PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
-         "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
+# The look every picture is developed with unless the spec says another, or false for the renderer's own picture.
+DEFAULT_LOOK = "natural"
+
+PARTS = ("sky", "terrain", "island", "trees", "wood", "plants", "grass", "floor", "snow", "frost", "paving", "walls", "litter", "rocks", "people", "sewing", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+         "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment", "keep_trees")
 
 
 def load(path: str) -> dict:
@@ -219,6 +231,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     season = _season(spec.get("season", "summer"), "season", notes)
     out["season"] = season
     out["sky"] = dict(spec.get("sky") or {})
+    if out["sky"].get("overcast") or out["sky"].get("dusk"):
+        from .sky import states
+        states.state_of((0.0, 1.0, 0.0), out["sky"].get("overcast"), out["sky"].get("dusk"))             # a wrong name stops here
+        for kind in states.KINDS:
+            notes += [f"sky.{kind}: {n}" for n in getattr(states.resolve(kind, out["sky"].get(kind)), "notes", [])]
 
     def as_list(value):
         if value in (None, False):
@@ -243,6 +260,22 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
         notes.append(f"litter needs a time of year: season {season!r} taken as {SEASON_TIMES[season]}")
         season = out["season"] = SEASON_TIMES[season]
     out["grass"] = part(spec.get("grass"))
+    air = spec.get("air")
+    out["air"] = None if air in (None, False) else ({"preset": air} if isinstance(air, str) else ({} if air is True else dict(air)))
+    if out["air"] is not None:
+        from .sky import air as air_part
+        air_part.resolve(out["air"])                  # a wrong name stops here
+    out["floor"] = part(spec.get("floor"))
+    out["wood"] = part(spec.get("wood"))
+    if out["wood"] is not None:
+        from .trees import wood
+        under = wood.resolve(out["wood"])             # a wrong name stops here
+        if "floor" not in spec and under.floor:
+            out["floor"] = {"preset": under.floor}
+    out["snow"] = part(spec.get("snow"))
+    out["frost"] = part(spec.get("frost"))
+    out["paving"] = [part(e) for e in as_list(spec.get("paving"))]
+    out["walls"] = [part(e) for e in as_list(spec.get("walls"))]
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     if spec.get("people"):
@@ -275,15 +308,46 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):
         cam.setdefault("name", "main" if i == 0 else f"view{i + 1}")
+        if out["wood"] is not None and not out["trees"] and not {"location", "look_at", "along"} & set(cam):
+            # nothing in a wood asks to be framed: stand in it and look between the trunks, a little off the light
+            a = math.radians(float(cam["azimuth"]) + 180.0 if "azimuth" in cam else float(out["sky"].get("sun_azimuth", 135.0)) - 12.0)
+            cam.update(location=[0.0, 0.0], look_at=[round(30.0 * math.sin(a), 2), round(30.0 * math.cos(a), 2), 7.0])
+            cam.setdefault("lens", 28.0)
     out["cameras"] = cameras
     render = dict(spec.get("render") or {})
     render.setdefault("quality", "preview")
     render.setdefault("resolution", [1280, 960])
     out["render"] = render
+    if out["terrain"] is not None and out["terrain"].get("layout"):
+        out["terrain"] = _laid_out(out)
+    out["look"] = spec.get("look", DEFAULT_LOOK)
+    if out["look"] not in (None, False):
+        from .develop import looks
+        looks.resolve(out["look"])                    # a wrong look stops here, before anything is grown
     out["scale_rod"] = bool(spec.get("scale_rod", False))
+    out["keep_trees"] = _beside(spec.get("keep_trees") or None, base_dir)
     out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
     out["notes"] = notes
     return out
+
+
+def _laid_out(spec: dict) -> dict:
+    """The terrain of a spec with a layout: what was pointed at in the picture of the first camera gets its place, and a lake its water."""
+    from .ground import terrain_layout
+    from .sight import View
+
+    land = dict(spec["terrain"])
+    if terrain_layout.points_at_picture(land["layout"]):
+        land["layout"] = terrain_layout.place(land["layout"], View.of_spec(spec["cameras"][0], spec["render"]))
+    plan = terrain_layout.resolve(land["layout"])
+    if plan.lakes or plan.islands:
+        bodies = spec["water"].get("body", [])
+        for body in bodies:
+            if "at" not in body and body.get("kind") != "river":
+                body.setdefault("level", plan.water)
+        if not bodies and land.get("water_level") is None:
+            land["water_level"] = plan.water
+    return land
 
 
 def _water(entries: list, notes: list) -> dict:
@@ -380,6 +444,7 @@ def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: s
 def expand_plants(entries: list, seed: int, season, notes: list, base_dir: str | None = None) -> list[dict]:
     """One dict per plant, scattered and lined up as trees are. Plants know no season words, only the time of year, and their age may
     have a fraction. One that is ``on`` a tree, a rock or a wall has a ``position`` only if its entry gives one, and takes up no room."""
+    from .plants import scatter
     from .plants.support import check
 
     word = SEASON_TIMES.get(season, season)
@@ -391,12 +456,28 @@ def expand_plants(entries: list, seed: int, season, notes: list, base_dir: str |
         many = [key for key in ("count", "area", "lineup", "copies") if e.get(key)] if held[n] else []
         if many:
             raise ValueError(f"plants[{n}]: {many[0]} is for plants on the ground. For several on one support set \"params\": {{\"rooted\": 3}}, or write an entry for each")
+    plans: dict = {}
+    for n, e in enumerate(named):
+        if str(e.get("species", "")).lower().endswith(".json"):
+            e["species"] = _beside(e["species"], base_dir)
+        scatter.check(e, f"plants[{n}]")
+        if (int(e.get("count", 1)) > 1 or e.get("area")) and e.get("in") is None and not held[n] and scatter.pattern_of(e):
+            # where they stand follows from the land, so for now they only get a number and an age
+            count, gap = int(e.get("count", 1)), e.get("spacing")
+            around = {"center": list(e.get("position", (0.0, 0.0)))[:2], "radius": float(gap or 2.0) * math.sqrt(count)}
+            plans[n] = {"area": e.pop("area", None) or around, "pattern": scatter.pattern_of(e), "spacing": gap}
+            e.update(spacing=0.0, area={"center": around["center"], "radius": 1.0})
+    filled = {n: e.pop("area") for n, e in enumerate(named) if e.get("in") is not None and e.get("area")}
     plants = expand_trees([{**e, "entry": n, **({"spacing": 0.0} if held[n] else {})} for n, e in enumerate(named)], seed, word, said, base_dir)
     notes += [note.replace("trees[", "plants[") for note in said]
     turn: dict = {}
     for place, plant in enumerate(plants):
         n = plant.pop("entry")
         check(plant.get("on"), place, f"plants[{n}]")
+        if n in plans:
+            plant["plan"] = {"entry": n, **plans[n]}
+        if n in filled:
+            plant["area"] = filled[n]
         if held[n] and "position" not in named[n]:
             plant.pop("position")
         turn[n] = turn.get(n, -1) + 1

@@ -311,7 +311,8 @@ def crag_mask(grid: Grid, p) -> np.ndarray:
     """Where rock faces stand: 0 on gentle ground, rising to ``p.crags`` on steep slopes."""
     gy, gx = np.gradient(erosion.blur(grid.z, 1.5), grid.cell)
     start = np.tan(np.radians(max(p.rock_slope - 12.0, 8.0)))
-    return smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
+    mask = smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
+    return mask * grid.layers["bare"] if "bare" in grid.layers else mask
 
 
 def cliff_layers(grid: Grid, p, seed: int) -> None:
@@ -523,9 +524,13 @@ def _add_horizon(z, x, y, p, seed: int) -> np.ndarray:
     if p.horizon_relief <= 0.0:
         return z
     r = np.hypot(x, y)
-    mask = smoothstep(0.9 * p.size, 0.9 * p.size + 3500.0, r)
-    ridge = ridged2(x / 5200.0, y / 5200.0, seed + 777, 4, gain=0.45)
-    roll = 0.5 + 0.8 * fbm2(x / 7000.0, y / 7000.0, seed + 778, 2)
+    begin, full = 0.9 * p.size, 0.9 * p.size + 3500.0
+    near = 1.0                                      # hills that stand closer are smaller across as well
+    if p.horizon_distance is not None:
+        begin, near, full = 0.35 * p.horizon_distance, (p.horizon_distance / full) ** 0.5, p.horizon_distance
+    mask = smoothstep(begin, full, r)
+    ridge = ridged2(x / (5200.0 * near), y / (5200.0 * near), seed + 777, 4, gain=0.45)
+    roll = 0.5 + 0.8 * fbm2(x / (7000.0 * near), y / (7000.0 * near), seed + 778, 2)
     far = np.clip(0.55 * ridge + 0.45 * roll, 0.0, None) * p.horizon_relief
     if p.landform == "coast":
         far = far * smoothstep(0.0, 1500.0, p.shore_distance - y)

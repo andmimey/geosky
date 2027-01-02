@@ -24,6 +24,7 @@ give a smaller ``cell`` if they matter.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from functools import lru_cache
 
@@ -99,6 +100,14 @@ def sdf(shape: dict, offset=(0.0, 0.0, 0.0)):
             return np.minimum(d, np.abs(d) - half) if half > 0.0 else d
         return f
     raise ValueError(f"Unknown shape type {kind!r}. Use sphere, ellipsoid, box, cylinder, cone, halfspace or mesh.")
+
+
+def described(shape: dict) -> dict:
+    """A shape in words and numbers that are the same wherever its file lies and change with what is in it."""
+    if shape.get("type") != "mesh":
+        return shape
+    with open(_file_key(shape)[0], "rb") as f:
+        return {**shape, "file": hashlib.sha1(f.read()).hexdigest()}
 
 
 def inside(shape: dict, offset=(0.0, 0.0, 0.0)):
