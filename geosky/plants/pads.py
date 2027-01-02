@@ -247,11 +247,22 @@ class Pads:
         if p.trunk > 0.0:                                                  # the pads that carry the most are wood by now, and wood does not give
             self.wood = p.trunk * ramp(age, 0.6 * p.cork_age, 2.2 * p.cork_age) * ramp(load / np.maximum(weight, 1e-12) / (1.0 + 0.16 * np.maximum(age, 0.0)), 1.2, 5.0)
             self.stout = 0.5 * p.trunk_girth * ramp(age, 0.0, 5.0 * p.cork_age) ** 0.6 * np.clip((load / max(load.max(), 1e-12)) ** 0.22, 0.45, 1.0)
+            self.collar = self._collars(load)
             bend = bend * (1.0 - 0.9 * self.wood)
         lay(bend)
         self.at, self.frame, self.load = place, frame, load
         # wood comes with years and load: the pads at the foot carry the plant
         self.cork = np.maximum(ramp(age, p.cork_age, 2.4 * p.cork_age) * ramp(load / np.maximum(weight, 1e-12), 2.0, 9.0), ramp(self.wood, 0.1, 0.7))
+
+    def _collars(self, load: np.ndarray) -> np.ndarray:
+        """How much wider than itself a piece of trunk is where it leaves the one below. The piece that carries the most goes on from the full width."""
+        heaviest = np.zeros(len(load))
+        up = self.parent >= 0
+        np.maximum.at(heaviest, self.parent[up], load[up])
+        below = np.where(up, self.parent, 0)
+        main = np.where(up, ramp(load / np.maximum(heaviest[below], 1e-12), 0.5, 1.0), 0.0)
+        wide = np.clip(0.97 * self.stout[below] / np.maximum(self.stout, 1e-6), 1.0, 1.7)
+        return np.where(up, 1.0 + (wide - 1.0) * (0.35 + 0.65 * main), 1.0)
 
     # ------------------------------------------------------------------ the skin of a pad
     def _skin(self, pad: np.ndarray, v: np.ndarray, u: np.ndarray, side: np.ndarray) -> np.ndarray:
@@ -276,11 +287,16 @@ class Pads:
             # a thick, round piece of trunk, a little drawn in at both joints, whose ends are hidden in its neighbors
             w = self.wood[pad]
             a = np.arctan2(side, u)
-            joints = 1.0 - 0.13 * np.abs(2.0 * np.clip(v, 0.0, 1.0) - 1.0) ** 5
+            inner = np.clip(v, 0.0, 1.0)
+            joints = (1.0 - 0.10 * inner ** 5) * (1.0 + (self.collar[pad] - 1.0) * np.exp(-(inner / 0.24) ** 1.5))
             knots = 1.0 + 0.055 * np.sin(2.0 * a + 6.28 * c(5)) + 0.040 * np.sin(3.0 * a + 9.0 * v + 6.28 * c(6)) + 0.025 * np.sin(5.0 * a - 7.0 * v + 6.28 * c(7))
-            foot = (self.parent[pad] < 0) * np.exp(-np.clip(v, 0.0, 1.0) / 0.22)   # roots spread at the ground
-            joints = joints + foot * (0.20 + 0.16 * np.sin(4.0 * a + 6.28 * c(8)) + 0.08 * np.sin(7.0 * a + 6.28 * c(9)))
-            r = self.stout[pad] * joints * knots * np.sqrt(np.clip(1.0 - np.maximum((v - 0.90) / 0.10, 0.0) ** 2, 0.0, 1.0)) * shut
+            root = self.parent[pad] < 0
+            foot = root * np.exp(-inner / 0.40)                            # roots spread at the ground
+            joints = joints + foot * (0.34 + 0.18 * np.sin(4.0 * a + 6.28 * c(8)) + 0.08 * np.sin(7.0 * a + 6.28 * c(9)))
+            # both ends are round, so that no edge shows where the next piece leans away
+            cap = np.maximum((inner - 0.76) / 0.24, 0.0)
+            cap = np.where(root, cap, np.maximum(cap, 1.0 - inner / 0.16))
+            r = self.stout[pad] * joints * knots * np.clip(1.0 - cap ** 2.4, 0.0, 1.0) ** (1.0 / 2.4) * shut
             x, y = x + w * (r * np.cos(a) - x), y + w * (r * np.sin(a) - y)
             z = z + w * (-(0.10 + 0.22 * (self.parent[pad] < 0)) * length * (1.0 - v) ** 4 + 0.35 * r * np.clip((v - 0.8) / 0.2, 0.0, 1.0))
         local = np.stack([x, y, z], -1)
@@ -306,6 +322,10 @@ class Pads:
             points = self._skin(pad, vv, uu, ss)
             spot = 30.0 * np.stack([chance(self.ids, 440 + k, self.seed)[pad] for k in range(3)], -1)
             rest = np.stack([0.5 * p.pad_width * uu * outline(vv, p.widest), 0.03 * ss, vv], -1) * self.full[pad][..., None] + spot
+            if p.trunk > 0.0:                                              # bark is laid around a trunk, not over the two faces of a pad
+                girth, w = 0.5 * p.trunk_girth, self.wood[pad][..., None]
+                around = np.stack(np.broadcast_arrays(girth * uu, girth * np.broadcast_to(np.sin(a), pad.shape), vv * self.size[pad]), -1)
+                rest = rest + w * (around + spot - rest)
             faces = sheet_faces(rows, cols, len(pads), closed=True)
             each = lambda x: np.asarray(x)[pad].reshape(-1)
             near = spines.veil(grain, p.spine_width)
