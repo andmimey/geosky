@@ -156,9 +156,9 @@ SPECIES: dict[str, dict] = {
         "description": "Brittlebush (Encelia farinosa). A low, even dome of silver leaves that is covered with yellow daisies on bare stalks from February to May; in the dry summer it drops most leaves.",
         "form": "shrub", "environments": ["desert"], "pattern": "even", "age": 8,
         "params": {"height": 0.72, "width": 1.15, "belly": 0.06, "lumps": 0.10, "grown": 5, "stems": 12, "stem_every": 0.25, "base": 0.04, "rise": 42, "rise_spread": 36, "upturn": 22, "crook": 0.20, "forks": 8, "twigs": 6,
-                   "bare": 0.30, "fork_angle": 34, "branch_length": 0.50, "stem_radius": 0.008, "dead": 0.05, "sprigs": 5, "sprig_length": 0.070, "outline": "oval", "leaves": 9, "leaf_length": 0.052, "leaf_width": 0.027,
-                   "leaf_angle": 56, "drought": 0.70, "dry_month": 0.58, "flower": "daisy", "flowers": 0.60, "flower_size": 0.034, "stalk": 0.25, "flower_from": 0.08, "flower_until": 0.42, "fruit": 0.6, "fruit_until": 0.80,
-                   "color": "#89927c", "color_young": "#9aa38c", "color_dry": "#8f8260", "color_bark": "#9a8d76", "color_twig": "#a8a085", "color_flower": "#e0b21e", "color_fruit": "#a08f6c", "translucency": 0.5, "gloss": 0.05},
+                   "bare": 0.30, "fork_angle": 34, "branch_length": 0.50, "stem_radius": 0.008, "dead": 0.05, "sprigs": 5, "sprig_length": 0.070, "outline": "oval", "leaves": 7, "leaf_length": 0.052, "leaf_width": 0.027,
+                   "leaf_angle": 56, "drought": 0.70, "dry_month": 0.58, "flower": "daisy", "flowers": 1.05, "flower_size": 0.034, "stalk": 0.32, "flower_from": 0.08, "flower_until": 0.42, "fruit": 0.6, "fruit_until": 0.80,
+                   "color": "#a1a893", "color_young": "#a9b09c", "color_dry": "#8f8260", "color_bark": "#9a8d76", "color_twig": "#a8a085", "color_flower": "#e0b21e", "color_fruit": "#a08f6c", "translucency": 0.5, "gloss": 0.05},
     },
     "ocotillo": {
         "description": "Ocotillo (Fouquieria splendens). A sheaf of thorny gray wands 3 to 5 m long that never branch; green with small leaves for some weeks after rain, with red torches of flowers at the tips in spring.",
