@@ -357,7 +357,8 @@ def test_old_wood_sprouts_when_light_reaches_it():
 
 
 def test_an_old_crown_can_renew_its_twigs():
-    small = {"max_height": 6, "reach": 1.6, "ground_clearance": 0.5, "clear_trunk": 1}          # full grown at about 25 years
+    # it has its size at about 25 years; full_grown keeps old age out of it, which brings a renewal of its own
+    small = {"max_height": 6, "reach": 1.6, "ground_clearance": 0.5, "clear_trunk": 1, "full_grown": 400}
 
     def leafy(renewal, years, from_age=0):
         stages = [{"from_age": from_age, "params": {"renewal": renewal}}]
