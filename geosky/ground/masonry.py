@@ -185,6 +185,11 @@ def relief(units: Units, joint: float, deep, arris, spacing, dome=0.0, tilt=0.0,
     return face * (1.0 - share) - deep * share, share
 
 
+def flank(edge: np.ndarray, joint: float, spacing) -> np.ndarray:
+    """0 on a unit, 1 at the bottom of the joint, and a slope between: old mortar lies up against rough stones, so their sides are not cliffs."""
+    return smoothstep(0.0, 1.0, np.clip(0.43 - edge / np.maximum(0.72 * joint, 2.0 * np.asarray(spacing)), 0.0, 1.0))
+
+
 def facets(units: Units, seed: int, steep: float) -> np.ndarray:
     """Meters by which a split stone falls short of a level face: the hammer took it off along a few planes that lean up to ``steep`` and meet in ridges."""
     size = np.minimum(units.half_p, units.half_q)
