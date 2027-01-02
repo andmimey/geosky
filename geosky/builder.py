@@ -90,6 +90,7 @@ def _hidden_feet(cameras, trees, height_at, cover: float = 0.0, least: float = 1
         eye = np.array(cam_obj.matrix_world.translation, float)
         ahead = np.array(cam_obj.matrix_world.to_quaternion() @ Vector((0.0, 0.0, -1.0)), float)
         half = 0.6 * float(getattr(cam_obj.data, "angle", 0.7))
+        cut = []
         for tree in trees:
             foot = np.array(tree.get("position", (0.0, 0.0, 0.0)), float)
             to = foot + (0.0, 0.0, 2.0) - eye
@@ -98,9 +99,13 @@ def _hidden_feet(cameras, trees, height_at, cover: float = 0.0, least: float = 1
                 continue
             hidden, where = sight.hidden_below(eye, foot, height_at, cover)
             if hidden >= least:
-                what = "the grass on a rise" if sight.hidden_below(eye, foot, height_at)[0] < least else "a rise in the ground"
-                notes.append(f"camera {cam_spec['name']!r}: {what} {where:.0f} m away hides the lowest {hidden:.0f} m of "
-                             f"{tree.get('name', 'a tree')}: raise eye_height, move the camera, or lower terrain.relief")
+                cut.append((hidden, where, tree.get("name", "a tree"), sight.hidden_below(eye, foot, height_at)[0] >= least))
+        if cut:
+            cut.sort(reverse=True)
+            names = ", ".join(c[2] for c in cut[:3]) + (f" and {len(cut) - 3} more" if len(cut) > 3 else "")
+            what = "a rise in the ground" if cut[0][3] else "the grass on a rise"
+            notes.append(f"camera {cam_spec['name']!r}: {what} about {cut[0][1]:.0f} m away hides the lowest {cut[0][0]:.0f} m of "
+                         f"{names}: raise eye_height, move the camera, or lower terrain.relief")
     return notes
 
 
@@ -250,6 +255,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 wood.append(sk)
                 built["report"]["species"] = specs._species_title(tspec.get("species", "generic"))
                 built["report"]["position"] = [round(float(v), 2) for v in t.origin]
+                built["report"].setdefault("name", tspec["name"])
                 built["report"]["notes"] = res["notes"]
                 tree_reports.append(built["report"])
                 subjects.extend(built["objects"])
