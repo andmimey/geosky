@@ -203,3 +203,13 @@ def test_thin_grass_stays_thin_in_the_distance():
 def test_ground_cover_presets_stay_in_range():
     for name in ("desert_tufts", "tundra"):
         assert grass.resolve({"preset": name})[2] == []
+
+
+def test_land_that_climbs_all_around_closes_the_view():
+    flat = {"preset": "flat", "resolution": 129, "fine_cell": 0.5, "horizon_relief": 0.0}
+    plain, hollow = (terrain.generate(terrain.resolve({**flat, **more}), 3).sampler for more in ({}, {"rim": 50.0, "rim_start": 170.0, "rim_end": 420.0}))
+    a = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+    gained = [hollow.height_at(r * np.cos(a), r * np.sin(a)) - plain.height_at(r * np.cos(a), r * np.sin(a)) for r in (20.0, 165.0, 300.0, 430.0, 900.0)]
+    assert np.abs(gained[0]).max() < 0.05 and np.abs(gained[1]).max() < 0.3, "level where one stands"
+    assert 20.0 < gained[2].mean() < 35.0
+    assert gained[3] == pytest.approx(50.0, abs=1.0) and gained[4] == pytest.approx(50.0, abs=1.0), "and it stays up"

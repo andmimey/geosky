@@ -100,6 +100,11 @@ class TerrainParams(ParamSet):
     stage_slope: float = P(0.0, 0.0, 30.0, "Tilt of the stage in degrees. 0 is level; 2 to 5 looks more natural.", "stage")
     stage_aspect: float = P(180.0, 0.0, 360.0, "Compass bearing the tilted stage faces, that is, its downhill direction.", "stage")
 
+    # -------------------------------------------------------------------- rim
+    rim: float = P(0.0, 0.0, 1000.0, "Height in meters by which the land climbs all around the stage, as the sides of a wide hollow. It closes the view behind a wood: in a level view between trunks the sky otherwise shows as a bright slit under the far crowns. 50 is enough where the trees are 50 m tall.", "rim")
+    rim_start: float = P(170.0, 1.0, 20000.0, "Distance in meters from the stage at which it begins to climb. Leave the ground level as far as it is looked at closely.", "rim")
+    rim_end: float = P(420.0, 2.0, 40000.0, "Distance in meters from the stage at which it has reached its height. The land stays up beyond.", "rim")
+
     # ------------------------------------------------------------------- mesh
     resolution: int = P(513, 129, 2049, "Grid points along each side of the detailed area. 257 for drafts, 513 for previews, 1025 for finals (about four times the time and memory of 513).", "mesh")
     fine_cell: float = P(0.15, 0.03, 50.0, "Cell size in meters of the finest mesh, around the stage. 0.1 to 0.2 for eye-level pictures; 1 or more is enough for views from the air.", "mesh")
@@ -549,6 +554,8 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
         grid.z, extra, wet = _with_river(river, x, y, grid.z, {})
         extra = {**own, **extra}
         _grade_stage(grid, p)
+        if p.rim > 0.0:
+            grid.z = grid.z + _rim(*grid.mesh_axes(), p)
         found = _surface_layers(grid, grids)
         if drawn:
             # Only the hollows of the wide land: the finest squares are too narrow to measure them, which would show where they end.
@@ -670,6 +677,8 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
             z = _cliffs(grids, x, y, cell, z, extra, seed, p)
         if p.stage_radius > 0.0:
             z = _graded(z, x, y, p)
+        if p.rim > 0.0:
+            z = z + _rim(x, y, p)
         return z, {**own, **extra}, wet
 
     def bumps(x, y, cell, z, wet, kept: dict):
@@ -763,6 +772,11 @@ def _grade_stage(grid: Grid, p: TerrainParams) -> None:
     """Press an even, optionally tilted area into the land at the stage."""
     if p.stage_radius > 0.0:
         grid.z = _graded(grid.z, *grid.mesh_axes(), p)
+
+
+def _rim(x: np.ndarray, y: np.ndarray, p: TerrainParams) -> np.ndarray:
+    """What the land has gained by climbing all around the stage."""
+    return (p.rim * smoothstep(p.rim_start, max(p.rim_end, p.rim_start + 1.0), np.hypot(x - p.stage_x, y - p.stage_y))).astype(np.float32)
 
 
 def _graded(z: np.ndarray, x: np.ndarray, y: np.ndarray, p: TerrainParams) -> np.ndarray:
