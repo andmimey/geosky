@@ -666,6 +666,8 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 - On the `coast` the sea lies to the north. A camera with `"azimuth": 200` looks over it; the default camera looks inland.
 - A `city` with `grass`, `terrain` or `paving` of its own in the spec is a park: lawn round whatever you pave. A `forest` with its own
   `terrain` or `grass` gets no floor unless you ask for one. There are no buildings yet.
+- A sky that the spec leaves empty gets thin high cloud (`high_clouds` 0.12 to 0.3 by environment), because a bare sky is rare. It
+  costs no time. Say `"clouds"` in any way, `"high_clouds": 0`, an overcast or a dusk, and the sky is yours.
 - Snow, frost and walls are never added: `"snow": "windblown"` makes a winter tundra.
 
 ### Snow and frost
