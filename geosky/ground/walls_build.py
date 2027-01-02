@@ -189,5 +189,5 @@ def _coping(mesh: _Mesh, wall, own, frame, origin, pixel: float) -> None:
         middle = ring.mean(axis=0)
         fan = np.stack([np.repeat(middle[None], len(ring), axis=0), ring] if k == 0 else [ring, np.repeat(middle[None], len(ring), axis=0)], axis=0)
         pick = np.arange(len(ring)) + (0 if k == 0 else (len(s) - 1) * len(places))
-        part = type(face)(*(np.concatenate([v[pick], v[pick]]) for v in (face.out, face.color, face.green, face.wet, face.dirt, face.grown, face.salt)))
+        part = type(face)(*(np.concatenate([v[pick], v[pick]]) for v in vars(face).values()))
         mesh.grid(fan @ frame + origin, part, 1)

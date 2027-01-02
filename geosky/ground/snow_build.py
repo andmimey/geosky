@@ -121,29 +121,33 @@ def _lodged(p, amount: float, lowest: float):
 
 
 # ------------------------------------------------------------------------------------------------ parts
-def _cap(obj, cover, seed: int, cell: float, material, collection):
-    """The cap of snow on one rock, or None if none holds there."""
+def _cap(obj, cover, seed: int, cell: float, material, collection, turn: float = 0.0):
+    """The cap of snow on one rock or wall, or None if none holds there. ``turn`` (radians) lays the grid along a wall."""
     import bpy
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
 
     tree = BVHTree.FromObject(obj, bpy.context.evaluated_depsgraph_get())
     matrix, back = obj.matrix_world, obj.matrix_world.inverted()
-    corners = np.array([matrix @ Vector(c) for c in obj.bound_box])
+    c, s = float(np.cos(turn)), float(np.sin(turn))
+    corners = _points(obj) if turn else np.array([matrix @ Vector(c) for c in obj.bound_box])
+    corners = np.column_stack([c * corners[:, 0] + s * corners[:, 1], c * corners[:, 1] - s * corners[:, 0], corners[:, 2]])
     low, high = corners.min(axis=0), corners.max(axis=0)
     nx, ny = (int(np.ceil((high[k] - low[k]) / cell)) + 3 for k in (0, 1))
     top = np.full((ny, nx), np.nan)
     down = (back.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
     for j in range(ny):
         for i in range(nx):
-            hit = tree.ray_cast(back @ Vector((low[0] + (i - 1) * cell, low[1] + (j - 1) * cell, high[2] + 1.0)), down)
+            a, b = low[0] + (i - 1) * cell, low[1] + (j - 1) * cell
+            hit = tree.ray_cast(back @ Vector((c * a - s * b, s * a + c * b, high[2] + 1.0)), down)
             if hit[0] is not None:
                 top[j, i] = (matrix @ hit[0]).z
     p = cover.params
     deep = min(0.85 * p.depth * p.caps * (1.0 - 0.6 * p.melt), 0.30 * float(min(high[0] - low[0], high[1] - low[1])))
-    thick = snow.cap(top, cell, deep, cover.bearing, 0.8 * p.wind, seed)
+    thick = snow.cap(top, cell, deep, cover.bearing + np.degrees(turn), 0.8 * p.wind, seed)
     x, y = low[0] + (np.arange(nx) - 1) * cell, low[1] + (np.arange(ny) - 1) * cell
     gx, gy = np.meshgrid(x, y)
+    gx, gy = c * gx - s * gy, s * gx + c * gy
     # Only what stands up from the snow around it.
     ground = cover.height(gx.ravel(), gy.ravel()).reshape(gx.shape)
     thick = np.where(np.nan_to_num(top, nan=-1e9) > ground + 0.3 * p.depth, thick, 0.0)
@@ -176,10 +180,11 @@ def posts_of(rocks: list, trunks: list, cover_height, bearing: float, eye) -> li
     return [m for m in made if m is not None] + [snow.trunk(*t) for t in trunks]
 
 
-def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, sun: float, time: float, bearing: float, collection, grass: dict | None = None) -> dict:
+def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, sun: float, time: float, bearing: float, collection, grass: dict | None = None,
+          walls: list = ()) -> dict:
     """Snow for a finished scene. ``eye`` is the first camera (:class:`geosky.water.sheet.Eye`), ``sun`` its bearing, ``trunks`` the feet of
     the trees (x, y, radius, crown radius, share of snow the crown keeps). ``grass`` has the ``tall``ness of leaves and ``stalks``, and
-    the name of the density ``map`` they are sown by. Returns the report; ``report["map"]`` names the density map to sow by now."""
+    the name of the density ``map`` they are sown by; ``walls`` are pairs of an object and the compass bearing its front looks in. Returns the report; ``report["map"]`` names the density map to sow by now."""
     import bpy
 
     start = clock.perf_counter()
@@ -218,6 +223,8 @@ def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, 
         wide = np.maximum(0.15, 0.03 * out)
         lies = cover.depth_at(land[:, 0], land[:, 1], wide)
         shown = smoothstep(0.0, 0.05, lies) * smoothstep(0.86, 0.97, out / reach)
+        if grass is not None:                              # far off, grass over thin snow still colors the land
+            shown = shown * (1.0 - 0.65 * snow.standing(lies, grass["tall"], grass["stalks"]))
         ground_obj.data.attributes.new(snow.SNOW, "FLOAT", "POINT").data.foreach_set("value", shown.astype(np.float32))
         report["painted"] = sum(whiten(m, p, pixel, lambda g: _painted(g)) for m in ground_obj.data.materials)
         if grass is not None:
@@ -243,7 +250,12 @@ def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, 
                 continue
             cell = max(size / 170.0, 1.8 * pixel * away, 0.004)
             caps += _cap(obj, cover, seed + 7 * n, cell, material, collection) is not None
-        for mat in {m.name: m for o in rocks for m in o.data.materials if m is not None}.values():
+        for n, (obj, bearing_of) in enumerate(walls):
+            long = max(obj.dimensions.x, obj.dimensions.y)
+            near = float(np.hypot(*(_points(obj)[:, :2] - np.array([eye.x, eye.y])).T).min())
+            cell = max(long / 1400.0, 1.8 * pixel * near, 0.008)
+            caps += _cap(obj, cover, seed + 500 + n, cell, material, collection, float(np.radians(-bearing_of)) or 1e-9) is not None
+        for mat in {m.name: m for o in [*rocks, *(w[0] for w in walls)] for m in o.data.materials if m is not None}.values():
             whiten(mat, p, pixel, _lodged(p, 0.9 * (1.0 - p.melt), 0.80))
     report["caps"], report["pixel"] = caps, pixel
     report["seconds"] = round(clock.perf_counter() - start, 2)

@@ -341,9 +341,14 @@ class Paving:
             z[pick] = face + grain * (1.0 - share)
             deep[pick] = low
             if stone in ("sandstone", "limestone"):        # underfoot these lose their warmth, and much of what sets them apart
-                color[pick, :3] = 0.72 * masonry.colors(stone, units, s + seed_part, 0.65) + 0.28 * np.array([0.215, 0.205, 0.190])
+                color[pick, :3] = 0.60 * masonry.colors(stone, units, s + seed_part, 0.65) + 0.24 * np.array([0.215, 0.205, 0.190])
             else:
-                color[pick, :3] = masonry.colors(stone, units, s + seed_part) if stone != "soil" else 0.1
+                color[pick, :3] = (0.76 if stone == "granite" else 0.92) * masonry.colors(stone, units, s + seed_part) if stone != "soil" else 0.1
+            # Repairs, traffic and drains leave parts of a square darker than others.
+            color[pick, :3] *= (1.0 + 0.26 * fbm2(a / 6.5, b / 6.5, s + 120, 3) + 0.16 * fbm2(a / 27.0, b / 27.0, s + 121, 2))[:, None]
+            if p.unit >= 0.25:                            # the broom misses a hand's breadth along the joints, and water stands there longest
+                near = np.exp(-np.maximum(units.edge, 0.0) / 0.035) * (0.6 + 0.8 * np.clip(0.5 + fbm2(a / 0.22, b / 0.22, s + 122, 3), 0.0, 1.0))
+                color[pick, :3] *= (1.0 - 0.42 * np.clip(p.stains, 0.0, 1.0) * near)[:, None]
             color[pick, 3] = share
             edge[pick] = units.edge
             own_unit[pick] = units.number(s, 25)

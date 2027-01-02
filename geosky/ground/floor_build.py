@@ -57,12 +57,13 @@ def surface_material(p, fresh, old, share: float, leaf_size: float, bark_color, 
     brown = g.mix(two, tuple(old.min(axis=0)), tuple(old.max(axis=0)))
     bright = g.mix(two, tuple(fresh.min(axis=0)), tuple(fresh.max(axis=0)))
     leaf = g.mix(g.math("LESS_THAN", one, 0.85 * share), brown, bright)
-    leaf = g.scale_color(leaf, g.step(three, 0.0, 1.0, 0.55, 1.15, smooth=False))
-    leaf = g.scale_color(leaf, g.step(cells.outputs["Distance"], 0.25, 0.62, 1.0, 0.35))
+    leaf = g.scale_color(leaf, g.step(three, 0.0, 1.0, 0.68, 1.30, smooth=False))
+    leaf = g.scale_color(leaf, g.step(cells.outputs["Distance"], 0.30, 0.66, 1.0, 0.40))
     needle = g.noise(g.vector("MULTIPLY", pos, (1.0, 0.10, 1.0)), 420.0, 2.0, 0.6)
     across = g.noise(g.vector("MULTIPLY", pos, (0.12, 1.0, 1.0)), 420.0, 2.0, 0.6)
-    straw = g.step(g.math("MAXIMUM", needle, across), 0.50, 0.68)
-    thatch = g.mix(straw, tuple(0.45 * old.min(axis=0)), tuple(fresh.mean(axis=0) * 0.5 + old.max(axis=0) * 0.5))
+    straw = g.step(g.math("MAXIMUM", needle, across), 0.46, 0.64)
+    thatch = g.mix(straw, tuple(0.62 * old.min(axis=0)), tuple(fresh.mean(axis=0) * 0.5 + old.max(axis=0) * 0.5))
+    thatch = g.scale_color(thatch, g.step(g.noise(pos, 3.3, 4.0, 0.62), 0.3, 0.7, 0.72, 1.28))
     leaf = g.mix(needles, leaf, thatch)
     covered = g.step(g.sub(litter, g.mul(g.noise(pos, 24.0, 3.0, 0.6), 0.9)), -0.16, 0.16)
     color = g.mix(covered, humus, leaf)
@@ -96,7 +97,7 @@ def surface_material(p, fresh, old, share: float, leaf_size: float, bark_color, 
     covers = g.step(g.add(moss, g.mul(g.sub(g.add(g.mul(g.noise(pos, 300.0, 2.0, 0.7), 0.4), g.mul(g.noise(pos, 45.0, 4.0, 0.65), 0.6)), 0.5), 0.9)), 0.35, 0.60)
     color = g.mix(covers, color, green)
     relief = g.mix_value(covers, relief, fur)
-    g.output(g.principled(Base_Color=color, Roughness=g.mix_value(covers, 0.88 - 0.45 * p.wet, 0.92), Specular_IOR_Level=0.35, Normal=g.bump(relief, 0.001)))
+    g.output(g.principled(Base_Color=color, Roughness=g.mix_value(covers, 0.88 - 0.45 * p.wet, 0.92), Specular_IOR_Level=0.10 + 0.25 * p.wet, Normal=g.bump(relief, 0.001)))
     return mat
 
 
@@ -269,7 +270,9 @@ def _leaves(floor, views, top, share: float, seed: int, collection) -> dict:
     if not x.size:
         return {"leaves": 0}
     which = floor.whose(x, y, draw(1))
-    new = draw(2) < share
+    # Needles fall all year, so some of them are always bright.
+    bright = np.array([max(share, 0.45) if b.leaf_type in floors.NEEDLE_TYPES else share for b in blades])
+    new = draw(2) < bright[which]
     lying = floor.at(x, y, 0.02)
     up = top.up(x, y)
     tip = np.where(new, 0.34, 0.16) * (0.4 + 0.6 * min(p.curl, 1.5))
@@ -311,7 +314,7 @@ def _sticks(floor, views, top, seed: int, collection) -> dict:
     p = floor.params
     material = None
     out = {}
-    for name, each, reach, salt, shapes in (("twigs", p.twigs, 1.1 * p.reach, 340, [(0.10 + 0.05 * k, 0.0011 + 0.00035 * k, 1.6) for k in range(9)]),
+    for name, each, reach, salt, shapes in (("twigs", p.twigs, 1.1 * p.reach, 340, [(0.10 + 0.055 * k, 0.0013 + 0.00045 * k, 1.6) for k in range(9)]),
                                             ("branches", p.branches, 2.6 * p.reach, 370, [(0.7 + 0.33 * k, 0.007 + 0.0028 * k, 2.6) for k in range(6)])):
         out[name] = 0
         if each <= 0.0:
@@ -328,7 +331,7 @@ def _sticks(floor, views, top, seed: int, collection) -> dict:
         ends = [top.height(x + sign * long * np.cos(turn), y + sign * long * np.sin(turn)) for sign in (-1, 1)]
         slope = (ends[1] - ends[0]) / (2.0 * long)
         up = np.column_stack([-slope * np.cos(turn), -slope * np.sin(turn), np.ones(len(x))])
-        z = np.maximum(0.5 * (ends[0] + ends[1]), top.height(x, y) - 0.01) + np.where(name == "twigs", 0.006, 0.0) + 0.008 * np.minimum(floor.at(x, y, 0.2).litter, 1.0) * draw(3)
+        z = np.maximum(0.5 * (ends[0] + ends[1]), top.height(x, y) - 0.01) + (0.008 if name == "twigs" else 0.004) + 0.024 * np.minimum(floor.at(x, y, 0.2).litter, 1.2) * draw(3)
         material = material or wood_material(p)
         library = _library(f"floor_{name}", [floors.stick(seed + 13 * k, *s) for k, s in enumerate(shapes)], material)
         _strewn(f"litter_{name}", np.column_stack([x, y, z]), _frames(up, turn), 0.8 + 0.4 * draw(4), pick, draw(5), library, collection)
@@ -419,7 +422,7 @@ def build(floor, eye, views, time: float, seed: int, collection) -> tuple:
     x, y, spacing = sheet.x[used], sheet.y[used], sheet.spacing[used]
     made = floor.at(x, y, spacing)
     patchy = smoothstep(-0.05, 0.35, fbm2(x / 1.9, y / 1.9, floor.seed + 12, 3))
-    glade = np.clip(patchy * (1.15 - 0.75 * made.litter - 1.2 * made.earth - made.root - 0.3 * made.moss), 0.0, 1.0) * smoothstep(0.0, 1.0, floor.within(x, y))
+    glade = np.clip(patchy * (1.0 - 0.65 * made.needles) * (1.15 - 0.75 * made.litter - 1.2 * made.earth - made.root - 0.3 * made.moss), 0.0, 1.0) * smoothstep(0.0, 1.0, floor.within(x, y))
     layers = {LITTER: made.litter, MOSS: made.moss, EARTH: made.earth, ROOT: made.root, NEEDLES: made.needles, ALONG: made.along, floors.CLEAR: glade}
     mesh = sheets.to_mesh("forest_floor", np.column_stack([x, y, top.land(x, y) + made.z]), sizes, corners, layers)
     names = floor.kinds()

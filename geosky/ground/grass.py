@@ -122,6 +122,7 @@ class GrassParams(ParamSet):
     # --------------------------------------------------------------------- detail
     detail_distance: float = P(14.0, 1.0, 200.0, "With view or focus: distance in meters shown in full detail, for a 35 mm lens (it scales with focal length). Raise it if nearby grass looks coarse.", "detail")
     variants: int = P(10, 2, 40, "Different models made of each kind of plant. 6 to 12 hides repetition.", "detail")
+    smooth: int = P(1, 1, 4, "Pieces that each near blade is bent from, times this. 2 or 3 for a camera closer than a meter, which sees the corners otherwise.", "detail")
 
 
 PRESETS = {
@@ -274,18 +275,18 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
 
     # Ground layer: turf plugs for lawns, single tufts otherwise.
     if p.mown > 0:
-        turf = _models(lambda r: geo.patch(r, base, 200, 0.15, spread=0.36, segments=4), count, seed, 1)
+        turf = _models(lambda r: geo.patch(r, base, 200, 0.15, spread=0.36, segments=4 * p.smooth), count, seed, 1)
         layer("turf", turf, NEAR, p.density, 0.06, (0.85, 1.15), end=near)
         blades = p.density * _mean_blades(turf)
         if p.broad > 0:
             wide = replace(base, width=width * 1.8, height=p.height * 1.05, bend=p.bend * 1.2)
-            coarse = _models(lambda r: geo.tuft(r, wide, 9, 0.03 + 0.2 * p.height, 0.7, 5), count, seed, 2)
+            coarse = _models(lambda r: geo.tuft(r, wide, 9, 0.03 + 0.2 * p.height, 0.7, 5 * p.smooth), count, seed, 2)
             layer("coarse turf", coarse, NEAR, p.density * p.broad * 0.35, 0.05, drift=0.4, drift_size=1.2, end=near)
     else:
-        fine = _models(lambda r: geo.tuft(r, replace(base, height=p.height * r.uniform(0.75, 1.1)), 15, 0.025 + 0.07 * p.height, 0.42, 5), count, seed, 1)
+        fine = _models(lambda r: geo.tuft(r, replace(base, height=p.height * r.uniform(0.75, 1.1)), 15, 0.025 + 0.07 * p.height, 0.42, 5 * p.smooth), count, seed, 1)
         layer("fine tufts", fine, NEAR, p.density * (1 - p.broad), 0.05, end=near)
         wide = replace(base, width=width * 2.4, height=p.height * 1.15, bend=p.bend * 1.25, fold=0.55, kinked=0.10)
-        broad = _models(lambda r: geo.tuft(r, wide, 6, 0.02 + 0.05 * p.height, 0.5, 7), count, seed, 2)
+        broad = _models(lambda r: geo.tuft(r, wide, 6, 0.02 + 0.05 * p.height, 0.5, 7 * p.smooth), count, seed, 2)
         layer("broad tufts", broad, NEAR, p.density * p.broad, 0.05, drift=0.35, drift_size=2.2, end=near, rate=0.86 * quick)
         blades = p.density * ((1 - p.broad) * _mean_blades(fine) + p.broad * 2.4 * _mean_blades(broad))
     dead = _models(lambda r: geo.litter(r, 0.10, 34, 0.03 + 0.28 * min(p.height, 0.35), width * 1.1), max(4, count // 2), seed, 3)
@@ -299,7 +300,7 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
               rate=slow * STALK_RATE[kind], give=STALK_GIVE[kind])
     if p.tussocks > 0:
         old = replace(base, height=max(p.height * 1.9, 0.2), width=width * 1.05, bend=p.bend * 1.15, dryness=min(1.0, p.dryness + 0.12), fold=0.6, variation=0.35, kinked=0.09)
-        models = _models(lambda r: geo.tuft(r, old, 130, 0.10, 0.75, 7), count, seed, 20)
+        models = _models(lambda r: geo.tuft(r, old, 130, 0.10, 0.75, 7 * p.smooth), count, seed, 20)
         layer("tussocks", models, NEAR_TO_FAR, p.tussocks, 0.15, (0.65, 1.35), clumped=False, end=breaks[2] if breaks else None, rate=0.8 * quick)
     if p.herbs > 0:
         low = float(np.clip(p.height / 0.11, 0.35, 1.0)) if p.mown > 0 else min(1.0, 0.45 + p.height * 1.8)

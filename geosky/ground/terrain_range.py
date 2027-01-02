@@ -64,6 +64,8 @@ def carve(grids: list[Grid], p, seed: int) -> dict:
     top = float(np.percentile(z[inside > 0.3], 99.7)) if (inside > 0.3).any() else height
     z = erosion.slump(z * min(height / max(top, 1.0), 1.4), grid.cell, steep, 30)
 
+    z = _rills(z, fold, grid, x, y, seed)
+
     _, area = erosion.drainage(z, grid.cell)
     flow = np.clip((np.log10(np.maximum(area, 1.0) / 3000.0 ** 2) + 3.2) / 3.2, 0.0, 1.0).astype(np.float32)
     fans, channel, old = _fans(grid, x, y, z, inside, area, p, seed)
@@ -95,6 +97,23 @@ def carve(grids: list[Grid], p, seed: int) -> dict:
         sunk = -12.0 * smoothstep(LEAST, 4.0 * LEAST, here) - np.minimum(0.35 * here, 120.0)
         land.z[at] = (1.0 - keep) * (land.z[at]) + keep * (np.minimum(here, 3.0 * LEAST) + sunk)
     return {"grid": grid}
+
+
+def _rills(z, fold, grid: Grid, x, y, seed: int) -> np.ndarray:
+    """Cut the steep slopes by what the landslides left smooth: gullies some fifty meters apart, which run down the fall line and join, and between
+    them the ribs of hard beds and crags."""
+    rough = z + 6.0 * fbm2(x / 46.0, y / 46.0, seed + 1651, 2).astype(np.float32)
+    _, area = erosion.drainage(erosion.fill_pits(rough.astype(np.float32), 0.05, 60), grid.cell)
+    gy, gx = np.gradient(erosion.blur(z.astype(np.float32), 2.0), grid.cell)
+    steep = smoothstep(0.22, 0.60, np.hypot(gx, gy))
+    gather = np.clip(np.log10(np.maximum(np.asarray(area).reshape(z.shape), 1.0) / 500.0) / 1.7, 0.0, 1.0)
+    wear = 0.55 + 0.9 * np.clip(0.5 + fbm2(x / 520.0, y / 520.0, seed + 1652, 2), 0.0, 1.0)
+    cut = erosion.blur((gather * steep * wear).astype(np.float32), 0.55)
+    bed = z + 1.6 * fold + 14.0 * fbm2(x / 190.0, y / 190.0, seed + 1653, 2)
+    ribs = 10.0 * noise2(bed / 41.0, np.full(z.shape, 5.7), seed + 1654) + 4.5 * noise2(bed / 15.0, np.full(z.shape, 2.9), seed + 1655)
+    crags = 10.0 * fbm2(x / 75.0, y / 75.0, seed + 1656, 3)
+    broken = smoothstep(-0.25, 0.35, fbm2(x / 700.0, y / 700.0, seed + 1657, 2))        # some faces are rock, others rubble
+    return (z - 30.0 * cut + 9.0 * steep * wear + steep * (0.35 + 0.65 * broken) * (ribs + crags)).astype(np.float32)
 
 
 def _fans(grid: Grid, x, y, z, inside, area, p, seed: int):

@@ -10,7 +10,7 @@ there is at any place.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -120,12 +120,12 @@ class Floor:
             long, steps = tree.radius * rng.uniform(4.5, 12.0), 28
             turn = np.cumsum(rng.normal(0.0, 0.16, steps)) + bearing
             step = long / steps
-            x = tree.x + 0.25 * tree.radius * np.sin(bearing) + np.cumsum(step * np.sin(turn))
-            y = tree.y + 0.25 * tree.radius * np.cos(bearing) + np.cumsum(step * np.cos(turn))
+            x = tree.x + 0.5 * tree.radius * np.sin(bearing) + np.cumsum(step * np.sin(turn))
+            y = tree.y + 0.5 * tree.radius * np.cos(bearing) + np.cumsum(step * np.cos(turn))
             t = np.arange(steps) / steps
-            wide = tree.radius * rng.uniform(0.20, 0.36) * (1.0 - t) ** 0.8 + 0.006
+            wide = tree.radius * rng.uniform(0.22, 0.40) * (1.0 - t) ** 0.8 + 0.008
             # It comes out of the ground and goes under again.
-            over = 0.75 - 1.45 * t + 0.55 * np.sin(2.0 * np.pi * (1.7 * t + rng.random())) * smoothstep(0.1, 0.4, t)
+            over = 1.05 - 1.5 * t + 0.5 * np.sin(2.0 * np.pi * (1.7 * t + rng.random())) * smoothstep(0.1, 0.4, t)
             out.append({"x": x, "y": y, "wide": wide, "over": over, "along": np.arange(steps) * step, "first": n})
         return out
 
@@ -195,21 +195,22 @@ class Floor:
             better = (gap < wide) & (high > ridge[pick])
             ridge[pick[better]], along[pick[better]] = high[better], np.interp(k[better], np.arange(len(line["along"])), line["along"])
         root = smoothstep(-0.004, 0.006, ridge)
-        earth = smoothstep(0.30, 0.62, p.bare * 1.05 + 0.55 * where - 0.25 * near + 0.55 * foot * p.bare + 0.35 * ragged - 0.12)
+        earth = smoothstep(0.30, 0.62, p.bare * 1.05 + 0.55 * where - 0.25 * near + 0.55 * foot * (0.3 + p.bare) + 0.35 * ragged - 0.12)
         if p.path:
             line = np.asarray(p.path, float)
             gap, _ = _to_line(x, y, line[:, 0], line[:, 1])
             earth = np.maximum(earth, 0.95 * smoothstep(0.42, 0.20, gap + 0.15 * ragged))
         damp = 0.55 * fbm2(x / (1.7 * size), y / (1.7 * size), s + 6, 2) + 0.45 * knoll + 0.75 * foot + 0.5 * root
         moss = smoothstep(0.20, 0.50, p.moss * 1.15 + 0.55 * damp + 0.35 * ragged - 0.42) * (p.moss > 0.0) * (1.0 - 0.75 * needles * (1.0 - p.moss))
-        litter = np.clip(p.leaves * (1.0 - 0.55 * knoll + 0.55 * near) - 0.55 * earth - 0.55 * moss * (1.25 - 0.5 * p.leaves) + 0.4 * ragged * 0.5, 0.0, 1.6) * (1.0 - 0.85 * root)
+        litter = np.clip(p.leaves * (1.0 - 0.55 * knoll + 0.55 * near) - 0.55 * earth - 0.55 * moss * (1.25 - 0.5 * p.leaves) + 0.4 * ragged * 0.5, 0.0, 1.6)
         fine = smoothstep(0.03, 0.008, spacing)
         z = self._relief(x, y) + 0.02 * p.relief * fbm2(x / 0.35, y / 0.35, s + 7, 3)
         z = z + 0.020 * np.minimum(litter, 1.2) + fine * 0.006 * fbm2(x / 0.045, y / 0.045, s + 8, 3) * (1.0 - moss)
         # Moss grows in cushions: round heads close together.
         heads = _cushions(x / 0.085, y / 0.085, s + 9) if (spacing < 0.03).any() else np.full(x.shape, 0.5)
         z = z + moss * (0.014 + 0.026 * heads * fine + 0.008 * ragged)
-        z = np.where(ridge > -0.02, np.maximum(z, z * 0.4 + np.maximum(ridge, -0.02) + 0.012 * moss * heads), z)
+        z = z + np.maximum(ridge, 0.0)
+        litter = litter * (1.0 - 0.85 * root)
         inside = smoothstep(0.0, 2.5, self.within(x, y))
         return Patch(z * inside, litter * inside, moss * inside, earth * inside, root * inside, needles, along)
 
@@ -317,16 +318,76 @@ def colors_of(species: str) -> tuple[np.ndarray, np.ndarray]:
 
     p = foliage_of(species)
     if p.leaf_type in NEEDLE_TYPES:
-        return np.array([[0.26, 0.145, 0.062], [0.21, 0.115, 0.050], [0.17, 0.098, 0.047]]), np.array([[0.125, 0.078, 0.043], [0.090, 0.060, 0.037]])
+        return np.array([[0.330, 0.190, 0.085], [0.260, 0.145, 0.066], [0.215, 0.125, 0.062]]), np.array([[0.175, 0.112, 0.064], [0.120, 0.080, 0.050]])
     turned = [np.array(hex_rgb(h)[:3], float) for h in (p.autumn_colors or ["#a07a3a", "#7b5a34"])][-4:]
     # A leaf that lies on the ground has lost part of its color to the rain.
-    fresh = np.array([0.68 * c + 0.32 * np.array([0.27, 0.175, 0.095]) for c in turned])
+    fresh = np.array([0.58 * c + 0.42 * np.array([0.25, 0.170, 0.098]) for c in turned])
     brown = fresh.mean(axis=0)
     old = np.array([0.40 * brown + 0.60 * np.array(c) for c in ([0.150, 0.092, 0.052], [0.095, 0.060, 0.036], [0.205, 0.145, 0.088])])
     return fresh, old
 
 
 # ------------------------------------------------------------------------------------------- models
+def _finer(flat, cell: float):
+    """The same flat blade on an even net of ``cell`` blade lengths, so that it can bend smoothly: knots near the margin are moved onto it, and what
+    lies outside is cut away. ``edge`` is made anew from the distance to the margin."""
+    xy, tris, uv = np.asarray(flat.xy, float), np.asarray(flat.tris), np.asarray(flat.uv, float)
+    pairs, count = np.unique(np.sort(tris[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0, return_counts=True)
+    p, q = xy[pairs[count == 1, 0]], xy[pairs[count == 1, 1]]
+    way = q - p
+
+    def inside(points):
+        over = (p[:, 1] > points[:, 1:2]) != (q[:, 1] > points[:, 1:2])
+        rise = np.where(np.abs(way[:, 1]) > 1e-12, way[:, 1], 1e-12)
+        return (over & (points[:, :1] < p[:, 0] + (points[:, 1:2] - p[:, 1]) / rise * way[:, 0])).sum(axis=1) % 2 == 1
+
+    wide = int(np.ceil(np.abs(xy[:, 0]).max() / cell)) + 1
+    low, high = int(np.floor(xy[:, 1].min() / cell)) - 1, int(np.ceil(xy[:, 1].max() / cell)) + 1
+    columns, rows = np.arange(-wide, wide + 1), np.arange(low, high + 1)
+    points = cell * np.stack(np.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
+    along = np.clip(((points[:, None] - p) * way).sum(axis=2) / np.maximum((way ** 2).sum(axis=1), 1e-12), 0.0, 1.0)
+    foot = p + along[..., None] * way
+    gaps = np.linalg.norm(points[:, None] - foot, axis=2)
+    first = gaps.argmin(axis=1)
+    gap = gaps[np.arange(len(points)), first]
+    within = inside(points)
+    rim = gap < np.where(within, 0.30, 0.80) * cell
+    within |= rim
+    points[rim] = foot[np.arange(len(points)), first][rim]
+    n = len(columns)
+    i, j = np.meshgrid(np.arange(n - 1), np.arange(len(rows) - 1))
+    a = (j * n + i).ravel()
+    left = (i.ravel() < wide)[:, None]                            # the diagonals run up and out on both sides of the vein
+    one = np.where(left, np.stack([a, a + 1, a + n], axis=1), np.stack([a, a + 1, a + n + 1], axis=1))
+    two = np.where(left, np.stack([a + 1, a + n + 1, a + n], axis=1), np.stack([a, a + n + 1, a + n], axis=1))
+    cut = np.concatenate([one, two])
+    cut = cut[within[cut].all(axis=1)]
+    e1, e2 = points[cut[:, 1]] - points[cut[:, 0]], points[cut[:, 2]] - points[cut[:, 0]]
+    cut = cut[(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0] > 0.02 * cell * cell) & inside(points[cut].mean(axis=1))]
+    used, back = np.unique(cut, return_inverse=True)
+    points, cut = points[used], back.reshape(-1, 3)
+
+    # Every new piece takes its veins from the old triangle below it.
+    corner, e1, e2 = xy[tris[:, 0]], xy[tris[:, 1]] - xy[tris[:, 0]], xy[tris[:, 2]] - xy[tris[:, 0]]
+    area = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    area = np.where(np.abs(area) > 1e-9, area, 1e-9)
+
+    def shares(at, k):
+        d = at - corner[k]
+        b = (d[..., 0] * e2[k][..., 1] - d[..., 1] * e2[k][..., 0]) / area[k]
+        c = (e1[k][..., 0] * d[..., 1] - e1[k][..., 1] * d[..., 0]) / area[k]
+        return np.stack([1.0 - b - c, b, c], axis=-1)
+
+    every = np.arange(len(tris))[None]
+    under = lambda at: shares(at[:, None], np.broadcast_to(every, (len(at), len(tris)))).min(axis=2).argmax(axis=1)  # noqa: E731
+    k = under(points[cut].mean(axis=1))
+    new_uv = np.einsum("tcm,tmd->tcd", shares(points[cut], np.repeat(k[:, None], 3, axis=1)), uv[k])
+    k = under(points)
+    vein = (np.clip(shares(points, k), 0.0, 1.0) * np.asarray(flat.vein, float)[tris[k]]).sum(axis=1)
+    gap = np.where(rim[used], 0.0, gap[used])
+    return replace(flat, xy=points, tris=cut, uv=new_uv, edge=np.clip(1.0 - gap / max(0.6 * float(gap.max()), 1e-6), 0.0, 1.0), vein=vein)
+
+
 def leaf(species: str, seed: int, curl: float) -> dict:
     """One fallen leaf lying on the ground: ``points`` with ``edge`` (1 on the margin), ``triangles``, and ``uv`` of their corners (distance from the vein, distance along it).
 
@@ -337,11 +398,17 @@ def leaf(species: str, seed: int, curl: float) -> dict:
     p = foliage_of(species)
     rng = np.random.default_rng([seed, 23])
     p.detail = "high"
-    flat = outlines(p, rng, 1)[0]
-    k = curl * rng.gamma(2.2, 0.45)
-    # A blade needs enough points inside it to bend; those of the trees have a row of them on each side of the vein.
-    bent = bend_blade(flat, fold=rng.uniform(-0.1, 0.45) * min(k, 1.5), curl=-rng.normal(0.55, 0.5) * k, roll=-rng.normal(0.9, 0.9) * k, twist=rng.normal(0.0, 0.45) * k,
+    flat = _finer(outlines(p, rng, 1)[0], 0.034 if p.leaf_type == "simple" else 0.026)
+    k = curl * min(rng.gamma(2.2, 0.45), 1.9)
+    slim = min(1.0, 0.33 / max(float(np.abs(flat.xy[:, 0]).max()), 0.05)) ** 1.6
+    ruffled = replace(flat, edge=flat.edge * smoothstep(0.0, 0.15, np.abs(flat.xy[:, 0])))
+    bent = bend_blade(ruffled, fold=rng.uniform(-0.1, 0.45) * min(k, 1.5), curl=-rng.normal(0.55, 0.5) * k, roll=-rng.normal(0.9, 0.9) * k * slim, twist=rng.normal(0.0, 0.45) * k,
                       wave=0.03 + 0.045 * k, wave_phase=rng.uniform(0.0, 6.3))
+    # Dry skin shrinks between the veins, which hold it, and the whole blade buckles.
+    x, y = flat.xy.T
+    ribs = np.abs((((y - np.abs(x) * p.vein_slope) * p.veins + 0.17 * np.sign(x)) % 1.0) - 0.5)
+    bent[:, 2] += (0.006 + 0.007 * min(k, 1.0)) * np.sqrt(ribs) * smoothstep(0.0, 0.08, np.abs(x)) * (1.0 - 0.5 * flat.edge)
+    bent[:, 2] += 0.05 * k * slim * fbm2(x / 0.45 + 9.1 * (seed % 97), y / 0.45, 5, 2)
     size = p.leaf_length if p.leaf_type != "pinnate" else p.leaf_length * p.leaflet_length
     points = bent * size
     points -= [0.0, 0.5 * size, 0.0]

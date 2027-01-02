@@ -152,23 +152,25 @@ class Wall:
                 arris, dome, tilt, step, deep = 0.005, 0.0, 0.002 * p.rough, 0.002 * p.rough, 0.003
             elif p.face == "coursed":
                 units = masonry.chipped(masonry.courses(s, h, self.bounds, 2.0 * p.course, joint, sd, 0.8, corner=0.016, turned=0.02), s, h, sd, 0.05, 0.006)
-                arris, dome, tilt, step, deep = 0.018, 0.014 * p.rough, 0.06 * p.rough, 0.008 * p.rough, 0.004 + 0.012 * p.worn
+                arris, dome, tilt, step, deep = 0.018, 0.014 * p.rough, 0.06 * p.rough, 0.008 * p.rough, 0.005 + 0.012 * p.worn + 0.014 * p.rough
             else:
                 loose = p.face == "dry_stone"
                 bend = 0.02 * fbm2(s / 0.7, h / 0.7, sd + 12, 2)
                 units = masonry.rubble(s, h + bend, p.course, 2.5 if loose else 1.5, joint, sd, 0.006)
                 units = masonry.chipped(masonry.chipped(units, s, h, sd, 0.05, 0.007), s, h, sd + 3, 0.014, 0.0018)
-                arris, dome, tilt, step, deep = 0.010, 0.007 * p.rough, 0.07 * p.rough, 0.016 * p.rough, 0.10 if loose else 0.006 + 0.014 * p.worn
+                arris, dome, tilt, step, deep = 0.010, 0.007 * p.rough, 0.07 * p.rough, 0.016 * p.rough, 0.10 if loose else 0.008 + 0.014 * p.worn + 0.022 * p.rough
             out, share = masonry.relief(units, joint, deep * (0.6 + 0.8 * np.clip(0.5 + broad, 0.0, 1.0)), arris, spacing, dome, tilt, step, sd)
             edge = units.edge
             # Stone that has stood in the rain is grayer and darker than where it was broken.
             old = 0.34 * p.worn if p.stone in ("limestone", "sandstone") else 0.0
             color[:, :3], color[:, 3] = (1.0 - old) * masonry.colors(p.stone, units, sd) + 0.42 * old * np.array([0.235, 0.225, 0.205]), share
+            if old:
+                color[:, :3] *= (0.74 + 0.30 * units.number(sd, 57))[:, None]
             if p.face != "brick" and p.face != "ashlar":
                 # Broken faces: flat scars that meet in ridges, different on every stone.
                 a, b = s + 7.0 * units.number(sd, 51), h + 7.0 * units.number(sd, 52)
                 scar = np.abs(noise2(a / 0.11, b / 0.11, sd + 13)) + 0.45 * np.abs(noise2(a / 0.045, b / 0.045, sd + 14))
-                split = np.maximum(masonry.facets(units, sd + 19, 0.42 * p.rough), -0.045)
+                split = np.maximum(masonry.facets(units, sd + 19, 0.42 * p.rough), -0.032)
                 out = out + (1.0 - share) * (p.rough * 0.011 * (0.45 - scar) * smoothstep(0.0, 0.03, edge) + split)
             else:
                 # Frost takes the face off a brick now and then, and sand out of all of them.

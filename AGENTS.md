@@ -439,7 +439,8 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 | White grass on a clear morning | `"frost": "hoar"`; `minutes` is how long the sun needs to melt it, so shade stays white |
 
 Snow lies deepest near the first camera: give that camera the picture. It has a real depth within `reach` and is paint beyond. Exposure: a
-snow field in the sun should stay just below white. Snow does not lie on the branches of trees.
+snow field in the sun should stay just below white. Rocks and walls carry caps; the branches of trees stay bare. For grass closer
+than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
 
 ### Paving and walls
 
@@ -453,7 +454,7 @@ snow field in the sun should stay just below white. Snow does not lie on the bra
 - People wear it: `use` is how busy it is, `path` a list of points most of them follow. Where nobody treads `green` grows moss and `weeds`
   grass in the joints. `wet` 0.3 leaves puddles where the ground is low, 0.8 a street after rain.
 - Walls: `brick`, `yellow_brick`, `ashlar`, `coursed_stone`, `rubble`, `dry_stone`, `concrete`. `position` is the middle of the foot, `bearing` the way the
-  front faces, `window` a hole with a reveal. `streaks`, `damp` and `green` weather it, `coping` tops it.
+  front faces, `window` a hole with a reveal. `streaks`, `damp`, `green` and `lichen` weather it, `coping` tops it.
 - Put the camera within a few meters to see joints: both are drawn for the first camera.
 
 ### The floor of a wood

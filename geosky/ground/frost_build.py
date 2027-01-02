@@ -113,7 +113,7 @@ def _on_others(p, place, upright: float = 0.0):
         pos = g.geometry("Position")
         # Crumbs and straws stand up into the cold air and turn white; the hollows between them keep their color.
         speck = g.add(g.mul(g.noise(pos, 420.0, 3.0, 0.75), 0.30), g.mul(g.noise(pos, 85.0, 4.0, 0.7), 0.45), g.mul(g.noise(pos, 17.0, 3.0, 0.6), 0.25))
-        cover = g.add(g.mul(speck, 3.0), g.mul(g.math("MAXIMUM", up, upright), 0.35), 0.85 * p.amount - 2.35)
+        cover = g.add(g.mul(speck, 3.0), g.mul(g.math("MAXIMUM", up, upright), 0.35), 0.85 * p.amount - 2.20)
         return g.mul(g.step(cover, 0.0, 0.75), _left(g, place), min(1.0, 0.35 + 0.55 * p.amount))
     return share
 

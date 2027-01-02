@@ -132,21 +132,24 @@ def masonry_material(name: str, kind: str, mortar: tuple = (0.20, 0.165, 0.115),
         color = g.mix(g.mul(streaky, 0.80), color, dark)
         bloom = g.step(g.add(g.attribute(SALT), g.mul(g.sub(g.noise(pos, 38.0, 5.0, 0.72), 0.5), 0.9)), 0.35, 0.95)
         color = g.mix(g.mul(bloom, 0.55), color, (0.66, 0.64, 0.60))
-        # Lichen grows outward in round crusts from where a spore fell, gray or white, here and there yellow.
+        # Lichen grows outward in crusts from where a spore fell: gray and white over much of an old stone, yellow and black in small colonies.
         amount = g.attribute(LICHEN)
-        for scale, chance, tint, rim, shift in ((9.0, 0.95, (0.335, 0.340, 0.290), (0.47, 0.475, 0.43), 0.0), (23.0, 0.75, (0.50, 0.50, 0.46), (0.40, 0.41, 0.37), 5.1),
-                                                (17.0, 0.34, (0.40, 0.235, 0.040), (0.47, 0.32, 0.075), 9.3), (30.0, 0.50, (0.045, 0.044, 0.038), (0.075, 0.072, 0.060), 13.7)):
+        for scale, chance, tint, rim, most, shift in ((7.0, 1.0, (0.245, 0.250, 0.205), (0.330, 0.335, 0.290), 0.80, 0.0), (16.0, 0.80, (0.400, 0.400, 0.360), (0.300, 0.305, 0.270), 0.62, 5.1),
+                                                      (30.0, 0.42, (0.070, 0.066, 0.056), (0.105, 0.100, 0.085), 0.50, 13.7), (21.0, 0.46, (0.330, 0.200, 0.045), (0.400, 0.275, 0.080), 0.55, 9.3)):
             at = g.vector("ADD", pos, (shift, 0.37 * shift, 0.71 * shift))
+            bent = g.vector("ADD", at, g.vector("SCALE", g.vector("SUBTRACT", g.noise(at, 2.6 * scale, 4.0, 0.7, color=True), (0.5, 0.5, 0.5)), scale=0.95 / scale))
             spots = g.node("ShaderNodeTexVoronoi", voronoi_dimensions="3D", feature="F1")
-            g.plug(spots.inputs["Vector"], at)
+            g.plug(spots.inputs["Vector"], bent)
             spots.inputs["Scale"].default_value = scale
             luck, wide, _ = g.split(spots.outputs["Color"])
-            ragged = g.add(spots.outputs["Distance"], g.mul(g.sub(g.noise(at, 5.0 * scale, 4.0, 0.68), 0.5), 0.42))
-            gap = g.sub(g.step(wide, 0.0, 1.0, 0.14, 0.52, smooth=False), ragged)
-            there = g.mul(g.step(gap, 0.0, 0.045), g.math("LESS_THAN", luck, g.mul(amount, chance)))
-            crumb = g.step(g.noise(at, 330.0, 3.0, 0.7), 0.3, 0.7, 0.68, 1.22)
-            crust = g.scale_color(g.mix(g.step(gap, 0.02, 0.16), rim, tint), crumb)
-            color = g.mix(g.mul(there, 0.82), color, crust)
+            colony = g.step(g.noise(at, 0.22 * scale, 3.0, 0.6), 0.44, 0.60)
+            gap = g.sub(g.add(0.06, g.mul(most, wide, wide)), spots.outputs["Distance"])
+            there = g.mul(g.step(gap, 0.0, 0.10), g.math("LESS_THAN", luck, g.mul(amount, chance, colony)))
+            crumb = g.step(g.noise(at, 240.0, 4.0, 0.75), 0.3, 0.7, 0.60, 1.28)
+            holes = g.step(g.noise(at, 75.0, 4.0, 0.7), 0.36, 0.50)
+            crust = g.scale_color(g.mix(g.step(gap, 0.02, 0.22), rim, tint), crumb)
+            there = g.mul(there, holes)
+            color = g.mix(g.mul(there, 0.78), color, crust)
             relief = g.add(relief, g.mul(there, crumb, 0.9))
 
     # Moss.
