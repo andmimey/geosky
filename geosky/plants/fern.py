@@ -74,7 +74,7 @@ class FernParams(BreezeParams):
     color: str = P("#4c6c32", doc="Color of a grown frond, as the light it really sends back.", group="color")
     color_young: str = P("#809f4a", doc="Color of a new one.", group="color")
     color_turning: str = P("#9a9050", doc="Color on the way to brown.", group="color")
-    color_dry: str = P("#735a41", doc="Color of a dry one.", group="color")
+    color_dry: str = P("#6c5843", doc="Color of a dry one.", group="color")
     color_stalk: str = P("#77803f", doc="Color of the stalk.", group="color")
     translucency: float = P(1.0, 0.0, 2.0, "Light that passes through a frond, against that of an ordinary leaf.", "color")
     gloss: float = P(0.35, 0.0, 1.0, "Shine of a frond.", "color")

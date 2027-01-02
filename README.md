@@ -101,6 +101,8 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
 | Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
+| Water plants | common reed, bulrush, white water lily, each in the depth of water it lives in | `geosky/plants/` |
+| Ferns and desert shrubs | male fern, bracken; creosote bush, big sagebrush, brittlebush, ocotillo | `geosky/plants/` |
 | Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
 | Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
@@ -163,6 +165,7 @@ Each part can be built at one moment and filmed through many.
 | Clouds | `time`, in minutes of the cloud's life: turrets rise, roll over, fray and are replaced; high sheets drift and slide over themselves |
 | Grass | `wind_time`, in seconds: a gust crosses the field and the grass springs back |
 | Cacti and succulents | `age`, in years, and `season`: arms bud, pads grow on pads, pleats fill after rain, flowers open |
+| Water plants and ferns | `season`: reeds come up green, flower, turn to straw and break; fronds unroll, rust and fall over; lilies open. They bend in the wind of the grass (`grass.wind_time`) |
 | Climbers | `age`, in years: shoots find their way over what they grow on, hold on and thicken. `season`: leaves come, turn and fall, wisteria flowers |
 | Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss. `wear` goes on from there until the rock is a ball, and `greenery` covers it |
 | Terrain | `age` of a `river_valley`: the river cuts its valley, worked out by erosion |
@@ -324,7 +327,7 @@ than silently drawn.
 | `geosky/trees/species.py` | The species presets |
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
-| `geosky/plants/` | Cacti, succulents and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
+| `geosky/plants/` | Cacti, succulents, water plants, ferns, shrubs and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/sky/daylight.py`, `geosky/leaf_optics.py` | How strong the sun is against its sky, read from a white card; how much light green leaves send back and let through |
 | `geosky/water/body.py`, `basin.py` | Ponds, lakes and the sea: parameters and presets; where they lie on the land |

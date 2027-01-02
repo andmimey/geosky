@@ -1,12 +1,20 @@
 """Where water stands around a plant, and which ground is fit for it. Pure NumPy.
 
 Everything that the plants ask about water goes through :class:`Waters`, so that there is one place to change when the water part offers more.
-Today a finished terrain answers: its sampler knows the height of the ground and of the water at any point, and lists its pools.
+The sampler of a finished terrain answers: it knows the height of the ground and of the water at any point, and lists its pools.
 """
 
 from __future__ import annotations
 
 import numpy as np
+
+try:
+    from ..water.basin import water_over                                  # height of the still water and its depth at points
+except ImportError:                                                       # an older water part: ask the land itself
+    def water_over(ground, x, y):
+        level = np.asarray(ground.water_at(x, y), float)
+        depth = level - np.asarray(ground.height_at(x, y), float)
+        return np.where(depth > 0.0, level, -np.inf), np.where(depth > 0.0, depth, 0.0)
 
 DRY = -1e3                      # "depth" in meters where there is no water near
 BANK = 2.5                      # meters from the waterline to which ground counts as its bank
@@ -31,7 +39,7 @@ class Waters:
         x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
         if not self:
             return np.full(x.shape, -np.inf)
-        level = np.asarray(self.sampler.water_at(x, y), float).reshape(x.shape)
+        level = np.asarray(water_over(self.sampler, x, y)[0], float).reshape(x.shape)
         for number in range(len(self.pools)):
             level = np.maximum(level, np.where(self._bank(number, x, y), self.pools[number].level, -np.inf))
         return level
@@ -43,9 +51,9 @@ class Waters:
         if not self:
             return np.full(x.shape, DRY)
         level, ground = self.level(x, y), self.ground(x, y)
-        wet = np.isfinite(np.asarray(self.sampler.water_at(x, y), float).reshape(x.shape))
+        under = np.asarray(water_over(self.sampler, x, y)[1], float).reshape(x.shape)
         with np.errstate(invalid="ignore"):
-            return np.where(wet, level - ground, np.where(np.isfinite(level), np.minimum(level - ground, -0.01), DRY))
+            return np.where(under > 0.0, under, np.where(np.isfinite(level), np.minimum(level - ground, -0.01), DRY))
 
     def box(self, number: int) -> tuple[float, float, float, float] | None:
         """West, south, east and north end of the ground in which a pool lies, with its banks. None for a sea and for flooded land, which have no end."""

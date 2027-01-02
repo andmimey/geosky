@@ -64,7 +64,7 @@ class LilyParams(ParamSet):
     # --------------------------------------------------------------- color
     color: str = P("#4f6a35", doc="Color of a grown leaf, as the light it really sends back.", group="color")
     color_young: str = P("#6d4a36", doc="Color of a new one.", group="color")
-    color_old: str = P("#a08c3c", doc="Color of one that is about to go.", group="color")
+    color_old: str = P("#948a3e", doc="Color of one that is about to go.", group="color")
     color_dry: str = P("#5b4026", doc="Color of its spots and rims.", group="color")
     translucency: float = P(0.8, 0.0, 2.0, "Light that passes through a leaf, against that of an ordinary one.", "color")
     gloss: float = P(0.85, 0.0, 1.0, "Shine of the wax on a leaf.", "color")
@@ -123,7 +123,7 @@ class Lily:
         life = np.where(leaf, p.leaf_life * (0.7 + 0.6 * draw(2)), 0.030)
         end = np.where(leaf, np.minimum(start + life, last), start + life)
         self.grown = np.where(leaf, ramp(time, start, start + 0.035), ramp(time, start, start + 0.010))
-        self.old = np.where(leaf, ramp(time, end - 0.055, end), 0.0)
+        self.old = np.where(leaf, ramp(time, end - 0.034, end), 0.0)       # it yellows in twelve days
         gone = np.where(leaf, ramp(time, end - 0.004, end + 0.018), ramp(time, end - 0.004, end))
         full = np.where(leaf, 0.5 * p.leaf_size * (1.0 + p.size_spread * (2.0 * draw(3) - 1.0)), 0.5 * p.flower_size * (0.85 + 0.3 * draw(3)))
         some = 1.0 if f == 0 else p.flowers / f

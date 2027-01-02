@@ -176,7 +176,8 @@ class Reeds:
         young = 1.0 - ramp(s["grown"][which], 0.45, 1.0)
         color = blend(rgb(p.color), rgb(p.color_young), np.broadcast_to(np.reshape(young, young.shape + (1,) * (dry.ndim - 1)), dry.shape))
         color = blend(blend(color, rgb(p.color_turning), ramp(dry, 0.05, 0.5)), rgb(p.color_dry), ramp(dry, 0.40, 1.0))
-        old = ramp(s["time"], 1.1, 1.7)                                    # straw grays in its second year
+        tone = s["tone"][which].reshape(young.shape + (1,) * (dry.ndim - 1))
+        old = ramp(s["time"] + 0.36 * (tone - 0.5), 0.84, 1.6)             # straw grays in rain and frost, some of it before the rest
         return blend(color, np.array([0.30, 0.27, 0.22]), 0.55 * old * ramp(dry, 0.5, 1.0))
 
     # ------------------------------------------------------------------------------- leaves
