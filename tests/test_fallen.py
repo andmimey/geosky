@@ -98,7 +98,7 @@ def test_a_fallen_trunk_is_uneven_and_torn_at_its_ends():
     verts = (line[:, None] + ring[None]).reshape(-1, 3)
     out = fallen.weathered(verts, line, np.full(60, 0.3), 4).reshape(60, 24, 3)
     away = np.linalg.norm(out[5:-5, :, 1:] - [0.0, 0.3], axis=2)
-    assert 0.01 < away.std() < 0.05 and 0.2 < away.min() and away.max() < 0.4
-    assert out[0, :, 0].min() > -0.01 and np.ptp(out[0, :, 0]) > 0.08, "splinters of every length"
-    assert out[-1, :, 0].max() < 10.01 and np.ptp(out[-1, :, 0]) > 0.08
+    assert 0.005 < away.std() < 0.03 and 0.2 < away.min() and away.max() < 0.4
+    assert out[0, :, 0].min() > -0.01 and np.ptp(out[0, :, 0]) > 0.04, "splinters of every length"
+    assert out[-1, :, 0].max() < 10.01 and np.ptp(out[-1, :, 0]) > 0.04
     assert np.allclose(out[5:-5, :, 0], verts.reshape(60, 24, 3)[5:-5, :, 0]), "the rest keeps its place along the trunk"

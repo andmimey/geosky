@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.blend1
 /out/
+/examples/grown/
 /.cache/
 .DS_Store
 *.egg-info/

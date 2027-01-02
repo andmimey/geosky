@@ -143,13 +143,13 @@ def test_where_a_tree_grew_up_is_a_word_that_exists():
 
 
 def test_saplings_come_out_about_as_tall_as_asked():
-    for name in ("coast_redwood", "beech"):
-        age, params = crowded.sapling(species.get(name)["params"], 4.0, np.random.default_rng(1))
-        sk = tree.grow({"species": name, "age": age, "seed": 1, "params": params})[0].skeleton()
-        assert 2.2 < sk.pos[:, 2].max() < 6.0, name
+    for name, tall, seed in (("coast_redwood", 4.0, 1), ("coast_redwood", 5.0, 6), ("coast_redwood", 5.0, 2), ("beech", 4.0, 1)):
+        age, params = crowded.sapling(species.get(name)["params"], tall, np.random.default_rng(seed))
+        sk = tree.grow({"species": name, "age": age, "seed": seed, "params": params})[0].skeleton()
+        assert 0.6 * tall < sk.pos[:, 2].max() < 1.4 * tall, name
 
 
-@pytest.mark.parametrize("name, most", [("japanese_maple", 5.0), ("beech", 5.0), ("rowan", 5.0), ("norway_spruce", 15.0), ("coast_redwood", 40.0)])
+@pytest.mark.parametrize("name, most", [("japanese_maple", 5.0), ("beech", 5.0), ("rowan", 5.0), ("norway_spruce", 12.0), ("coast_redwood", 12.0)])
 def test_light_gets_through_a_small_tree_in_the_shade(name, most):
     from geosky.trees import far
     age, young = crowded.sapling(species.get(name)["params"], 4.0, np.random.default_rng(2))

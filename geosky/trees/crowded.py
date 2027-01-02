@@ -80,7 +80,8 @@ def sapling(own: dict, tall: float, rng) -> tuple[int, dict]:
            # what it has it keeps, as little as that is
            "shed_threshold": round(min(float(own.get("shed_threshold", 0.15)), 0.06), 2)}
     if conifer:
-        out.update(reach=round(0.34 * tall, 2), clear_trunk=0.2, side_vigor=0.62, twig_vigor=0.7, node_spacing=0.13, budbreak=0.75, pipe_exponent=2.9, tip_radius=0.0016, girth_gain=0.03)
+        out.update(reach=round(0.42 * tall, 2), clear_trunk=0.3, side_vigor=0.62, twig_vigor=0.6, node_spacing=round(max(1.25 * float(own.get("node_spacing", 0.1)), 0.13), 3), budbreak=0.6, pipe_exponent=2.6, tip_radius=0.0018, girth_gain=0.045,
+                   sag=min(float(own.get("sag", 1.0)), 1.2))
     else:
         # long bent stems that reach for the light, with leaves in flat layers
         node = max(float(own.get("node_spacing", 0.1)), 0.14) * (1.2 if own.get("phyllotaxis") == "opposite" else 1.0)

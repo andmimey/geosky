@@ -647,9 +647,11 @@ than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
 
 ### A wood
 
-    {"wood": {"preset": "redwood", "sun_lanes": 5}, "terrain": {"preset": "flat", "rim": 50}, "air": "mist", "keep_trees": "grown",
+    {"wood": {"preset": "redwood", "gaps": 0, "crown": 1, "sun_lanes": 5}, "terrain": {"preset": "flat", "rim": 50}, "air": "mist", "keep_trees": "grown",
      "sky": {"sun_elevation": 27, "sun_azimuth": 15, "match_sun": true, "sun_disc": true},
-     "cameras": [{"location": [0, 0], "eye_height": 1.5, "look_at": [0, 30, 7], "lens": 28}]}
+     "cameras": [{"location": [0, 0], "eye_height": 1.5, "look_at": [0, 30, 7], "lens": 28}], "render": {"exposure": "meter"}}
+
+That is `examples/sunlit_wood.json` in short. `{"wood": "beech"}` alone is a picture too: the camera then stands in the wood.
 
 - `redwood`, `spruce`, `pine`, `beech`, `mixed`. `species` takes shares of your own, `{"beech": 3, "english_oak": 1}`; any species will do. `age`, `spacing`,
   `crown` (how far crowns reach into each other) and `understory` shape it. The floor of the preset lies under it unless the spec names a `floor`; `"floor": false` leaves it away.
@@ -658,6 +660,7 @@ than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
   `crown` 0.85, or a glade beside the camera.
 - A few dozen trees are grown (`sources`) and repeated everywhere, turned and sized differently. Growing them takes minutes, so name a folder in `keep_trees`; it is
   found again for any other layout of the same wood. Trees within `near` meters of a camera are drawn in full, with bark in real relief.
+- A wood is three to seven stops darker than the field beside it: write `"render": {"exposure": "meter"}`.
 - Give the camera a `location`. Compose with `trunks`: put the three or four that make the picture where you want them, `[x, y, rank]`, and the wood fills in around them.
 - Glades and cameras take trees out and move none of the others, so a picture changes only where you change it.
 - In a `sequence` that moves the camera, name the `center`, open the wood with `glades` (`sun_lanes` would travel with the camera) and keep the way free with one of them.
@@ -667,7 +670,7 @@ than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
 from 170 to 420 m off, worked behind trees 50 to 65 m tall), or with a wood that goes on for 60 times its spacing, or with the far edge of a wood across a field. Mist alone does not do it: the slit
 is the brightest thing in it.
 
-**Letting the sun in.** Shafts of light need four things: mist (`"air": "mist"`), the sun 20 to 40 degrees high and ahead of the camera, a closed roof, and openings that run
+**Letting the sun in.** Shafts of light need four things: mist (`"air": "mist"`), the sun 20 to 40 degrees high and ahead of the camera, a closed roof (`gaps` 0, `crown` 1), and openings that run
 *toward the sun*. A round hole does nothing under a low sun, since the next crowns shade it. `sun_lanes` opens such lanes by itself, and a glade with `"bearing": "sun"` is one where you want it.
 As a guide, from one wood 45 to 65 m tall with the sun at 27 degrees: lanes 60 to 90 m long that begin 50 m ahead; 10 m wide they gave separate shafts, 13 m and more a plain glow, and
 under 8 m next to nothing came through. A single tree can close a lane, so look before you render:

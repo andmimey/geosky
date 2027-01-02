@@ -56,12 +56,12 @@ def weathered(verts: np.ndarray, line: np.ndarray, radius: np.ndarray, seed: int
     out = verts - middle - ((verts - middle) @ way)[:, None] * way
     u, v, r = out @ side, out @ up, np.interp(np.clip(s / long, 0.0, 1.0), t, radius)
     away = np.maximum(np.hypot(u, v), 1e-6)
-    lumps = fbm2(s / (2.2 * r.mean()) + 1.3 * u / away, 1.3 * v / away + 0.7 * u / away, seed, 3)
-    verts = verts + out * (0.30 * lumps)[:, None]
+    lumps = fbm2(s / (5.0 * r.mean()) + 1.3 * u / away, 1.3 * v / away + 0.7 * u / away, seed, 3)
+    verts = verts + out * (0.15 * lumps)[:, None]
     # the grain breaks at every length: splinters that stand out of a hollow end
-    torn = np.abs(fbm2(3.1 * u / r, 3.1 * v / r, seed + 1, 3)) * 2.2 + 0.5 * np.clip(1.0 - away / r, 0.0, 1.0)
+    torn = np.abs(fbm2(2.1 * u / r, 2.1 * v / r, seed + 1, 3)) + 0.3 * np.clip(1.0 - away / r, 0.0, 1.0)
     ends_ = np.where(s < 0.3 * r, 1.0, np.where(s > long - 0.3 * r, -1.0, 0.0))
-    return verts + (ends_ * torn * 1.1 * r)[:, None] * way
+    return verts + (ends_ * torn * r)[:, None] * way
 
 
 def drifts(x, y, share: float, seed: int) -> np.ndarray:

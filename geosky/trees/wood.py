@@ -45,7 +45,7 @@ class WoodParams(ParamSet):
     center: list | None = P(None, doc="Middle of the wood, [x, y]. Empty: where the first camera stands.", group="place")
     reach: float = P(250.0, 10.0, 1500.0, "The wood reaches this far from its middle, in meters. In a level view between the trunks sky shows under the crowns until trunks close the view: take 60 times the spacing for that, or let the land rise behind (``rim`` of the terrain).", "place")
     trunks: list = P([], doc="Trees at places of your own, as [x, y] or [x, y, rank] with the rank 1 for the tallest down to 0. Place the three or four trunks that make the picture and let the wood fill in around them.", group="place")
-    clear: float = P(4.0, 0.0, 60.0, "No tree stands nearer to a camera than this, in meters, except those of ``trunks``.", "place")
+    clear: float = P(4.0, 0.0, 60.0, "No tree stands nearer to a camera than this, in meters, except those of ``trunks``, and no small one nearer than 1.4 times this.", "place")
     near: float = P(15.0, 0.0, 80.0, "Trees up to this distance from a camera are drawn in full, with single needles or leaves and the relief of their bark. Each costs as much as a tree of its own.", "place")
     relief: float = P(7.0, 0.0, 30.0, "Height in meters up to which the bark of those near trees stands out in real relief. 0 for painted bark.", "place")
     # ------------------------------------------------------------------ light
@@ -338,7 +338,7 @@ def _understory(p: WoodParams, center, seed: int, whose, ranks, tall: Places, ey
     for k, name in enumerate(names):
         these = own[whose[own] == name]
         model[kind == k] = these[np.minimum((len(these) * draw(71)[kind == k]).astype(np.int64), len(these) - 1)]
-    keep = (draw(78) < wanted) & _free(x, y, eyes, min(p.clear, 3.0), [])
+    keep = (draw(78) < wanted) & _free(x, y, eyes, 1.4 * p.clear, [])
     if inside is not None:
         keep &= np.asarray(inside(x, y), bool)
     index = np.nonzero(keep)[0]
