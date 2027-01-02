@@ -1,0 +1,28 @@
+{
+  "name": "spring_meadow", "seed": 8, "season": 0.4,
+  "sky": {"sun_elevation": 48, "sun_azimuth": 200, "overcast": "summer_haze"},
+  "terrain": {"preset": "flat", "visibility": 6, "horizon_relief": 90, "horizon_distance": 2600},
+  "trees": [
+    {"species": "english_oak", "age": 70, "seed": 4, "position": [34, 190],
+     "foliage": {"natural_leaf_light": true}},
+    {"species": "hornbeam", "count": 5, "age_range": [18, 40], "seed": 3, "spacing": 9,
+     "area": {"center": [-60, 260], "size": [90, 20]}, "foliage": {"natural_leaf_light": true}}],
+  "grass": {
+    "preset": "lush",
+    "plants": [
+      {"species": "goosefoot", "density": 2, "patch_size": 2.5, "range": [3, 60]},
+      {"species": "cow_parsley", "density": 0.5, "height": 0.72, "patchiness": 0.35, "patch_size": 14, "range": [3, 1000]},
+      {"species": "cow_parsley", "density": 0.9, "height": 0.6, "patchiness": 0.75, "patch_size": 2.6, "range": [3, 1000]},
+      {"species": "charlock", "density": 0.8, "patchiness": 0.85, "patch_size": 5, "range": [3, 60]}],
+    "stand": [
+      {"species": "cow_parsley", "across": 0.16, "top": 0.20, "distance": 1.5, "fullness": 0.5, "seed": 12, "tilt": 6},
+      {"species": "cow_parsley", "across": 0.33, "top": 0.38, "distance": 2.2, "fullness": 0.6, "seed": 40},
+      {"species": "charlock", "across": 0.72, "top": 0.62, "distance": 2.0, "seed": 3},
+      {"species": "charlock", "across": 0.80, "top": 0.70, "distance": 1.8, "seed": 5},
+      {"species": "charlock", "across": 0.90, "top": 0.60, "distance": 2.3, "seed": 7},
+      {"species": "hedge_mustard", "across": 0.86, "top": 0.22, "distance": 3.2, "stoutness": 1.5, "seed": 31}]},
+  "cameras": [{"name": "main", "location": [0, 0], "eye_height": 1.0, "look_at": [0, 60, 0.3], "lens": 35,
+               "depth_of_field": {"distance": 7, "fstop": 2.8}}],
+  "render": {"resolution": [1600, 900], "exposure": "meter"},
+  "look": {"preset": "natural", "compensation": 0.7}
+}

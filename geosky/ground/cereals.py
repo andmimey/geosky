@@ -97,8 +97,11 @@ def wheat_ear(mesh, rng, path, color, awns=0.062, fine=True):
     k = len(path)
     add_tubes(mesh, path[None], (np.linspace(0.0024, 0.0012, k) * np.clip(np.linspace(0.45, 8.0, k), 0, 1))[None], rgba(color * 0.8), sides=7 if fine else 4)
     pale = np.minimum(color * 1.15, 0.8)
+    close = np.clip(0.3 + f * 7.0, 0.0, 1.0)[:, None]                 # the lowest spikelets are poor and lie against the stem
+    # The kernels fill the middle of a spikelet. Small gaps stay at the edge of the ear, where husks of neighboring spikelets cross.
+    add_spindles(mesh, pos + side * hand * 0.0010, normalize(tan + side * hand * 0.34 * close), 0.0105 * grow, 0.0046 * grow, rgba(color * 0.72), belly=0.5)
     for j, (up, out, over, ln, wd, th, bristle) in enumerate(SPIKELET):
-        aim = normalize(tan * up + side * hand * out * 0.62 + broad * over * 0.55 + rng.normal(0, 0.14, (n, 3)))
+        aim = normalize(tan * up + side * hand * close * out * 0.62 + broad * close * over * 0.55 + rng.normal(0, 0.14, (n, 3)))
         base = pos + side * hand * 0.0018 + broad * over * 0.0045 + tan * (0.0012 * (j > 1) + 0.0030 * (j == 4))
         size = grow * rng.uniform(0.9, 1.1, n)
         shade = color * rng.uniform(0.78, 1.18, (n, 1))

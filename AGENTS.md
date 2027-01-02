@@ -262,7 +262,8 @@ stand in for it. Each is written under `sky` as `true`, the name of a preset, or
 - `dusk` (`streaks`, `clear`, `heavy_cloud`): the sun is down, and `sun_azimuth` says where it went. A band of light stands
   low in the sky there and everything else is nearly dark, so look toward it and let things stand against it. Its clouds are drawn on
   the sky. Move them with `cloud_shift` until they lie well. The sun is put 3 degrees under the horizon unless you give a lower one.
-- Both change the light a lot, so let the exposure be metered: `"render": {"exposure": "meter"}`.
+- Both change the light a lot, so let the exposure be metered: `"render": {"exposure": "meter"}`. A meter makes
+  a white sky gray: under an overcast give the look half a stop to a stop more (`"look": {"preset": "natural", "compensation": 0.7}`).
 - `high_clouds` and `sun_disc` belong to the clear sky and are left out. Modeled `clouds` get their light from this
   sky alone, without a sun.
 
@@ -301,7 +302,8 @@ The reason: these two skies are painted as one sees them from the ground, with t
   is the upper left corner), `distance` is how far from it the plant stands. It grows from the ground there and gets the
   height it needs; the notes say so when that is not a height for its kind. Or give `at`, a place on the ground, and `height`. `turn`
   is the way it faces (for an ear the way it bends: 0 to the right of the picture, 180 to the left), `tilt` its lean, `seed` another
-  one of its kind. A few, each looked at, do more than a hundred sown ones. They hold still in wind.
+  one of its kind. A few, each looked at, do more than a hundred sown ones. They hold still in wind. See `examples/spring_meadow.json`
+  and `examples/wheat_at_dusk.json`.
 - `crop` is a cereal in drill rows (`wheat`, `green_wheat`, `short_wheat`): bearded ears of two rows of spikelets on stems that end in a
   hook. `droop` mixes ears that stand, nod and hang, `ripeness` goes from green to gold, `row_direction` is the bearing of the rows:
   look along them and they open into lanes, look across and they close. With a low camera in the crop give `clearing` 1 or so, or a stem stands on the lens.
@@ -316,6 +318,7 @@ The reason: these two skies are painted as one sees them from the ground, with t
 | The field is a flat carpet with dots | two sowings of each kind, `patchiness` 0.3 with `patch_size` 10 to 20 and 0.8 with 2 to 5 |
 | Everything yellow and dry | `lush` in place of `meadow`, or `stalks` 0, `dryness` 0 and `thatch` 0 |
 | A plant at the lens fills the picture | `range` from 3 meters on, or a larger `clearing`; then set the near ones with `stand` |
+| A placed plant has balls or plates in place of heads | `distance` up: it is then drawn smaller, for its size follows from `top`. `fullness` 0.4 to 0.6, `head_size` 1, a little `seeding` |
 | A white field turns green far off | `far_heads` up; end no `range` before the horizon |
 | The crop is a brush: all ears at one height | `uneven` 0.12 and more, `droop` 0.5 |
 
