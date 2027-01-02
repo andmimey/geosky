@@ -182,3 +182,12 @@ def test_size_independence():
     small = picture(1024)
     large = picture(2048).reshape(256, 2, 1024, 2, 3).mean((1, 3))
     assert abs(small - large).mean() < 1
+
+
+def test_plain_gray_ramp():
+    light = gray([[0, 0.18, 1, 1.5, 4]])
+    levels = film.apply(light, looks.resolve("plain")["film"])[0, :, 0]
+    assert levels[0] == 0
+    assert levels[1] == pytest.approx(finish.encode(0.18))
+    assert 0.88 < levels[2] < 0.93
+    assert levels[2] < levels[3] < levels[4]

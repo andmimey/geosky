@@ -40,7 +40,12 @@ def develop(light, look=None, seed=0, frame=0) -> np.ndarray:
 
 
 def develop_file(exr_path, png_path, look=None, seed=0, frame=0) -> dict:
-    """Develop the color pass and report the look, meter reading, exposure used and shares at either end."""
+    """Develop the color pass and report the look and shares at either end.
+
+    The report always gives the reading in stops under ``meter``. Only a look
+    with ``exposure="meter"`` uses that reading. The reported ``exposure`` is
+    the reading or the fixed value, plus compensation, as used at the lens.
+    """
     settings = looks.resolve(look)
     light = exr.color(exr.read(exr_path)).astype(np.float32, copy=False)
     reading = meter.average(light)

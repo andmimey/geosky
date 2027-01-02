@@ -63,8 +63,11 @@ from . import environments
 SEASONS = ("spring", "summer", "autumn", "winter")
 #: A day that stands for each season when a part needs a time of year: early May, mid July, late October, mid January.
 SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
+# The look every picture is developed with unless the spec says another, or false for the renderer's own picture.
+DEFAULT_LOOK = "natural"
+
 PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
-         "render", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
+         "render", "look", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
 
 
 def load(path: str) -> dict:
@@ -267,6 +270,10 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     render.setdefault("quality", "preview")
     render.setdefault("resolution", [1280, 960])
     out["render"] = render
+    out["look"] = spec.get("look", DEFAULT_LOOK)
+    if out["look"] not in (None, False):
+        from .develop import looks
+        looks.resolve(out["look"])                    # a wrong look stops here, before anything is grown
     out["scale_rod"] = bool(spec.get("scale_rod", False))
     out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
     out["notes"] = notes

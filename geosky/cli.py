@@ -337,12 +337,28 @@ def cmd_develop(a) -> int:
                 report = {"look": a.out or "look.json", "before": before, "after": after}
             else:
                 report = match.compare(match._load(a.picture), reference)
+                if a.out:
+                    with open(a.out, "w") as f:
+                        json.dump(report, f, indent=2)
+                        f.write("\n")
+            if not a.json:
+                if a.fit:
+                    print(f"Saved the look to {report['look']}.")
+                    print(f"At {after['width']} pixels wide the score went from {before['score']:.2f} to {after['score']:.2f}.")
+                    print(f"Exposure compensation is {look['compensation']:+.2f} stops.")
+                    print(f"Temperature is {look['film']['temperature']:+.0f} mired and saturation is {look['film']['saturation']:.2f}.")
+                    print(f"At the limit are {', '.join(after['limits'])}." if after["limits"] else "No setting reached its limit.")
+                else:
+                    print(match.summary(report))
+                return 0
         else:
             look = a.look
             if look.endswith(".json"):
                 with open(look) as f:
                     look = json.load(f)
             look = looks.resolve(look)
+            if a.exposure is not None:
+                look["exposure"] = "meter" if a.exposure == "meter" else float(a.exposure)
             for setting in a.set:
                 path, sep, text = setting.partition("=")
                 if not sep or not text:
@@ -355,7 +371,7 @@ def cmd_develop(a) -> int:
                     value = {name: value}
                 look = looks._merge(look, value)
             path = a.out or os.path.splitext(a.exr)[0] + ".png"
-            report = {"path": path, **develop_file(a.exr, path, look)}
+            report = {"path": path, **develop_file(a.exr, path, look, seed=a.seed, frame=a.frame)}
         print(json.dumps(report, indent=2))
         return 0
     except (OSError, ValueError, TypeError) as err:
@@ -371,6 +387,9 @@ def main(argv=None) -> int:
     dev = sub.add_parser("develop", help="develop a scene-linear EXR into a PNG")
     dev.add_argument("exr")
     dev.add_argument("--look", default="natural", help="look name or JSON file")
+    dev.add_argument("--exposure", help="stops before compensation, or meter")
+    dev.add_argument("--seed", type=int, default=0, help="seed for grain and dither")
+    dev.add_argument("--frame", type=int, default=0, help="frame number for grain and dither")
     dev.add_argument("--set", nargs="+", action="extend", default=[], metavar="KEY=VALUE")
     dev.add_argument("--out", help="PNG path (by default beside the EXR)")
     dev.set_defaults(fn=cmd_develop)
@@ -378,7 +397,8 @@ def main(argv=None) -> int:
     match.add_argument("picture")
     match.add_argument("reference")
     match.add_argument("--fit", action="store_true", help="take an EXR as the first picture and fit a look")
-    match.add_argument("--out", help="where to save the fitted look (default look.json)")
+    match.add_argument("--out", help="save the comparison as JSON, or with --fit save the look (default look.json)")
+    match.add_argument("--json", action="store_true", help="print the full measurements as JSON")
     match.set_defaults(fn=cmd_develop)
     b = sub.add_parser("build", help="build a scene from a spec")
     b.add_argument("spec")

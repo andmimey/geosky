@@ -47,7 +47,7 @@ def configure(
     r.resolution_x, r.resolution_y = int(resolution[0]), int(resolution[1])
     r.resolution_percentage = 100
     r.film_transparent = transparent
-    r.image_settings.file_format = "PNG"
+    _kind(r.image_settings, "PNG")
     r.image_settings.color_mode = "RGBA" if transparent else "RGB"
     r.image_settings.compression = 30
     threads = threads or int(os.environ.get("GEOSKY_THREADS", "0") or 0)
@@ -127,15 +127,54 @@ def _enable_gpu() -> bool:
     return False
 
 
-def still(filepath: str, camera: bpy.types.Object | None = None) -> str:
-    """Render the scene to ``filepath`` (PNG) and return the path."""
+def still(filepath: str, camera: bpy.types.Object | None = None, look=None, seed: int = 0, frame: int = 0) -> str:
+    """Render the scene to ``filepath`` (PNG) and return the path.
+
+    With a ``look`` (a name from ``geosky looks`` or a dict) the render is kept as light, a linear EXR beside the PNG, and
+    :mod:`geosky.develop` makes the picture from it the way a camera does: lens, film, grain. The EXR stays, so another
+    look costs a second and no new render. ``DEVELOPED[filepath]`` then says which look, exposure and meter reading were
+    used. A transparent picture is not developed: it is a part for a page, not a photograph."""
     scene = bpy.context.scene
     if camera is not None:
         scene.camera = camera
     os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
-    scene.render.filepath = filepath
-    bpy.ops.render.render(write_still=True)
+    DEVELOPED.pop(filepath, None)
+    if look is None or look is False or scene.render.film_transparent:
+        scene.render.filepath = filepath
+        bpy.ops.render.render(write_still=True)
+        return filepath
+    from . import develop
+
+    develop.looks.resolve(look)                       # a wrong look should stop before the render, not after it
+    light = os.path.splitext(filepath)[0] + ".exr"
+    settings = scene.render.image_settings
+    was = {name: getattr(settings, name) for name in ("file_format", "color_mode", "color_depth")}
+    _kind(settings, "OPEN_EXR")
+    codec = settings.exr_codec
+    settings.color_mode, settings.color_depth, settings.exr_codec = "RGB", "32", "ZIP"
+    scene.render.filepath = light
+    try:
+        bpy.ops.render.render(write_still=True)
+    finally:
+        settings.exr_codec = codec
+        _kind(settings, was["file_format"])
+        settings.color_mode, settings.color_depth = was["color_mode"], was["color_depth"]
+        scene.render.filepath = filepath              # a saved scene points at the picture, not at the light
+    DEVELOPED[filepath] = {"light": light, "asked": look, **develop.develop_file(light, filepath, look, seed=seed, frame=frame)}
     return filepath
+
+
+DEVELOPED: dict = {}
+
+
+def _kind(settings, file_format: str) -> None:
+    """Set the file format; newer Blender wants to hear first that it is a single image."""
+    if hasattr(settings, "media_type"):
+        try:
+            settings.media_type = "IMAGE"
+        except TypeError:
+            pass
+    settings.file_format = file_format
 
 
 def read_image(path: str) -> np.ndarray:

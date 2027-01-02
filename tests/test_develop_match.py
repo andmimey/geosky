@@ -1,6 +1,7 @@
 """Pictures whose tone, detail and falloff are known."""
 
 import json
+from pathlib import Path
 import sys
 
 import numpy as np
@@ -76,6 +77,20 @@ def test_differences():
     json.dumps(result, allow_nan=False)
 
 
+def test_summary_uses_display_codes_once():
+    gray = np.full((160, 256, 3), 0.46, np.float32)
+    noisy = gray + np.random.default_rng(43).normal(0, 0.015, gray.shape)
+    result = match.compare(gray, noisy)
+    change = -result["differences"]["smooth_rms"]["difference"]
+    assert 3 < change < 5
+    assert f"{change:.2f} codes RMS quieter" in match.summary(result)
+
+
+def test_no_neutral_evidence():
+    colored = np.full((96, 160, 3), [0.7, 0.5, 0.4], np.float32)
+    assert match.describe(colored)["neutral_middle_b"] is None
+
+
 def test_fit():
     light = chart(256)
     target = develop(light, "print")
@@ -101,7 +116,7 @@ def test_commands(tmp_path, capsys):
     assert "natural" in capsys.readouterr().out
     assert cli.main(["develop", source, "--out", target]) == 0
     capsys.readouterr()
-    assert cli.main(["match", "--fit", source, target, "--out", str(saved)]) == 0
+    assert cli.main(["match", "--fit", source, target, "--out", str(saved), "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["after"]["score"] == 0
     assert json.loads(saved.read_text()) == looks.resolve()
@@ -109,8 +124,97 @@ def test_commands(tmp_path, capsys):
                      "lens.vignette=0.4", "--set", "film.curve.black=0.05"]) == 0
     look = json.loads(capsys.readouterr().out)["look"]
     assert look["film"]["grain"] == 0.02 and look["film"]["curve"]["black"] == 0.05
-    assert cli.main(["match", str(tmp_path / "chart.png"), target]) == 0
+    assert cli.main(["match", str(tmp_path / "chart.png"), target, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["score"] > 0
+    numbers = tmp_path / "comparison.json"
+    assert cli.main(["match", str(tmp_path / "chart.png"), target, "--out", str(numbers)]) == 0
+    assert len(capsys.readouterr().out.strip().splitlines()) == 5
+    assert json.loads(numbers.read_text())["score"] > 0
+    for exposure in ("meter", "-0.75"):
+        assert cli.main(["develop", source, "--exposure", exposure, "--seed", "7", "--frame", "2"]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["exposure"] == (report["meter"] if exposure == "meter" else -0.75)
+        expected = develop(light, {"exposure": report["exposure"]}, seed=7, frame=2)
+        np.testing.assert_array_equal(finish.load_png(report["path"]), expected)
     assert cli.main(["develop", source, "--set", "film.grian=0"]) == 2
     assert "grain" in capsys.readouterr().err
     assert "bpy" not in sys.modules
+
+
+def swatches(width, seed):
+    """Different inks, positions and brightness patterns, including some gray cards."""
+    rng = np.random.default_rng(seed)
+    h = width * 2 // 3
+    values = np.exp2(np.linspace(-5, 2.5, 160)).reshape(10, 16, 1) * 0.18
+    colors = rng.uniform(0.2, 1.8, (10, 16, 3))
+    colors[:, ::3] = 1
+    patches = rng.permutation((colors * values).reshape(-1, 3)).reshape(10, 16, 3)
+    y, x = np.mgrid[:h, :width]
+    return patches[y*10//h, x*16//width].astype(np.float32)
+
+
+def check_grade(look, exposure, temperature, saturation, same_scene=False):
+    assert abs(look["compensation"] - exposure) < (0.12 if same_scene else 0.25)
+    assert abs(look["film"]["temperature"] - temperature) < (7 if same_scene else 12)
+    assert abs(look["film"]["saturation"] - saturation) < (0.05 if same_scene else 0.08)
+    assert look["lens"]["softness"] < 1.5
+    assert 0.85 <= look["film"]["curve"]["contrast"] <= 1.25
+
+
+@pytest.mark.parametrize("preset,exposure,temperature,saturation", [
+    ("seventies", -0.3, 30, 0.8),
+    ("natural", 0.45, -25, 1.16),
+])
+def test_other_subject(preset, exposure, temperature, saturation):
+    source = swatches(512, 9)
+    recipe = {"preset": preset, "compensation": exposure,
+              "film": {"temperature": temperature, "saturation": saturation}}
+    target = match._resize(develop(swatches(400, 22), recipe, seed=4).astype(np.float32)/255, 320)
+    fitted, before, after = match.fit(source, target)
+    assert before["width"] == after["width"] == 320
+    assert after["score"] < before["score"]
+    check_grade(fitted, exposure, temperature, saturation)
+    assert fitted["lens"]["vignette"] == looks.resolve()["lens"]["vignette"]
+    assert match.compare(develop(source, fitted), target)["score"] == pytest.approx(after["score"])
+
+
+@pytest.mark.parametrize("tree", ["a", "b"])
+def test_tree_reference(tree):
+    data = Path(__file__).resolve().parents[1] / ".develop-tmp"
+    render = data / f"tree_{tree}.exr"
+    reference = data / "reference_a.jpg"
+    if not render.exists() or not reference.exists():
+        pytest.skip("the local render and film frame are absent")
+    pytest.importorskip("PIL")
+    light = exr.color(exr.read(render))
+    fitted, before, after = match.fit(light, match._load(reference))
+    assert before["width"] == after["width"] == 768
+    assert after["score"] < before["score"]
+    check_grade(fitted, -0.3, 30, 0.8, same_scene=tree == "a")
+
+
+def test_common_scale():
+    a = develop(chart(192))
+    b = np.repeat(np.repeat(a, 3, axis=0), 3, axis=1)
+    for first, second in ((a, b), (b, a)):
+        result = match.compare(first, second)
+        assert result["width"] == 192
+        assert result["score"] == pytest.approx(0, abs=1e-8)
+        assert result["picture"]["grain_rms"] == pytest.approx(result["reference"]["grain_rms"])
+
+
+@pytest.mark.parametrize("stops", [3, 5])
+def test_limits_and_score(stops):
+    light = chart(160)
+    fitted, before, after = match.fit(light, develop(light, {"compensation": stops}))
+    assert after["score"] <= before["score"]
+    if stops == 3:
+        assert "compensation" in after["limits"]
+        assert fitted["compensation"] == 2
+    else:
+        assert "film.saturation" in after["limits"]
+        assert fitted["film"]["saturation"] == 0.65
+    assert ("compensation" in after["limits"]) == (fitted["compensation"] == 2)
+    assert fitted["lens"]["distortion"] == 0
+    assert fitted["lens"]["softness"] <= 1.2
+    assert fitted["film"]["grain"] <= 0.025

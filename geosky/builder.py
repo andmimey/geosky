@@ -78,6 +78,57 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
     return report
 
 
+def _hidden_feet(cameras, trees, height_at, least: float = 1.5) -> list:
+    """Notes for trees whose foot the ground hides from a camera that has them in view.
+
+    A rise between a low camera and a tree cuts the trunk off without any error: the picture shows a crown sitting on the
+    grass. For each tree in view this walks the lines of sight from the eye to points up the trunk and says how much of
+    it the land hides, when that is more than ``least`` meters."""
+    notes = []
+    steps = np.linspace(0.02, 0.98, 120)
+    for cam_obj, cam_spec in cameras:
+        eye = np.array(cam_obj.matrix_world.translation, float)
+        ahead = np.array(cam_obj.matrix_world.to_quaternion() @ Vector((0.0, 0.0, -1.0)), float)
+        half = 0.6 * float(getattr(cam_obj.data, "angle", 0.7))
+        for tree in trees:
+            foot = np.array(tree.get("position", (0.0, 0.0, 0.0)), float)
+            to = foot + (0.0, 0.0, 2.0) - eye
+            far = float(np.linalg.norm(to))
+            if not 5.0 < far < 600.0 or math.acos(float(np.clip(to @ ahead / far, -1.0, 1.0))) > half:
+                continue
+            hidden = 0.0
+            for up in (0.3, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0):
+                line = eye + steps[:, None] * (foot + (0.0, 0.0, up) - eye)
+                over = np.asarray(height_at(line[:, 0], line[:, 1]), float) - line[:, 2]
+                if over.max() <= 0.05:
+                    break
+                hidden, where = up, float(steps[int(over.argmax())] * far)
+            if hidden >= least:
+                notes.append(f"camera {cam_spec['name']!r}: the ground hides the lowest {hidden:.0f} m of {tree.get('name', 'a tree')} "
+                             f"(a rise {where:.0f} m from the camera): raise eye_height, move the camera nearer or lower terrain.relief")
+    return notes
+
+
+def _look(spec: dict):
+    """The look a picture of this spec is developed with, or None for the renderer's own picture."""
+    look = spec.get("look")
+    if look in (None, False):
+        return None
+    look = {"preset": look} if isinstance(look, str) else dict(look)
+    if "exposure" in spec["render"]:
+        look.setdefault("exposure", spec["render"]["exposure"])
+    return look
+
+
+def _developed(path: str) -> dict:
+    made = render.DEVELOPED.get(path)
+    if not made:
+        return {}
+    asked = made["asked"]
+    return {"light": made["light"], "look": asked if isinstance(asked, str) else asked.get("preset", "custom" if "film" in asked and "lens" in asked else "natural"),
+            "exposure": round(float(made["exposure"]), 3), "meter": round(float(made["meter"]), 3)}
+
+
 def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, save_blend: bool = True,
                 quality: str | None = None, base_dir: str | None = None, frame: int | None = None,
                 terrain_until: float | None = None, camera_pins: dict | None = None) -> dict:
@@ -263,6 +314,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     # ---- cameras first, so grass can be limited to what is seen
     eye_on = (lambda x, y: np.maximum(height_at(x, y), sampler.water_at(x, y))) if bodies and sampler is not None else height_at
     cameras = _cameras(spec, subjects, ground_obj, eye_on, report, river, stage, camera_pins, people)
+    if height_at is not None:
+        report["notes"] += _hidden_feet(cameras, report["parts"].get("trees") or [], height_at)
     for obj in [o for o in bpy.data.objects if o.name.startswith("geosky_people_box")]:
         bpy.data.objects.remove(obj)
     subjects = [o for o in subjects if _alive(o)]
@@ -358,6 +411,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         samples, scale = render.QUALITY.get(q, render.QUALITY["preview"])
         res_xy = [int(v * scale) for v in r.get("resolution", (1280, 960))]
         extra = {k: r[k] for k in ("exposure", "look", "threads", "device", "denoise", "volume_bounces", "max_bounces") if k in r}
+        if isinstance(extra.get("exposure"), str):     # "meter" is for the developing; the renderer's own picture stays at 0
+            del extra["exposure"]
         if spec["clouds"]:
             # clouds turn gray unless light may bounce inside them many times; the overall limit caps that too
             extra.setdefault("volume_bounces", 24)
@@ -370,8 +425,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                     path = os.path.join(out_dir, f"{cam_spec['name']}.png" if frame is None else f"{cam_spec['name']}_{frame:04d}.png")
                     if people is not None and people.near:
                         report["parts"]["people"].setdefault("near", {})[cam_spec["name"]] = people.view(cam_obj, res_xy)
-                    render.still(path, camera=cam_obj)
-                    report["images"][cam_spec["name"]] = {"path": path, **render.image_stats(path)}
+                    render.still(path, camera=cam_obj, look=_look(spec), seed=spec["seed"], frame=frame or 0)
+                    report["images"][cam_spec["name"]] = {"path": path, **render.image_stats(path), **_developed(path)}
                     paths.append(path)
             if len(paths) > 1 and frame is None:
                 sheet = os.path.join(out_dir, "sheet.png")

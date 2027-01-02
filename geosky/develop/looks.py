@@ -80,7 +80,9 @@ def _look(description, base=_DEFAULTS, **changes):
 # fine grain of slide follow the FUJICHROME Velvia 50 technical data.
 # The individual curves and grades are choices, not measured stock profiles.
 LOOKS = {
-    "plain": _look("A neutral view of the light, without lens effects or grain."),
+    # Keep ordinary whites near 0.90 sRGB with a little room for reflections.
+    "plain": _look("A neutral view of the light, without lens effects or grain.",
+                   film=dict(curve=dict(contrast=1.08, toe=0.63, shoulder=0.42, latitude_high=3.4))),
     "natural": _look("A good prime on a digital cinema camera, with a gentle shoulder and fine noise.",
                      lens=dict(softness=0.36, corner=0.12, glare=0.015, vignette=0.35),
                      film=dict(curve=dict(contrast=1.03, toe=0.44, shoulder=0.65, crosstalk=0.035,
