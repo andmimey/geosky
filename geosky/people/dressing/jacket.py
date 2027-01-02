@@ -223,6 +223,10 @@ class Jacket:
         # Restore the room taken up by pressing around the bust.
         v[:, :2] += 0.006 * canvas[:, None] * _unit(v[:, :2] - self.neck[:2])
         _shoulders(v[:len(f.v)], f)
+        # The iron smooths the shoulder, but a bent sleeve keeps its short folds.
+        if hasattr(f, "creases"):
+            for sleeve, wrist, axis in self.cuffs:
+                v[sleeve] += f.creases[sleeve]
         self.v = v
         self.tri = tri
         self.seam_d = np.r_[seam, np.tile(seam[ids], len(layers))]
@@ -232,14 +236,14 @@ class Jacket:
         self.face = _face(v, tri[front])
         self.back = _face(v, tri[panels == 1])
         # Keep a strip of undercloth behind every opening.
-        self.show = (piece == 0) & (self.opening(f.v)[f.tri].max(1) > -0.042) & (f.v[f.tri, 2].max(1) > waist - 0.025)
+        self.show = (piece == 0) & (self.opening(f.v)[f.tri].max(1) > -0.042) & (f.v[f.tri, 2].max(1) > waist - 0.080)
         self.show |= (piece >= 2) & (f.hem_d[f.tri].min(1) < 0.029)
         self.show |= (piece < 2) & (f.hem_d[f.tri].min(1) < 0.035) & (f.v[f.tri, 2].max(1) > self.neck[2] - 0.10)
         self.keep = ~front | (self.opening(v)[tri].mean(1) < -0.006)
         tv = trousers.v[trousers.tri]
         low = tv[:, :, 2].min(1)
         fly = (tv[:, :, 1].mean(1) < self.neck[1]) & (abs(tv[:, :, 0].mean(1) - self.middle) < 0.095)
-        self.legs = (low < hem + 0.015) | (fly & (low < waist - 0.04))
+        self.legs = (low < hem + 0.015) | fly
 
     def pattern(self):
         """Keep the grain of the shirt block above the seat."""

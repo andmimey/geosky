@@ -19,7 +19,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import age as ages, cast, hair as hair_shapes, hair_shell, hand_pose, lod, poses, sculpt, shoes, shoes_far, style, suit, traits
+from . import age as ages, cast, hair as hair_shapes, hair_shell, hand_pose, lod, plain, poses, sculpt, shoes, shoes_far, style, suit, traits
 from .features import Features
 from .eyes import EyeParams
 from .hair import HairParams
@@ -433,7 +433,19 @@ class Stage:
         natural = hair_color(hair.pigment, hair.red, hair.gray)
         locks = np.asarray(style.DYES[hair.dye]) if hair.dye else natural
         inside = np.full(len(v), -1.0)
-        if p.suit is not False:
+        dressed = p.suit is not False and p.clothes != "none"
+        shaped = dressed and not suit.designed(skin_params)
+        if shaped:
+            key = level, p.clothes
+            if level < 3:
+                pattern = plain.Pattern(body.rest, body.joints, self.names, body.segment, small.triangles, p.clothes, level)
+            else:
+                if key not in self.made:
+                    self.made[key] = plain.Pattern(self.baked.figure.rest[rows], self.model.template_joints, self.names,
+                                                   self.baked.segment[rows], small.triangles, p.clothes, level)
+                pattern = self.made[key]
+            covered, garment, panels, color = pattern.dress(v, p.plain(), p.seed)
+        elif p.suit is not False:
             cut = suit.Cut({"rest": body.rest, "rest_joints": body.joints, "joint_names": self.names, "segment": body.segment}, p.clothes) if level < 3 else \
                 self._plain_cut(level, p.clothes)
             rest = body.rest if level < 3 else self.baked.figure.rest[rows]
@@ -472,6 +484,22 @@ class Stage:
             v, cloth = np.concatenate([v, points.astype(F)]), np.concatenate([cloth, dye.astype(F)])
             tint = np.concatenate([tint, dye])
             inside, hairy = np.concatenate([inside, np.ones(len(points))]), np.concatenate([hairy, np.zeros(len(points))])
+        if shaped:
+            if panels is None:
+                if worn:
+                    garment[gone] = tucked
+                v[pattern.rows] = garment
+                cloth[pattern.rows] = color
+                inside[pattern.rows] = pattern.cover
+            else:
+                lost = np.zeros(len(v), bool)
+                lost[:len(rows)] = covered
+                faces = np.concatenate([faces[~lost[faces].all(1)], panels + len(v)])
+                v = np.concatenate([v, garment.astype(F)])
+                cloth = np.concatenate([cloth, color])
+                tint = np.concatenate([tint, color])
+                inside = np.concatenate([inside, np.ones(len(garment))])
+                hairy = np.concatenate([hairy, np.zeros(len(garment))])
         me = bpy.data.meshes.new(p.name)
         me.vertices.add(len(v))
         me.vertices.foreach_set("co", v.ravel())
@@ -484,7 +512,7 @@ class Stage:
         face._put(me, "tint", tint)
         above = np.zeros(len(v), F)
         top = cloth
-        if p.suit is not False and p.clothes != "none":
+        if dressed and not shaped:                     # preserve the original fashion portraits
             dyes = p.plain()
             above[:len(rows)] = rest[:, 2] - cut.waist
             cloth[:len(rows)] = dyes["trousers"]

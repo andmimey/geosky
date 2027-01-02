@@ -83,6 +83,7 @@ class Colors(ParamSet):
     top: tuple = P(None, doc="Shirt, tee or tank. A dye name or linear RGB.")
     jacket: tuple = P(None, doc="Coat. Defaults to the trousers.")
     shoes: tuple = P(None, doc="Upper. A dye name or linear RGB.")
+    folds: float = P(1., 0., 2., doc="Small folds in the finished cloth. Zero keeps the drape alone.")
 
 
 def dye(value):
@@ -124,4 +125,9 @@ def choose(outfit, seed, colors=None, model="sneaker"):
         cloth[top]["tie"] = Random(f"tie/{seed}").random() < .45
     if outfit == "suit" and pick.jacket is not None:
         cloth["jacket"] = fabric(pick.jacket)
-    return cloth, dye(pick.shoes if pick.shoes is not None else leather if model == "leather" else sneaker)
+    upper = dye(pick.shoes if pick.shoes is not None else leather if model == "leather" else sneaker)
+    if outfit in ("formal", "suit") and Random(f"belt/{seed}").random() < .5:
+        cloth[bottom]["belt"] = upper
+    if pick.folds != 1.:
+        cloth[bottom]["folds"] = pick.folds
+    return cloth, upper

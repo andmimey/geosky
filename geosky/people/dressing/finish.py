@@ -18,13 +18,14 @@ def _smooth(c, closed, passes):
 
 
 class Finished:
-    def __init__(self, d, g, body=None, clearance=0.0022, rounds=0):
+    def __init__(self, d, g, body=None, clearance=0.0022, rounds=0, folds=1.0):
         """``rounds``: how often every triangle is cut into four, with the surface and its seams made round on the way."""
         v, tri, uv, ties = (d[f"{g}_{k}"] for k in ("v", "tri", "uv", "ties"))
         self.d, self.g = d, g
         self.style = str(d.get(g + "_style", g))
         self.oxford = self.style == "shirt" and not d.get("jacket")
         seed = int(abs(float(np.ravel(d.get("identity", [0]))[0])) * 1e6)
+        self.belt = False
         self.turnups = seed % 2 == 0 and not d.get("jacket")
         self.turn = np.random.default_rng(seed).uniform(0, np.pi / 2, 17)
         self.chest_band = self.turn[1] < np.pi / 4
@@ -42,6 +43,8 @@ class Finished:
         self.curves = []
         self.patterns = {}             # grain of the facings, keyed by the vertex array
         self.grain = {}
+        self.patch_fade = {}
+        self.patch_edge = {}
         self._even(new, ties, d[f"{g}_seam"], [str(x) for x in d[f"{g}_seam_names"]], new[tri])      # the collar's seam buckles from vertex to vertex in the solver
         t = new[tri]
         ok = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
@@ -80,11 +83,7 @@ class Finished:
                 self.v = self.v + self._along(at, _smooth(self.v[at], closed, 12 * 4 ** rounds) - self.v[at], edges, 2 ** (rounds + 1), 0.85)
             self._distances(sewn)
         self.info = dict(vertices=len(self.v), triangles=len(self.tri), merged=n - len(keep))
-        nrm = np.zeros_like(self.v)
-        fn = np.cross(self.v[self.tri[:, 1]] - self.v[self.tri[:, 0]], self.v[self.tri[:, 2]] - self.v[self.tri[:, 0]])
-        for k in range(3):
-            np.add.at(nrm, self.tri[:, k], fn)
-        self.n = nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+        self._normals()
 
         if self.g == "tee" and "trousers_v" in d and not d.get("jacket"):
             # Leave room over the belt loops and buttons, keeping the sleeves where they fell.
@@ -101,6 +100,133 @@ class Finished:
             self._denim()
         if self.style in ("shirt", "tailored", "trousers", "wide", "oversized") and not d.get("jacket"):
             self._pucker()
+
+        if folds and rounds >= 2 and g in ("trousers", "tee"):
+            self._folds(folds)
+            self._normals()
+
+    def _normals(self):
+        nrm = np.zeros_like(self.v)
+        fn = np.cross(self.v[self.tri[:, 1]] - self.v[self.tri[:, 0]], self.v[self.tri[:, 2]] - self.v[self.tri[:, 0]])
+        for k in range(3):
+            np.add.at(nrm, self.tri[:, k], fn)
+        self.n = nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+
+    def tuck(self, trousers):
+        """Draw the shirt into the actual sloping waist, leaving the sleeves alone."""
+        band = np.isin(trousers.piece, [trousers.names.index("band " + side) for side in ("front", "back")])
+        faces = np.repeat(band[trousers.flat_tri[:, 0]], 4 ** trousers.rounds)
+        ids = np.unique(trousers.tri[faces])
+        rim = trousers.v[ids[trousers.hem_d[ids] < .0001]]
+        centre = rim[:, :2].mean(0)
+        def polar(p):
+            x, y = (p[:, :2] - centre).T
+            return np.arctan2(x, -y), np.hypot(x, y)
+        angles, radius = polar(rim)
+        def ring(a, values):
+            return np.interp(a, angles, values, period=2 * np.pi)
+        def outside(p):
+            a, r = polar(p)
+            return (p[:, 2] > ring(a, rim[:, 2]) - .002) | (r > ring(a, radius) + .045)
+        self.outside = outside
+        torso = np.repeat(self.piece[self.flat_tri[:, 0]] < 2, 4 ** self.rounds)
+        ids = np.unique(self.tri[torso])
+        p = self.v[ids]
+        a, r = polar(p)
+        h = p[:, 2] - ring(a, rim[:, 2])
+        # Let out the fullness in the first two centimetres. Vary the
+        # depth and spacing of the gathers as they run up into the drape.
+        t = np.clip(h / (.023 + .005 * np.sin(6 * a)), 0, 1)
+        free = np.clip(h / .082, 0, 1)
+        free = free * free * (3 - 2 * free)
+        folds = np.sin(14 * a + 1.7 * np.sin(5 * a + 8 * h)) + .62 * np.sin(23 * a - 12 * h)
+        blouse = (.016 + .004 * folds) * (1 - (1 - t) ** 2)
+        target = ring(a, radius) - .0015 * (1 - t) + blouse
+        self.v[ids, :2] += ((target - r) * (1 - free))[:, None] * _unit(p[:, :2] - centre)
+        show = np.zeros(len(self.v), bool)
+        show[ids] = h > -.002
+        self.show = ~torso | show[self.tri].any(1)
+        self._normals()
+
+    def _folds(self, strength):
+        """Short creases across the direction in which a piece has shortened or bent."""
+        rng = np.random.default_rng(721 + int(abs(self.turn[0]) * 1e6))
+        # Gradients of position and normal per metre of pattern. Use the
+        # original triangle spans, not the small edges left after subdivision.
+        tri = self.new[self.flat_tri]
+        a, b = (self.corners[:, 1:] - self.corners[:, :1]).transpose(1, 0, 2)
+        det = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+        inv = np.stack([b, -a], 2)[:, ::-1] * np.array([1., -1.])[None, :, None]
+        inv /= np.where(abs(det) > 1e-10, det, 1.)[:, None, None]
+        def metric(p):
+            gradient = inv @ (p[tri[:, 1:]] - p[tri[:, :1]])
+            return gradient @ gradient.transpose(0, 2, 1)
+        strain = np.eye(2) - metric(self.v) + .000045 * metric(self.n)
+        xx, xy, yy = strain[:, 0, 0], strain[:, 0, 1], strain[:, 1, 1]
+        squeeze = np.clip((xx + yy + np.hypot(xx - yy, 2 * xy)) / .38, 0, 1)
+        angle = .5 * np.arctan2(2 * xy, xx - yy)
+        pieces = self.piece[self.flat_tri[:, 0]]
+        fine = np.repeat(pieces, 4 ** self.rounds)
+        relief = np.zeros(len(self.v))
+        wool = self.style == "tailored" or self.d.get("jacket", False)
+        jersey = self.style in ("tee", "oversized", "tank", "shorts")
+        jeans = self.style == "trousers"
+        for k, name in enumerate(self.names):
+            if name.startswith(("band", "rib")):
+                continue
+            ids, first = np.unique(self.tri[fine == k], return_index=True)
+            uv = self.uv[fine == k].reshape(-1, 2)[first]
+            order = uv[:, 0].argsort()
+            x = uv[order, 0]
+            at = np.flatnonzero(pieces == k)
+            centres = self.corners[at].mean(1)
+            h = (centres[:, 1] - uv[:, 1].min()) / max(.01, np.ptp(uv[:, 1]))
+            back = name.startswith("back")
+            if name.startswith("sleeve"):
+                zone = np.exp(-((h - .46) / .14) ** 2)
+            elif self.g == "tee":
+                zone = .6 * np.exp(-((h - .31) / .15) ** 2)
+            else:
+                knee = np.exp(-((h - .43) / .085) ** 2) if back else 0
+                lap = np.exp(-((h - .81) / .09) ** 2) if not back else 0
+                zone = knee + lap + (.85 * np.exp(-((h - .075) / .07) ** 2) if jeans else 0)
+            near = np.exp(-self.seam_d[tri[at]].mean(1) / .016)
+            weight = np.minimum(1., .08 + .63 * squeeze[at] + .52 * zone + .24 * near)
+            if wool:
+                weight *= .12 + .88 * zone
+            # A tapered valley with two low lips. Bias the grain at knees,
+            # hips and ankles, and let a knit hang from its shoulders.
+            rate = 750 if jeans else 410 if jersey or wool else 660
+            chosen = rng.random(len(at)) < .5 * abs(det[at]) * rate * (.28 + weight)
+            for i in np.flatnonzero(chosen):
+                slope = angle[at[i]]
+                if jeans or (jersey and name.startswith("tee")):
+                    target = 0.
+                    if jeans:
+                        tilt = rng.choice([-.48, .48]) if back else (.25 if name.endswith("L") else -.25)
+                        target = np.pi / 2 + (tilt if h[i] > .22 else 0.)
+                    bias = 1.6 * zone[i] if jeans else .65
+                    slope = .5 * np.angle(squeeze[at[i]] * np.exp(2j * slope) + bias * np.exp(2j * target))
+                slope += rng.normal(0, .15)
+                length = rng.uniform(.021, .054) * (1.4 if jersey else 1.)
+                width = rng.uniform(.004, .007) * (1.45 if jersey or wool else 1.)
+                u, v = centres[i]
+                left, right = np.searchsorted(x, [u - 2 * length, u + 2 * length])
+                j = order[left:right]
+                j = j[abs(uv[j, 1] - v) < 2 * length]
+                dx, dy = (uv[j] - centres[i]).T
+                c, s = np.cos(slope), np.sin(slope)
+                t = (dy * c - dx * s) / length
+                r = (dx * c + dy * s) / width + rng.uniform(-.75, .75) * t ** 2
+                height = weight[i] * rng.uniform(.75, 1.45) * rng.choice([-1., -1., 1.])
+                relief[ids[j]] += height * (1 - r * r) * np.exp(-.5 * r * r - t * t)
+        scale = .00064 if wool else .00085 if jersey else .0015 if jeans else .00108
+        offset = strength * scale * np.tanh(relief) * np.clip(self.seam_d / .006, 0, 1)
+        self.v += offset[:, None] * self.n
+        if self.g == "tee" and wool:
+            self.creases = offset[:, None] * self.n
+        if jeans:
+            self.fade += 220 * offset
 
     def _pucker(self):
         """A tight thread draws short uneven ripples on either side of a seam."""
@@ -288,14 +414,19 @@ class Finished:
         edge = edge[count == 1]
         closed = sewn[edge].all(axis=1)
         joins = edge[closed]
+        hems = edge[~closed]
         if self.style == "tee":
             # The solver needs sides to close the tube. There is no seam there.
             hidden = np.char.startswith(self.d["tee_seam_names"], "side")
         else:
             hidden = np.zeros(len(self.d[self.g + "_seam_names"]), bool)
+        dart = np.char.startswith(self.d[self.g + "_seam_names"], "dart")
         if self.g == "tee":
-            # The dart shapes the bust, but the garments these follow have none. Its doubled cloth drew a ring around the point.
-            hidden = hidden | np.char.startswith(self.d["tee_seam_names"], "dart")
+            hidden |= dart
+        # The last two edges share the unpaired dart tip. Neither is a hem.
+        tips = self.d[self.g + "_ties"][dart[self.d[self.g + "_seam"]]]
+        if self.style != "trousers":        # denim still gathers at the ends of darts
+            hems = hems[~np.isin(hems, tips).any(1)]
         if hidden.any():
             keep = self.d[self.g + "_ties"][~hidden[self.d[self.g + "_seam"]]]
             joins = joins[np.isin(joins, keep).all(1)]
@@ -304,7 +435,7 @@ class Finished:
         for k in range(len(self.names)):
             mine = of == k
             ids, first = np.unique(self.tri[mine], return_index=True)
-            for some, out in ((joins, self.seam_d), (edge[~closed], self.hem_d)):
+            for some, out in ((joins, self.seam_d), (hems, self.hem_d)):
                 some = some[self.piece[some[:, 0]] == k]
                 if not len(some) or not len(ids):
                     continue
@@ -359,7 +490,7 @@ class Finished:
             known |= row
         return move
 
-    def onto(self, k, pts, lift):
+    def onto(self, k, pts, lift, values=None):
         """Look up the small set of triangles under each 16 mm square of the pattern."""
         if not hasattr(self, "_cells"):
             self._cells = {}
@@ -402,6 +533,8 @@ class Finished:
             w = np.where(q[:, None] == 3, 1 - 2 * np.roll(w, 1, 1), 2 * w - (q[:, None] == np.arange(3)))
             at = 4 * at + q
         tri = self.tri[at]
+        if values is not None:
+            return (w * values[tri]).sum(1), ok
         def blend(values):
             return np.einsum("ij,ijk->ik", w, values[tri])
         out = blend(self.v)
@@ -421,6 +554,10 @@ class Finished:
         keep, index = np.unique(tri, return_inverse=True)
         vertices = v[keep]
         self.patterns[id(vertices)] = vertices, flat[keep]
+        if self.rounds and hasattr(self, "fade"):
+            self.patch_fade[id(vertices)] = self.onto(k, flat[keep], 0., self.fade)[0]
+            distances = [np.linalg.norm(uv - side, axis=2) for side in (uv[:1], uv[-1:], uv[:, :1], uv[:, -1:])]
+            self.patch_edge[id(vertices)] = np.minimum.reduce(distances).ravel()[keep]
         return name, vertices, index.reshape(-1, 3)
 
     def _sewn(self, k, line, lift=.0016, name="thread", width=.00026):
@@ -429,7 +566,8 @@ class Finished:
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
         t = np.arange(0, s[-1] - .0026, .0034)[:, None] + [0, .0013, .0026]
         uv = np.stack([np.interp(t, s, a) for a in line.T], -1)
-        p, ok = self.onto(k, uv.reshape(-1, 2), lift)
+        # The thread sinks at both ends of each stitch.
+        p, ok = self.onto(k, uv.reshape(-1, 2), np.tile([lift - .00027, lift + .0001, lift - .00027], len(t)))
         return _thread(name, p.reshape(-1, 3, 3)[ok.reshape(-1, 3).all(1)], width)
 
     def _running(self):
@@ -540,6 +678,17 @@ class Finished:
 
     def _double(self, k, line, fine, lift=.001):
         """Two lines either side of a narrow fold."""
+        if self.rounds:
+            from .geometry import Points
+            mine = np.repeat(self.piece[self.flat_tri[:, 0]] == k, 4 ** self.rounds)
+            ids, first = np.unique(self.tri[mine], return_index=True)
+            uv = self.uv[mine].reshape(-1, 2)[first]
+            near = ((uv > line.min(0) - .012) & (uv < line.max(0) + .012)).all(1)
+            along = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+            t = np.arange(0., along[-1], .001)
+            samples = np.stack([np.interp(t, along, axis) for axis in line.T], 1)
+            d, _ = Points(samples).query(uv[near], distance_upper_bound=.012)
+            self.seam_d[ids[near]] = np.minimum(self.seam_d[ids[near]], d)
         yield self._welt(k, line, max(.0015, lift))
         if fine:
             dx, dy = _unit(np.gradient(line, axis=0)).T
@@ -648,6 +797,7 @@ class Finished:
     def _denim(self):
         """Lighten the worn planes of the legs. Hold the dye in the valleys."""
         self.fade = np.zeros(len(self.v))
+        gathered = self.hem_d.copy()
         pieces = np.repeat(self.piece[self.flat_tri[:, 0]], 4 ** self.rounds)
         for k, name in enumerate(self.names):
             if name.startswith("band"):
@@ -663,7 +813,9 @@ class Finished:
                 wear = .65 * np.exp(-((z - .82) / .115) ** 2)
             self.fade[ids] = wear * np.exp(-((x - mid) / .08) ** 2)
             pucker = np.sin(410 * x + 225 * h + np.sin(80 * x))
-            self.v[ids] += (.001 * pucker * np.exp(-self.hem_d[ids] / .015))[:, None] * self.n[ids]
+            self.v[ids] += (.001 * pucker * np.exp(-gathered[ids] / .015))[:, None] * self.n[ids]
+            # The upper leg has darts, but only the ankle has a turned edge.
+            self.hem_d[ids[z > .5]] = 1.
         a, b = _edges(self.tri).T
         i, j = np.r_[a, b], np.r_[b, a]
         dip = ((self.v[j] - self.v[i]) * self.n[i]).sum(1)
@@ -683,11 +835,38 @@ class Finished:
         if self.style == "tailored":
             yield from self._fasteners(self._flannel(fine), fine)
 
+    def _belt(self):
+        """One closed strip following both halves of the band, 30 mm wide even over darts."""
+        halves = []
+        for side in ("front", "back"):
+            k = self.names.index("band " + side)
+            uv = self.flat[self.piece == k]
+            x = np.linspace(uv[:, 0].min(), uv[:, 0].max(), 121)
+            grid = np.stack(np.meshgrid(x, [.001, uv[:, 1].max() - .005]), -1)
+            # Leave a little extra room over the pleats below the band.
+            p, _ = self.onto(k, grid.reshape(-1, 2), np.repeat([.0053, .0034], len(x)))
+            halves.append(p.reshape(2, -1, 3))
+        low, high = np.concatenate([halves[0][:, :-1], halves[1][:, :0:-1]], 1)
+        strip = _between(high + .030 * _unit(low - high), high, 11)
+        n = len(high)
+        _, _, tri = _sheet("belt", np.concatenate([strip, strip[:, :1]], 1))
+        row, col = divmod(tri, n + 1)
+        yield "belt", strip.reshape(-1, 3), row * n + col % n
+
+        across = _unit(strip[5, 65] - strip[5, 55])
+        normal = _unit(np.cross(across, high[60] - low[60]))
+        up = np.cross(normal, across)
+        c = strip[5, 60] + .003 * normal
+        frame = np.array([[-22, -18], [22, -18], [22, 18], [-22, 18], [-22, -18]])
+        yield _thread("buckle", (c + .001 * frame @ [across, up])[None], .0022)
+        yield _thread("buckle", (c + np.array([[-.022], [.023]]) * across)[None], .0016)
+
     def _flannel(self, fine):
+        if self.belt:
+            yield from self._belt()
         for k, name in enumerate(self.names):
             if name.startswith("band"):
-                if not self.d.get("jacket"):
-                    yield from self._band(k)
+                yield from self._band(k)
                 continue
             front = name.startswith("front")
             side = 1 if name.endswith("L") else -1
@@ -745,8 +924,8 @@ class Finished:
         lo, hi = uv.min(0), uv.max(0)
         front = self.names[k] == "band front"
         mid = (lo + hi) / 2
-        if front:
-            yield self._button(k, *mid, .001, "waist button", .016)
+        if front and not self.belt:
+            yield self._button(k, *mid, .0016 if self.style == "tailored" else .001, "waist button", .016)
         extra = max(0, .040 - hi[1]) if self.style == "tailored" else 0
 
         def facing(x, height):
@@ -788,7 +967,12 @@ class Finished:
             y = np.linspace(-extra, hi[1], 15)
             loop = facing(x + np.linspace(-.006, .006, 5), y)
             n = _unit(np.cross(np.gradient(loop, axis=1), np.gradient(loop, axis=0)))
-            loop += (1 if front else -1) * (.00035 + .0006 * np.sin(np.linspace(0, np.pi, len(y))))[:, None, None] * n
+            arch = np.sin(np.linspace(0, np.pi, len(y)))
+            if self.belt:
+                lift = .00065 + np.linspace(.007, .004, len(y)) * np.minimum(1, 5 * arch)
+            else:
+                lift = .00035 + (.0016 if self.style == "tailored" else .0006) * arch
+            loop += (1 if front else -1) * lift[:, None, None] * n
             yield _sheet("leg loop", loop)
             yield _thread("thread", loop[[1, -2]], .00038)
 
@@ -860,8 +1044,9 @@ class Finished:
             up = np.tile([-0.2, 0.9, 1.0, 0.9, -0.2], len(starts))
             flat, _ = self.onto(k, pts, 0.0)
             p = flat + (p - flat) * up[:, None]
+            visible = self.outside(p[2::5]) if hasattr(self, "outside") else np.ones(len(starts), bool)
             for i in range(len(starts)):
-                if ok[5 * i:5 * i + 5].all():
+                if ok[5 * i:5 * i + 5].all() and visible[i]:
                     out.append(p[5 * i:5 * i + 5])
         return out
 
@@ -870,6 +1055,13 @@ class Finished:
 
     def _fasteners(self, parts, fine):
         for name, v, tri in parts:
+            if hasattr(self, "outside"):
+                keep = self.outside(v)
+                if name.endswith("button") and not keep.all():
+                    continue
+                tri = tri[keep[tri].any(1)]
+                if not len(tri):
+                    continue
             yield name, v, tri
             if fine and len(tri) and name.endswith("button"):
                 yield _ties(v)
@@ -885,7 +1077,8 @@ class Finished:
         uv = np.stack(np.meshgrid(x + across, y), axis=-1)
         rim = self.flat[neck[0][::-1]]
         uv[-1, :, 1] = np.interp(uv[-1, :, 0], rim[:, 0], rim[:, 1])
-        yield self._patch("placket", front, uv, .0015)
+        lift = .0015 + .00014 * np.sin(415 * y[:, None] + 96 * across) if self.rounds else .0015
+        yield self._patch("placket", front, uv, lift)
         for side in (0, -1):
             yield self._welt(front, uv[:, side], 0.0016)
         if self.oxford:
@@ -1027,6 +1220,8 @@ class Finished:
                 a, b = grid[-4, j], grid[-4, j + 1]
                 normal = np.cross(b - a, grid[-3, j] - a)
                 yield _button(a + .0006 * _unit(normal), normal, b - a, "point button", .008, j)
+        if getattr(self, "rounds", 0):
+            grid[-1] += (.00016 * np.sin(485 * at + np.sin(173 * at)))[:, None] * out
         fall = _sheet("fall", grid)
         yield fall
         yield _topstitch(grid, fall[2])

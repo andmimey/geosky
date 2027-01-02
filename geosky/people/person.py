@@ -345,7 +345,10 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     materials["hands"], materials["nails"] = bpy.data.materials.new("skin_hands"), bpy.data.materials.new("nail")
     hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
     _own(hands.add(body, made, materials["hands"], materials["nails"]), name)
-    if suit:
+    covered = None
+    if isinstance(suit, dict) and suit.get("outfit") not in (None, "none") and not suits.designed(skin_params):
+        materials["suit"], covered = suits.outfit(body, data, suit, skin_params.seed if seed is None else seed)
+    elif suit:
         materials["suit"] = suits.wear(body, data, materials, suits.COLOR if suit is True else suit)
     if shoes:
         for ob in footwear.wear(body, data, shoes):
@@ -358,7 +361,9 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets, made["frames"])
     face._put(body.data, "roots", hair_shapes.under_skin(figure, someone.strands, hair))
     someone.posed = identity, rotations
-    if suit:
+    if covered is not None:
+        someone.covered = covered
+    elif suit:
         cut = suits.Cut(data, suit.get("outfit") if isinstance(suit, dict) else None)
         someone.covered = cut(data["rest"], cut.arm_share) > 0
     if clothes is not None:

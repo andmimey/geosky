@@ -151,3 +151,50 @@ def wear(body, data, materials, color=COLOR):
     me.materials.append(mat)
     me.polygons.foreach_set("material_index", slot)
     return mat
+
+
+def designed(skin):
+    """Keep the original fashion portraits, including their plain suit."""
+    if skin.aging:
+        return False
+    from .fashion import MODELS
+    return any(skin.seed == m["seed"] and skin.melanin == m["skin"]["melanin"] for m in MODELS.values())
+
+
+def outfit(body, data, dyes, seed):
+    """Put a named outfit on its own mesh, keeping the skin's vertex numbering."""
+    import bmesh
+    import bpy
+    from . import face, lod, plain, skin
+
+    pattern = plain.Pattern(data["rest"], data["rest_joints"], data["joint_names"], data["segment"],
+                            lod._triangles(data["quads"]), dyes["outfit"])
+    covered, points, faces, color = pattern.dress(data["verts"], dyes, seed)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.faces.index_update()
+    gone = covered[data["quads"]].all(1)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if gone[f.index]], context="FACES_ONLY")
+    bm.to_mesh(body.data)
+    bm.free()
+
+    me = bpy.data.meshes.new("clothes")
+    me.vertices.add(len(points))
+    me.vertices.foreach_set("co", points.astype(np.float32).ravel())
+    me.loops.add(faces.size)
+    me.loops.foreach_set("vertex_index", faces.ravel())
+    me.polygons.add(len(faces))
+    me.polygons.foreach_set("loop_start", np.arange(0, faces.size, 3, dtype=np.int32))
+    me.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
+    me.update(calc_edges=True)
+    face._put(me, "dye", color)
+    face._put(me, "rest", points)
+    mat = bpy.data.materials.new("clothes")
+    g = skin.G(mat)
+    grain = g.noise(g.attr("rest", "Vector"), 900., 2.)
+    bump = g.node("ShaderNodeBump", ins={"Height": g.mul(grain, .00012), "Strength": .6}).outputs[0]
+    g.out(g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": g.attr("dye", "Vector"), "Roughness": .88,
+          "Specular IOR Level": .25, "Sheen Weight": .12, "Normal": bump}).outputs[0])
+    me.materials.append(mat)
+    face._link(body, "clothes", me, "geosky_clothes")
+    return mat, covered

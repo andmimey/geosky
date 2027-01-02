@@ -76,7 +76,7 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
             twill = 0
         if weave == "sateen":
             fy = n.m("MULTIPLY", fy, 2.)
-        step = 5. if weave == "sateen" else 3.0 if twill else 2.0
+        step = 4. if weave == "denim" else 5. if weave == "sateen" else 3.0 if twill else 2.0
         phase = n.m("FLOORED_MODULO", n.m("ADD" if not twill else "SUBTRACT", fx, fy), step)
         warp = n.m("GREATER_THAN", phase, 0.5)                      # 1 where the warp lies on top
         px = n.m("SINE", n.m("MULTIPLY", n.m("FRACT", x), np.pi))
@@ -85,42 +85,74 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
         down = n.m("MULTIPLY", py, n.m("ADD", 0.6, n.m("MULTIPLY", px, 0.4)))
         height = n.m("ADD", n.m("MULTIPLY", warp, up), n.m("MULTIPLY", n.m("SUBTRACT", 1.0, warp), down))
         over = n.m("ADD", n.m("MULTIPLY", warp, 0.75), 0.25)
-    blotch = n("TexNoise", {"Vector": uv, "Scale": 900.0, "Detail": 2.0}).outputs[0]
-    dirt = n("TexNoise", {"Vector": uv, "Scale": 9.0, "Detail": 4.0}).outputs[0]
-    # seams: cloth lies double for the allowance, and is drawn in along the stitching line itself
+    # Resolve yarns at arm's length, then keep only the larger structures.
+    # Even a close-up material can be seen from a second, distant camera.
+    add = lambda a, b: n.m("ADD", a, b)
+    mul = lambda a, b: n.m("MULTIPLY", a, b)
+    def noise(scale, stretch=1., detail=1.):
+        at = uv if stretch == 1 else n("CombineXYZ", {0: s[0], 1: mul(s[1], stretch)}).outputs[0]
+        return add(-.5, n("TexNoise", {"Vector": at, "Scale": scale, "Detail": detail}).outputs[0])
+    def smooth(v, a, b):
+        return n("MapRange", {0: v, 1: a, 2: b, 3: 1., 4: 0.}, interpolation_type="SMOOTHSTEP").outputs[0]
+    distance = n("CameraData").outputs["View Distance"]
+    yarn = smooth(distance, .32 + .2 * fine, min(1.5, 1850 * pitch + .28) + .22 * fine)
+    fleck = smooth(distance, .65, 2.35)
+    wool = weave in ("plain", "nailhead", "herringbone", "flannel", "worsted")
+    denim = weave == "denim"
+    fiber = noise(1750, .57 if wool else .9, 0.)
+    nap = noise(620, .48 if wool else 1.)
+    tone = add(1., mul(.14, noise(18)))
+    tone = add(tone, mul(fleck, mul(.68 if wool else .32, nap)))
+    tone = add(tone, mul(yarn, mul(.76 if wool else .34, fiber)))
+    tone = add(tone, mul(yarn, mul(.14 if wool else .31, add(over, -.63))))
+    depth = .17 if weave == "flannel" else .32 if wool else .58
+    small = mul(yarn, mul(pitch * relief * depth, height))
+    small = add(small, mul(yarn, mul(.000095 if wool else .000045, fiber)))
+    if rib or denim:
+        slub = mul(fleck, noise(930, .065 if denim else .16))
+        tone = add(tone, mul(.82 if denim else .38, slub))
+        small = add(small, mul(.00012, slub))
     seam = n("Attribute", attribute_name="seam_d").outputs["Fac"]
     hem = n("Attribute", attribute_name="hem_d").outputs["Fac"]
-    smooth = lambda v, a, b: n("MapRange", {0: v, 1: a, 2: b, 3: 1.0, 4: 0.0}, interpolation_type="SMOOTHSTEP").outputs[0]
-    groove = smooth(seam, 0.0001, 0.0013)
-    double = smooth(seam, 0.0060, 0.0110)
-    depth = .012 if weave == "denim" else .021
+    groove = smooth(seam, .0001, .0013)
+    double = smooth(seam, .006, .011)
+    depth = .012 if denim else .021
     turned = smooth(hem, depth - .001, depth + .001)
-    big = n.m("ADD", n.m("MULTIPLY", double, 0.00012), n.m("SUBTRACT", n.m("MULTIPLY", turned, 0.0004), n.m("MULTIPLY", groove, 0.0004)))
-    distance = n("CameraData").outputs["View Distance"]
-    far = n.m("MAXIMUM", fine, smooth(distance, .45, 1.6))
-    small = n.m("MULTIPLY", n.m("MULTIPLY", height, relief * pitch), far)
-    bump = n("Bump", {"Height": n.m("ADD", big, small), "Strength": 1.0, "Distance": 1.0})
-    tone = n.m("ADD", 0.80, n.m("ADD", n.m("MULTIPLY", n.m("SUBTRACT", over, 0.6), n.m("MULTIPLY", far, 0.5)),
-                                n.m("ADD", n.m("MULTIPLY", blotch, 0.22), n.m("MULTIPLY", dirt, 0.16))))
-    tone = n.m("MULTIPLY", tone, n.m("SUBTRACT", 1.0, n.m("MULTIPLY", groove, 0.18)))
+    big = add(mul(double, .00012), add(mul(turned, .0004), mul(groove, -.0004)))
+    # Little dips between needle holes. Break up the turned edge too.
+    edge = smooth(hem, 0., .003)
+    row = smooth(n.m("ABSOLUTE", add(hem, -depth)), 0., .002)
+    near = n.m("MAXIMUM", row, smooth(seam, .001, .004))
+    needle = n.m("SINE", mul(1848., add(s[0], s[1])))
+    big = add(big, mul(.000065, mul(near, mul(fleck, needle))))
+    big = add(big, mul(.00032, mul(edge, noise(190))))
+    tone = mul(tone, add(1., mul(groove, -.18)))
     if stripe:
-        line = n.m("LESS_THAN", n.m("FLOORED_MODULO", s[0], 0.004), 0.0007)
-        tone = n.m("MULTIPLY", tone, n.m("SUBTRACT", 1.0, n.m("MULTIPLY", line, 0.46)))
+        line = n.m("LESS_THAN", n.m("FLOORED_MODULO", s[0], .004), .0007)
+        tone = mul(tone, add(.92, mul(smooth(distance, 1., 3.), add(.08, mul(-.46, line)))))
+    if denim:
+        # A diagonal float remains legible after the individual ends merge.
+        diagonal = n.m("SINE", mul(2 * np.pi / 4, n.m("SUBTRACT", x, y)))
+        twill = mul(fleck, diagonal)
+        tone = add(tone, mul(.21, twill))
+        small = add(small, mul(.000038, twill))
+        fade = n("Attribute", attribute_name="fade").outputs["Fac"]
+        rope = n.m("SINE", add(mul(680., add(s[0], s[1])), mul(6., noise(80))))
+        worn = mul(n.m("MAXIMUM", near, edge), add(.39, mul(.34, mul(smooth(distance, 1.8, 4.), rope))))
+        tone = mul(tone, add(1., add(worn, mul(fade, .92))))
+        color = .78 * np.asarray(color) + .22 * np.mean(color)
     value = n("CombineColor", {0: tone, 1: tone, 2: tone}).outputs[0]
     base = n.mix(1., (*color, 1.), value, "MULTIPLY")
-    if weave == "denim":
-        fade = n("Attribute", attribute_name="fade").outputs["Fac"]
-        gain = n.m("ADD", 1., n.m("MULTIPLY", fade, .85))
-        value = n("CombineColor", {0: gain, 1: gain, 2: gain}).outputs[0]
-        base = n.mix(1., base, value, "MULTIPLY")
-        weft = n.m("MULTIPLY", far, n.m("SUBTRACT", 1., warp))
-        base = n.mix(n.m("MULTIPLY", .11, weft), base, (.72, .68, .59, 1.))
-    if weave == "oxford":
-        # Pair the coloured warp ends over a white filling.
-        white = n.m("MULTIPLY", far, n.m("SUBTRACT", 1., warp))
-        base = n.mix(white, base, (.88, .86, .82, 1.))
-    b = n("BsdfPrincipled", {"Base Color": base, "Roughness": rough, "Sheen Weight": sheen, "Sheen Roughness": 0.4,
-                             "Specular IOR Level": 0.25, "Normal": bump.outputs[0]})
+    if denim or weave == "oxford":
+        # Keep the average amount of undyed filling as the weave fades.
+        white = add(.25 if denim else .5, mul(yarn, n.m("SUBTRACT", .75 if denim else .5, warp)))
+        if not denim:
+            white = add(white, mul(.66, mul(fleck, noise(890, .24))))
+        base = n.mix(mul(.095 if denim else .6, white), base, (.88, .86, .82, 1.))
+    bump = n("Bump", {"Height": add(big, small), "Strength": 1., "Distance": 1.})
+    b = n("BsdfPrincipled", {"Base Color": base, "Roughness": .96 if wool else max(.79, rough),
+                             "Sheen Weight": .38 if weave == "flannel" else .28 if wool else min(sheen, .13), "Sheen Roughness": .78 if wool else .65,
+                             "Specular IOR Level": .055 if wool else .15, "Normal": bump.outputs[0]})
     n("OutputMaterial", {"Surface": b.outputs[0]})
     return n.mat
 
@@ -146,6 +178,16 @@ LOOK.update(
 )
 
 
+def _round(ob, thickness):
+    """Roll the rim made by Solidify, leaving the folds alone."""
+    bevel = ob.modifiers.new("folded edge", "BEVEL")
+    bevel.width = .38 * thickness
+    bevel.segments = 3
+    bevel.limit_method = "ANGLE"
+    bevel.angle_limit = np.radians(65)
+    bevel.use_clamp_overlap = True
+
+
 def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
     """Draw the finished clothes, keeping upper meshes and their thickness in ``surfaces`` if given.
     Move by ``offset`` meters. ``fine`` 1 shows single threads (close-ups only)."""
@@ -155,12 +197,19 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
     detail = close or fine or camera is None or np.linalg.norm(np.array(camera.matrix_world.translation) - d["body_v"].mean(0)) < 4
     quads = d["body_quads"][d["body_skin"][d["body_quads"]].all(axis=1)]
     made, finished, coat = [], {}, None
-    if d.get("jacket", False):
-        from .jacket import Jacket
-        finished = {g: Finished(d, g, rounds=2) for g in ("tee", "trousers")}
-        trim = list(finished["tee"].shirt(detail))
-        tie = (colors or {}).get("shirt", {}).get("tie")
-        coat = Jacket(finished["tee"], finished["trousers"], trim, tie, detail)
+    bottom = (colors or {}).get(str(d.get("trousers_style", "trousers")), (colors or {}).get("trousers", {}))
+    folds = bottom.get("folds", 1.)
+    belt = bottom.get("belt")
+    if str(d.get("tee_style")) == "shirt" and str(d.get("trousers_style")) == "tailored":
+        finished = {g: Finished(d, g, rounds=2, folds=folds) for g in ("tee", "trousers")}
+        shirt, legs = finished["tee"], finished["trousers"]
+        legs.belt = belt is not None
+        if d.get("jacket", False):
+            from .jacket import Jacket
+            tie = (colors or {}).get("shirt", {}).get("tie")
+            # Block the coat on the full shirt tails before tucking them away.
+            coat = Jacket(shirt, legs, list(shirt.shirt(False)), tie, detail)
+        shirt.tuck(legs)
     for g in ("trousers", "tee"):
         if g + "_v" not in d:
             continue
@@ -168,6 +217,8 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
         k = dict(LOOK.get(style, LOOK[g]))
         k.update((colors or {}).get(style, (colors or {}).get(g, {})))
         k.pop("tie", None)
+        k.pop("belt", None)
+        k.pop("folds", None)
         contrast = k.pop("binding", (.04, .05, .09) if style == "tank" else (.82, .81, .79))
         if style in ("tank", "shorts"):
             k.update(rough=.49, sheen=.32, rib=True, pitch=.00043, thick=.00055)
@@ -180,12 +231,15 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
         elif style == "wide":
             k.update(weave="sateen", pitch=.00044, rough=.64, sheen=.34)
         elif style == "trousers":
-            k.update(weave="denim", pitch=.00068, twill=1, thick=.0012, line=(.44, .188, .046))
+            k.update(weave="denim", pitch=.00068, twill=1, thick=.0012, line=(.56, .265, .068))
         elif style == "tailored" and not coat:
-            k.update(rough=.92, sheen=.42, pitch=.00051)
+            k.update(weave="flannel", rough=.92, sheen=.42, pitch=.00051)
+        elif style == "tailored":
+            k.setdefault("weave", "worsted")
         thick, tone = k.pop("thick"), k.pop("line")
-        f = finished.get(g) or Finished(d, g, body=(d["body_v"], quads), rounds=2)
-        show = (coat.show if g == "tee" else coat.legs) if coat else getattr(f, "show", slice(None))
+        f = finished.get(g) or Finished(d, g, body=(d["body_v"], quads), rounds=2, folds=folds)
+        parts = list(f.details(detail))       # double seams mark their wear before the attributes go on
+        show = (coat.show & f.show if g == "tee" else coat.legs) if coat else getattr(f, "show", slice(None))
         ob = mesh(g, f.v, f.tri[show])
         if surfaces is not None and g == "tee":
             surfaces.append((f.v, f.tri[show], thick))
@@ -214,6 +268,7 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
             weft = dict(k, weave="", color=tuple(.32 + .5 * c for c in k["color"]))
             ob.data.materials.append(cloth("weft", fine=fine, **weft))
             sol.material_offset = 1
+        _round(ob, thick)
         edge = ob.modifiers.new("edge", "EDGE_SPLIT"); edge.split_angle = np.radians(70); edge.use_edge_sharp = False       # or the rim's own normals darken the last row of cloth in dots
         curves = bpy.data.curves.new(g + "_thread", "CURVE")
         curves.dimensions = "3D"; curves.bevel_depth = 0.00022; curves.bevel_resolution = 2
@@ -223,9 +278,8 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
         curves.materials.append(thread(g + "_thread", tone))
         t = bpy.data.objects.new(g + "_thread", curves); bpy.context.scene.collection.objects.link(t)
         made += [ob, t]
-        parts = list(f.details(detail))
         if style == "shirt":
-            parts.extend(coat.visible(trim) if coat else f.shirt(detail))
+            parts.extend(coat.visible(f.shirt(detail)) if coat else f.shirt(detail))
         pearl = thread("button", (.82, .84, .85)) if style == "shirt" else None
         copper = thread("copper", (.46, .16, .06), metal=True) if style == "trousers" else None
         tape = thread("binding", contrast) if style in ("tank", "shorts") else None
@@ -246,23 +300,33 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
                 mat = tape
             elif name == "waist button" and style == "trousers":
                 mat = thread("tack", (.36, .33, .29), metal=True)
+            elif name == "belt":
+                mat = thread("leather", belt)
+            elif name == "buckle":
+                mat = thread("buckle", (.46, .43, .37), metal=True)
             elif name == "rivet":
                 mat = copper
             elif name.endswith("button"):
                 mat = pearl or thread("horn", (.042, .032, .026))
             part.data.materials.append(mat)
             thickness = 0.
-            if mat == material or name in ("binding", "rib"):
+            if mat == material or name in ("binding", "rib", "belt"):
                 _, uv = f.patterns.get(id(v), (None, None))
                 uv = f.grain.get(id(v), uv)
                 uv = uv[tri] if uv is not None else v[tri][:, :, ::2]
                 part.data.uv_layers.new(name="pattern").data.foreach_set("uv", uv.astype(np.float32).ravel())
                 for attr in ("seam_d", "hem_d"):
-                    part.data.attributes.new(attr, "FLOAT", "POINT").data.foreach_set("value", np.ones(len(v), np.float32))
+                    values = f.patch_edge.get(id(v)) if attr == "seam_d" else None
+                    values = np.ones(len(v)) if values is None else values
+                    part.data.attributes.new(attr, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
                 rim = part.modifiers.new("turned edge", "SOLIDIFY")
-                thickness = 2 * thick if name in ("stand", "fall") else .001
+                thickness = 2 * thick if name in ("stand", "fall") or name == "belt" else .001
                 rim.thickness = thickness
                 rim.offset = 0.
+                if name in ("stand", "fall", "placket", "sleeve placket", "belt", "leg patch", "rib"):
+                    _round(part, thickness)
+                if id(v) in f.patch_fade:
+                    part.data.attributes.new("fade", "FLOAT", "POINT").data.foreach_set("value", f.patch_fade[id(v)].astype(np.float32))
             if surfaces is not None and g == "tee":
                 surfaces.append((v, tri, thickness))
     if coat:
@@ -289,6 +353,7 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
             if surfaces is not None:
                 surfaces.append((v, tri, rim.thickness))
             rim.offset = 0.0
+            _round(ob, rim.thickness)
             edge = ob.modifiers.new("edge", "EDGE_SPLIT")
             edge.split_angle = np.radians(70)
             edge.use_edge_sharp = False

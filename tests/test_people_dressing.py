@@ -981,3 +981,66 @@ def test_track_binding_and_split(people):
         assert _sizes(list(f.details()), "chest band", 1)[0, 1] == pytest.approx(.044)
         f.chest_band = False
         assert not any(n == "chest band" for n, *_ in f.details())
+
+
+def test_small_folds_run_across_the_shortened_edges():
+    from geosky.people.dressing.finish import Finished, _sheet
+    # Press the right half of a rectangle together along the weft.
+    u, h = np.meshgrid(np.arange(33) * .014, np.arange(25) * .014)
+    _, uv, tri = _sheet("", np.stack([u, h], 2))
+    x, y = uv.T
+    v = np.c_[x - .13 * np.maximum(0., x - .224), y, x * 0]
+    d = dict(tee_v=v, tee_tri=tri, tee_uv=uv, tee_ties=np.empty((0, 2), int),
+             tee_seam=np.empty(0, int), tee_seam_names=np.array([], str),
+             tee_piece_names=["panel"], tee_piece=np.zeros(len(v), int),
+             tee_border=(x == 0) | (y == 0) | (x == x.max()) | (y == y.max()))
+    flat = Finished(d, "tee", rounds=2, folds=0)
+    cloth = Finished(d, "tee", rounds=2)
+    reference = Finished({k.replace("tee_", "panel_"): value for k, value in d.items()}, "panel", rounds=2)
+    assert np.array_equal(flat.v, reference.v) and np.array_equal(flat.tri, reference.tri)
+    assert np.array_equal(flat.v[:, 2], np.zeros(len(flat.v)))
+    assert np.array_equal(flat.v[:, :2], cloth.v[:, :2])
+    z = cloth.v[:, 2]
+    assert .0004 < abs(z).max() < .001
+    assert z[flat.v[:, 0] > .26].std() > 2 * z[flat.v[:, 0] < .16].std()
+    a, b = cloth.tri[:, :2].T
+    dx, dy = abs(flat.v[b] - flat.v[a])[:, :2].T
+    dz = abs(z[b] - z[a])
+    assert dz[dy < 1e-8].mean() > 2 * dz[dx < 1e-8].mean()
+
+
+def test_tuck_follows_the_band_and_leaves_the_cuffs_free(people):
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.finish import Finished
+    person = people["woman"]
+    _, pair = cut(person, ("tailored", "shirt"), .02)
+    d = dict(body_v=person.pose("sew")[0], body_skin=person.skin)
+    for item, g, style in zip(pair, ("trousers", "tee"), ("tailored", "shirt")):
+        a = item.arrays()
+        d.update({g + "_" + k: value for k, value in a.items()})
+        d[g + "_v"], d[g + "_style"] = a["start"], style
+    legs, top = (Finished(d, g, rounds=1) for g in ("trousers", "tee"))
+    before = top.v.copy()
+    top.tuck(legs)
+    torso = np.repeat(top.piece[top.flat_tri[:, 0]] < 2, 4)
+    sleeves = np.unique(top.tri[~torso])
+    assert top.show[~torso].all() and np.array_equal(before[sleeves], top.v[sleeves])
+    assert not top.show.all()
+    assert top.v[top.tri[torso & top.show], 2].min() > legs.v[:, 2].max() - .07
+    assert all(top.outside(v)[tri].any(1).all() for _, v, tri in top.shirt(False))
+    legs.belt = True
+    trim = list(legs.details(False))
+    assert sum(name == "buckle" for name, *_ in trim) == 2
+    assert sum(name == "leg loop" for name, *_ in trim) == 5
+    belt, = [v.reshape(11, -1, 3) for name, v, tri in trim if name == "belt"]
+    height = np.linalg.norm(belt[-1] - belt[0], axis=1)
+    assert .026 < np.median(height) < .034
+    assert np.allclose(height, .030)
+
+
+def test_belt_uses_the_shoe_dye_and_fold_strength_is_for_finishing():
+    from geosky.people.dressing.colors import choose, DYES
+    for outfit in ("formal", "suit"):
+        legs = [choose(outfit, seed, {"shoes": "tan", "folds": 0})[0]["tailored"] for seed in range(12)]
+        assert {leg.get("belt") for leg in legs} == {None, DYES["tan"]}
+        assert all(leg["folds"] == 0 for leg in legs)
