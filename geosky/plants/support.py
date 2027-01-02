@@ -2,6 +2,7 @@
 
     "on": "trees.0"        a tree of the scene, counted from 0 in the order they are placed
     "on": "rocks.0"        a rock
+    "on": "walls.0"        a wall of the scene's ``walls``
     "on": "plants.0"       the same support as an earlier plant
     "on": "ground"         the land, which is also what a plant is on that names nothing
     "on": {"type": "wall", "size": [6, 3.2], "position": [8, 0], "bearing": 180, "window": {"x": 1, "sill": 1, "width": 0.9, "height": 1.3}}
@@ -51,8 +52,8 @@ def check(on, place: int, name: str) -> None:
             raise ValueError(f"{name}.on: a wall has a face of {' or '.join(FACES)}, not {on['face']!r}")
         return
     part, _, index = str(on).partition(".")
-    if part not in ("trees", "rocks", "plants") or not index.isdigit() or (part == "plants" and int(index) >= place):
-        raise ValueError(f"{name}.on: {on!r} is nothing to hold on to; use trees.N, rocks.N, ground, a wall, or plants.N for what an earlier plant is on")
+    if part not in ("trees", "rocks", "walls", "plants") or not index.isdigit() or (part == "plants" and int(index) >= place):
+        raise ValueError(f"{name}.on: {on!r} is nothing to hold on to; use trees.N, rocks.N, walls.N, ground, a wall, or plants.N for what an earlier plant is on")
 
 
 class Boxes:
@@ -582,10 +583,10 @@ def triangles_of(obj) -> tuple[np.ndarray, np.ndarray]:
 
 class Supports:
     """What the plants of one scene hold on to, each made once. ``trees`` are its grown trees as (tree, resolved spec, entry), ``wood``
-    their skeletons as they are shown, ``stones`` its rocks as Blender objects."""
+    their skeletons as they are shown, ``stones`` its rocks as Blender objects, ``walls`` its walls as :class:`Wall`."""
 
-    def __init__(self, trees=(), wood=(), stones=(), ground_at=None):
-        self.trees, self.wood, self.stones, self.ground_at = list(trees), list(wood), list(stones), ground_at
+    def __init__(self, trees=(), wood=(), stones=(), ground_at=None, walls=()):
+        self.trees, self.wood, self.stones, self.ground_at, self.walls = list(trees), list(wood), list(stones), ground_at, list(walls)
         self.ready: dict = {}
         self.given: list = []                                             # the support of each plant so far
 
@@ -596,11 +597,11 @@ class Supports:
             held = wall_from(on, self.ground_at)
         elif on not in (None, "ground"):
             part, index = str(on).split(".")
-            pool = {"trees": self.trees, "rocks": self.stones, "plants": self.given}[part]
+            pool = {"trees": self.trees, "rocks": self.stones, "walls": self.walls, "plants": self.given}[part]
             if int(index) >= len(pool):
                 raise ValueError(f"{name}: there is no {on} in the scene; it has {len(pool)} {part}")
             key = (on, round(thinnest, 4))
-            held = pool[int(index)] if part == "plants" else self.ready.get(key)
+            held = pool[int(index)] if part in ("plants", "walls") else self.ready.get(key)
             if held is None and part == "rocks":
                 held = Triangles(*triangles_of(self.stones[int(index)]), self.ground_at)
             elif held is None and part == "trees":

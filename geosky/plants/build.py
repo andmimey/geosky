@@ -147,10 +147,10 @@ class Standing:
             camera.data.clip_start = min(camera.data.clip_start, max(0.1 * gap, 1e-4))
 
 
-def stand(entries: list[dict], collection, ground_at=None, wood=(), stones=(), obstacles=(), trees=()) -> Standing:
+def stand(entries: list[dict], collection, ground_at=None, wood=(), stones=(), obstacles=(), trees=(), walls=()) -> Standing:
     """Grow the plants of a spec, as :func:`geosky.spec.normalize` lists them, and stand them on the ground or on what they hold on to.
-    ``trees`` are the scene's grown trees as (tree, resolved spec, entry), in the order of ``wood``."""
-    plants, supports = [], Supports(trees, wood, stones, ground_at)
+    ``trees`` are the scene's grown trees as (tree, resolved spec, entry), in the order of ``wood``, and ``walls`` its walls as :class:`geosky.plants.support.Wall`."""
+    plants, supports = [], Supports(trees, wood, stones, ground_at, walls)
     for entry in entries:
         found, on, start, notes = species.resolve(entry), entry.get("on"), entry.get("position"), []
         climbs = getattr(found["module"], "HOLDS_ON", False)

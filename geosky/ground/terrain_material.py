@@ -66,13 +66,14 @@ MIST_HEIGHT = 20.0          # meters over which mist on a valley floor thins to 
 
 
 def ground_material(p, name: str, water_level: float | None = None, haze: dict | None = None, river: bool = False,
-                    rest: bool = False, shore: dict | None = None):
+                    rest: bool = False, shore: dict | None = None, calm: float = 0.0):
     """Material for the land surface. ``p`` is a TerrainParams.
 
     ``river`` turns on gravel, wet edges and damp ground from the river layers. With ``rest`` the
     textures are laid out by the stored resting height, so that they stay on the ground while the ground
     itself rises or sinks from frame to frame. ``shore`` says that the land carries the layer of its height above
     the water around it, and what that shore is made of: ``mud`` and ``pale`` sand, both 0 to 1. ``run`` is how high waves run up it, in meters.
+    ``calm`` from 0 to 1 is for mountains of dry rock seen from kilometers off: blotches of the rock even out, and the gullies fill with pale rubble.
     """
     import bpy
 
@@ -203,6 +204,20 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     relief_fine = g.mix_value(scree_mask, relief_fine, scree_relief)
 
     rock, rock_relief = _bedrock(g, pos, broad, patch, hollow, flow, stone)
+    if calm > 0.0:
+        mean = covers.scaled(stone or ROCK_LIGHT, 0.92)
+        shade = g.step(g.add(g.mul(broad, 0.5), g.mul(g.noise(pos, 1.0 / 210.0, 5.0, 0.6), 0.5)), 0.34, 0.66, 0.74, 1.24)
+        rock = g.mix(calm, rock, g.scale_color(mean, shade))
+        rubble = g.mul(g.step(g.add(flow, g.mul(hollow, 0.35)), 0.16, 0.62), calm)
+        rock = g.mix(g.mul(rubble, 0.65), rock, covers.scaled(stone or ROCK_LIGHT, 1.55))
+        rock_relief = g.mul(rock_relief, 1.0 - 0.45 * calm)
+        # Hard beds crop out as broken ledges, dark with desert varnish, on the faces that are rock and not rubble.
+        beds = g.noise(g.combine(g.mul(east, 0.13), g.mul(north_, 0.13), g.add(height, g.mul(east, 0.11), g.mul(north_, -0.07))), 1.0 / 26.0, 5.0, 0.66)
+        craggy = g.noise(pos, 1.0 / 33.0, 6.0, 0.70)
+        bare = g.mul(g.step(slope, 22.0, 34.0), g.step(g.noise(pos, 1.0 / 260.0, 3.0, 0.55), 0.38, 0.56), g.sub(1.0, g.mul(rubble, 0.8)))
+        ledge = g.mul(g.step(g.add(g.mul(beds, 0.65), g.mul(craggy, 0.35)), 0.49, 0.545), bare)
+        rock = g.mix(g.mul(ledge, 0.75 * calm), rock, g.scale_color(mean, 0.50))
+        rock_relief = g.add(rock_relief, g.mul(ledge, 4.5 * calm), g.mul(craggy, bare, 9.0 * calm))
     if cliffs:
         # By the true height, since the ledges are part of the mesh.
         bedded, steps = _strata(g, g.geometry("Position"), broad, patch, rock, rock_relief)

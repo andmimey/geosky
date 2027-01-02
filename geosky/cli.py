@@ -12,6 +12,7 @@
     geosky presets grass --environment desert   only those that belong to an environment
     geosky environments                     list the environments, what a scene gets that names one, and the presets of each
     geosky params [part]                    list parameters with ranges and meanings
+    geosky advise scene.json                what the picture is likely to give away, read off the spec
     geosky reference                        write docs/reference.md
     geosky skeletons out.png [species ...]  fast growth previews without Blender
     geosky doctor                           check that Blender is found and new enough, and whether the compiled core is in use
@@ -89,6 +90,8 @@ def _brief(report: dict) -> dict:
         return report
     brief = {"name": report["name"], "images": {k: v["path"] for k, v in report["images"].items()},
              "blend": report.get("blend"), "seconds": report["seconds"].get("total"), "notes": report["notes"]}
+    if report.get("advice"):
+        brief["advice"] = report["advice"]
     if "sequence" in report:
         brief["pictures"] = {k: v["pictures"] for k, v in report["images"].items() if "pictures" in v}
         brief["built"] = report["sequence"]["built"]
@@ -188,6 +191,15 @@ def cmd_presets(a) -> int:
             print(f"geosky: {a.part!r} has no presets", file=sys.stderr)
             return 1
     print(json.dumps(out or cat, indent=1))
+    return 0
+
+
+def cmd_advise(a) -> int:
+    """What a spec is likely to give away as a picture, read off the spec alone."""
+    from . import advice, spec as specs
+    with open(a.spec) as f:
+        lines = advice.advise(specs.normalize(json.load(f), os.path.dirname(os.path.abspath(a.spec))))
+    print("\n".join(lines) if lines else "nothing to say: see \"What makes it look real\" in AGENTS.md for what a spec cannot show")
     return 0
 
 
@@ -359,6 +371,8 @@ def cmd_develop(a) -> int:
             if look.endswith(".json"):
                 with open(look) as f:
                     look = json.load(f)
+            elif look.lstrip().startswith("{"):
+                look = json.loads(look)               # a look written out on the command line
             look = looks.resolve(look)
             if a.exposure is not None:
                 look["exposure"] = "meter" if a.exposure == "meter" else float(a.exposure)
@@ -386,6 +400,9 @@ def main(argv=None) -> int:
     from . import environments
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
+    adv = sub.add_parser("advise", help="what a spec is likely to give away as a picture, before anything is built")
+    adv.add_argument("spec")
+    adv.set_defaults(fn=cmd_advise)
     sub.add_parser("looks", help="list the looks for developing a render").set_defaults(fn=cmd_develop)
     dev = sub.add_parser("develop", help="develop a scene-linear EXR into a PNG")
     dev.add_argument("exr")

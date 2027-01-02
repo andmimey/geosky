@@ -35,7 +35,7 @@ def field_pattern(net, position, size, shift):
     thicker and greener, or shorter, thinner and more withered."""
     lifted = net.vec("ADD", net.vec("MULTIPLY", position, (1, 1, 0)), net.join(0.0, 0.0, shift))
     value = net.noise(lifted, net.div(1.0, size), 3.0, 0.55)
-    return net.smooth(value, NOISE_MEAN - 1.7 * NOISE_SPREAD, NOISE_MEAN + 1.7 * NOISE_SPREAD, -1.0, 1.0)
+    return net.smooth(value, NOISE_MEAN - 1.15 * NOISE_SPREAD, NOISE_MEAN + 1.15 * NOISE_SPREAD, -1.0, 1.0)
 
 
 def noise_threshold(share: float) -> float:

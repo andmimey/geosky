@@ -21,8 +21,13 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "plants": [{"species": "saguaro", "age": 130, "position": [-9, 4]},    # neither trees nor grass; written like trees
                  {"species": "ivy", "on": "trees.0", "age": 20}],            # a climber, and what it grows on
       "grass": {"preset": "meadow"},
+      "snow": {"preset": "fresh", "depth": 0.2},   # or "by_season"; see geosky/ground/snow.py
+      "frost": "hoar",                     # white grass in the morning, gone where the sun has reached
+      "paving": {"preset": "setts", "size": [20, 6]},        # hard ground, and walls on it; lists for several
+      "walls": [{"preset": "brick", "size": [12, 2.2], "position": [0, 8], "bearing": 180}],   # a climber can be "on": "walls.0"
+      "floor": {"preset": "beech_wood"},   # the floor of a wood: leaf litter, moss, roots, twigs, bare earth
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
-      "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "rocks": [{"preset": "boulder", "center": [6, -4]}],
       "people": [                          # a person, and a group; see geosky/people/cast.py
         {"look": "woman", "pose": "walk", "position": [3, -6], "look_at": "main"},
         {"count": 12, "area": {"center": [20, 30], "radius": 15}}
@@ -68,7 +73,7 @@ SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 # The look every picture is developed with unless the spec says another, or false for the renderer's own picture.
 DEFAULT_LOOK = "natural"
 
-PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "floor", "snow", "frost", "paving", "walls", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
          "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment", "keep_trees")
 
 
@@ -253,6 +258,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     if out["air"] is not None:
         from .sky import air as air_part
         air_part.resolve(out["air"])                  # a wrong name stops here
+    out["floor"] = part(spec.get("floor"))
+    out["snow"] = part(spec.get("snow"))
+    out["frost"] = part(spec.get("frost"))
+    out["paving"] = [part(e) for e in as_list(spec.get("paving"))]
+    out["walls"] = [part(e) for e in as_list(spec.get("walls"))]
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     if spec.get("people"):

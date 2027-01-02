@@ -1,0 +1,8 @@
+{
+  "name": "desert_range", "seed": 4,
+  "sky": {"sun_elevation": 22, "sun_azimuth": 255, "match_sun": true},
+  "terrain": {"preset": "desert_range"},
+  "grass": {"preset": "desert_tufts"},
+  "cameras": {"location": [0, 0], "eye_height": 1.7, "lens": 35, "look_at": [-300, 4500, 260]},
+  "render": {"resolution": [1500, 940], "exposure": 0.2}
+}
