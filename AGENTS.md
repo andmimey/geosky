@@ -400,9 +400,9 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 | `forest` | `flat` | `wild` | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
 | `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
 | `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
-| `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `wild_saguaro`, `prickly_pear`, `creosote_bush`, `ocotillo`, `umbrella_thorn` | `waterhole` |
+| `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
 | `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
-| `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder`, `common_reed`, `bulrush`, `white_water_lily` | `bog_pool` (added), `pond` |
+| `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
 | `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
 | `ocean` | none | none | none | `sea` (added) |
 | `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
