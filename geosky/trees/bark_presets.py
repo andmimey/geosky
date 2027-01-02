@@ -184,6 +184,16 @@ PRESETS: dict[str, dict] = {
         "skin_color": [0.18, 0.125, 0.09], "skin_color2": [0.14, 0.10, 0.07],
         "shoot_color": [0.12, 0.08, 0.04], "lichen": 0.1,
     },
+    "redwood": {
+        "description": "Thick soft bark of a coast redwood: broad fibrous ridges that run up the trunk for meters, deep dark furrows, red-brown under gray.",
+        "crust": "fibrous",
+        "ridge_width": 0.055, "ridge_length": 1.6, "furrow_depth": 0.045, "furrow_width": 0.45,
+        "wander": 0.55, "irregular": 0.6, "cross_cracks": 0.15, "flakes": 0.2,
+        "crust_color": [0.145, 0.116, 0.095], "crust_color2": [0.092, 0.066, 0.051],
+        "inner_color": [0.080, 0.038, 0.024], "crust_start": 0.03, "crust_full": 0.22,
+        "skin_color": [0.18, 0.125, 0.09], "skin_color2": [0.14, 0.10, 0.07],
+        "shoot_color": [0.12, 0.08, 0.04], "lichen": 0.25,
+    },
     "alder": {
         "description": "Dark bark broken into small blocky plates.",
         "crust": "plated",

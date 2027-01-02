@@ -14,7 +14,7 @@ from time import time as clock
 
 import numpy as np
 
-from . import far, keep as keeping, mesh as tmesh, species as kinds, sprays
+from . import crowded, far, keep as keeping, mesh as tmesh, species as kinds, sprays
 from .leaf_year import Crown, season_at
 from .mesh import MeshParams
 from .params import TreeParams
@@ -27,11 +27,11 @@ def resolve(spec: dict) -> dict:
 
     Returns ``{"params": TreeParams, "mesh": MeshParams, "bark": dict, "foliage": dict, "notes": [...]}``.
     A spec may give ``species`` (a preset name, or the path of a JSON file with a species of your
-    own), ``params`` (growth overrides), ``stages`` (growth overrides from a given age on), ``mesh``,
+    own), ``grown_in`` ("forest" for a tree that came up among others, see crowded.py), ``params`` (growth overrides), ``stages`` (growth overrides from a given age on), ``mesh``,
     ``bark`` and ``foliage`` (overrides or preset names for those parts).
     """
     base = kinds.get(spec.get("species", "generic"))
-    growth = {**base.get("params", {}), **spec.get("params", {})}
+    growth = crowded.apply(spec, base.get("params", {}), _age(spec))
     if spec.get("stages"):
         growth["stages"] = [*growth.get("stages", []), *spec["stages"]]
     params = TreeParams.from_dict(growth)
