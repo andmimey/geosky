@@ -15,6 +15,7 @@ PARTS = {
     "foliage": ("geosky.trees.foliage", "FoliageParams", "PRESETS"),
     "clouds": ("geosky.sky.clouds", "CloudParams", "PRESETS"),
     "terrain": ("geosky.ground.terrain", "TerrainParams", "PRESETS"),
+    "geology": ("geosky.ground.geology", "GeologyParams", "PRESETS"),
     "layout": ("geosky.ground.terrain_layout", "LayoutParams", None),
     "crests": ("geosky.ground.terrain_layout", "CrestParams", None),
     "grass": ("geosky.ground.grass", "GrassParams", "PRESETS"),

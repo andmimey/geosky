@@ -26,6 +26,7 @@ import numpy as np
 
 from .. import cache, environments
 from ..paramset import P, ParamSet
+from . import geology
 from . import terrain_ball as ball
 from . import terrain_erosion as erosion
 from . import terrain_layout as layouts
@@ -75,6 +76,7 @@ class TerrainParams(ParamSet):
     softness: float = P(0.4, 0.0, 1.0, "How much soil creep has rounded the slopes. High gives smooth, wide hills with few gullies, low gives crisp spurs and gullies. Use 0.3 to 0.6 for hills, below 0.1 for mountains.", "erosion")
     talus_angle: float = P(40.0, 15.0, 70.0, "Steepest slope in degrees that stands without sliding. 33 for loose sand or scree, 40 for soil, 50 to 60 for solid rock faces.", "erosion")
     crags: float = P(0.5, 0.0, 1.0, "Broken rock on faces steeper than about rock_slope: buttresses, gullies and level bands. 0 leaves steep slopes smooth.", "erosion")
+    geology: dict | None = P(None, doc="Rock with beds and joints, a name such as limestone or a dict of the keys that `geosky params geology` lists. Hard beds stand as cliffs, soft ones lie back as ledges, loose stone gathers below, and plants, brush and snow follow them; the color of the rock comes from the beds. For hills, mountains, lake and coast, and for land with a layout.", group="erosion")
     cliff_bands: bool = P(False, doc="Break the steep faces above a river into cliffs and ledges along tilted, folded beds of rock, and gather fans of loose blocks below the gullies. Toward the summits the beds fade into shattered rock. The height of the land changes with it, by tens of meters on a high face. Needs river_width and view_width.", group="erosion")
     snowfields: bool = P(False, doc="Lay the snow on the peaks at the head of a valley where wind and avalanches leave it: deep in gullies and basins and on ledges, in drifts that hang over behind the crests, and blown off the ribs between them. The rock there is worn smoother, so that only a few bands still cross the faces. Made for peaks of 1 to 2 km. Needs cliff_bands and snow_line; the wind blows along wind_direction.", group="erosion")
     rockfalls: list = P([], doc="Places on the sides of a valley where the rock has come down and lies in a fan of blocks below its scar. Four numbers in meters for each: how far to the right of the stage it is (to the left below 0) and how far ahead, as seen along view_direction, and its half width across the view and half length along it. [436, 1110, 96, 141] is a scar some 200 m wide. Needs cliff_bands.", group="erosion")
@@ -186,6 +188,14 @@ PRESETS: dict[str, dict] = {
         "talus_angle": 52.0, "dryness": 0.45, "heath": 0.5, "scrub": 0.5, "bare_soil": 0.25,
         "rock_slope": 36.0, "scree": 0.8, "snow_line": 500.0, "micro_relief": 0.10, "visibility": 60.0,
     },
+    "layered_mountains": {
+        "description": "Mountains of bedded limestone: the same tilted beds run through every wall as cliffs and ledges, with brush where soil lies and scree below.",
+        "environments": ["mountain"],
+        "landform": "mountains", "size": 4000.0, "relief": 1300.0, "feature_size": 2500.0, "roughness": 0.5,
+        "ridge_sharpness": 0.6, "valley": 0.8, "erosion": 0.8, "softness": 0.06, "valley_fill": 0.3, "crags": 0.5,
+        "talus_angle": 52.0, "geology": {"preset": "limestone", "soil_slope": 44.0}, "dryness": 0.45, "heath": 0.8, "scrub": 0.9, "bare_soil": 0.2,
+        "rock_slope": 42.0, "scree": 0.8, "snow_line": 700.0, "micro_relief": 0.08, "visibility": 120.0,
+    },
     "river_valley": {
         "description": "A mountain valley cut by a river, seen from a shoulder of its side: high peaks at its head, side gullies and scree, forest below, and a river winding between gravel bars. Step age from 0 to 1 to see it being cut.",
         "environments": ["mountain", "forest"],
@@ -283,7 +293,11 @@ def resolve(spec: dict) -> TerrainParams:
         raise ValueError(f"Unknown terrain preset {name!r}. Known: {sorted(PRESETS)}")
     merged = environments.values(PRESETS[name])
     merged.update(values)
+    if isinstance(merged.get("geology"), str):
+        merged["geology"] = {"preset": merged["geology"]}
     p = TerrainParams.from_dict(merged)
+    if p.geology is not None:
+        geology.resolve(p.geology)                    # a wrong name or key stops here
     if any(len(place) != 4 for place in p.rockfalls):
         raise ValueError(f"Each place in rockfalls needs four numbers, got {p.rockfalls}")
     if p.near_trees is not None and (missing := {"height", "pitch", "lens"} - set(p.near_trees)):
@@ -341,6 +355,15 @@ def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Ter
         water -= ground
     elif p.water_level is not None:
         water = p.water_level
+    beds = _beds_of(p, seed)
+    if beds is not None:
+        rng = np.random.default_rng([seed & 0xFFFFFFFF, 61])
+        for n, grid in enumerate(grids):
+            geology.cut(beds, grid, 0.0, rng, sea=water)
+            if n:
+                match_parent(grid, grids[n - 1])
+                geology.steepness(grid)
+            _flow_layer(grid, p)
     river = None
     if p.river_width > 0.0 and p.landform in ("hills", "mountains"):
         river = _find_river(grids, p, seed)
@@ -361,6 +384,19 @@ def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Ter
     return land
 
 
+def _beds_of(p: TerrainParams, seed: int) -> geology.Beds | None:
+    """The beds of rock of this land, or None when it has none."""
+    if not geology.applies(p):
+        return None
+    return geology.Beds(geology.resolve(p.geology), seed)
+
+
+def _rock_cover(beds: geology.Beds, grids, x, y, z, layers: dict, cell) -> dict:
+    """What the beds say of the ground at each point of the mesh."""
+    rock, fallen = (view.sample_nested(grids, x, y, k) for k in ("rock", "fallen"))
+    return geology.cover(beds, x, y, z, 90.0 * layers["slope"], np.clip(rock, 0.0, 1.0), fallen, layers["hollow"], cell)
+
+
 #: Parameters that do not change the shape of a layout's land, by group or by name.
 NOT_SHAPE = {"air", "dryness", "heath", "scrub", "forest", "tree_line", "bare_soil", "scree", "boulders", "sand", "beach", "shingle", "soil_color", "stone_color",
              "rock_color", "sand_color", "snow_line", "surface_grain", "waves", "water_clarity", "water_silt", "white_water"}
@@ -376,8 +412,8 @@ def _layout_file(p: TerrainParams, seed: int) -> str:
     asked = {f.name: getattr(p, f.name) for f in fields(p) if f.name not in NOT_SHAPE and f.metadata.get("group") not in NOT_SHAPE}
     mark = hashlib.sha1(json.dumps([seed, asked], sort_keys=True, default=float).encode())
     here = os.path.dirname(os.path.abspath(__file__))
-    for name in ("layout", "erosion", "noise", "shape", "view", "mesh", "covers"):
-        with open(os.path.join(here, f"terrain_{name}.py"), "rb") as f:
+    for name in ("terrain_layout", "terrain_erosion", "terrain_noise", "terrain_shape", "terrain_view", "terrain_mesh", "terrain_covers", "geology"):
+        with open(os.path.join(here, f"{name}.py"), "rb") as f:
             mark.update(f.read().replace(b"\r\n", b"\n"))
     return os.path.join(cache.folder("land"), f"land_{mark.hexdigest()[:14]}.npz")
 
@@ -392,7 +428,7 @@ def _laid_out(p: TerrainParams, seed: int) -> Terrain:
     kept = cache.load(path)
     if kept is None:
         cache.before_work("the land of this layout")
-        grids = layouts.grids(own, plan, seed)
+        grids = layouts.grids(own, plan, seed, _beds_of(own, seed))
         for grid in grids:
             _flow_layer(grid, own)
         made = _finish(grids, own, seed, None, p.water_level, crag_height=lambda x, y: view.sample_nested(grids, x, y))
@@ -408,7 +444,7 @@ def _laid_out(p: TerrainParams, seed: int) -> Terrain:
 def _packed(land: Terrain) -> tuple[dict, dict]:
     """Finished land as plain arrays: heights and layers of its mesh."""
     def small(name, values):
-        return values.astype(np.float32 if name == "rest" else np.float16)
+        return values.astype(np.float32 if name in ("rest", "level") else np.float16)
 
     if "fan" in land.surface:
         count = land.surface["fan"].x.size
@@ -618,6 +654,7 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
     levels = []
     base_cell = p.size / (p.resolution - 1)
     masks = [crag_mask(g, p) for g in grids] if crag_height is not None and p.crags > 0.0 else None
+    beds = _beds_of(p, seed)
     dips = [Grid(g.x0, g.y0, g.cell, _hollow(g)) for g in grids] if drawn else None
     for (x0, y0, cell, nx, ny), hole in zip(plans, holes):
         grid = Grid(x0, y0, cell, np.zeros((ny, nx), np.float32))
@@ -627,6 +664,8 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
         if masks is not None:
             mask = np.clip(_height_from([Grid(g.x0, g.y0, g.cell, m) for g, m in zip(grids, masks)], xs, ys), 0.0, None)
             grid.z = grid.z + mask * crag_relief(x, y, crag_height(x, y), p, seed, max(3.0 * cell, 1.0), 260.0)
+        if beds is not None:
+            grid.z = geology.refine(beds, x, y, grid.z, cell, *(view.sample_nested(grids, x, y, k) for k in ("rock", "fallen", "steep")))
         own = {}
         if drawn:
             add, own = draw(x, y, cell, p, seed)
@@ -638,6 +677,8 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
         if drawn:
             # Only the hollows of the wide land: the finest squares are too narrow to measure them, which would show where they end.
             found["hollow"] = np.clip(_height_from(dips, xs, ys), -1.0, 1.0).astype(np.float32)
+        if beds is not None:
+            extra = {**_rock_cover(beds, grids, x, y, grid.z, found, grid.cell), **extra}
         grid.layers = {**found, **cover_layers(p.cover, x, y, 90.0 * found["slope"], found["flow"], found["hollow"], seed), **extra}
         if wet is not None:
             grid.layers["wet"] = wet
@@ -747,6 +788,8 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     stage = np.array([p.stage_x]), np.array([p.stage_y])
     datum = float(draw(*stage, 0.01, p, seed)[0][0]) if p.landform in DRAWN else 0.0
 
+    beds = _beds_of(p, seed)
+
     def ground(x, y, cell, kept: dict):
         z = view.sample_nested(grids, x, y)
         if masks is not None:
@@ -754,6 +797,8 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
                 kept["rest"] = crag_height(x, y)
                 kept["crags"] = crag_relief(x, y, kept["rest"], p, seed, np.maximum(3.0 * cell, 1.0), 260.0)
             z = z + np.clip(view.sample_nested(grids, x, y, "crags"), 0.0, None) * kept["crags"]
+        if beds is not None:
+            z = geology.refine(beds, x, y, z, cell, *(view.sample_nested(grids, x, y, k) for k in ("rock", "fallen", "steep")))
         own = {}
         if p.landform in DRAWN:
             add, own = draw(x, y, cell, p, seed)
@@ -786,6 +831,8 @@ def _fan_surface(grids, p, seed, river, water, crag_height, memo):
               "flow": np.clip(view.sample_nested(grids, fan.x, fan.y, "flow"), 0.0, 1.0),
               "hollow": view.sample_nested(grids, fan.x, fan.y, "hollow"), **extra}
     layers = {**cover_layers(p.cover, fan.x, fan.y, 90.0 * layers["slope"], layers["flow"], layers["hollow"], seed), **layers}
+    if beds is not None:
+        layers.update(_rock_cover(beds, grids, fan.x, fan.y, z, layers, fan.cell))
     if "rest" in kept:
         layers["rest"] = kept["rest"]
     z = bumps(fan.x, fan.y, fan.cell, z, wet, kept).astype(np.float32)
@@ -1023,6 +1070,11 @@ def _advice(p: TerrainParams, terrain: Terrain, haze) -> list[str]:
     for name, asked in (("snowfields", p.snowfields), ("rockfalls", p.rockfalls), ("split_rock", p.split_rock != "none")):
         if asked and not cliffs:
             notes.append(f"{name} needs cliff_bands, river_width and view_width, so it had no effect.")
+    if p.geology is not None and not geology.applies(p):
+        notes.append(f"geology needs hills, mountains, lake, coast or a layout, so it had no effect on the landform {p.landform}.")
+    cell = p.size / max(p.resolution - 1, 1)
+    if geology.applies(p) and p.view_width <= 0.0 and cell > 0.2 * geology.resolve(p.geology).thickness[0]:
+        notes.append(f"Cells of {cell:.1f} m are too coarse for the ledges of this geology, so they are only painted. Set view_width, which makes the mesh fine before the camera, or raise resolution.")
     if p.snowfields and p.snow_line is None:
         notes.append("snowfields needs a snow_line, so it had no effect.")
     if p.near_trees is not None and (terrain.river is None or p.view_width <= 0.0 or p.world_radius is not None):

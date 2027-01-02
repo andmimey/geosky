@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 
+from . import geology
 from . import terrain_covers as covers
 from .terrain_nodes import Graph
 
@@ -29,7 +30,13 @@ ABOVE = "geosky_above"      # height in meters above the river's water
 REST = "geosky_rest"        # height the textures are laid out by, for land whose height changes with age
 SHORE = "geosky_shore"      # height in meters above the nearest pond, lake or sea and the reach of its waves
 DRY = "geosky_dry"          # 0 in and beside that water, 1 where grass can grow
-GROUND_LAYERS = {"slope": SLOPE, "flow": FLOW, "hollow": HOLLOW, "talus": TALUS, "bedding": BEDDING, "gravel": GRAVEL, "damp": DAMP, "above": ABOVE,
+STONE = "geosky_stone"      # with geology: share of the ground without soil
+FACE = "geosky_face"        # with geology: 1 on standing rock, 0 on loose stone
+LEVEL = "geosky_level"      # with geology: place in the pile of beds, in meters
+COARSE = "geosky_coarse"    # with geology: 1 where the mesh is too coarse for blocks and thin beds
+BEDS = ("geosky_bed_r", "geosky_bed_g", "geosky_bed_b")     # with geology: color of the bed
+GROUND_LAYERS = {"stone": STONE, "face": FACE, "level": LEVEL, "coarse": COARSE, "bed_r": BEDS[0], "bed_g": BEDS[1], "bed_b": BEDS[2],
+                 "slope": SLOPE, "flow": FLOW, "hollow": HOLLOW, "talus": TALUS, "bedding": BEDDING, "gravel": GRAVEL, "damp": DAMP, "above": ABOVE,
                  "peaks": PEAKS, "catch": CATCH, "scar": SCAR, "split": SPLIT, "rest": REST, "shore": SHORE, "dry": DRY, "wash": covers.WASH, "stony": covers.STONY, "moist": covers.MOIST, "raised": covers.RAISED}
 # On the water surface:
 DEPTH = "geosky_depth"      # water depth in meters
@@ -92,6 +99,7 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     hollow = g.attribute(HOLLOW)
     damp = g.attribute(DAMP) if river else 0.0
     cliffs = river and p.cliff_bands
+    beds = geology.applies(p)
     falls, split = cliffs and bool(p.rockfalls), cliffs and p.split_rock != "none"
 
     # Shared noises, from field-sized patches down to grain.
@@ -184,15 +192,25 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     if cliffs:
         debris = g.mul(g.attribute(TALUS), g.step(slope, 44.0, 25.0))
         scree_mask = g.math("MAXIMUM", scree_mask, debris)
+    if beds:
+        # Where soil lies has been worked out from the beds; the shader only frays the edge.
+        fray = g.add(g.mul(g.sub(patch, 0.5), 0.55), g.mul(g.sub(ledges, 0.5), 0.50), g.mul(g.sub(tuft, 0.5), 0.25))
+        scree_mask = g.step(g.add(g.attribute(STONE), fray), 0.36, 0.64)
+        if shore is not None:
+            scree_mask = g.mul(scree_mask, g.step(above, -0.25, 0.35, 0.2, 1.0))
     large, _, _ = g.split(g.voronoi(pos, 1.7, output="Color"))
     small, _, _ = g.split(g.voronoi(pos, 7.0, output="Color"))
     # Slides of different age and stone size lie side by side, drawn out down the slope.
     slides = g.noise(g.vector("MULTIPLY", pos, (1.0, 1.0, 0.25)), 1.0 / 17.0, 5.0, 0.66, distortion=0.3)
     age = g.add(g.mul(g.sub(slides, 0.5), 2.0), g.mul(g.sub(ledges, 0.5), 1.1), g.mul(hollow, -0.10))
     stone = p.rock_color or (covers.DESERT_ROCK if p.cover == "desert" else None)
+    if beds:
+        stone = p.rock_color or geology.mean_color(geology.resolve(p.geology))
     scree_dark, scree_light = (SCREE_DARK, SCREE_LIGHT) if stone is None else (covers.scaled(stone, 0.62), covers.scaled(stone, 1.42))
     scree = g.mix(g.add(g.mul(large, 0.35), g.mul(small, 0.35), 0.10, age), g.scale_color(scree_dark, 0.75), scree_light)
     scree_relief = g.add(g.mul(g.voronoi(pos, 1.7), -0.30), g.mul(g.voronoi(pos, 7.0), -0.08))
+    if beds:
+        scree = g.mix(0.35, scree, g.scale_color(g.combine(*(g.attribute(k) for k in BEDS)), g.step(slides, 0.3, 0.7, 0.8, 1.35)))
     if cliffs:
         blocks = g.voronoi(pos, 0.47)
         scree = g.scale_color(scree, g.step(g.add(slides, g.mul(blocks, 0.18)), 0.44, 0.72, 1.0, 0.52))
@@ -204,6 +222,8 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     relief_fine = g.mix_value(scree_mask, relief_fine, scree_relief)
 
     rock, rock_relief = _bedrock(g, pos, broad, patch, hollow, flow, stone)
+    if beds:
+        rock, rock_relief, courses = _beds(g, pos, distance)
     if calm > 0.0:
         mean = covers.scaled(stone or ROCK_LIGHT, 0.92)
         shade = g.step(g.add(g.mul(broad, 0.5), g.mul(g.noise(pos, 1.0 / 210.0, 5.0, 0.6), 0.5)), 0.34, 0.66, 0.74, 1.24)
@@ -236,6 +256,8 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
     if len(light) > 1:
         rock = g.scale_color(rock, g.add(*light))
     rock_mask = g.step(steep, p.rock_slope - 1.5, p.rock_slope + 2.5)
+    if beds:
+        rock_mask = g.mul(g.step(g.add(g.attribute(FACE), g.mul(fray, 0.8)), 0.36, 0.64), scree_mask)
     if falls:
         rock_mask = g.math("MAXIMUM", rock_mask, g.step(g.attribute(SCAR), 0.12, 0.55))
     color = g.mix(rock_mask, color, rock)
@@ -253,6 +275,9 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         lying = g.add(height, g.mul(g.sub(broad, 0.5), 2.0 * span), g.mul(g.sub(ledges, 0.5), 2.4 * span),
                       g.mul(g.sub(patch, 0.5), 0.8 * span), g.mul(hollow, 0.45 * span), g.mul(north, 0.9 * span))
         holds = g.add(slope, g.mul(g.sub(patch, 0.5), 22.0), g.mul(g.sub(ledges, 0.5), 30.0), g.mul(hollow, -12.0))
+        if beds:
+            # Far off a mesh no longer shows single ledges: snow lies on the soft beds and slides off the hard ones between them.
+            holds = g.add(holds, g.mul(g.sub(courses, 0.5), 95.0, g.math("MAXIMUM", g.step(distance, 600.0, 2500.0), g.attribute(COARSE))))
         snow_mask = g.mul(g.step(lying, p.snow_line - 0.06 * span, p.snow_line + 0.10 * span),
                           g.step(holds, 54.0, 47.0))
         if cliffs and p.snowfields:
@@ -498,6 +523,30 @@ def _strata(g: Graph, pos, broad, patch, rock, relief):
     block = g.mul(solid, ledge)
     stone = g.scale_color(rock, g.add(0.46, g.mul(solid, 0.29), g.mul(block, 0.43)))
     return stone, g.add(g.mul(relief, 0.38), g.mul(solid, 1.05), g.mul(block, 1.65))
+
+
+def _beds(g: Graph, pos, distance):
+    """Standing rock in the color of its bed: cracks and chutes that run down the faces and, where the mesh cannot carry them (far off, or
+    everywhere on a coarse mesh), the joints and the beds one size larger, without which walls look like wax. Returns color, relief, and the pattern of the thin beds."""
+    x, y, z = g.split(pos)
+    level = g.attribute(LEVEL)
+    crack = g.noise(g.combine(x, y, g.mul(z, 0.28)), 1.0 / 5.5, 7.0, 0.70, distortion=0.35)
+    grain = g.noise(pos, 1.0 / 1.3, 5.0, 0.68)
+    joints = g.noise(g.combine(x, y, g.mul(z, 0.22)), 1.0 / 46.0, 6.0, 0.66, distortion=0.5)
+    courses = g.noise(g.combine(g.mul(x, 0.06), g.mul(y, 0.06), level), 1.0 / 17.0, 4.0, 0.62, distortion=0.25)
+    thin = g.noise(g.combine(g.mul(x, 0.008), g.mul(y, 0.008), level), 1.0 / 7.0, 3.0, 0.6)
+    stain = g.noise(g.combine(x, y, g.mul(z, 0.4)), 1.0 / 130.0, 4.0, 0.6)
+    wide = g.math("MAXIMUM", g.step(distance, 900.0, 3500.0), g.attribute(COARSE))
+    upright = g.combine(x, y, g.mul(z, 0.30))
+    chute = g.step(g.math("ABSOLUTE", g.sub(g.noise(upright, 1.0 / 24.0, 6.0, 0.64, distortion=0.4), 0.5)), 0.0, 0.055)
+    masses = g.noise(upright, 1.0 / 75.0, 5.0, 0.62, distortion=0.5)
+    banks = g.noise(g.combine(g.mul(x, 0.10), g.mul(y, 0.10), level), 1.0 / 60.0, 3.0, 0.6, distortion=0.3)
+    tone = g.mul(g.step(crack, 0.33, 0.66, 0.52, 1.40, smooth=False), g.step(grain, 0.3, 0.7, 0.80, 1.20, smooth=False))
+    far = g.mul(g.step(joints, 0.34, 0.64, 0.66, 1.26, smooth=False), g.step(courses, 0.34, 0.66, 0.78, 1.20, smooth=False))
+    tone = g.mul(tone, g.mix_value(wide, 1.0, far), g.step(thin, 0.32, 0.68, 0.80, 1.20, smooth=False), g.step(stain, 0.32, 0.68, 0.76, 1.24, smooth=False),
+                 g.step(chute, 0.0, 1.0, 0.62, 1.06))
+    relief = g.add(g.mul(crack, 3.8), g.mul(grain, 1.0), g.mul(chute, 1.6), g.mul(wide, g.add(g.mul(joints, 30.0), g.mul(courses, 10.0), g.mul(masses, 14.0), g.mul(banks, 26.0))))
+    return g.scale_color(g.combine(*(g.attribute(k) for k in BEDS)), tone), relief, courses
 
 
 def _bedrock(g: Graph, pos, broad, patch, hollow, flow, stone=None):

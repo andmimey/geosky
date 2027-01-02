@@ -325,10 +325,12 @@ def _outline_on(grid: Grid, p: LayoutParams, seed: int, stage) -> np.ndarray:
     return coarse.z if skip == 1 else sample_axes(coarse, *grid.axes()).astype(np.float32)
 
 
-def grids(p, layout: LayoutParams, seed: int, shape_rock=None) -> list[Grid]:
+def grids(p, layout: LayoutParams, seed: int, beds=None) -> list[Grid]:
     """Nested grids of the finished land, widest first, from the outline by the tool's own erosion. ``p`` are the parameters of the terrain.
 
-    ``shape_rock(x, y, z, grid, rng)`` may cut beds of rock into the steep ground between the rivers and the landslides."""
+    ``beds`` (:class:`geosky.ground.geology.Beds`) are cut into the steep ground once the rivers have done their work."""
+    from . import geology
+
     s, stage = scale_of(layout), (p.stage_x, p.stage_y)
     sea = layout.water if layout.lakes or layout.islands else None
     low = layout.water if sea is not None else layout.floor
@@ -359,9 +361,10 @@ def grids(p, layout: LayoutParams, seed: int, shape_rock=None) -> list[Grid]:
                 lost = erosion.blur(z - cut, spread) if spread > 0.5 else 0.0
                 cut = np.where(want > low, cut + 0.9 * lost * smoothstep(0.0, 80.0 * s, want - low), cut)
                 z = (cut + (z - cut) * calm).astype(np.float32)
-        if shape_rock is not None:
-            z = shape_rock(x, y, z, grid, rng, calm)
-        grid.z = flood(z, x, y, layout, seed)
+        grid.z = z
+        if beds is not None:
+            geology.cut(beds, grid, calm, rng, sea=None if sea is None else sea - 0.5)
+        grid.z = flood(grid.z, x, y, layout, seed)
         if out:
             match_parent(grid, out[-1])
         out.append(grid)
@@ -371,5 +374,7 @@ def grids(p, layout: LayoutParams, seed: int, shape_rock=None) -> list[Grid]:
             grid.z = raise_island(grid.z, *grid.mesh_axes(), island, layout.water, seed)
     for grid, calm in zip(out, quiet):
         # where rock may break into crags: not on the bed of a lake, where it would grow out of the water, and not on a shelf
+        if beds is not None:
+            geology.steepness(grid)
         grid.layers["bare"] = ((1.0 - calm) * (1.0 if sea is None else smoothstep(1.0, 9.0, grid.z - sea))).astype(np.float32)
     return out

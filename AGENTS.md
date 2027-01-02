@@ -249,8 +249,34 @@ wall on the left that falls to the lake, a peak between two slopes), give `terra
 - A `shelf` is where somebody stands who looks out over a valley: even ground, an edge, a steep slope below it.
 - The same rivers, creep and landslides work on it as on other land (`erosion`, `softness`, `talus_angle`, `crags`). `size` is the width of the
   finest part, which lies in front of the camera when `view_width` is set; set that a few degrees wider than the lens sees.
-- It takes 3 s at a `resolution` of 513, 20 s at 1025 and 2 minutes at 2049, once: the land is kept in the cache (`GEOSKY_CACHE`), and colors,
+- It takes about 3 s at a `resolution` of 513, 7 s at 1025 and 30 s at 2049, half as much again with `geology`, and 3.4 GB of memory at 2049.
+  That is paid once: the land is kept in the cache (`GEOSKY_CACHE`), and colors,
   snow and air can change without it being made again.
+
+### Rock with beds
+
+Steep ground made of noise looks like a crumpled curtain. `terrain.geology` gives a range one pile of hard and soft beds and
+one set of joints, and the land, its colors and what grows on it all follow from them:
+
+    "terrain": {"preset": "mountains", "geology": "limestone"}
+    "terrain": {"preset": "mountains", "geology": {"preset": "sandstone", "dip": 3, "thickness": [10, 60]}}
+    "terrain": {"preset": "layered_mountains"}                          limestone, with brush on its ledges
+
+Hard beds stand as cliffs, soft ones lie back as ledges, the same bed comes back on the next mountain, chimneys run down the joints,
+broken stone gathers below. Presets: `limestone`, `sandstone`, `schist` (steep slabs), `granite` (no beds, great split faces), `gray_alps` (pale
+peaks over wooded slopes). It works on `hills`, `mountains`, `lake` and `coast` and on land with a `layout`.
+
+| You see | Change |
+| --- | --- |
+| Lines on a wall that run the wrong way | `dip` and `dip_toward`: a wall that runs along that bearing shows the tilt |
+| Everything is rock, nothing grows | `soil_slope` up (46 brush on dry mountains, 60 to 70 wet wooded ones), `bare_above` to the height where the rock begins |
+| Steps like a stair | `contrast` down to 4, `thickness` with a wider span |
+| Rock too pale in the sun | `colors`; 0.10 to 0.14 is sunlit gray rock, 0.2 is already a pale limestone |
+| No snow on the ledges | `snow_line` lower; snow lies on the soft beds and leaves the hard ones bare |
+
+Ledges need a fine mesh: set `view_width` (or a `layout`), or raise `resolution`; on coarser cells the beds are painted, and the build says so.
+Look at such walls from 150 m and more. The land is a height field, so a face close to the camera comes out soft and has no overhangs; put
+`rocks` there. It adds about 2 s to the making of the land at a `resolution` of 513, 4 s at 1025 and 16 s at 2049. Without `geology` a terrain is what it was before.
 
 ### Air
 
@@ -310,10 +336,11 @@ banks. `air.banks` is a list of them; each is a word or a dict:
   dark edge stands before white, and lay a `veil` in front of something dark.
 - Banks alone leave the painted haze of the land on and wear the same haze. With a preset or a `visibility` beside them the
   air is a medium, the painted haze goes off, and banks and air are both traced. Haze is painted or traced, never both.
-- **What it costs.** The grids are worked out on the processor while the scene is built, 5 to 40 s and up to 2 GB of memory for
+- **What it costs.** The grids are worked out on the processor while the scene is built, 1 to 30 s and about 1 GB of memory for
   land 12 km deep, and kept as files like those of clouds: a second build with the same land, banks and camera reads them. Another camera
   means other grids, because voxels are fine where the camera is near. So settle the camera first, and look at banks in a draft with
-  `"detail": 0.4`. A picture takes about twice as long to render as without them.
+  `"detail": 0.4`. A picture takes longer to render: a wide view with five banks took four times as long
+  as the same view without them.
 - To render on a machine whose processor is not yours to load, set `GEOSKY_CACHE` to a folder, build there without pictures
   (`geosky build scene.json --no-render`), bring the folder over, and set `GEOSKY_CACHE_ONLY=1` on the other machine: it then
   stops with the name of what is missing, where it would otherwise work it out again. This holds for clouds too.
