@@ -256,6 +256,39 @@ the painted haze off, on the land and in the clouds, so that distance is not cou
   a low sun far less arrives, and fog under a low sun is dim and gray. That is what fog is.
 - Mist and fog want more samples than clear air: 128 and up before the air is smooth.
 
+#### Mist with a shape
+
+The slabs above are the same from one end of the land to the other. After rain, or on a cold morning, mist comes in
+banks. `air.banks` is a list of them; each is a word or a dict:
+
+    "air": {"banks": ["slopes"]}                             low cloud after rain: level shreds on the hillsides
+    "air": {"banks": ["valley", {"place": "gullies"}]}       a white valley floor, and mist in the side valleys
+    "air": {"banks": [{"seen": [[0.1, 0.5], [0.4, 0.55]], "wide": 250}]}         one bank where the picture needs it
+    "air": {"preset": "haze", "banks": [{"preset": "valley", "deep": 40}]}       mist in the even air of a hazy morning
+
+| Key | What it does |
+| --- | --- |
+| `place` | `valley`, `slopes` or `gullies`: found from the land itself |
+| `seen` | the line of one bank as points of the picture, [across, down] in shares from the upper left; it lies on the land that shows there, or at a third number in meters from the camera |
+| `along` | the same line as [x, y] or [x, y, z] in meters |
+| `wide`, `deep`, `tall` | meters across its line, above the ground, and up and down the slope from the line. A wood stands out of a bank less deep than its trees are tall |
+| `density` | 0.05 a veil, 0.25 hides what stands a few hundred meters behind, 0.8 white and solid |
+| `torn` | 0 one soft body, 0.5 holes and billows, 1 shreds |
+| `cover`, `between` | share of the slopes that carries mist, and how high on them, from valley floor 0 to summit 1 |
+
+- Real low cloud is a few thick banks and many thin ones. Give two or three dense ones behind a crest or a wood, so that a
+  dark edge stands before white, and lay a `veil` in front of something dark.
+- Banks alone leave the painted haze of the land on and wear the same haze. With a preset or a `visibility` beside them the
+  air is a medium, the painted haze goes off, and banks and air are both traced. Haze is painted or traced, never both.
+- **What it costs.** The grids are worked out on the processor while the scene is built, 5 to 40 s and up to 2 GB of memory for
+  land 12 km deep, and kept as files like those of clouds: a second build with the same land, banks and camera reads them. Another camera
+  means other grids, because voxels are fine where the camera is near. So settle the camera first, and look at banks in a draft with
+  `"detail": 0.4`. A picture takes about twice as long to render as without them.
+- To render on a machine whose processor is not yours to load, set `GEOSKY_CACHE` to a folder, build there without pictures
+  (`geosky build scene.json --no-render`), bring the folder over, and set `GEOSKY_CACHE_ONLY=1` on the other machine: it then
+  stops with the name of what is missing, where it would otherwise work it out again. This holds for clouds too.
+- To let mist drift through a film, raise `shift` by a few meters from picture to picture; every picture needs its own grids.
+
 ### A sheet of cloud
 
 `altostratus` is a stack of thin soft veils, drawn into threads by the wind, that a camera can stand above, below or

@@ -24,6 +24,7 @@ PARTS = {
     "frost": ("geosky.ground.frost", "FrostParams", "PRESETS"),
     "water": ("geosky.water.body", "WaterParams", "PRESETS"),
     "air": ("geosky.sky.air", "AirParams", "PRESETS"),
+    "banks": ("geosky.sky.mist", "BankParams", "PRESETS"),
     "plants": ("geosky.plants.species", None, "SPECIES"),
     **{f"plants.{form}": (module, params, None) for form, (module, params, _) in FORMS.items()},
     "people": ("geosky.people.cast", "PeopleParams", None),

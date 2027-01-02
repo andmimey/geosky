@@ -154,10 +154,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         from .ground import terrain_air
         terrain_air.high_clouds(float(high_clouds), float(high_shift), seed=seed)
     if sun_disc:
-        from .sky import air
         if not air.sun_disc():
             report["notes"].append("sky.sun_disc: this sky has no disc to show")
-    if spec["air"] is not None:
+    from .sky import air
+    if air.even(spec["air"]):
         # Real air hazes everything by itself: the haze painted into the land and the clouds would count the distance twice.
         if isinstance(spec["terrain"], dict):
             if spec["terrain"].get("visibility") is not None:
@@ -517,10 +517,14 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
 
     # ---- air: haze, mist or fog as a medium that everything stands in
     if spec["air"] is not None:
-        from .sky import air
+        from .ground import terrain
+        from .sky import mist
         with timed("air"):
-            report["parts"]["air"] = air.build(spec["air"], base=float(height_at(0.0, 0.0)) if height_at else 0.0,
-                                               collection=scene.collection("air"))
+            report["parts"]["air"] = air.build(
+                spec["air"], base=float(height_at(0.0, 0.0)) if height_at else 0.0, collection=scene.collection("air"), height_at=height_at,
+                views=[mist.View.of_camera(obj, _picture_size(spec, quality)) for obj, _ in cameras], seed=seed + 41,
+                painted=terrain.resolve(dict(spec["terrain"])).visibility if spec["terrain"] is not None else None,
+                land=[seed, terrain_until, spec["terrain"], spec["island"], asked])
         report["notes"] += [f"air: {n}" for n in report["parts"]["air"].pop("notes")]
 
     # ---- haze: what stands on hazy land fades into the distance with it
