@@ -67,3 +67,18 @@ def test_fashion_keeps_its_lip_color(skin):
     for name in fashion.MODELS:
         p = skin.SkinParams.from_dict(fashion.person(name)["skin"])
         assert skin.lip_absorption(p) == ((2.5 + .5*(1 - p.melanin))*p.lips, None)
+
+
+def test_dry_lip_border_stays_muted(skin):
+    """The bare men's lip gets a clearer edge mostly by going darker."""
+    m = .2
+    base = skin.lab_to_linear(skin.base_lab(1.144 * m))
+
+    def color(tone, dry):
+        p = skin.SkinParams(melanin=m, lips=tone, dry_lips=dry)
+        amount, correction = skin.lip_absorption(p)
+        return skin.linear_to_lab(base * np.exp(-(amount - 1) * (1 - .7*m) * skin.A_OXY - correction))
+
+    light, dry, full = color(.45, 0), color(.45, 1), color(.8, 0)
+    assert dry[0] < light[0] - 2
+    assert light[1] < dry[1] < full[1] - 2

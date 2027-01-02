@@ -85,8 +85,8 @@ class HairParams(ParamSet):
     brow_dense: float = P(1.0, 0.2, 1.5, "How closely the hairs of the brows stand. 0.5 lets the skin show, as in pale or plucked brows.", "brows")
     brow_inner: float = P(0.65, 0.2, 1.5, "How closely the hairs stand at the inner end of the brows, against the middle. Lower fades out toward the nose and looks calmer.", "brows")
     brow_tail: float = P(0.7, 0.3, 1.5, "Width of the outer end of the brows, against the middle.", "brows")
-    brow_arch: float = P(0.45, 0.0, 1.0, "1 follows the arch of the body model, 0 is straight.", "brows")
-    brow_balance: float = P(0., 0., 1., "Let the inner end settle where a high brow falls toward the temple.", "brows")
+    brow_arch: float = P(0.45, 0.0, 1.0, "Bend of the arch. Higher values lift the middle above the inner end.", "brows")
+    brow_balance: float = P(0., 0., 1., "Settle a high inner end where the brow falls toward the temple. Zero keeps the original fashion grooming.", "brows")
     brow_lower: float = P(-1.0, -5.0, 6.0, "Millimeters the brows sit below the brow line of the body model, below 0 above it. 2 and more is a low, stern brow close to the eye.", "brows")
     brow_length: float = P(8.2, 3.0, 14.0, "Length of the brow hairs in millimeters.", "brows")
     beard: float = P(0.0, 0.0, 25.0, "Length of a beard in millimeters, 0 for none. 2 is a stubble, 8 a short full beard.", "beard")
@@ -307,10 +307,11 @@ class _Part:
     def __init__(self, rng, line: Hairline, params: HairParams):
         self.x, self.end = line.crown[0] + params.part * MM, line.crown[1] + .012
         self.wander, self.jag = Noise(rng, 1, .035), Noise(rng, 1, .008)
+        self.sway, self.tight = (.0012, .0040) if params.classic else (.0006, .0018)      # how far it wavers, how close the extra roots stand
 
     def beside(self, p):
         """Meters to the left of the line."""
-        return p[:, 0] - self.x - .0012 * self.wander(p[:, 1:2]) - .0003 * self.jag(p[:, 1:2])
+        return p[:, 0] - self.x - self.sway * self.wander(p[:, 1:2]) - .25 * self.sway * self.jag(p[:, 1:2])
 
     def away(self, p, side):
         """The way the hair lies, seen from above: to its side beside the line, all round behind its end."""
@@ -322,7 +323,7 @@ class _Part:
         """How many more roots than elsewhere: many on the line and at its end, a few up to 4 cm beside it, where no hair
         from further up helps to cover the scalp."""
         gap = np.hypot(self.beside(p), 0.5 * np.maximum(p[:, 1] - self.end, 0))
-        return .8 * np.exp(-(gap / .0040) ** 2) + .2 * np.exp(-(gap / .024) ** 2)
+        return .8 * np.exp(-(gap / self.tight) ** 2) + .2 * np.exp(-(gap / .024) ** 2)
 
 
 def _upright(skin):
@@ -839,7 +840,7 @@ def _scalp(rng, skin, line, params, bare):
     short = style in ("crop", "buzz") or bool(new and new.top)
     part = _Part(rng, line, replace(params, part=new.part) if new else params)
     close = classic or bool(new and new.comb == "part")
-    more = 6.0 if close else 1.0                                         # closer roots along the parting, so that it stays a thin line
+    more = 6.0 if classic else 10.0 if close else 1.0                     # closer roots along the parting, so that it stays a thin line
     root, normal, p = skin.scatter(rng, near, {"crop": 250, "buzz": 330, "coily": 120, "edged": 225, "ponytail": 170, "bun": 170, "slick": 190}.get(style, 230 if short else 150) * params.density * more)
     if close:
         density = part.near(p)
@@ -876,7 +877,7 @@ def _scalp(rng, skin, line, params, bare):
     elif new:
         if style == "textured":
             params = replace(params, layers=.55 * params.layers, tufts=.72 * params.tufts)
-        points = haircut.grow(rng, skin, line, params, root, normal, p, _upright, _gather)
+        points = haircut.grow(rng, skin, line, params, root, normal, p, _upright, _gather, part.beside if close else None)
         if style == "textured":
             # At the back, grade by height and how far the skull has turned away from the top.
             depth = (line.crown[2] - p[:, 2]) / line.size
@@ -957,6 +958,65 @@ def _apart(points, least):
     return keep
 
 
+def _brow_shape(params):
+    """A pair shares its shape. Fuller settings (more common in men) favor flatter arches."""
+    rng = np.random.default_rng([params.seed, 873])
+    full = step(params.brow_dense, .72, 1.32)
+    weights = np.array([.18, .30, .22, .10, .20]) + full * np.array([.14, -.04, -.13, .12, -.09])
+    # Rise to the arch, where it turns, drop to the tail, height at the pupil (mm).
+    # Seen from the height of the eyes a brow looks flatter than it is, and a level one worried.
+    straight, soft, high = (3.6, .69, 3.6, 0.), (6., .60, 5.6, 0.), (8., .64, 7., .6)
+    low, rounded = (3., .68, 3.4, -.9), (5.8, .48, 6., .1)
+    rise, peak, fall, height = (straight, soft, high, low, rounded)[rng.choice(5, p=weights)]
+    rise += rng.uniform(-.8, .8) + 6 * (params.brow_arch - .45)
+    peak += rng.uniform(-.055, .055)
+    fall += rng.uniform(-.85, .85)
+    gap, tail = rng.uniform(-2., 3.6), rng.uniform(-3., 1.5)
+    width = rng.uniform(.78, 1.25) + .09 * (full - .5)
+    density = rng.uniform(.60, 1.24)
+    return rise, peak, fall, height, gap, tail, width, density, rng.uniform(-.38, .38)
+
+
+def _natural_brows(rng, skin, params, fit, weight):
+    """Short upright hairs at the nose fan out into two rows meeting along the ridge."""
+    rise, peak, fall, height, gap, tail, width, density, tilt = _brow_shape(params)
+    # The tighter edges leave more bare skin. Keep the lower edge over the pupil at its old height.
+    height -= (3.8 - 2.5 * width) * params.brow_full
+    root, normal, p = skin.scatter(rng, np.minimum(weight, 1), 660)
+    sign = np.where(p[:, 0] > 0, 1, -1)
+    u, off, slope = np.zeros((3, len(p)))
+    for sg, (low, high, ridge) in fit.items():
+        m = sign == sg
+        start, end = low + gap * MM, high + tail * MM
+        t = u[m] = (p[m, 0] * sg - start) / (end - start)
+        # Pivot about the old height over the eye. Keep some of the face's own tilt.
+        lean = np.clip(np.polyval(np.polyder(ridge), .5) / MM, -4, 4) * .5
+        curve = np.where(t < peak, rise / peak**2, fall / (1 - peak)**2)
+        z = height + sg * tilt + lean * (t - .5) + rise * ((.5 - peak) / peak)**2 - curve * (t - peak)**2
+        off[m] = p[m, 2] - np.polyval(ridge, .5) - MM * z
+        slope[m] = MM * (lean - 2 * curve * (t - peak)) / (end - start)
+
+    half = MM * params.brow_full * width * np.interp(u, [0, .13, .46, .72, 1], [2.2, 4.1, 4.2, 3.1, 1.3])
+    k = off / (half * (1 + (params.brow_tail - 1) * step(u, .45, 1.)))
+    dense = step(abs(k), 1.40, .25) * (.12 + .88 * step(u, .02, .30)) * step(u, -.01, .05) * step(u, .99, .70)
+    dense *= params.brow_inner + (1 - params.brow_inner) * step(u, 0., .28)
+    count = density * params.brow_dense
+    keep = rng.random(len(p)) < dense * count
+    keep[keep] = _apart(root[keep], .00034 / np.sqrt(count))
+    root, normal, p, sign, u, k, slope = (a[keep] for a in (root, normal, p, sign, u, k, slope))
+    n = len(p)
+    middle = step(u, .01, .27) * step(u, .98, .6)
+    lift = 2.4 * step(u, .23, .02) + .07 - .55 * k
+    way = np.column_stack([sign, np.zeros(n), slope + lift])
+    length = params.brow_length * MM * (.46 + .52 * middle) * rng.uniform(.65, 1.05, n)
+    points = _comb(rng, skin, root, normal, way, length, .40, .68, 8, wobble=.035, spread=.10)
+    radius = .000039 * (.60 + .40 * middle) * rng.uniform(.74, 1.2, n)
+    gray = .65 * params.gray * step(params.gray, .1, .5)
+    pigment = _shades(rng, p, replace(params, gray=gray), .6)
+    pigment = np.where(pigment == .013, pigment, np.clip(1.18 * pigment, .36, .97))
+    return Strands("brows", points, radius, pigment, _width(8, .02, .55), params.red)
+
+
 def _brows(rng, skin, params):
     """Both brows: hairs that stand evenly and lie over each other, upright at the nose, flat toward the temple, with soft edges."""
     person, rest = skin.person, skin.rest
@@ -967,6 +1027,9 @@ def _brows(rng, skin, params):
         low, high, ridge = fit[sign]
         u = (x * sign - low) / (high - low)
         weight += (np.abs(z - np.polyval(ridge, u)) < .016) & (u > -.35) & (u < 1.35) & (rest[:, 1] < rest[region, 1].max() + .01) & ~person["eye_sockets"]
+    if params.brow_balance:
+        return _natural_brows(rng, skin, params, fit, weight)
+    # The fashion portraits keep their original hairs as well as their original heights.
     root, normal, p = skin.scatter(rng, np.minimum(weight, 1), 275 * 1.45)
     sign = np.where(p[:, 0] > 0, 1, -1)
     u, off, slope = np.zeros((3, len(p)))
@@ -1093,13 +1156,19 @@ def _lashes(rng, lids, params, skins=None):
     paths, radii = [], []
     for lid in lids:
         s = np.concatenate([[0], np.linalg.norm(np.diff(lid.root, axis=0), axis=1).cumsum()])
-        at, off = _lash_places(rng, lid.upper, max(6, s[-1] / MM * (5.4 if lid.upper else 3.0) * params.lash_density))
+        density = 5.4 if lid.upper else (2.0 if lid.drawn else 3.0)
+        at, off = _lash_places(rng, lid.upper, max(6, s[-1] / MM * density * params.lash_density))
         m = len(at)
         group = np.repeat(np.arange(m), rng.choice([1, 2, 3, 4], m, p=(.25, .30, .27, .18)))[:m]
         groups = group[-1] + 1
         pick = lambda a: np.column_stack([np.interp(at * s[-1], s, a[:, j]) for j in range(3)])
         root, out, normal = pick(lid.root), unit(pick(lid.out)), unit(pick(lid.normal))
+        if lid.drawn:
+            off *= .55
         root = root + out * (off * MM + rng.normal(0, .00007, m))[:, None] - normal * .00015
+        if lid.drawn and not lid.upper:
+            # Leave room for the upper rim to land during a blink.
+            root += .0004 * out + .0001 * lid.forward
         # toward the nose at the inner corner, strongly outward at the outer one; the sweep changes slowly along the lid
         fan = np.interp(at, [0, .25, .55, .82, 1], [-.42, -.12, .20, .62, .95] if lid.upper else [-.42, -.10, .18, .55, .80])
         fan = fan + .09 * Noise(rng, 1, .12)(at) + rng.normal(0, .07, groups)[group] + rng.normal(0, .085, m)
@@ -1108,11 +1177,11 @@ def _lashes(rng, lids, params, skins=None):
         length = length * np.where(rng.random(m) < .15, rng.uniform(.45, .78, m), 1.0)             # some are still growing
         # the angle above the horizontal: first out over the edge of the lid, then curling; the outer rows start steeper
         if lid.upper:
-            a0 = np.radians(-4 + 9 * off + rng.normal(0, 4, m))
+            a0 = np.radians((-19 if lid.drawn else -4) + 9 * off + rng.normal(0, 4, m))
             a1 = np.radians(params.lash_curl * np.interp(at, [0, .3, 1], [.8, 1, .92]) + rng.normal(0, 5, groups)[group] + rng.normal(0, 6, m))
         else:
-            a0, a1 = np.radians(-58 - 8 * off + rng.normal(0, 5, m)), np.radians(-24 + rng.normal(0, 5, groups)[group] + rng.normal(0, 10, m))
-        a = a0[:, None] + (a1 - a0)[:, None] * t ** 1.1
+            a0, a1 = np.radians((-43 if lid.drawn else -58) - 8 * off + rng.normal(0, 5, m)), np.radians(-24 + rng.normal(0, 5, groups)[group] + rng.normal(0, 10, m))
+        a = a0[:, None] + (a1 - a0)[:, None] * t ** (1.65 if lid.drawn and lid.upper else 1.1)
         lean = fan[:, None] * (.75 + .45 * t)
         d = unit((np.cos(a) * np.cos(lean))[..., None] * lid.forward + np.sin(a)[..., None] * lid.up + (np.cos(a) * np.sin(lean))[..., None] * lid.aside)
         path = np.concatenate([np.zeros((m, 1, 3)), (d[:, 1:] + d[:, :-1]).cumsum(1) * .5 * (length / (steps - 1))[:, None, None]], 1) + root[:, None]
@@ -1123,12 +1192,19 @@ def _lashes(rng, lids, params, skins=None):
         pull = pull - (pull @ lid.up)[:, None] * lid.up * .6             # they lean sideways to meet
         path = path + (pull * rng.uniform(.10, .55, groups)[group][:, None])[:, None] * t[None, :, None] ** 1.6
         paths.append(_over_skin(path, lid.forward, *skins[lid.side]) if skins else path)
-        radii.append((.000034 if lid.upper else .000025) * rng.uniform(.75, 1.12, m) * np.clip(shape + .15, .65, 1))
+        radius = (.000044 if lid.upper else .000032) if lid.drawn else (.000034 if lid.upper else .000025)
+        radii.append(radius * rng.uniform(.75, 1.12, m) * np.clip(shape + .15, .65, 1))
     order = rng.permutation(sum(map(len, radii)))
     points, radius = np.concatenate(paths)[order], np.concatenate(radii)[order]
-    dark = np.clip(params.pigment + .22 + rng.normal(0, .04, len(order)), .05, .97)
+    # Keep the original unseeded lash set for designed faces.
+    if lids[0].drawn:
+        dark = 1 - (1 - params.pigment) * rng.uniform(.16, .26, len(order))
+    else:
+        dark = np.clip(params.pigment + .22 + rng.normal(0, .04, len(order)), .05, .97)
     if params.lash_gray > 0:
         dark = np.where(rng.random(len(order)) < params.lash_gray, .013, dark)
+    if lids[0].drawn:
+        return Strands("lashes", points, radius, dark, _width(steps, .10), .45 * params.red, thin=1.)
     return Strands("lashes", points, radius, dark, _width(steps, .10), params.red)
 
 

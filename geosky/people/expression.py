@@ -288,17 +288,18 @@ def settle_values(values: dict | str | None, strength: float = 1.0) -> np.ndarra
 #: Whole faces.
 EXPRESSIONS = {
     "rest": {},
-    "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": 0.05},
+    "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": .02, "brow_outer_up": .06},
     # What "rest" gets wrong: the bare body has the lids a millimeter higher than people who wait, the corners of the mouth level
     # and the teeth on each other, so it stares with a set mouth. Here the lids cover 2.4 mm of the iris above and 1 mm below,
     # against 1.7 and 0.4 at rest: more above and less below looks rolled up, more below is a squint. They let the jaw hang behind closed lips.
     # The brows do nothing, and the corners go down less than half as far as in "sad": it is the lids that are bored. Let the eyes look level past the camera (``look_at`` of ``person.build``), not into it.
     "blank": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.50, "frown": 0.09},
     "bored": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.80, "frown": 0.08},
-    "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08},
-    "open_smile": {"smile": .8, "upper_lip_up": .35, "jaw_open": .06, "cheek_raise": .65, "squint": .24},
-    "laugh": {"smile": .95, "cheek_raise": 1., "squint": .68, "wide_eyes": .29, "dimple": .09,
-              "jaw_open": .39, "upper_lip_up": .68, "nose_wrinkle": .05},
+    "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08, "brow_inner_up": .11, "brow_outer_up": .19},
+    "open_smile": {"smile": .8, "upper_lip_up": .35, "jaw_open": .06, "cheek_raise": .65, "squint": .24,
+                   "brow_inner_up": .21, "brow_outer_up": .33},
+    "laugh": {"smile": .95, "cheek_raise": 1., "squint": .68, "wide_eyes": .40, "dimple": .09,
+              "jaw_open": .39, "upper_lip_up": .68, "nose_wrinkle": .05, "brow_lower": .15},
     "sad": {"brow_inner_up": 0.75, "frown": 0.38, "chin_raise": 0.30, "blink": 0.20},
     "angry": {"brow_lower": 0.95, "wide_eyes": 0.20, "nose_wrinkle": 0.30, "lip_press": 0.60, "frown": 0.15},
     "surprised": {"brow_inner_up": 0.65, "brow_outer_up": 0.65, "wide_eyes": 0.65, "jaw_open": 0.38},
@@ -408,6 +409,7 @@ def settle_teeth(figure: Figure, seed: int = 0, *, look=None, age=25) -> Figure:
                 twist = np.radians(angle) * np.cross([0., 0., 1.], p[used] - c)
                 tips[used] = (twist + MM * offset) * step(own_h, .008, .002)[:, None]
     marks = {**figure.marks, "tooth": mark, "crowns": tips[figure["teeth"]] @ turn}
+    marks["ease"] = float(step(np.random.default_rng([seed, 149]).random(), .35, 1.))
     if look is None:
         marks["tooth_seed"] = seed
     else:
@@ -427,6 +429,10 @@ def settle_teeth(figure: Figure, seed: int = 0, *, look=None, age=25) -> Figure:
 
 def _bite(figure, p, seed, look=None, age=25):
     """Fit both arches to the upper lip in the upright head. Keep each person's way of smiling."""
+    # Incisor display follows the free edge before the resting roll.
+    if "lip_roll" in figure.marks:
+        row, roll = figure.marks["lip_roll"]
+        p[row] -= roll
     below = figure["lower_teeth_and_gums"]
     # Incisor display at rest (Vig and Brundo). Measure from the free edge,
     # allowing for rounding of the lip and tooth on the smooth surface.
@@ -457,6 +463,8 @@ def _bite(figure, p, seed, look=None, age=25):
     lining[figure.quads[(lip | low)[figure.quads].any(1)]] = False
     z[lining] -= drop * step(y[lining] - y[teeth].min(), 0., .016)
     rise = .00225 + .00075 * gum_show + .0013 * step(show, 2.95, 1.9)
+    if "lip_roll" in figure.marks:
+        p[row] += roll
     return drop, rise, lower, wide, step(age or 25, 30, 68)
 
 
@@ -697,6 +705,14 @@ class Face:
         for _, rows, _ in model.ex_blocks:
             moved[rows] = True
         self.rows = np.flatnonzero(moved)
+        # Fit the pull to the unrolled mouth. Carry the resting roll along
+        # as a displacement, so it doesn't change how far the lips part.
+        self.roll = None
+        if "lip_roll" in figure.marks:
+            row, roll = figure.marks["lip_roll"]
+            row, roll = row[moved[row]], roll[moved[row]]
+            upright.vertices[row] -= roll
+            self.roll = row, roll @ self.turn
         here = lambda rows: np.searchsorted(self.rows, rows)
         self.rest = upright.vertices[self.rows].astype(F)
         change = np.zeros((len(self.names), len(self.rows), 3), F)
@@ -828,6 +844,8 @@ class Face:
         # Carry the gum with the back crowns. Their biting edges climb
         # away from the lip opening sooner than those of the front teeth.
         self.edge = self.rows[np.flatnonzero(upper | lower | (sock & touching(upper | lower)))]
+        if self.roll is not None:
+            self.edge_roll = self.upright(self.figure.vertices[self.edge]) - upright.vertices[self.edge]
         self.enamel = np.flatnonzero(teeth & (upright.vertices[:, 1] < upright.vertices[teeth, 1].min() + .023))
         self.molars = np.flatnonzero((teeth | upright["gums"]) & ~below)
         x, y, z = (upright.vertices[self.molars] - v[self.seam[0]].mean(0)).T
@@ -1015,7 +1033,12 @@ class Face:
                 # The top of the lower lip can be hidden by the upper.
                 high = min(v[strip, 2].max(), edge)
                 edge = v[strip, 2].min()
-                if lower:
+                if not lower:
+                    # At a closed half smile keep the bow above the free edge.
+                    keep = step(smile, .18, .42) * step(smile, .64, .42) * (1 - part)
+                    limit = max(limit, .92 * np.ptp(self.rest[strip, 2]) * keep)
+                    v[row, 1] -= .0008 * keep * stretch
+                else:
                     limit *= .77 + .23 * part
                 short = max(0., limit - (high - edge))
                 v[row, 2] += short * step(smile, .18, .42) * stretch
@@ -1071,10 +1094,18 @@ class Face:
         array from ``settle_values``; ``strength`` makes all of it weaker. ``gaze`` turns both eyes away from where they look at rest: degrees
         to the person's left and up."""
         w = values if isinstance(values, np.ndarray) else settle_values(values, strength)
+        # The caller may already have expanded the named expression for the folds.
+        if "ease" in self.figure.marks and np.array_equal(w, settle_values("relaxed", strength)):
+            w = w.copy()
+            w[self.names.index("smile_left")] *= self.figure.marks["ease"]
+            w[self.names.index("smile_right")] *= self.figure.marks["ease"]
         out = np.array(self.figure.vertices)
         turn = None if gaze is None or not np.any(gaze) else _gaze(*gaze)
         if np.any(w) or turn is not None:
             out[self.rows] = (self._moved(w, turn) - self.off) @ self.turn
+            if self.roll is not None:
+                row, roll = self.roll
+                out[row] += roll
         jaw = w[self.names.index("jaw_open")]
         if "crowns" in self.figure.marks:
             # Leave the fitted bite untouched behind closed lips.
@@ -1091,10 +1122,15 @@ class Face:
             if draw > .05:
                 lip = self.upright(out[self.edge]).astype(F)
                 teeth = self.upright(out[self.enamel]).astype(F)
-                dx = lip[:, None, 0] - teeth[:, 0]
-                dz = lip[:, None, 2] - teeth[:, 2]
-                front = (teeth[:, 1] + (dx * dx + dz * dz) / .004).min(1)
-                over = np.maximum(lip[:, 1] - front + .0014, 0.)
+                def clearance(points):
+                    dx = points[:, None, 0] - teeth[:, 0]
+                    dz = points[:, None, 2] - teeth[:, 2]
+                    front = (teeth[:, 1] + (dx * dx + dz * dz) / .004).min(1)
+                    return np.maximum(points[:, 1] - front + .0014, 0.)
+
+                over = clearance(lip)
+                if self.roll is not None:
+                    over = np.maximum(over, clearance(lip - self.edge_roll))
                 out[self.edge] -= step(draw, .05, .34) * over[:, None] * self.turn[1]
         if turn is not None:
             for lids in self.lids.values():

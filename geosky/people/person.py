@@ -462,11 +462,11 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
     floor = figure.vertices[:, 2].min() - (footwear.height(shoes) if shoes else 0.0)
     nose = figure.vertices[figure["nose_region"]].mean(0) - [0, 0, floor]
     middle = figure.vertices[figure["ears"]].mean(0) - [0, 0, floor]
-    someone = build(model, identity, turns, nose + [0.42, -1.62, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted, clothes=clothes, clothes_colors=clothes_colors,
+    someone = build(model, identity, turns, nose + [0.24, -1.65, 0.03], skin_params, eyes, hair, name=look, expression=expression, hand_params=hand_params, suit=suit, age=age, look=look, sculpt=sculpted, clothes=clothes, clothes_colors=clothes_colors,
                     details=details, shoes=shoes, shaved=ordinary)
     left = someone.figure
     pupil = left.vertices[left["pupils"] & left["left_eye"]].mean(0)
-    cameras = {"front": (nose + [0.42, -1.62, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),
+    cameras = {"front": (nose + [0.24, -1.65, 0.055], nose + [0.012, 0.0, 0.012], 170, (1200, 1500), 0.55),
                "side": (middle + [1.7, 0.0, 0.05], middle, 135, (1200, 1500), 1.0),
                "back": (middle + [0.0, 1.7, 0.05], middle, 135, (1200, 1500), 1.0),
                "eye": (pupil + [0.035, -0.13, 0.005], pupil + [0.004, 0.0, 0.004], 90, (1500, 1000), 1.0)}

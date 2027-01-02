@@ -67,10 +67,12 @@ class Finished:
         self.rounds = 0
         self.seam_d = np.full(len(keep), 9.0); np.minimum.at(self.seam_d, new, seam_d)
         self.hem_d = np.full(len(keep), 9.0); np.minimum.at(self.hem_d, new, hem_d)
-        self.buttoned = str(d.get(g + "_style", "")) == "shirt"
+        self.buttoned = self.style in ("shirt", "shirt_dress")
         self.corners = self.uv.copy()                                 # of the triangles before they are cut
         if g == "trousers" and str(d.get("shoes", "")) and str(d.get("trousers_style")) in ("tailored", "trousers") and "seat_v" not in d and "walking" not in d:
             self._hems(d["body_v"][:, 2].min() - 0.001 * float(str(d["shoes"]).split()[1]))
+        if self.style in ("sweater", "hoodie", "tracksuit"):
+            self._cuffs()
         if self.buttoned:
             self.neck = _neckline(d)
             self._tails()
@@ -108,6 +110,8 @@ class Finished:
                 self.relief(self.v)
             self._normals()
 
+        if self.style in ("sweater", "hoodie", "tracksuit") and rounds:
+            self._draw_in()
         if self.style == "oversized" and "rotations" in d:
             from geosky.people import Model
             model = Model()
@@ -163,6 +167,9 @@ class Finished:
         # depth and spacing of the gathers as they run up into the drape.
         t = np.clip(h / (.023 + .005 * np.sin(6 * a)), 0, 1)
         free = np.clip(h / .082, 0, 1)
+        if trousers.style in ("dress_skirt", "skirt"):
+            # The band can sit just below a full bust. Release the gathers sooner.
+            free = np.clip(h / .034, 0, 1)
         free = free * free * (3 - 2 * free)
         folds = np.sin(14 * a + 1.7 * np.sin(5 * a + 8 * h)) + .62 * np.sin(23 * a - 12 * h)
         blouse = (.016 + .004 * folds) * (1 - (1 - t) ** 2)
@@ -434,6 +441,9 @@ class Finished:
             levels = np.arange(-0.010, 0.036, 0.005)
             radii = [np.median(r[abs(z - s) < 0.008]) if np.any(abs(z - s) < 0.008) else np.inf for s in levels]
             lift = levels[np.asarray(radii) <= min(radii) + 0.0005].mean()
+            if not self.buttoned:
+                # A thick rib at a bent wrist must not ride into the forearm.
+                lift = np.clip(lift, -.005, .006)
             q = self.v[ids] - centre
             z = q @ axis
             out = _unit(q - z[:, None] * axis)
@@ -739,6 +749,72 @@ class Finished:
                 if fine:
                     yield self._sewn(k, grid[-2], .0015)
 
+    def _draw_in(self):
+        """The rib springs back after being pulled over hands and hips."""
+        from .geometry import Points
+        skin = self.d["body_v"][self.d["body_skin"]]
+        under = np.vstack([skin, self.d.get("trousers_v", np.empty((0, 3)))])
+        panels = np.repeat(self.piece[self.flat_tri[:, 0]], 4 ** self.rounds)
+        close = Points(under)
+        for part, amount in (("tee", .014), ("sleeve", .006)):
+            pieces = [k for k, name in enumerate(self.names) if name.startswith(part)]
+            ids = np.unique(self.tri[np.isin(panels, pieces)])
+            ids = ids[self.hem_d[ids] < .105]
+            h = self.hem_d[ids]
+            take = np.clip(close.query(self.v[ids])[0] - .008, 0, amount)
+            # Average over the knitting, or every corner of the underlying
+            # mesh leaves a little dimple in the rib.
+            mask = np.zeros(len(self.v), bool)
+            mask[ids] = True
+            tri = self.tri[mask[self.tri].all(1)]
+            local = np.searchsorted(ids, tri)
+            i, j = local.ravel(), local[:, [1, 2, 0]].ravel()
+            n = np.maximum(1, np.bincount(i, minlength=len(ids)))
+            for _ in range(36):
+                take = .35 * take + .65 * np.bincount(i, take[j], len(ids)) / n
+            pull = take * .78 * np.clip((.070 - h) / .039, 0, 1)
+            puff = .004 * np.exp(-((h - .077) / .017)**2)
+            self.v[ids] += (puff - pull)[:, None] * self.n[ids]
+        self._normals()
+
+    def _knit(self, fine):
+        """Double back the rib at every opening. Run the columns across the width of the band."""
+        from .pattern import resample, length
+        for k, name in enumerate(self.names):
+            uv = self.flat[(self.piece == k) & self.d["tee_border"]]
+            neck = name.startswith("rib")
+            if neck and self.style != "sweater":
+                continue
+            if neck:
+                n = len(self._seam("neck " + name.split()[1]))
+                end = len(uv) // 2
+                a, b = uv[:n], uv[end:end + n][::-1]
+                width = .024
+            else:
+                # First run, up to the side or underarm seam.
+                side = self.seam_flat[(self.piece == k) & self.d["tee_border"]]
+                a = uv[:2 + np.argmax(side[1:] == 0)]
+                width = .060 if name.startswith("sleeve") else .055
+                b = a + (0, width)
+            ribs = max(2, round(length(a) / .0046))
+            cols = ribs * (5 if fine else 1)
+            grid = _between(resample(a, cols), resample(b, cols), 1 + round(width / .0035))
+            phase = np.linspace(0, 2 * np.pi * ribs, cols + 1)
+            t = np.linspace(0, 1, len(grid))[:, None]
+            lift = .0023 + .00048 * np.sin(t * np.pi) - .00043 * np.cos(phase)
+            patch = self._patch("rib", k, grid, lift)
+            if len(patch[1]) == grid.shape[0] * grid.shape[1]:
+                grain = np.stack(np.meshgrid(phase * .0046 / (2 * np.pi), width * t.ravel()), -1)
+                self.grain[id(patch[1])] = grain.reshape(-1, 2)
+            yield patch
+            yield self._welt(k, grid[0 if neck else -1], .0031)
+        for tag in "LR":
+            for side in ("front", "back"):
+                seam = self._seam(f"armhole {side} {tag}")
+                k = self.names.index("tee " + side)
+                yield self._welt(k, seam, .0026)
+                yield self._welt(k, seam + (-.005 if tag == "L" else .005, -.002), .0023)
+
     def _jersey(self, fine):
         """The two halves of the rib have matching foot and free edge runs."""
         for k, name in enumerate(self.names):
@@ -918,14 +994,51 @@ class Finished:
         """Finish on the drape, so changes of trim never call the solver."""
         if self.style in ("tank", "shorts"):
             yield from self._track(fine)
+        if self.style in ("sweater", "hoodie", "tracksuit"):
+            yield from self._knit(fine)
+        if self.style == "hoodie":
+            from .sportswear import sweatshirt
+            yield from sweatshirt(self, fine)
+        if self.style in ("track_pants", "tracksuit"):
+            from .sportswear import track
+            yield from track(self, fine)
         if self.style in ("tee", "oversized"):
             yield from self._jersey(fine)
         if self.style == "wide":
             yield from self._fasteners(self._fatigues(fine), fine)
         if self.style == "trousers":
             yield from self._jeans(fine)
+        if self.style in ("skirt", "dress_skirt"):
+            if self.belt or self.style == "dress_skirt":
+                yield from self._belt()
+            yield from self._fasteners(self._midi(fine), fine)
         if self.style == "tailored":
             yield from self._fasteners(self._flannel(fine), fine)
+
+    def _midi(self, fine):
+        """Turn up the curved hem. Continue the dress opening below the belt."""
+        from .pattern import resample
+        for side in ("front", "back"):
+            k = self.names.index("skirt " + side)
+            at = np.flatnonzero(self.piece == k)
+            rim = self.flat[at[:2 + np.argmax(self.seam_flat[at[1:]] == 0)]]
+            hem = resample(rim, 240)
+            yield self._welt(k, hem + (0, .018), .0008)
+            if fine:
+                yield self._sewn(k, hem + (0, .017), .00095)
+        if self.style == "dress_skirt":
+            front = self.names.index("skirt front")
+            uv = self.flat[self.piece == front]
+            x = .5 * (uv[:, 0].min() + uv[:, 0].max())
+            waist = self._seam("waist front")
+            top, low = waist[:, 1].min(), uv[:, 1].min()
+            y = np.linspace(low + .001, top, round((top - low) / .004))
+            grid = np.stack(np.meshgrid(x + np.linspace(-.0165, .0165, 9), y), -1)
+            yield self._patch("placket", front, grid, .0015)
+            for side in (0, -1):
+                yield self._welt(front, grid[:, side], .0017)
+            for at in np.arange(top - .061, low + .075, -.09):
+                yield self._button(front, x, at, .0015)
 
     def _belt(self):
         """One closed strip following both halves of the band, 30 mm wide even over darts."""
@@ -1096,6 +1209,8 @@ class Finished:
     def lines(self):
         """Where topstitching runs, as (piece, curve in the flat): along each hem, and beside the band and rib seams."""
         out = []
+        if self.style in ("sweater", "hoodie", "tracksuit"):
+            return out
         for k, name in enumerate(self.names):
             at = np.flatnonzero(self.piece == k)
             uv = self.flat[at]
@@ -1429,7 +1544,7 @@ def above_collar(worn, fade=0.012):
     Bones of the neck and collar that are sculpted afterwards would otherwise come through the cloth."""
     ribs = [i for i, n in enumerate(worn["tee_piece_names"]) if str(n).startswith("rib")] if "tee_piece_names" in worn else []
     skin = np.asarray(worn["body_v"], float)
-    if str(worn.get("tee_style", "")) == "shirt":
+    if str(worn.get("tee_style", "")) in ("shirt", "shirt_dress"):
         ring = np.asarray(worn["tee_v"], float)[np.concatenate(_neckline(worn))] + (0, 0, 0.030)
     elif ribs:
         ring = np.asarray(worn["tee_v"], float)[np.isin(worn["tee_piece"], ribs)]

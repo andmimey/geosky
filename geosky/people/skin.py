@@ -566,7 +566,10 @@ def lip_absorption(params: SkinParams, crowd=False, painted=False):
     # On dark skin lips are brown rather than red: less of both steps, or they look painted.
     red = np.interp(params.lips, [.2, .45, 1.5], [2., 3.6, 19.35]) * (1 - .45*m - .45*max(0., m - .35)) * (1 - .30*wear)
     red = max(red, 1.4)                                                   # never the color of the skin around them
-    target = lab_to_linear(lab + [-.76*red, red, -1.5*(1 - .6*m) - .12*red])
+    # Give pale bare lips contrast mostly in lightness. Both lips share the tint.
+    bare = params.dry_lips * (1 - .6*m)
+    red += 1.3 * bare
+    target = lab_to_linear(lab + [-.76*red - 2.3*bare, red, -1.5*(1 - .6*m) - .12*red])
     return blood, np.log(lip / target) - (blood - 1)*show*A_OXY
 
 
@@ -592,9 +595,9 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
     dry = spec["dry_lips"]
     if dry:
         # The film and the skin share a signed distance. A smooth step over
-        # 2.6 mm spends 1.58 mm between a tenth and nine tenths of the colour.
-        edge = g.add(g.attr("lip_border"), g.mul(g.sub(g.noise(P, 360., 2.), .5), 1.8*MM))
-        bare = g.mul(g.ramp(edge, -1.3*MM, 1.3*MM), g.ramp(lips, .03, .35))
+        # 2 mm spends 1.22 mm between a tenth and nine tenths of the colour.
+        edge = g.add(g.attr("lip_border"), g.mul(g.sub(g.noise(P, 360., 2.), .5), 1.2*MM))
+        bare = g.mul(g.ramp(edge, -1.2*MM, .8*MM), g.ramp(lips, .03, .35))
         lips = g.add(g.mul(lips, 1 - dry), g.mul(bare, dry))
     not_lips = g.sub(1.0, lips)
     px, py, pz = g.xyz(P)
@@ -777,6 +780,8 @@ def make_skin(params: SkinParams | None = None, cache=None, mat=None):
         # Keep the shadow between patches of dense stubble, even on the turn of the jaw.
         floor = .84 if spec["aging"] else .55
         grow = g.mul(g.xyz(g.attr("sk_beard", "Vector"))[0], g.ramp(g.noise(P, 90.0, 2.0), 0.25, 0.6, floor, 1.0))
+        if dry:
+            grow = g.mul(grow, g.sub(1., g.mul(dry, lips)))
         rad = g.math("SQRT", g.add(0.055 ** 2, g.mul(foot_mm, foot_mm, 0.10)))
         dot = g.mul(g.ramp(g.math("DIVIDE", pore_d, rad), 0.4, 1.3, 1.0, 0.0), g.ramp(pore_id, 0.42, 0.48, 1.0, 0.0), g.math("DIVIDE", 0.055, rad), g.math("DIVIDE", 0.055, rad))
         absorb = g.vec("ADD", absorb, g.vec("SCALE", tuple(A_HAIR), scale=g.mul(grow, beard, g.add(0.55, g.mul(dot, 3.0)))))

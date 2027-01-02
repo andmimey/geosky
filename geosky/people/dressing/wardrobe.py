@@ -9,6 +9,7 @@ import ast
 from dataclasses import dataclass
 import hashlib
 import os
+import re
 from pathlib import Path
 import zipfile
 import zlib
@@ -21,6 +22,12 @@ from . import shod
 
 OUTFITS = {"everyday": ("trousers", "tee"), "streetwear": ("wide", "oversized"),
            "athletic": ("shorts", "tank"), "formal": ("tailored", "shirt"), "suit": ("tailored", "shirt", "jacket")}
+
+CLASSES = tuple(OUTFITS)
+ORIGINAL = {"tee": "everyday", "oversized": "streetwear", "tank": "athletic", "shirt": "formal", "jacket": "suit"}
+OUTFITS.update(tracksuit=("track_pants", "tracksuit"),
+               sweater=("trousers", "sweater"), hoodie=("wide", "hoodie"),
+               shirt_dress=("dress_skirt", "shirt_dress"), skirt=("skirt", "shirt"))
 
 NO_JACKET = "A suit jacket is cut for standing. For a walk choose formal, everyday, streetwear or athletic."
 
@@ -54,13 +61,17 @@ def shapes_a_body(folder=None):
     return [found[path] for path in sorted(found)]
 
 
-def version(source=False):
+def version(source=False, expanded=False):
     """Changes with any change to the code that shapes a garment, geosky's own body and cloth solver included."""
     from geosky import native
     h = hashlib.sha256()
     for path in [os.path.join(HERE, n) for n in SOURCES] + [os.path.join(os.path.dirname(footwear.__file__), "cloth.py")]:
         with open(path, "rb") as f:
-            h.update(f.read().replace(b"\r\n", b"\n"))
+            data = f.read().replace(b"\r\n", b"\n")
+            if not expanded:
+                # These additions only run for the new cuts. Keep the original files usable.
+                data = re.sub(rb"(?ms)^ *# New cuts\n.*?^ *# End cuts\n", b"", data)
+            h.update(data)
     for text in shapes_a_body():
         h.update(text)
     if source:
@@ -75,6 +86,10 @@ def version(source=False):
     return h.hexdigest()[:12]
 
 
+def expanded(what):
+    return any(piece in ("track_pants", "tracksuit", "sweater", "hoodie", "skirt", "dress_skirt", "shirt_dress") for piece in what)
+
+
 def key(identity, rotations, what=("trousers", "tee"), h=0.014, code=None, **more):
     """Name of the garment file: body, pose, clothes, mesh size and code. Numbers count to 1e-5."""
     d = hashlib.sha256()
@@ -86,7 +101,7 @@ def key(identity, rotations, what=("trousers", "tee"), h=0.014, code=None, **mor
     for a in (identity, rotations):
         a = np.round(np.asarray(a, np.float64), 5) + 0.0                # no minus zero
         d.update(repr(a.shape).encode() + a.astype("<f8").tobytes())
-    d.update(repr((tuple(what), round(float(h), 6), sorted(more.items()), code or version())).encode())
+    d.update(repr((tuple(what), round(float(h), 6), sorted(more.items()), code or version(expanded=expanded(what)))).encode())
     return d.hexdigest()[:20]
 
 
@@ -111,7 +126,7 @@ def _names(identity, rotations, what, h, cache, more):
     """The original build key, and a key shared by builds of the same source."""
     old = Path(folder(cache)) / key(identity, rotations, what, h, **more)
     try:
-        source = version(source=True)
+        source = version(source=True, expanded=expanded(what))
     except FileNotFoundError:                     # installed without the Rust source: only exact matches
         return old, None
     return old, key(identity, rotations, what, h, code=source, **more)

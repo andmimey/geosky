@@ -298,3 +298,31 @@ def test_only_the_jaw_follows_each_burst():
     assert np.ptp(curves["jaw_open"]) > .17
     for name in ("upper_lip_up", "cheek_raise", "smile_left", "smile_right", "squint"):
         assert np.ptp(curves[name]) < .025, name
+
+
+def test_brows_lead_a_smile_and_relax_between_acts():
+    t = np.arange(0, 5, .005)
+    acts = [("smile", 1.), ("laugh", 2.)]
+    f = play(3, acts)
+    c = f.curves(t)
+    left, right = (c["brow_outer_up_" + side] for side in ("left", "right"))
+    assert np.ptp(left[t < 1]) == 0 and left[380] == left[0]
+    assert .35 < left[240] - left[0] < .47
+    assert .005 < abs(t[(left > .1).argmax()] - t[(right > .1).argmax()]) < .05
+    assert abs(left[240] - right[240]) > .03
+    assert left[435] > left[0] + .3 and c["brow_lower"][520] > .15
+    assert left[np.searchsorted(t, f.laughs[0]["first"] + .2)] > left[0] + .2
+    quiet = play(3, acts, brows=0).curves(t)
+    for k in c:
+        if k.startswith("brow"):
+            assert np.ptp(quiet[k]) == 0
+        else:
+            assert np.array_equal(c[k], quiet[k])
+
+
+def test_brows_follow_a_glance_or_a_word():
+    acts = [("look", 1., {"to": [0, 10]}), ("thought", 3.), ("question", 5.), ("emphasis", 7.)]
+    c = play(3, acts, uneven=0).curves([0, 1.2, 3.4, 5.3, 7.17])
+    left = c["brow_outer_up_left"]
+    assert np.array_equal(left, c["brow_outer_up_right"])
+    assert left[3] > left[4] > left[1] > left[0] and c["brow_lower"][2] > .2

@@ -219,6 +219,11 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
         drop, ease = 0.005, 0.080
     elif style == "shorts":
         drop, band, ease = 0.030, 0.040, 0.085
+    # New cuts
+    if style == "track_pants":
+        drop, band, ease = .027, .041, .071
+        knee, hem = .218, max(.157, m["_knee"] / 200 - .022)
+    # End cuts
     given = drop
     fork = L["crotch"] - 0.022
     full = max(girth(z) for z in np.linspace(L["hips"] - 0.04, L["hips"] + 0.06, 6))
@@ -246,6 +251,11 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
     if style == "shorts":                                       # gather the woven waist onto a shorter elastic band
         belt, waist = 0.975 * waist, 1.045 * waist
         hem_v = -0.160
+    # New cuts
+    if style == "track_pants":
+        belt, waist = .977 * waist, 1.03 * waist
+        hem_v = L["ankle"] - fork - .027 + m.get("_raise_hem", 0)
+    # End cuts
     quarter = (hip + ease) / 4
     y_front, y_back = form.reach(0.0, top_z + 0.05, 0.45)
     y_back += 0.012 if ground < 0 else 0.0                          # behind the soles of the pointed feet
@@ -306,6 +316,10 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
         rise = np.vstack([bezier(w1, (0.35 * lean, 0.5 * (min(top, w1[1]) + hip_v)), (0, max(hip_v * 0.8, 0.06))),
                           bezier((0, max(hip_v * 0.8, 0.06)), (0.0, 0.012), (-0.45 * fk, 0.0), (-fk, 0.0))[1:]])
         arch = 0.025 if tailored else 0.055
+        # New cuts
+        if style == "track_pants":
+            arch = .009
+        # End cuts
         if style == "wide":
             arch = 0.032
         elif style == "shorts":
@@ -418,12 +432,25 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     curvy = float(np.clip((min(m["bust"], m["hips"]) - m["waist"] - 22) / 6, 0, 1)) * float(np.clip((m["hips"] - m["bust"]) / 4, 0, 1))
     tank, oversized = style == "tank", style == "oversized"
     shirt = style == "shirt"
+    # New cuts
+    if style == "shirt_dress":
+        shirt = True
+    # End cuts
     if shirt:
         ease, below_hips = 0.088, 0.014
     if tank:
         ease, rib, below_hips = 0.035, 0.014, 0.010
     elif oversized:
         ease, below_hips = 0.255, -0.065
+    # New cuts
+    knit = style in ("sweater", "hoodie", "tracksuit")
+    if knit:
+        ease, below_hips, rib = .154, .012, .025
+        if style == "tracksuit":
+            ease, below_hips, rib = .128, .007, .013
+        if style == "hoodie":
+            ease, below_hips, rib = .228, -.020, .019
+    # End cuts
     chest = max(m["bust"], m["_belly"]) / 100 + ease
     if oversized:
         chest = max(chest, m["hips"] / 100 + 0.160)
@@ -475,6 +502,14 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     elif shirt:                                                     # a tight waist catches on a full seat
         hollow = max(0.70 * m["hips"] - m["waist"], 0) / 100
         waist += shape * min(0.014, hollow - 0.005)
+    # New cuts
+    if knit:
+        waist = max(waist, quarter - .012, at_hem + .009)
+        at_hem -= .012
+        if style == "hoodie":
+            at_hem = max(at_hem, quarter - .032)
+            waist = max(waist, quarter - .004)
+    # End cuts
     # Leave the last few centimeters straight so the hem does not kick out at the sides.
     knots = [(at_hem, z_hem), (at_hem, z_hem + 0.040), (waist, z_waist), (quarter, z_under)]
     # a waist narrower than the bust is caught there on its way down, with the hem far too high: such a shirt is sewn wide
@@ -496,6 +531,12 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     hem = {"front": np.vstack([(half * (-1, 1))[::-1], half[1:]]), "back": line((-at_hem, z_hem), (at_hem, z_hem))}
     if shirt:                                                       # a longer front over the fly
         hem["front"][:, 1] -= 0.023 * (1 - (hem["front"][:, 0] / at_hem) ** 2)
+    # New cuts
+    if knit:
+        # A raglan sleeve runs up the slope to within two rows of the neck rib.
+        x_tip = x_neck + .024
+        z_tip = hps - .009
+    # End cuts
     n_side, n_sh = cells(side, h), cells(np.hypot(x_tip - x_neck, hps - z_tip), h)
     # above the chest a front is cut shorter than a back, or the difference folds over below the collar
     short = {"front": 0.013 + 0.021 * curvy, "back": 0.0}
@@ -509,6 +550,12 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
         for k in hole:
             hole[k] = bezier(hole[k][0], (x_tip - 0.010, z_under + 0.008),
                              (x_tip - 0.020, z_tip - 0.120), hole[k][-1])
+    # New cuts
+    if knit:
+        for k, edge in hole.items():
+            x, z = edge[0]
+            hole[k] = bezier(edge[0], (x - .055, z + .010), (x_tip + .060, z_tip - .100), edge[-1])
+    # End cuts
     n_hole = cells(max(map(length, hole.values())), h)
     neck = {k: bezier((x_neck, hps - short[k]), (x_neck - 0.004, hps - 0.62 * d), (0.60 * x_neck, hps - d), (0, hps - d))
             for k, d in (("front", 1.6 * L["x_neck"] + (0.070 if tank else 0.024)), ("back", 0.40 * L["x_neck"] + 0.010))}
@@ -611,9 +658,18 @@ def sleeves(g, m, arm, form, hole, n_hole, h, x_tip, sleeve, oversized):
     width = max(m["_bicep"] / 100 + 0.085, 0.36)
     if oversized:
         width = max(width + 0.075, 0.45)
+    # New cuts
+    if g.style in ("sweater", "hoodie", "tracksuit"):
+        width += .067 if g.style == "hoodie" else .028
+    # End cuts
     target = 0.5 * sum(map(length, hole.values())) * 1.015
     lo, hi = 0.02, 0.22
     cap = lambda c: bezier((0.5 * width, -c), (0.27 * width, -0.92 * c), (0.24 * width, 0.0), (0, 0))
+    # New cuts
+    if g.style in ("sweater", "hoodie", "tracksuit"):
+        hi = .36
+        cap = lambda c: bezier((.5 * width, -c), (.34 * width, -.9 * c), (.13 * width, -.15 * c), (0, 0))
+    # End cuts
     for _ in range(40):
         c = 0.5 * (lo + hi)
         lo, hi = (c, hi) if length(cap(c)) < target else (lo, c)
@@ -642,9 +698,23 @@ def sleeves(g, m, arm, form, hole, n_hole, h, x_tip, sleeve, oversized):
             sleeve -= np.clip(0.025 + 0.005 * (29 - m["_bicep"]), 0.010, 0.050)
         at_wrist = skin[np.abs((skin - a) @ axis - end + 0.03) < 0.012]
         hem_w = max(np.pi * 0.5 * (np.ptp(at_wrist @ e1) + np.ptp(at_wrist @ e2)) + 0.055, 0.215)
+    # New cuts
+    if g.style in ("sweater", "hoodie", "tracksuit"):
+        sleeve -= .012
+        hem_w -= .023
+        if m.get("_loose_cuff"):
+            # Free a thumb caught in the cuff.
+            sleeve -= .028
+            hem_w += .018
+    # End cuts
     n_un = cells(sleeve, h)
     low = through([(0.5 * hem_w, -c - sleeve), (0.5 * (0.45 * width + 0.55 * hem_w), -c - 0.5 * sleeve), (0.5 * width, -c)]) if wrist is not None \
         else line((0.5 * hem_w, -c - sleeve), (0.5 * width, -c))
+    # New cuts
+    if g.style in ("sweater", "hoodie", "tracksuit"):
+        low = through([(.5 * hem_w, -c - sleeve), (.5 * hem_w + .003, -c - sleeve + .055),
+                       (.5 * hem_w + .028, -c - sleeve + .100), (.5 * width, -c)])
+    # End cuts
     runs = [("hem", line((-0.5 * hem_w, -c - sleeve), (0.5 * hem_w, -c - sleeve)), cells(hem_w, h)),
             ("under front", low, n_un), ("cap front", cap(c), n_hole),
             ("cap back", (cap(c) * (-1, 1))[::-1], n_hole),
@@ -712,3 +782,54 @@ def bind_armholes(g, body, hole, n, h, lift, width):
             else:
                 for end in ("under", "shoulder"):
                     g.sew(f"binding {end} {tag}", ends[tag], end, strip, end)
+# New cuts
+
+
+def skirt(m, girth, form, h, style, refit=False):
+    """Two flared panels gathered to a straight band. Cut both arcs about the same centre
+    so the sides hang as long as the middle. Leave room for a stride at the knee."""
+    levels = m["_levels"]
+    dress = style == "dress_skirt"
+    top = levels["waist"] - .006
+    band = .036
+    mid = top - .5 * band
+    low = top - band
+    hip = max(girth(z) for z in np.linspace(levels["hips"] - .04, levels["hips"] + .06, 6))
+    waist = girth(mid)
+    straight = float(np.clip((waist / hip - .82) / .14, 0, 1))
+    belt = waist * (1 - .027 * straight - (.02 if refit else 0))
+    fall = low - (.58 * levels["knee"] + .42 * levels["ankle"])
+    gather = max(belt * (1.105 if dress else 1.065), hip - .14)
+    flare = np.clip((hip + .09 - gather) / (4 * max(.10, low - levels["hips"])), .38 if dress else .30, .52)
+    radius = gather / (4 * flare)
+    angle = np.linspace(-flare, flare, 121)
+    def arc(r):
+        return np.c_[r * np.sin(angle), low + radius - r * np.cos(angle)]
+    waistline, hem = arc(radius), arc(radius + fall)
+    g = Garment("trousers", style)
+    y0, y1 = form.reach(low - fall - .06, top + .09, .46)
+    y0, y1 = y0 - .017, y1 + .017
+    n, nb = cells(belt / 2, h), cells(band, h)
+    half = belt / 4
+    for which, y in (("front", y0), ("back", y1)):
+        p = Piece("skirt " + which, [
+            ("hem", hem, cells(hem, h)),
+            ("side L", line(hem[-1], waistline[-1]), cells(fall, h)),
+            ("waist", waistline[::-1], n),
+            ("side R", line(waistline[0], hem[0]), cells(fall, h))], h).flat(y)
+        b = Piece("band " + which, [
+            ("foot", line((-half, 0), (half, 0)), n),
+            ("end L", line((half, 0), (half, band)), nb),
+            ("top", line((half, band), (-half, band)), n),
+            ("end R", line((-half, band), (-half, 0)), nb)], h).flat(y, dz=waistline[0, 1] + .005)
+        if which == "back":
+            p.tri, b.tri = p.tri[:, ::-1], b.tri[:, ::-1]
+        g.add(p, b)
+        g.sew("waist " + which, p, "waist", b, "foot", flip=True)
+    front, a, back, b = g.pieces
+    for tag in "LR":
+        g.sew("side " + tag, front, "side " + tag, back, "side " + tag)
+        g.sew("band side " + tag, a, "end " + tag, b, "end " + tag)
+    g.info = dict(waist=belt, hip=hip, band_z=mid, low=low, y=(y0, y1), fall=fall)
+    return g
+# End cuts

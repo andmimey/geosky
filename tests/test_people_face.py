@@ -381,3 +381,17 @@ def test_brow_hairs_stand_evenly(person):
         near = np.sort(np.linalg.norm(one[:, None] - one[None], axis=2), 1)[:, 1] * 1000
         assert np.percentile(near, 5) > 0.3                              # 0.1 for places drawn at random
         assert 350 < len(one) < 900
+
+
+@needs_body
+def test_drawn_lashes_leave_the_rim_before_curling(settled):
+    person = settled[0]
+    around = eyes.skin_around(person)
+    for lid in eyes.parts(person, eyes.EyeParams(seed=1)).lids:
+        for pigment in (.2, .92):
+            lashes = hair._lashes(np.random.default_rng(3), [lid], hair.HairParams(pigment=pigment), around)
+            assert lashes.pigment.min() > max(.75, pigment)
+            start = lashes.points[:, 2] - lashes.points[:, 0]
+            assert np.mean((start @ lid.forward > 0) & (start @ lid.up < 0)) > .9
+            if lid.upper:
+                assert np.median((lashes.points[:, -1] - lashes.points[:, -3]) @ lid.up) > .0005

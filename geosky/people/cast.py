@@ -264,7 +264,7 @@ def draw_who(entry: dict, seeds: list, group: bool) -> list[dict]:
         eyes = {**one.eyes, **sculpt_eyes(entry.get("sculpt")), **(mix.get("eyes") or {})}
         out.append(dict(look=one.look, variety=0.0, traits={}, age=age, skin=skin, hair=hair, eyes=eyes,
                         details=one.features(entry.get("sculpt")).to_dict(), identity=one,
-                        clothes=one.clothes, colors=one.colors, palette=one.palette, shoes=one.shoes, hair_color=one.hair_color))
+                        clothes=style.garment(one.clothes, one.colors), colors=one.colors, palette=one.palette, shoes=one.shoes, hair_color=one.hair_color))
     return out
 
 
@@ -292,9 +292,11 @@ def _plain_who(entry: dict, seed: int, group: bool) -> dict:
         age = float(rng.uniform(*entry["age_range"]))
     if age is not None and not 20 <= age <= 85:
         raise ValueError(f"people: age {age:g} is not between 20 and 85; people here are adults")
-    wear = style.draw(seed, look, age, skin["melanin"], **{k: entry[k] for k in style.PARTS if k in entry})
     designed = entry.get("hair")
-    if skin.get("aging") == 0 and isinstance(designed, dict) and {"style", "pigment", "seed"} <= designed.keys():
+    portrait = skin.get("aging") == 0 and isinstance(designed, dict) and {"style", "pigment", "seed"} <= designed.keys()
+    wear = style.draw(seed, look, age, skin["melanin"], designed=portrait, **{k: entry[k] for k in style.PARTS if k in entry})
+    wear["clothes"] = style.garment(wear["clothes"], wear["colors"])
+    if portrait:
         # A designed look keeps even the defaults it left out.
         given = dict(designed)
         if "hair_color" in entry:

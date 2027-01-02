@@ -279,3 +279,13 @@ def test_age_keeps_the_ear_wall_and_the_blink_closed():
     for side in face.lids:
         assert in_sight(face, shut, side, 25) == 0
         assert in_sight(face, shut, side, -25) == 0
+
+
+def test_fold_and_opening_vary_together_without_fixing_either():
+    for group in ([features.eyes(i, .2) for i in range(96)],
+                  [population.draw(None, {"age": 25}, i).eyes for i in range(96)]):
+        assert any(e["fold"] == 0 for e in group)
+        assert any(e["taper"] > .6 and e["fold"] > .5 for e in group)
+        assert np.std([e["fold_height"] for e in group]) > .85
+        assert np.std([e["upper_cover"] + e["lower_cover"] for e in group]) > .48
+        assert min(e["upper_cover"] for e in group) > 1

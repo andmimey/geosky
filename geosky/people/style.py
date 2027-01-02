@@ -7,7 +7,7 @@ import numpy as np
 from ..paramset import P, ParamSet
 from . import age as years
 from .dressing import colors
-from .dressing.wardrobe import OUTFITS
+from .dressing.wardrobe import CLASSES, ORIGINAL, OUTFITS
 from .hair import HairParams, STYLES
 from .shoes import MODELS, ShoeParams, chosen
 
@@ -30,8 +30,13 @@ for _outfit, _rows in colors.PALETTES.items():
         PALETTES.setdefault(_name, []).append(_outfit)
 
 
+VARIANTS = {"athletic": ("tracksuit",), "everyday": ("sweater",), "streetwear": ("hoodie",), "formal": ("shirt_dress", "skirt")}
+
 CUTS = dict.fromkeys(STYLES)
 CLOTHES = {k: {"description": ", ".join(v)} for k, v in OUTFITS.items()}
+CLOTHES.update({k: {"description": ", ".join(OUTFITS[v])} for k, v in ORIGINAL.items()})
+for _name, _class in ORIGINAL.items():
+    CLOTHES[_class]["description"] = " or ".join((_name, *VARIANTS.get(_class, ())))
 CLOTHES["none"] = {"description": "plain dark suit"}
 Colors = colors.Colors
 PALETTE_NAMES = {k: {"description": ", ".join(v)} for k, v in PALETTES.items()}
@@ -42,7 +47,7 @@ class StyleParams(ParamSet):
     hair: str = P(None, doc=f'A name, list, weights such as {{"bob":2,"long":1}}, or hair parameters with style. Cuts: {", ".join(STYLES)}.', group="style")
     hair_color: str = P(None, doc=f'Name, list, weights or color settings (pigment, red, gray, bleach). {", ".join(HAIR_COLORS)}.', group="style")
     beard: str = P(None, doc="none, stubble, short, full, a length in mm, list, weights or {length: 4}.", group="style")
-    clothes: str = P(None, doc=f'Name, list, weights or a class with colors and shoes. {", ".join(OUTFITS)}, none (plain dark suit).', group="style")
+    clothes: str = P(None, doc=f'Class or garment, list, weights or a class with garment, colors and shoes. {", ".join(CLOTHES)}.', group="style")
     occasion: str = P(None, doc=f'What people dress for, by name, list or weights. {", ".join(OCCASIONS)}.', group="style")
     colors: str = P(None, doc=f'Palette, list, weights or dyes for top, trousers, jacket and shoes. {", ".join(PALETTES)}.', group="style")
     shoes: str = P(None, doc="sneaker, leather, false for barefoot, list, weights or shoe parameters with model and color.", group="style")
@@ -87,7 +92,12 @@ def footwear(value, u, model):
     return result
 
 
-def wardrobe(seed, age, asked):
+def garment(outfit, cloth):
+    """The cut chosen within a class. A mix keeps the class as well."""
+    return next((k for k in VARIANTS.get(outfit, ()) if k in cloth), outfit)
+
+
+def wardrobe(seed, age, asked, sex=.5, designed=False):
     """Draw a coordinated set first. Replacing a garment keeps the other draws, including the dyes."""
     def draw(part):
         return Random(f"{part}/{seed}").random()
@@ -95,9 +105,22 @@ def wardrobe(seed, age, asked):
     occasion, _ = _pick(asked.get("occasion"), OCCASIONS, draw("occasion"), "name")
     weights = list(OCCASIONS[occasion or "street"])
     weights[1] *= float(np.interp(age, [20, 40, 70], [1.7, 1., .25]))
-    usual = Random(f"outfit/{seed}").choices(list(OUTFITS), weights)[0]
-    outfit, extra = _pick(asked.get("clothes"), (*OUTFITS, "none"), draw("clothes"), "class", ("colors", "shoes", "palette"))
-    outfit = outfit or usual
+    usual = Random(f"outfit/{seed}").choices(CLASSES, weights)[0]
+    outfit, extra = _pick(asked.get("clothes"), CLOTHES, draw("clothes"), "class", ("colors", "shoes", "palette", "garment"))
+    if "garment" in extra:
+        choices = [k for k, v in ORIGINAL.items() if v == outfit] + list(VARIANTS.get(outfit, ()))
+        if outfit is None:
+            choices = [*ORIGINAL, *(k for names in VARIANTS.values() for k in names)]
+        outfit, _ = _pick(extra["garment"], choices, draw("garment"), "name")
+    fixed = outfit in ORIGINAL or (designed and not outfit)
+    outfit = ORIGINAL.get(outfit, outfit or usual)
+    label = outfit
+    if not fixed and outfit in VARIANTS:
+        share = {"formal": .56 - .51 * sex, "athletic": .22}.get(outfit, .40)
+        u = draw("garment")
+        if u > 1 - share:
+            variants = VARIANTS[outfit]
+            outfit = variants[int((1 - u) * len(variants) / share)]
     chance = {"everyday": .23, "streetwear": .08, "athletic": .015, "formal": .83, "suit": .96}
     model = "leather" if draw("shoes") < chance[usual] else "sneaker"
     shoes = footwear(asked.get("shoes", extra.get("shoes")), draw("model"), model)
@@ -106,33 +129,45 @@ def wardrobe(seed, age, asked):
     palette, details = _pick(value, PALETTES, draw("palette"), "palette", ("top", "trousers", "shoes", "jacket", *sum(OUTFITS.values(), ())))
     source = usual
     if palette:
+        scheme = palette
         source = outfit if outfit in PALETTES[palette] else PALETTES[palette][0]
     else:
-        rows = colors.PALETTES[source]
-        palette = Random(f"{source}/{seed}").choices(rows, [r[0] for r in rows])[0][1]
+        # Read the same draw on the original card (for shoes and the person's
+        # palette) and on the garment's card for the two pieces of cloth.
+        def swatch(name):
+            rows = colors.PALETTES[name]
+            return Random(f"{usual}/{seed}").choices(rows, [r[0] for r in rows])[0][1]
+        if outfit not in (*CLASSES, "none"):
+            source = outfit
+        palette, scheme = swatch(usual), swatch(source)
     target = OUTFITS.get(outfit, OUTFITS[usual])
     for garment, role in zip(target, ("trousers", "top")):
         if garment != role and garment in details:
             details[role] = details.pop(garment)
     jacket = details.pop("jacket", None)
-    cloth, upper = colors.choose(source, seed, dict(details, palette=palette), model)
-    if value and "shoes" not in details:
+    cloth, upper = colors.choose(source, seed, dict(details, palette=scheme), model)
+    if (value or source != usual) and "shoes" not in details:
         upper = colors.choose(usual, seed, model=model)[1]
     cloth = dict(zip(target, cloth.values()))
+    if outfit == "shirt_dress":
+        cloth["dress_skirt"] = dict(cloth["shirt_dress"], belt=cloth["dress_skirt"].get("belt", colors.DYES["brown"]))
     if jacket is not None and outfit == "suit":
         cloth["jacket"] = colors.choose("suit", seed, {"jacket": jacket})[0]["jacket"]
     if shoes and (isinstance(shoes, dict) or "shoes" in details):
         shoes = shoes if isinstance(shoes, dict) else {"model": shoes}
         shoes.setdefault("color", upper)
-    return dict(clothes=outfit, palette=palette, colors=cloth, shoes=shoes)
+    return dict(clothes=label, palette=palette, colors=cloth, shoes=shoes)
 
 
 def plain(clothes, colors):
     """The two areas of color used when the folds are too small to see."""
     if clothes == "none":
         return True
+    clothes = garment(clothes, colors)
     legs, top, *_ = OUTFITS[clothes]
     plain = dict(outfit=clothes, top=colors[top]["color"], trousers=colors[legs]["color"])
+    if clothes in ("shirt_dress", "skirt") and "belt" in colors[legs]:
+        plain["belt"] = colors[legs]["belt"]
     if clothes == "suit":
         plain["jacket"] = colors.get("jacket", colors[legs])["color"]
     return plain
@@ -158,7 +193,7 @@ def natural_color(pigment, redhead, gray, age, luck):
                 bleach=float((.05 + .22 * luck[6]) * (1 - years.loose(age))))
 
 
-def draw(seed, sex, age=25, skin=None, texture=None, *, natural=None, styling=None, beard_share=1., cut=None, rng=None, **asked):
+def draw(seed, sex, age=25, skin=None, texture=None, *, natural=None, designed=False, styling=None, beard_share=1., cut=None, rng=None, **asked):
     """One person's settings. A mix supplies its correlated natural pigment and evenly spread cut draw."""
     age = 25 if age is None else age
     sex = {"woman": 0., "between": .5, "man": 1.}.get(sex, sex)
@@ -207,12 +242,12 @@ def draw(seed, sex, age=25, skin=None, texture=None, *, natural=None, styling=No
     hair.update(changes)
     if hair.get("dye") and hair["dye"] not in DYES:
         raise ValueError(f"unknown hair dye {hair['dye']!r}")
-    return dict(hair=hair, hair_color=hair.get("dye") or name or shade(hair), **wardrobe(seed, age, asked))
+    return dict(hair=hair, hair_color=hair.get("dye") or name or shade(hair), **wardrobe(seed, age, asked, sex, designed))
 
 
 def for_build(seed, look, age, skin, hair, shoes, clothes, suit, **asked):
     """Resolve style requests on a raw body. Leave ready parameters and garment files alone."""
-    outfit = isinstance(clothes, (dict, list, tuple)) or isinstance(clothes, str) and clothes in (*OUTFITS, "none")
+    outfit = isinstance(clothes, (dict, list, tuple)) or isinstance(clothes, str) and clothes in CLOTHES
     cut = isinstance(hair, (str, list, tuple)) or isinstance(hair, dict) and hair and (
         set(hair) <= set(STYLES) or isinstance(hair.get("style"), (list, tuple, dict)))
     pair = isinstance(shoes, (list, tuple)) or isinstance(shoes, dict) and shoes and (
