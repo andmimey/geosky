@@ -345,7 +345,8 @@ def cap(top: np.ndarray, cell: float, deep: float, bearing: float, wind: float, 
     hold = smoothstep(1.3, 0.65, np.hypot(gx, gy) + 0.4 * rough + 0.9 * wind * np.maximum(climb, 0.0)) * there
     inner = blur(hold.astype(np.float32), max(0.55 * deep, 0.02) / cell)
     # The rim frays where the snow is thin, and crumbs that lie apart from the rest have slid off.
-    fray = (0.10 + 0.14 * smoothstep(0.10, 0.02, deep)) * (fbm2(u / 0.055, v / 0.055, seed + 74, 3) + 0.5 * noise2(u / 0.018, v / 0.018, seed + 75))
+    thin = smoothstep(0.09, 0.02, deep)
+    fray = (0.03 + 0.21 * thin) * (fbm2(u / 0.055, v / 0.055, seed + 74, 3) + 0.5 * thin * noise2(u / 0.018, v / 0.018, seed + 75))
     alone = smoothstep(0.34, 0.20, blur(hold.astype(np.float32), 0.10 / cell)) if min(top.shape) * cell > 0.4 else 0.0
     share = np.clip((inner - 0.38 + fray - 0.5 * alone) / 0.6, 0.0, 1.0)
     share = 0.55 * np.sqrt(1.0 - (1.0 - share) ** 2) + 0.45 * share

@@ -377,6 +377,12 @@ class Paving:
                 lay(on_curb, "slabs", "granite", 0.006, 2, 3, a, b, (units, 0.008, 0.006, 0.0, 0.004 * p.uneven, 0.002 * p.uneven))
                 # Its front edge is rounded by wheels.
                 z[on_curb] -= 0.020 * (1.0 - np.sqrt(np.clip(1.0 - (1.0 - np.clip(b / 0.022, 0.0, 1.0)) ** 2, 0.0, 1.0)))
+                # Its upright face is drawn between the last points of the gutter and the first of the curb: both have to be of its stone.
+                foot = (side < half) & (half - side < 1.1 * spacing)
+                if foot.any():
+                    units = masonry.courses(u[foot], np.full(foot.sum(), 0.05), np.array([-0.05, curb]), 1.0, 0.006, s + 3000, 0.25, corner=0.004, tag=(v[foot] > 0).astype(np.int64))
+                    color[foot] = np.column_stack([0.70 * masonry.colors("granite", units, s + 3), np.zeros(foot.sum())])
+                    kind[foot] = 2
         lay(walk, p.surface, p.stone, p.joint / 1000.0, 0, 0)
 
         # Tree pits: a border of stones on edge, and earth inside.

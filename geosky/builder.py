@@ -374,6 +374,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         if floor_obj is not None and "on" not in g and "area" not in g:
             g.update(on=floor_obj.name, ground_material="keep")
             g.setdefault("density_map", "geosky_glade")
+            g.setdefault("radius", 30.0)                       # farther off its patches would close to a lawn
         elif ground_obj is not None and "on" not in g and "area" not in g:
             g["on"] = ground_obj.name
         if specs.is_time(spec["season"]):

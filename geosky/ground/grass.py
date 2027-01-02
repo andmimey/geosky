@@ -176,7 +176,7 @@ PRESETS = {
     "woodland": {
         "description": "Thin grass of a wood: single soft tufts a hand high where light falls through, bare between them.",
         "environments": ["forest"],
-        "height": 0.13, "density": 150.0, "sparse": True, "blade_width": 2.6, "broad": 0.35, "bend": 1.4, "stalks": 3.0, "stalk_height": 0.34, "seed_heads": ["panicle"],
+        "height": 0.13, "density": 110.0, "sparse": True, "blade_width": 2.6, "broad": 0.35, "bend": 1.4, "stalks": 3.0, "stalk_height": 0.34, "seed_heads": ["panicle"],
         "clumpiness": 0.95, "clump_size": 0.8, "dryness": 0.14, "thatch": 0.05, "herbs": 7.0, "height_variation": 0.6, "color_variation": 0.7, "hue_shift": 0.1,
     },
     "joints": {

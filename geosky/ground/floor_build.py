@@ -125,7 +125,7 @@ def leaf_material(p, species: str, name: str):
     gap = g.math("ABSOLUTE", g.sub(g.math("FRACT", s), 0.5))
     vein = g.math("MAXIMUM", mid, g.mul(g.step(gap, 0.085, 0.025), 0.6))
     cloud, fine = g.noise(spot, 3.2, 4.0, 0.62), g.noise(spot, 22.0, 3.0, 0.65)
-    color = g.scale_color(color, g.add(g.step(cloud, 0.28, 0.72, 0.62, 1.22), g.step(fine, 0.3, 0.7, -0.12, 0.12)))
+    color = g.scale_color(color, g.add(g.step(cloud, 0.28, 0.72, 0.52, 1.28), g.step(fine, 0.3, 0.7, -0.17, 0.17)))
     # Rot starts at the margins and in spots; old leaves are bleached or blackened in patches.
     rot = g.step(g.add(cloud, g.mul(edge, 0.12), g.mul(dull, 0.10)), 0.60, 0.72)
     color = g.mix(g.mul(rot, 0.70), color, (0.050, 0.031, 0.020))
@@ -133,11 +133,11 @@ def leaf_material(p, species: str, name: str):
     color = g.mix(g.mul(pale, 0.45), color, (0.27, 0.205, 0.135))
     under = g.vector("ADD", g.scale_color(color, 0.82), (0.045, 0.034, 0.024))
     color = g.mix(back, color, under)
-    color = g.mix(g.mul(vein, 0.50), color, g.mix(back, g.scale_color(color, 0.62), g.vector("ADD", g.scale_color(color, 1.05), (0.05, 0.036, 0.022))))
+    color = g.mix(g.mul(vein, 0.72), color, g.mix(back, g.scale_color(color, 0.62), g.vector("ADD", g.scale_color(color, 1.05), (0.05, 0.036, 0.022))))
     color = g.scale_color(color, 1.0 - 0.45 * p.wet)
     height = g.add(g.mul(gap, -0.9), g.mul(vein, g.mix_value(back, -0.7, 0.7)), g.mul(fine, 0.5))
     normal = g.bump(height, 0.0006, 0.8)
-    rough = g.add(0.50, g.mul(dull, 0.26), g.mul(back, 0.10), -0.22 * p.wet)
+    rough = g.add(0.56, g.mul(dull, 0.22), g.mul(back, 0.10), -0.22 * p.wet)
     face = g.principled(Base_Color=color, Roughness=rough, Specular_IOR_Level=0.42, Normal=normal, Coat_Weight=0.5 * p.wet, Coat_Roughness=0.1)
     through = g.node("ShaderNodeBsdfTranslucent")
     g.plug(through.inputs["Color"], g.vector("MULTIPLY", color, (1.5, 1.1, 0.7)))
@@ -295,7 +295,10 @@ def _leaves(floor, views, top, share: float, seed: int, collection) -> dict:
             at = draw(9)[mine][group] * (len(palette) - 1.001)
             i, t = at.astype(int), (at % 1.0)[:, None]
             hue[mine[group]] = palette[i] * (1.0 - t) + palette[np.minimum(i + 1, len(palette) - 1)] * t
-        hue[mine] *= (0.72 + 0.56 * draw(10)[mine])[:, None]
+        # One in five has bleached to the color of straw, and no two are as dark.
+        straw = (draw(14)[mine] < 0.2) * (0.25 + 0.5 * draw(15)[mine])
+        hue[mine] = hue[mine] * (1.0 - straw)[:, None] + straw[:, None] * np.array([0.300, 0.222, 0.138])
+        hue[mine] *= (0.62 + 0.70 * draw(10)[mine])[:, None]
         needles = blades[k].leaf_type in floors.NEEDLE_TYPES
         if needles:
             parts = [floors.needle_mat(name, seed + 7 * m) for m in range(MODELS)]
