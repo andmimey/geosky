@@ -120,8 +120,9 @@ def along(path, at):
     return path[row, i] * (1 - f) + path[row, i + 1] * f
 
 
-def cut(rng, skin, line, c, root, normal, p, upright, steps=40):
-    """Points (N, ``steps``, 3) of the hairs of a cut with the settings ``c``."""
+def cut(rng, skin, line, c, root, normal, p, upright, steps=40, off_part=None):
+    """Points (N, ``steps``, 3) of the hairs of a cut with the settings ``c``. ``off_part`` tells how far places lie to the left of
+    the parting: the very line along which the roots stand closer, or bare scalp shows between the two."""
     person, crown, size = skin.person, line.crown, line.size
     body, fall = upright(skin)
     chin = body[person["chin_region"], 2].min()
@@ -143,8 +144,8 @@ def cut(rng, skin, line, c, root, normal, p, upright, steps=40):
     wander = Noise(rng, 1, .030)
     part_x = crown[0] + c.part * MM
     end = crown[1] + .016
-    zig = .0009 * wander(p[:, 1:2]) + rng.normal(0, .0035 * c.soft, n)
-    beside = p[:, 0] - part_x - zig
+    off_part = off_part or (lambda q: q[:, 0] - part_x - .0005 * wander(q[:, 1:2]))
+    beside = off_part(p) - rng.normal(0, .0035 * c.soft, n)
     side = np.where(beside > 0, 1.0, -1.0)
     behind = np.maximum(p[:, 1] - end, 0)
     big, lock, strand = Noise(rng, 3, .045), Noise(rng, 3, .018), Noise(rng, 3, .007)
@@ -373,12 +374,14 @@ def cut(rng, skin, line, c, root, normal, p, upright, steps=40):
     parted = (c.comb in ("part", "side")) * (p[:, 1] < end + .01) * np.where(in_fringe, f_side if c.fringe > 0 else 0, side)
     group = p + .3 * np.column_stack([parted, in_fringe - 1.0 * first, before])          # nor do the short ones of the first line, which it would stretch
 
-    def sides(q):                                                        # the side of the parting a root belongs to
-        return (c.comb in ("part", "side")) * (q[:, 1] < end + .01) * np.where(q[:, 0] - part_x - .0009 * wander(q[:, 1:2]) > 0, 1.0, -1.0)
+    loose = np.random.default_rng(len(p))
+
+    def sides(q):                                                        # the side of the parting a root belongs to; a few on the line cross it
+        return (c.comb in ("part", "side")) * (q[:, 1] < end + .01) * np.where(off_part(q) + loose.normal(0, .0009, len(q)) > 0, 1.0, -1.0)
     return path, solid, group, sides, np.where(in_fringe, sides(p), parted)
 
 
-def grow(rng, skin, line, params, root, normal, p, upright, gather):
+def grow(rng, skin, line, params, root, normal, p, upright, gather, off_part=None):
     """The hairs of the cut ``params.style`` at their roots, on the posed body."""
     c = settings(params)
     # Roots come in random order. Walk one guide per lock, then let neighboring hairs
@@ -389,7 +392,7 @@ def grow(rng, skin, line, params, root, normal, p, upright, gather):
     else:
         steps = 24 if c.top > 90 else 14 if c.top else 40
         count = len(p) if c.style in ("lob", "layers") else 3600
-    path, solid, group, sides, lies = cut(rng, skin, line, c, root[:count], normal[:count], p[:count], upright, steps)
+    path, solid, group, sides, lies = cut(rng, skin, line, c, root[:count], normal[:count], p[:count], upright, steps, off_part)
     if not c.lock:
         path = clear(path, solid)
     if c.top and not c.lock:

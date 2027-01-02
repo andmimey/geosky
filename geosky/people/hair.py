@@ -307,10 +307,11 @@ class _Part:
     def __init__(self, rng, line: Hairline, params: HairParams):
         self.x, self.end = line.crown[0] + params.part * MM, line.crown[1] + .012
         self.wander, self.jag = Noise(rng, 1, .035), Noise(rng, 1, .008)
+        self.sway, self.tight = (.0012, .0040) if params.classic else (.0006, .0018)      # how far it wavers, how close the extra roots stand
 
     def beside(self, p):
         """Meters to the left of the line."""
-        return p[:, 0] - self.x - .0012 * self.wander(p[:, 1:2]) - .0003 * self.jag(p[:, 1:2])
+        return p[:, 0] - self.x - self.sway * self.wander(p[:, 1:2]) - .25 * self.sway * self.jag(p[:, 1:2])
 
     def away(self, p, side):
         """The way the hair lies, seen from above: to its side beside the line, all round behind its end."""
@@ -322,7 +323,7 @@ class _Part:
         """How many more roots than elsewhere: many on the line and at its end, a few up to 4 cm beside it, where no hair
         from further up helps to cover the scalp."""
         gap = np.hypot(self.beside(p), 0.5 * np.maximum(p[:, 1] - self.end, 0))
-        return .8 * np.exp(-(gap / .0040) ** 2) + .2 * np.exp(-(gap / .024) ** 2)
+        return .8 * np.exp(-(gap / self.tight) ** 2) + .2 * np.exp(-(gap / .024) ** 2)
 
 
 def _upright(skin):
@@ -839,7 +840,7 @@ def _scalp(rng, skin, line, params, bare):
     short = style in ("crop", "buzz") or bool(new and new.top)
     part = _Part(rng, line, replace(params, part=new.part) if new else params)
     close = classic or bool(new and new.comb == "part")
-    more = 6.0 if close else 1.0                                         # closer roots along the parting, so that it stays a thin line
+    more = 6.0 if classic else 10.0 if close else 1.0                     # closer roots along the parting, so that it stays a thin line
     root, normal, p = skin.scatter(rng, near, {"crop": 250, "buzz": 330, "coily": 120, "edged": 225, "ponytail": 170, "bun": 170, "slick": 190}.get(style, 230 if short else 150) * params.density * more)
     if close:
         density = part.near(p)
@@ -876,7 +877,7 @@ def _scalp(rng, skin, line, params, bare):
     elif new:
         if style == "textured":
             params = replace(params, layers=.55 * params.layers, tufts=.72 * params.tufts)
-        points = haircut.grow(rng, skin, line, params, root, normal, p, _upright, _gather)
+        points = haircut.grow(rng, skin, line, params, root, normal, p, _upright, _gather, part.beside if close else None)
         if style == "textured":
             # At the back, grade by height and how far the skull has turned away from the top.
             depth = (line.crown[2] - p[:, 2]) / line.size
