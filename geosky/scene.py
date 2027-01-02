@@ -56,7 +56,7 @@ def use_nodes(block) -> None:
 
 
 def set_sky(
-    sun_elevation: float = 38.0,
+    sun_elevation: float | None = None,
     sun_azimuth: float = 135.0,
     strength: float = 1.0,
     sun_strength: float = 1.0,
@@ -66,6 +66,8 @@ def set_sky(
     altitude: float = 0.0,
     sun_size: float = 0.545,
     match_sun: bool = False,
+    overcast=None,
+    dusk=None,
 ) -> dict:
     """Physical sky with a sun lamp that matches it.
 
@@ -75,8 +77,18 @@ def set_sky(
     With ``match_sun`` the brightness and color of the lamp come from the sky model itself, so
     sunlight and skylight stand in its own proportion at any elevation and in any air. This is
     measured on a small card, a second or two for each new sky. ``strength`` then scales the lamp too.
+    ``overcast`` and ``dusk`` put another sky in the place of the clear one, each true, the name of a preset or a dict (see
+    :mod:`geosky.sky.states`). Under cloud the lamp gives only what comes through, and at dusk, when the sun is down, nothing.
+    The sun stands 38 degrees high unless told otherwise, and 3 degrees under the horizon at dusk.
     Returns a dict with the sun vector and settings; it is also stored on the scene.
     """
+    from .sky import states
+
+    if dusk not in (None, False):
+        sun_elevation = -3.0 if sun_elevation is None or sun_elevation > 0.0 else sun_elevation
+    elif sun_elevation is None:
+        sun_elevation = 38.0
+    state = states.state_of(sun_vector(sun_elevation, sun_azimuth), overcast, dusk)       # a wrong name stops here
     scene = bpy.context.scene
     world = scene.world or bpy.data.worlds.new("World")
     scene.world = world
@@ -142,6 +154,16 @@ def set_sky(
         "strength": strength,
         "sun_strength": sun_strength,
     }
+    if states.KEY in world:
+        del world[states.KEY]
+    if state is not None:
+        states.paint(world, state)
+        left = state["sun_left"] if state["kind"] == "overcast" else 0.0
+        lamp.energy *= left
+        lamp.angle = math.radians(state.get("sun_width", sun_size))
+        info["state"] = state["kind"]
+        if match_sun:
+            rgb, sky_card = tuple(c * left for c in rgb), daylight.skylight(world)
     if match_sun:
         info.update(sun_rgb=rgb, sky_card=sky_card)
     scene["geosky_sky"] = info
@@ -338,6 +360,12 @@ def look_at(location, target, lens: float = 35.0, name: str = "camera", make_act
     if make_active:
         bpy.context.scene.camera = cam_obj
     return cam_obj
+
+
+def roll(camera, degrees: float) -> None:
+    """Turn a camera about its line of sight: positive clockwise, as the one who holds it would say, so the right end of the horizon rises
+    in the picture."""
+    camera.rotation_euler = (camera.rotation_euler.to_matrix() @ Matrix.Rotation(-math.radians(degrees), 3, "Z")).to_euler()
 
 
 def add_scale_rod(location=(0.0, 0.0, 0.0), height: float = 2.0, name: str = "scale_rod"):

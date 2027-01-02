@@ -8,7 +8,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "season": "summer",                  # spring, summer, autumn or winter: trees and grass follow it.
                                            # Or a time of year from 0 to 1 (0.3 late April, 0.85 early November)
       "environment": "meadow",             # fills in terrain, sky and grass where the spec has none (geosky/environments.py)
-      "sky": {"sun_elevation": 35, "sun_azimuth": 140},
+      "sky": {"sun_elevation": 35, "sun_azimuth": 140},        # or {"overcast": true}, {"sun_azimuth": 280, "dusk": "streaks"}
       "air": "haze",                       # haze, mist or fog that the scene really stands in (geosky/sky/air.py)
       "terrain": {"preset": "meadow"},     # or false for a flat plane
       "island": {"preset": "meadow"},      # instead of terrain: a floating island of soil and rock
@@ -229,6 +229,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     season = _season(spec.get("season", "summer"), "season", notes)
     out["season"] = season
     out["sky"] = dict(spec.get("sky") or {})
+    if out["sky"].get("overcast") or out["sky"].get("dusk"):
+        from .sky import states
+        states.state_of((0.0, 1.0, 0.0), out["sky"].get("overcast"), out["sky"].get("dusk"))             # a wrong name stops here
+        for kind in states.KINDS:
+            notes += [f"sky.{kind}: {n}" for n in getattr(states.resolve(kind, out["sky"].get(kind)), "notes", [])]
 
     def as_list(value):
         if value in (None, False):

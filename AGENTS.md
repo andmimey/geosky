@@ -25,9 +25,9 @@ nearly always in this order. Go down it before you touch anything else; the firs
 | --- | --- | --- |
 | 1 | Plants with no history: every tree of one age, whole, healthy and evenly rounded | Mix ages (`age_range` from saplings to old), mix two or three species, give the main tree a real age (an oak of 170 is an individual, one of 45 is a lollipop) and its own `seed`. See "Old trees". |
 | 2 | Plants spread evenly | Stand them in groups with gaps: several small scatters, not one large one; a hedge or a wood's edge as a line; the single tree apart from it. |
-| 3 | Ground that is one thing to the horizon | `field_patches` on the grass, flowers in drifts (`flower_patchiness`), `bare` spots, `litter` under trees, `rocks`, a path or a bank. Where two things meet (field and wood, water and shore) the edge is ragged and has its own plants. |
+| 3 | Ground that is one thing to the horizon | `field_patches` on the grass, flowers in drifts (`flower_patchiness`), several kinds of plants in patches of their own size (`grass.plants`), `bare` spots, `litter` under trees, `rocks`, a path or a bank. Where two things meet (field and wood, water and shore) the edge is ragged and has its own plants. |
 | 4 | No air | `"air": "haze"` as soon as the view is deeper than a kilometer or looks toward the light. See "Air". |
-| 5 | An empty or even sky | Clouds in the distance, low in the frame (a `cumulus_field` 5 to 10 km off), `high_clouds` 0.2 behind them. A bare blue sky is rare in a good photograph. |
+| 5 | An empty or even sky | Clouds in the distance, low in the frame (a `cumulus_field` 5 to 10 km off), `high_clouds` 0.2 behind them. A bare blue sky is rare in a good photograph. Or no blue at all: `"overcast": true` or `"dusk": true` in `sky`. |
 | 6 | Flat light | Sun at 15 to 40 degrees, from the side or from three quarters behind the subject, never behind the camera. `match_sun: true` keeps light and shade in their natural proportion. |
 | 7 | A camera no person would hold | Eye height 1.5 to 1.7 m, lens 27 to 50 mm for a landscape, the horizon off the middle, something near in the frame. A long lens from far away flattens the scene into a backdrop. |
 | 8 | A render shown as a picture | Nothing to do: every build is developed (`look`). Do not switch it off, and do not sharpen or saturate afterward. |
@@ -135,11 +135,13 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   color of the sun from the sky model itself, so that light and shade stand in their natural proportion;
   the sun is then stronger than usual, so set the exposure again.
   `sun_disc: true` lets the camera see the sun itself, for pictures that look toward it.
+  `overcast` and `dusk` put another sky in the place of the clear one. See "Skies without a sun".
 - `air`: haze, mist or fog as a real medium that the whole scene stands in: `"haze"`, `"mist"`, or
   `{"visibility": 8, "scale_height": 400}`. See "Air".
 - `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
   steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject. Land with
-  a `visibility` is hazy, and the trees and rocks on it fade into the distance with it.
+  a `visibility` is hazy, and the trees and rocks on it fade into the distance with it. `horizon_relief` closes the view
+  with low hills (meters of height) and `horizon_distance` says how far off they stand: 20 to 40 meters high at 1200 meters, 100 at 4000.
   `river_valley` is a mountain valley cut by its river, with an `age` from 0 (a stream in a smooth
   upland) to 1 (a deep valley, a braided river, snow on the peaks). See it with a camera that
   follows the water: `"cameras": [{"along": "river", "height": 140, "lens": 33}]`. Use
@@ -166,6 +168,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   leaves that have turned glow; `turn_together: true` colors whole boughs at a time, and `fall_limit` 0.4 keeps the leaves on.
   A field is not one carpet: `field_patches` (0.35 by itself) lays stretches some `field_patch_size` meters across
   that are greener, taller and thicker, or yellower, shorter and thinner. 0.6 to 0.8 for rough pasture or a dry year.
+  `plants` sows several kinds, each in its own way; `stand` sets single plants at a place in the picture; `crop` grows a
+  cereal in rows. `lush` is the preset for fresh spring growth (`meadow` is a hay meadow in seed, half of it straw). See "Fields".
 - `snow`, `frost`: snow with a depth, and hoar frost on a clear morning. See "Snow and frost".
 - `paving`, `walls`: hard ground and built walls, one or a list of each. See "Paving and walls".
 - `floor`: the floor of a wood in place of a lawn: fallen leaves, moss, roots, twigs and bare earth. See "The floor of a wood".
@@ -221,7 +225,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   `"depth_of_field": {"distance": 7, "fstop": 2.8}` focuses at that many meters and blurs the rest: a picture taken from
   within plants, or of one thing close to the lens, is not believable without it. `roll` in degrees turns the camera about
   its line of sight (positive: the horizon runs up to the right). A hand-held horizon is rarely level to the degree, and a
-  camera that looks straight up needs `roll` to turn the picture at all.
+  camera that looks straight up needs `roll` to turn the picture at all. `shift_y` moves the frame up or down without tilting
+  the camera.
 - `look`: how the picture is developed from the render: `"natural"` unless you say another (`geosky looks`), a dict
   such as `{"preset": "print", "film": {"grain": 0.01}}`, or `false` for the renderer's own picture. See "From render to photograph".
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
@@ -249,7 +254,8 @@ There are two ways to have it, and they are not meant to be mixed:
 air thins to a third: 1200 for the haze of a day, 100 for a damp layer, a few meters for mist over a field, which trunks
 stand in and crowns stand out of. Presets: `clear` (40 km), `haze` (14), `heavy_haze` (6), `mist` (1.5), `ground_mist`,
 `fog` (0.3); `geosky presets air` describes them. With `air` set, leave `terrain.visibility` out: geosky then switches
-the painted haze off, on the land and in the clouds, so that distance is not counted twice.
+the painted haze off, on the land and in the clouds, so that distance is not counted twice. `ground_mist` is the exception: it
+ends over your head and leaves the distance clear, so give the land its `visibility` as well.
 
 - Air shows most when you look toward the light, and hardly at all with the sun behind you. For shafts the sun must
   come through gaps (a crown, a wood's edge, a broken cloud) toward the camera, 20 to 60 degrees off its axis, against
@@ -263,6 +269,82 @@ the painted haze off, on the land and in the clouds, so that distance is not cou
   With too much haze the shaded side of a mountain lifts to gray; in a photograph it is nearly black.
 - Inside a wood the painted haze turns shaded trunks blue: `"air"` there, or `terrain.visibility` 200.
 - `air` is level: it cannot hang in shreds on one slope. Mist banks with a shape are not in the tool yet.
+
+### Skies without a sun
+
+The clear sky is a model of air and sun, and it knows neither cloud nor the minutes after sunset. Two states of the sky
+stand in for it. Each is written under `sky` as `true`, the name of a preset, or a dict:
+
+    "sky": {"sun_elevation": 45, "sun_azimuth": 200, "overcast": true}
+    "sky": {"overcast": {"preset": "thick", "brightness": 0.7}}
+    "sky": {"sun_azimuth": 280, "dusk": true}
+    "sky": {"sun_azimuth": 280, "dusk": {"preset": "heavy_cloud", "cloud_low": 2}}
+
+- `overcast` (`thin`, `summer_haze`, `thick`): an even layer that is darker toward the horizon and a little brighter around
+  the hidden sun. There is no sunlight and no shadow unless `sun_left` lets some through. Greens are deepest under it, and a
+  meadow or a wood shows its forms without glitter. It is as bright as the height of the sun makes it.
+- `dusk` (`streaks`, `clear`, `heavy_cloud`): the sun is down, and `sun_azimuth` says where it went. A band of light stands
+  low in the sky there and everything else is nearly dark, so look toward it and let things stand against it. Its clouds are drawn on
+  the sky. Move them with `cloud_shift` until they lie well. The sun is put 3 degrees under the horizon unless you give a lower one.
+- Both change the light a lot, so let the exposure be metered: `"render": {"exposure": "meter"}`. A meter makes
+  a white sky gray: under an overcast give the look half a stop to a stop more (`"look": {"preset": "natural", "compensation": 0.7}`).
+- `high_clouds` and `sun_disc` belong to the clear sky and are left out. Modeled `clouds` get their light from this
+  sky alone, without a sun.
+
+Painted haze takes its color from the sky in use, in every direction: white under an overcast, orange toward the sunset and
+gray behind you. Which air to give them:
+
+| Sky | `terrain.visibility` | `air` |
+| --- | --- | --- |
+| clear | for a view with the sun behind or beside you, and for speed | for a view toward the light, shafts, mist |
+| `overcast` | the first choice: 5 to 20. Far things fade into the sky exactly | for mist that lies in hollows or between trunks. Air of a whole day works too, but takes about half the light and grays the sky |
+| `dusk` | the first choice: 10 to 30 | only as a low layer, `ground_mist`, with `visibility` beside it. Air of a whole day swallows the band of light, for one looks at it through many kilometers; the report warns of that |
+
+The reason: these two skies are painted as one sees them from the ground, with the air already in them.
+
+### Fields
+
+`grass` covers the ground with one mixture. Three keys in it grow more on top:
+
+    "grass": {"preset": "lush",
+              "plants": [{"species": "cow_parsley", "density": 0.5, "height": 0.7, "patchiness": 0.35, "patch_size": 14},
+                         {"species": "cow_parsley", "density": 0.9, "height": 0.6, "patchiness": 0.75, "patch_size": 2.6},
+                         {"species": "charlock", "density": 0.5, "patchiness": 0.85, "patch_size": 5, "range": [3, 40]},
+                         "dock"],
+              "stand": [{"species": "cow_parsley", "across": 0.3, "top": 0.25, "distance": 2.4, "tilt": 8},
+                        {"species": "hedge_mustard", "across": 0.8, "top": 0.4, "distance": 3.5}]}
+    "grass": {"preset": "grain_field", "crop": {"ears": 420, "height": 0.9, "droop": 0.7, "row_direction": 20},
+              "stand": [{"species": "wheat", "across": 0.62, "top": 0.2, "distance": 0.7, "hang": 120, "turn": 180}]}
+
+- `plants` is a list of sowings. Each has its own number per square meter, size, patches and distance from the camera, and keeps
+  its color to the horizon. Sow one kind twice, in wide loose patches and in small dense ones: that is how real ones stand. An entry may
+  be just the name. The short `flowers` of the grass stay as they are, with one density for all of them.
+- Tall kinds: `cow_parsley` (loose white umbels, 1 m), `charlock` (yellow spikes, 0.6), `hedge_mustard` (a bolted, branching
+  stem, 1.5), `dock` (large leaves and a rusty spike, 0.75), `goosefoot` (leafy ground cover, 0.6). `height` is a factor of that. Words of
+  single kinds: `seeding`, `fullness`, `head_size`, `stoutness`. The small flowers of `flowers` can be sown here as well.
+- `stand` is for what the eye lands on. `across` and `top` are where the top of the plant comes in the picture of the first camera (0, 0
+  is the upper left corner), `distance` is how far from it the plant stands. It grows from the ground there and gets the
+  height it needs; the notes say so when that is not a height for its kind. Or give `at`, a place on the ground, and `height`. `turn`
+  is the way it faces (for an ear the way it bends: 0 to the right of the picture, 180 to the left), `tilt` its lean, `seed` another
+  one of its kind. A few, each looked at, do more than a hundred sown ones. They hold still in wind. See `examples/spring_meadow.json`
+  and `examples/wheat_at_dusk.json`.
+- `crop` is a cereal in drill rows (`wheat`, `green_wheat`, `short_wheat`): bearded ears of two rows of spikelets on stems that end in a
+  hook. `droop` mixes ears that stand, nod and hang, `ripeness` goes from green to gold, `row_direction` is the bearing of the rows:
+  look along them and they open into lanes, look across and they close. With a low camera in the crop give `clearing` 1 or so, or a stem stands on the lens.
+- A wheat in `stand` takes `hang`, `neck`, `crook` and `lean` in degrees, the length of its `ear`, its `awns`, and `dew`, a number of drops on the stem.
+- `dryness: 0` is a field without one dead leaf. Any other number keeps some. `broad` is the share of tufts with blades 2.4
+  times as wide as `blade_width`: this, more than density, is the difference between juicy and wiry.
+- `grazing_sheen` 1 (on in `lush`) lets leaves shine as real ones do, weak from the front and strong at a flat angle: the pale
+  gleam of a field against the light. It needs `natural_leaf_light`. A tree's `foliage` has the same key.
+
+| You see | Change |
+| --- | --- |
+| The field is a flat carpet with dots | two sowings of each kind, `patchiness` 0.3 with `patch_size` 10 to 20 and 0.8 with 2 to 5 |
+| Everything yellow and dry | `lush` in place of `meadow`, or `stalks` 0, `dryness` 0 and `thatch` 0 |
+| A plant at the lens fills the picture | `range` from 3 meters on, or a larger `clearing`; then set the near ones with `stand` |
+| A placed plant has balls or plates in place of heads | `distance` up: it is then drawn smaller, for its size follows from `top`. `fullness` 0.4 to 0.6, `head_size` 1, a little `seeding` |
+| A white field turns green far off | `far_heads` up; end no `range` before the horizon |
+| The crop is a brush: all ears at one height | `uneven` 0.12 and more, `droop` 0.5 |
 
 ### A sheet of cloud
 
@@ -826,6 +908,8 @@ no grain. So every build keeps the render as light, `main.exr` beside `main.png`
   `geosky match --fit out/main.exr reference.jpg` fits a look and reports the limits it actually reached.
   It needs smooth areas in both pictures to judge grain. A JPEG can hide fine grain even in a clear sky.
   Check the mix of colors in the scene if one color covers much more of the picture than in the reference.
+- Blur by distance belongs to the scene, not to the look: `depth_of_field` on the camera. A person with a 50 mm lens at f/4
+  who looks at something 3 meters off has a soft background; a landscape from 10 meters on is sharp all through.
 - A look cannot add what the scene lacks. Air, the shape of a tree and the mix of plants come first.
 - A transparent picture is not developed.
 

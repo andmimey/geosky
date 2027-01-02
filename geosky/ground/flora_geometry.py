@@ -7,6 +7,8 @@ shifts the greens so that leaves follow the hue and dryness of the grass around 
 
 from __future__ import annotations
 
+from importlib import import_module
+
 import numpy as np
 
 from .grass_geometry import (
@@ -499,6 +501,13 @@ def plantain(rng, size=1.0, tone=_same) -> MeshData:
     return mesh
 
 
+def _tall(name: str):
+    """A plant of :mod:`geosky.ground.field_plants`, which is built from the parts above and so is loaded when it is first grown."""
+    def make(rng, size=1.0, tone=_same, **shape) -> MeshData:
+        return getattr(import_module(f"{__package__}.field_plants"), name)(rng, size, tone, **shape)
+    return make
+
+
 SPECIES = {
     # name: (builder, natural height in meters, far-view head color, far-view head width in meters)
     "daisy": (daisy, 0.07, (0.80, 0.79, 0.70), 0.020),
@@ -511,11 +520,18 @@ SPECIES = {
     "cornflower": (cornflower, 0.54, (0.065, 0.10, 0.55), 0.040),
     "yarrow": (yarrow, 0.44, (0.74, 0.72, 0.64), 0.065),
     "plantain": (plantain, 0.20, (0.09, 0.07, 0.035), 0.008),
+    "cow_parsley": (_tall("cow_parsley"), 0.97, (0.66, 0.66, 0.53), 0.055),
+    "charlock": (_tall("charlock"), 0.63, (0.70, 0.52, 0.015), 0.042),
+    "hedge_mustard": (_tall("hedge_mustard"), 1.45, (0.14, 0.17, 0.05), 0.012),
+    "dock": (_tall("dock"), 0.75, (0.12, 0.07, 0.04), 0.018),
+    "goosefoot": (_tall("goosefoot"), 0.62, (0.085, 0.135, 0.062), 0.090),
 }
+#: Plants that stand above the grass at their own height. The others stretch to be seen in tall grass and stay low in short grass.
+TALL = ("cow_parsley", "charlock", "hedge_mustard", "dock", "goosefoot")
 
 
-def far_flowers(rng, species: str, size: float, radius: float, heads: int, enlarge: float, tone=_same) -> MeshData:
-    """Many simplified flowers in one disc for the distance: a stem and a shallow cone per head."""
+def far_flowers(rng, species: str, size: float, radius: float, heads: int, enlarge: float, tone=_same, colors=None) -> MeshData:
+    """Many simplified flowers in one disc for the distance: a stem and a shallow cone per head. ``colors`` (heads, 3) are their own."""
     mesh = MeshData()
     _, height, color, width = SPECIES[species]
     root, _, _ = disc(rng, heads, radius)
@@ -526,10 +542,11 @@ def far_flowers(rng, species: str, size: float, radius: float, heads: int, enlar
     lines = mesh.add_axes(np.stack([root, top], axis=1), 0.7, 1.5)
     add_tubes(mesh, np.stack([root, top], axis=1), 0.0009 * enlarge ** 0.5, rgba(tone(STEM), 0.1), axis=lines)
     ang = np.arange(6) * np.pi / 3
-    for line, center, axis, w in zip(lines, top, d, width * enlarge ** 0.5 * rng.uniform(0.8, 1.15, heads)):
+    colors = np.broadcast_to(np.asarray(color if colors is None else colors, float), (heads, 3))
+    for line, center, axis, w, shade in zip(lines, top, d, width * enlarge ** 0.5 * rng.uniform(0.8, 1.15, heads), colors):
         rim = np.stack([np.cos(ang), np.sin(ang), np.full(6, 0.45)], axis=1) * w / 2
         pts = np.concatenate([np.zeros((1, 3)), rim])
         tris = [[0, i + 1, (i + 1) % 6 + 1] for i in range(6)]
-        col = rgba(np.asarray(color) * rng.uniform(0.8, 1.1), 0.4)
+        col = rgba(shade * rng.uniform(0.8, 1.1), 0.4)
         mesh.add(orient(pts, center, normalize(axis + rng.normal(0, 0.25, 3))), tris=tris, color=col, axis=line, along=np.ones(7))
     return mesh

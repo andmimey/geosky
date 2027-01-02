@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from .. import native
+from .grass_colors import withers
 from .grass_wind import AXIS_POINTS
 
 BLADE, PAINT = 0, 1
@@ -56,6 +57,7 @@ class MeshData:
     current: int = -1                                   # line that new parts belong to, see follow()
     count: int = 0
     blades: int = 0
+    places: dict = field(default_factory=dict)          # points worth finding again, by name: "heads", "ear_foot", "husks"
 
     def add_axes(self, paths, flex=1.0, power=1.35) -> np.ndarray:
         """Register center lines (n, k, 3) that bend in the wind and return their numbers.
@@ -260,10 +262,11 @@ def random_kinks(rng, n: int, share: float, strength: float = 1.2):
 def blade_dryness(rng, n: int, dryness: float, tips: float = 0.25) -> np.ndarray:
     """How far each blade has withered, 0 to 1, for a stand with the given overall dryness.
 
-    Even fresh turf holds a few dead blades and brown tips; at 1 nearly every blade is straw.
+    Even fresh turf holds a few dead blades and brown tips; at 1 nearly every blade is straw. Only at 0 there is none.
     """
-    dead = rng.random(n) < 0.03 + 0.92 * dryness ** 1.3
-    partial = rng.random(n) < tips + 0.5 * dryness
+    some = withers(dryness)
+    dead = rng.random(n) < (0.03 + 0.92 * dryness ** 1.3) * some
+    partial = rng.random(n) < (tips + 0.5 * dryness) * some
     part = rng.beta(1.2, 4.0, n) * (0.7 + 0.6 * dryness)
     return np.where(dead, rng.uniform(0.75, 1.0, n), np.where(partial, part, 0.0))
 
@@ -572,7 +575,7 @@ def stalk_clump(rng, kind: str, height: float, culms: int, radius: float, drynes
             add_blades(mesh, rng, pos, az, rng.uniform(0.25, 0.6, m), rng.uniform(0.6, 1.9, m),
                        h * rng.uniform(0.18, 0.36, m) * (1.1 - nodes), blade_width * rng.uniform(1.0, 1.7, m), 6,
                        power=1.4, twist=rng.normal(0, 1.0, m), curl=rng.normal(0, 0.3, m), kink=random_kinks(rng, m, 0.15),
-                       base_width=0.8, born=0.35, dry=np.clip(blade_dryness(rng, m, min(1, dryness + 0.08)) + 0.5 * (nodes < 0.2), 0, 1), flex=0.6)
+                       base_width=0.8, born=0.35, dry=np.clip(blade_dryness(rng, m, min(1, dryness + 0.08 * withers(dryness))) + 0.5 * (nodes < 0.2) * withers(dryness), 0, 1), flex=0.6)
             size = float(np.clip(share * h * rng.uniform(0.8, 1.2), lo, hi))
             build_head(mesh, rng, path, min(size, 0.5 * h), head, np.minimum(head * 1.35, 0.6))
     return mesh

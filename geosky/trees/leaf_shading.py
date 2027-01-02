@@ -319,7 +319,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
             usual = g.mix(worn, usual, leafy(lambda c: (min(c[0] * 2.3, 1.0), min(c[1] * 1.5, 1.0), c[2] * 0.7)))
         if thick > 0.0:
             shares = [shares[0], g.scale_color(shares[1], g.smooth(light, 0.1, 0.9, 1.0 + 0.35 * thick, 1.0 - 0.25 * thick))]
-        living = leaf_optics.tissue(mat, shares, front, usual, rough, normal)
+        living = leaf_optics.tissue(mat, shares, front, usual, rough, normal, p.grazing_sheen)
         if amount is None:                          # no leaf turns
             g.set(out.inputs["Surface"], living)
             return mat
