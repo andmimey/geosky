@@ -2,6 +2,9 @@
 
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
+    geosky develop render.exr --look print  make a PNG from a finished render
+    geosky looks                            list lenses and films
+    geosky match picture.png reference.jpg  compare two pictures, or --fit a look from an EXR
     geosky tree english_oak --age 45        one tree by itself, from four sides
     geosky plant saguaro --age 130          one cactus, succulent or climber by itself, from four sides
     geosky person woman --skin 0.4          the head of a computed person (experimental; needs `geosky people fetch` once)
@@ -316,10 +319,67 @@ def cmd_person(a) -> int:
     return 1 if "error" in result else 0
 
 
+def cmd_develop(a) -> int:
+    from .develop import develop_file, exr, looks, match
+
+    try:
+        if a.command == "looks":
+            for name, look in looks.LOOKS.items():
+                print(f"{name:16} {look['description']}")
+            return 0
+        if a.command == "match":
+            reference = match._load(a.reference)
+            if a.fit:
+                look, before, after = match.fit(exr.color(exr.read(a.picture)), reference)
+                with open(a.out or "look.json", "w") as f:
+                    json.dump(look, f, indent=2)
+                    f.write("\n")
+                report = {"look": a.out or "look.json", "before": before, "after": after}
+            else:
+                report = match.compare(match._load(a.picture), reference)
+        else:
+            look = a.look
+            if look.endswith(".json"):
+                with open(look) as f:
+                    look = json.load(f)
+            look = looks.resolve(look)
+            for setting in a.set:
+                path, sep, text = setting.partition("=")
+                if not sep or not text:
+                    raise ValueError("--set needs a setting such as film.grain=0.02")
+                try:
+                    value = json.loads(text)
+                except json.JSONDecodeError:
+                    value = text
+                for name in reversed(path.split(".")):
+                    value = {name: value}
+                look = looks._merge(look, value)
+            path = a.out or os.path.splitext(a.exr)[0] + ".png"
+            report = {"path": path, **develop_file(a.exr, path, look)}
+        print(json.dumps(report, indent=2))
+        return 0
+    except (OSError, ValueError, TypeError) as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return 2
+
+
 def main(argv=None) -> int:
     from . import environments
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("looks", help="list the looks for developing a render").set_defaults(fn=cmd_develop)
+    dev = sub.add_parser("develop", help="develop a scene-linear EXR into a PNG")
+    dev.add_argument("exr")
+    dev.add_argument("--look", default="natural", help="look name or JSON file")
+    dev.add_argument("--set", nargs="+", action="extend", default=[], metavar="KEY=VALUE")
+    dev.add_argument("--out", help="PNG path (by default beside the EXR)")
+    dev.set_defaults(fn=cmd_develop)
+    match = sub.add_parser("match", help="compare display pictures or fit a look to a reference")
+    match.add_argument("picture")
+    match.add_argument("reference")
+    match.add_argument("--fit", action="store_true", help="take an EXR as the first picture and fit a look")
+    match.add_argument("--out", help="where to save the fitted look (default look.json)")
+    match.set_defaults(fn=cmd_develop)
     b = sub.add_parser("build", help="build a scene from a spec")
     b.add_argument("spec")
     b.add_argument("--out", help="output folder (default out/<name>)")
