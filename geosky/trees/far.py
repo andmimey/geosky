@@ -7,6 +7,8 @@ mesh, which its copies share, so a wood of thousands costs what its few dozen di
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from .leaf_parts import LEAF
@@ -30,7 +32,8 @@ def _unit(v):
 def spray_model(p, rng) -> np.ndarray:
     """One spray along +Z with its upper side to +X, for a length of 1: blades as kites of four points."""
     width = 1.35 * p.needle_length * np.sin(np.radians(p.needle_angle)) / p.spray_length if p.leaf_type != "scale" else 0.07
-    flat = p.leaf_type not in ("bundle", "tuft")          # the brushes of a pine and a larch stand out on all sides
+    flat = p.leaf_type not in ("bundle", "tuft")          # the brushes of a pine and a larch stand out on all sides, and are thin
+    width *= 1.0 if flat else 0.42
 
     def kite(at, d, length, w):
         across = _unit(np.cross(d, np.array([1.0, 0.0, 0.0]) if flat else rng.normal(size=3)))
@@ -83,7 +86,7 @@ def sprays(points: TwigPoints, p, seed: int = 0, shade: dict | None = None, shar
 def leaf_models(p, stage, seed: int = 0) -> dict:
     """The twigs of a broad-leaved tree with every leaf as one blade: for each kind of twig (0 end, 1 side) a list of
     ``(corners (leaves, 4, 3), a number for each leaf, width over length)``."""
-    out = {}
+    out, p = {}, replace(p, detail="low")
     for kind, make in ((0, "end_twig"), (1, "side_twig")):
         out[kind] = []
         for i in range(p.variants):
@@ -143,3 +146,20 @@ def leaves(points: TwigPoints, models: dict, seed: int = 0) -> MeshData:
     uv[:, 0, 1], uv[:, 2, 1], uv[:, 1, 1], uv[:, 3, 1] = 0.02, 1.0, 0.48, 0.48    # (0, 0) is a stalk
     uv[:, 1, 0], uv[:, 3, 0] = slim, -slim
     return _mesh(corners, uv.reshape(-1, 2), np.tile([0.0, 1.0, 0.6, 1.0], n), rand, {"gs_light": points.light[twig], "gs_rand": points.rand[twig]})
+
+
+def foliage(sk, res: dict, season="summer", seed: int = 0) -> MeshData | None:
+    """All the foliage of a grown tree without Blender, as the scene shows it from afar. None for a bare tree. ``season`` is a word."""
+    from . import foliage as fol, sprays as own
+    from .mesh import twig_points
+
+    _, p = fol._resolve({**res["foliage"], "detail": "far"})
+    stage, needles = fol.season_stage(p, season), p.leaf_type in fol.NEEDLE_TYPES
+    if stage.leaf_share <= 0.0 or stage.leaf_scale <= 0.0:
+        return None
+    points = twig_points(sk, side_density=p.side_density, sleeves=needles, seed=seed, side_angle=p.side_angle, level=p.level,
+                         phyllotaxis=res["params"].phyllotaxis, short_shoots=p.short_shoots, short_shoot_wood=p.short_shoot_wood)
+    points.scale = points.scale * p.scale
+    if needles:
+        return sprays(own.add(points, sk, p, seed), p, seed, share=stage.leaf_share)
+    return leaves(points, leaf_models(p, stage, seed), seed)

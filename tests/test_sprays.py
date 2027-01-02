@@ -152,7 +152,7 @@ def test_far_leaves_have_the_area_of_the_leaves_they_stand_for(species, name):
     near = foliage._resolve({"preset": name, "detail": "low"})[1]
     stage = foliage.season_stage(p, "summer")
     points = tmesh.twig_points(sk, seed=1, side_density=p.side_density, side_angle=p.side_angle, level=p.level)
-    models = far.leaf_models(near, stage, 1)
+    models = far.leaf_models(p, stage, 1)
     data = far.leaves(points, models, 1)
     q = data.verts.reshape(-1, 4, 3)
     area = 0.5 * np.linalg.norm(np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]), axis=1)

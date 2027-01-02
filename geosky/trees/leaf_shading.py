@@ -20,6 +20,10 @@ from .. import leaf_optics
 from .leaf_twigs import hex_rgb
 
 
+#: needles stand in each other's shade, which a plain blade in their place does not show
+BLADE_SHADE = 0.52
+
+
 class Graph:
     """A thin layer over a node tree so that shader math reads like math."""
 
@@ -189,6 +193,8 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
 
     if needle and p.sprays > 0.0:
         color = _spray_color(g, p, color, seat)
+    if needle and p.detail == "far":
+        color = g.scale_color(color, BLADE_SHADE)
 
     if not needle:
         # faint mottling and a few small brown flecks, different on every leaf
@@ -287,7 +293,8 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         g.set(bump.inputs["Distance"], p.leaf_length * 0.012)
         g.set(bump.inputs["Height"], g.add(rib, g.mul(fine_n.outputs[0], 0.07)))
         normal = bump.outputs[0]
-    rough = g.add(0.68 - 0.40 * p.gloss, g.add(g.mul(back, 0.22 * p.gloss + 0.05), g.mul(r2, 0.08)))
+    gloss = p.gloss * (0.4 if needle and p.detail == "far" else 1.0)      # a spray of needles does not shine as one plate does
+    rough = g.add(0.68 - 0.40 * gloss, g.add(g.mul(back, 0.22 * gloss + 0.05), g.mul(r2, 0.08)))
     natural = p.natural_leaf_light and not needle
     if natural:
         shares, usual = leaf_optics.LEAF, base_color
@@ -306,7 +313,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     share = p.translucency * (0.55 if needle else 1.0)
     # part of the light goes through, so the reflecting part is raised to keep the stated color
     front = g.scale_color(front, 1.08 / (1.0 - share))
-    surface = _principled(g, front, rough, g.sub(0.30 + 0.35 * p.gloss, g.mul(back, 0.20)), normal)
+    surface = _principled(g, front, rough, g.sub(0.30 + 0.35 * gloss, g.mul(back, 0.20)) if gloss == p.gloss else 0.10, normal)
 
     hsv = g.node("ShaderNodeHueSaturation")
     g.set(hsv.inputs["Hue"], g.sub(0.5, g.mul(green, 0.014)) if by_twig else 0.5 - 0.014 * green)
