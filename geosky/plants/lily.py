@@ -62,7 +62,7 @@ class LilyParams(ParamSet):
     color_center: str = P("#dba51c", doc="Color of the stamens.", group="flower")
 
     # --------------------------------------------------------------- color
-    color: str = P("#4f6a35", doc="Color of a grown leaf, as the light it really sends back.", group="color")
+    color: str = P("#475f31", doc="Color of a grown leaf, as the light it really sends back.", group="color")
     color_young: str = P("#6d4a36", doc="Color of a new one.", group="color")
     color_old: str = P("#948a3e", doc="Color of one that is about to go.", group="color")
     color_dry: str = P("#574431", doc="Color of its spots and rims.", group="color")
@@ -253,7 +253,7 @@ class Lily:
         old, tone = self.old[which], own(8)
         color = blend(rgb(p.color), rgb(p.color_young), fresh)
         color = blend(color, 1.25 * rgb(p.color) * [1.25, 1.0, 0.8], 0.7 * ramp(tone, 0.55, 1.0))
-        color = blend(color, rgb(p.color_old), old) * (0.84 + 0.32 * own(9))[:, None]
+        color = blend(color, rgb(p.color_old), old) * (0.72 + 0.50 * own(9))[:, None]
         color = np.broadcast_to(color[:, None, None], x.shape + (3,)) * (0.94 + 0.10 * r[None, :, None, None])
         worn = np.clip(0.25 * own(10) ** 2 + 0.9 * old, 0.0, 1.0)[:, None, None] * np.ones_like(x)
         rest = np.stack([rr * np.cos(a)[:, None], rr * np.sin(a)[:, None], np.broadcast_to(40.0 * own(11)[:, None, None], x.shape)], -1)
