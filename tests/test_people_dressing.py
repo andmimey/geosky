@@ -745,3 +745,61 @@ def test_a_swinging_thumb_clears_the_thigh(people):
     np.testing.assert_allclose(frames[-1], walker.pose("walk")[0], atol=1e-6)
     legs = [model.J[name] for name in ("left_leg", "left_knee", "right_leg", "right_knee")]
     np.testing.assert_array_equal(walker.named("walk")[legs], step[legs])
+
+
+def test_sewn_clothes_travel_without_the_core_but_not_across_sources(tmp_path, monkeypatch):
+    from geosky import native
+    from geosky.people.dressing import body, dress
+    identity, turns = np.zeros(5), np.zeros((4, 3))
+    monkeypatch.setattr(body, "Person", lambda identity: type("P", (), {"poses": {}})())
+    monkeypatch.setattr(solver, "core", lambda: object())
+    monkeypatch.setattr(native, "core", type("C", (), {"cloth_run": None}))
+    core = tmp_path / "core"
+    core.write_bytes(b"Linux")
+    monkeypatch.setattr(native, "FILE", core)
+
+    def sew(person, poses, work, *args, **kwargs):
+        import os
+        os.makedirs(os.path.dirname(work))
+        np.savez(work + "_given.npz", identity=identity, rotations=turns, body_v=turns, push=turns)
+        return ({"tries": [{"worn": True}]},)
+
+    monkeypatch.setattr(dress, "dress", sew)
+    path = wardrobe.wear(identity, turns, cache=tmp_path)
+    monkeypatch.setattr(native, "core", None)
+    monkeypatch.setattr(solver, "core", lambda: None)
+    assert wardrobe.wear(identity, turns, cache=tmp_path) == path
+    from pathlib import Path
+    with monkeypatch.context() as patch:
+        read = Path.read_bytes
+        patch.setattr(Path, "read_bytes", lambda p: b"changed" if p.name == "cloth.rs" else read(p))
+        assert wardrobe.find(identity, turns, cache=tmp_path) is None
+    monkeypatch.setattr(wardrobe, "shapes_a_body", lambda: [b"changed"])
+    assert wardrobe.find(identity, turns, cache=tmp_path) is None
+
+
+def test_sew_takes_the_same_turns_from_a_scene_and_from_a_build(tmp_path, monkeypatch, people):
+    import json
+    from geosky import cli, spec
+    from geosky.people import cast, figures
+    from geosky.people.dressing import sew
+    raw = {"people": [{"pose": "walk", "look": "woman", "age": 50, "moment": 2, "clothes": "formal",
+                       "look_at": "main", "shoes": "leather"}, {"look": "man", "position": [2, 0]}],
+           "cameras": [{"name": "main", "location": [1, -4, 2]}]}
+    scene = tmp_path / "scene.json"
+    scene.write_text(json.dumps(raw))
+    s = spec.normalize(raw)
+    stage = figures.Stage(s["people"], s["seed"], cast.Site(), [])
+    stage.place()
+    stage.face_to({"main": [1, -4, 2]})
+    monkeypatch.setenv("GEOSKY_CACHE", str(tmp_path))
+    with pytest.raises(solver.MissingSolver, match="geosky sew"):
+        sew.missing(stage, tmp_path)
+    jobs = []
+    monkeypatch.setattr(wardrobe, "wear", lambda *args, **kw: jobs.append((args, kw)))
+    for path in (scene, tmp_path / "sew.json"):
+        assert cli.main(["sew", str(path)]) == 0
+    assert len(jobs) == 2
+    for a, b in zip(jobs[0][0], jobs[1][0]):
+        np.testing.assert_array_equal(a, b)
+    assert jobs[0][1] == jobs[1][1] == {"shoes": "leather", "walking": True, "portable": True}

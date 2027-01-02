@@ -17,17 +17,15 @@ import math
 import time
 from dataclasses import replace
 
-import bpy
 import numpy as np
 
-from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, sculpt, shoes, shoes_far, skin, suit, traits
+from . import age as ages, cast, hair as hair_shapes, hair_shell, hand_pose, lod, poses, sculpt, shoes, shoes_far, suit, traits
 from .features import Features
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
 from .model import Model
 from .sculpt import SculptParams
-from .skin import SkinParams
 from .surface import Figure, Nearest, step
 
 F = np.float32
@@ -47,6 +45,7 @@ class Baked:
     """What is the same for every body, since all share GNM's points: where blood, pigment, lips, eyes and brows are."""
 
     def __init__(self, model):
+        from . import person, skin
         figure = Figure.from_model(model)
         data = person.arrays(model, figure)
         f = skin.skin_fields(data)
@@ -63,6 +62,7 @@ class Baked:
 
     def colors(self, melanin, params: SkinParams, iris, pigment, red, gray, rows, lip_color=.42):
         """Linear RGB of the skin at the points ``rows``, by the mix of ``skin.make_skin`` without what is smaller than a pixel."""
+        from . import skin
         m, zones = float(melanin), params.zones
         region = self.mel[rows] - 1.0
         mel = (1.0 + np.minimum(region, 0) + np.maximum(region, 0) * (1 - 0.65 * m)) * m + self.lips[rows] * 0.16 * m
@@ -151,6 +151,8 @@ def _rigid(a, b):
 
 def crowd_material():
     """One material for everyone at a distance: color, cloth and hair come from the points of each body."""
+    import bpy
+    from . import skin
     mat = bpy.data.materials.get("geosky_people")
     if mat is not None:
         return mat
@@ -370,6 +372,8 @@ class Stage:
         return out
 
     def _full(self, p, collection) -> dict:
+        from . import person
+        from .skin import SkinParams
         body, turns, shift = self.pose(p, "full")
         with_age = ages.defaults(p.age, p.look, p.skin, int(p.skin.get("seed", 0)))
         bones, tone, strands = p.sculpt, p.skin, p.hair
@@ -403,6 +407,9 @@ class Stage:
         return {"ground": self._feet(p, body, v, joints), "height_m": round(float(np.ptp(body.rest[:, 2])), 2)}
 
     def _light(self, p, level, collection) -> dict:
+        import bpy
+        from . import face, person, skin
+        from .skin import SkinParams
         if self.baked is None:
             self.baked = Baked(self.model)
             self.heads = Heads(self.baked)
@@ -536,6 +543,7 @@ class Stage:
 
     def view(self, camera, resolution) -> dict:
         """Make those near by as fine as this camera needs, before its picture."""
+        from . import person
         out = {}
         for someone in self.near:
             facts = someone.view(camera, resolution, most=min(person.MOST_QUADS, MOST_QUADS / max(len(self.near), 1) * 1.5), evenly=True)

@@ -263,7 +263,12 @@ People stand in scenes like trees and rocks, near by or far off, alone or as a c
             {"name": "face", "look_at": "people.0", "distance": 0.8}]
 ```
 
-One person who stands or walks can wear sewn clothes in a scene too: `"clothes": "everyday"` (or another class), with `"shoes"`. They are sewn while the scene is built, which needs the compiled core in the Python of Blender; without it only clothes that were sewn before are found.
+One person who stands or walks can wear sewn clothes in a scene too: `"clothes": "everyday"` (or another class), with `"shoes"`. They are sewn while the scene is built, which needs the compiled core in the Python of Blender. Where Blender has none, as when it runs in Windows and geosky in WSL, sew ahead and copy the files it lists to the `wardrobe` folder of the other side:
+
+```
+geosky sew scene.json               # a scene without trees, rocks or plants
+geosky sew out/scene/sew.json       # any other: build it once, and it writes down what is missing
+```
 
 They walk, stand, sit on the ground or on a rock, look up or lean on a trunk, with their feet on the slope they stand on
 (`geosky/people/poses.py`), and each is drawn as finely as the nearest camera needs. Everybody wears shoes

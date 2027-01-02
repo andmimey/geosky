@@ -267,3 +267,21 @@ def test_people_in_a_scene_are_divided_evenly_and_within_the_limit():
     assert even_level(8 * long, seen, 3e6) == 3                              # finer would be 9 million quads
     assert even_level(0.1 * long, seen, 1e9) == 1                            # the cage itself is never shown
     assert even_level(8 * long, ~seen, 1e9) == 1                             # behind the camera
+
+
+@needs_body
+def test_forward_hand_passes_beside_its_own_thigh(body):
+    poses, _, fingers, bodies = body
+    for one, seed in zip(bodies, (11, 4)):
+        for moment in range(6):
+            turns, shift = poses.solve(one, "walk", seed=seed, moment=moment, fingers=fingers)
+            _, joints = one(turns, shift)
+            for side, sign in (("left", 1), ("right", -1)):
+                wrist = joints[one.J[side + "_hand"]]
+                hip = joints[one.J[side + "_leg"]]
+                if wrist[1] > hip[1]:
+                    continue
+                tips = [joints[i] for n, i in one.J.items() if n.startswith(side + "_hand_") and n.endswith("_4")]
+                assert sign * (wrist[0] - hip[0]) > 0.10
+                assert min(sign * (tip[0] - hip[0]) for tip in tips) > 0.05
+                assert hip[1] - wrist[1] < 0.27

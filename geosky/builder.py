@@ -279,6 +279,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 if outfit:
                     from .people.dressing.wardrobe import Sewn
                     p.suit = Sewn(outfit, p.seed, p.pose == "walk")
+            if any(e.get("clothes") for e in spec["people"]):
+                from .people.dressing import sew
+                sew.missing(people, out_dir)
             people.grade(views.values())
             report["parts"]["people"] = people.build(scene.collection("people"))
             _aim_again(cameras, people, report)

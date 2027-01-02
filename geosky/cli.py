@@ -1,5 +1,6 @@
 """The geosky command line. It starts Blender in the background and reports back as JSON.
 
+    geosky sew scene.json                   sew the clothes of a scene without Blender
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky tree english_oak --age 45        one tree by itself, from four sides
@@ -49,6 +50,16 @@ def run_blender(command: str, args: dict, quiet: bool = True) -> dict:
                 return json.load(f)
         tail = "\n".join((proc.stdout or "").splitlines()[-25:])
         return {"error": f"Blender exited with code {proc.returncode} and wrote no result", "log": tail}
+
+
+def cmd_sew(a) -> int:
+    from .people.dressing import sew
+    try:
+        sew.run(a.spec)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"geosky: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_build(a) -> int:
@@ -333,6 +344,9 @@ def main(argv=None) -> int:
     from . import environments
     ap = argparse.ArgumentParser(prog="geosky", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
+    sew = sub.add_parser("sew", help="sew clothes from a scene or a build's sew.json")
+    sew.add_argument("spec")
+    sew.set_defaults(fn=cmd_sew)
     b = sub.add_parser("build", help="build a scene from a spec")
     b.add_argument("spec")
     b.add_argument("--out", help="output folder (default out/<name>)")

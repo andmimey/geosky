@@ -9,6 +9,7 @@ import ast
 from dataclasses import dataclass
 import hashlib
 import os
+from pathlib import Path
 import zipfile
 import zlib
 import numpy as np
@@ -53,7 +54,7 @@ def shapes_a_body(folder=None):
     return [found[path] for path in sorted(found)]
 
 
-def version():
+def version(source=False):
     """Changes with any change to the code that shapes a garment, geosky's own body and cloth solver included."""
     from geosky import native
     h = hashlib.sha256()
@@ -62,7 +63,13 @@ def version():
             h.update(f.read().replace(b"\r\n", b"\n"))
     for text in shapes_a_body():
         h.update(text)
-    if native.core is not None and hasattr(native.core, "cloth_run"):   # the solver itself: another build, other folds
+    if source:
+        # A second name for taking the file to a Python without the compiled solver.
+        root = Path(native.SOURCE)
+        for path in [Path(HERE) / "solver.py", root / "Cargo.toml", root / "Cargo.lock",
+                     *(root / "src" / name for name in ("lib.rs", "cloth.rs", "crew.rs", "near.rs"))]:
+            h.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    elif native.core is not None and hasattr(native.core, "cloth_run"):   # the solver itself: another build, other folds
         with open(native.FILE, "rb") as f:
             h.update(f.read())
     return h.hexdigest()[:12]
@@ -100,14 +107,41 @@ def folder(cache=None):
     return os.path.join(cache or os.environ.get("GEOSKY_CACHE") or os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "geosky"), "wardrobe")
 
 
-def find(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, **more):
-    """The kept file, or None. One that cannot be read to its end counts as not there, and ``wear`` makes it anew."""
-    path = os.path.join(folder(cache), key(identity, rotations, what, h, **more) + ".npz")
+def _names(identity, rotations, what, h, cache, more):
+    """The original build key, and a key shared by builds of the same source."""
+    old = Path(folder(cache)) / key(identity, rotations, what, h, **more)
+    try:
+        source = version(source=True)
+    except FileNotFoundError:                     # installed without the Rust source: only exact matches
+        return old, None
+    return old, key(identity, rotations, what, h, code=source, **more)
+
+
+def _sound(path):
     try:
         with np.load(path) as z:
-            return path if all(len(z[name]) for name in ("body_v", "push", "identity", "rotations")) and z.zip.testzip() is None else None
+            return all(len(z[name]) for name in ("body_v", "push", "identity", "rotations")) and z.zip.testzip() is None
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
-        return None
+        return False
+
+
+def find(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, **more):
+    """Prefer this build. Without a core, also take a sound file from the same solver source."""
+    from geosky import native
+    old, source = _names(identity, rotations, what, h, cache, more)
+    if source:
+        if hasattr(native.core, "cloth_run"):
+            paths = [old.with_suffix(f".{source}.npz")]
+        else:
+            paths = sorted(old.parent.glob(f"*.{source}.npz"))
+        for path in paths:
+            if _sound(path):
+                return str(path)
+    # A legacy file may have been copied under its portable name. Never use it to bypass a later source change.
+    path = old.with_suffix(".npz")
+    if path.exists() and not any(old.parent.glob(f"{old.name}.*.npz")) and _sound(path):
+        return str(path)
+    return None
 
 
 class NotWorn(RuntimeError):
@@ -133,9 +167,10 @@ def why(log):
     return "cloth passes through cloth or skin" if log["finished"] else "the solver could not go on"
 
 
-def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, seated=False, shoes=None, walking=False):
+def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, seated=False, shoes=None, walking=False, portable=False):
     """The garment file for this person, from the wardrobe or newly made (some minutes). ``shoes`` as for ``person.build``: the trousers
-    are cut to the ground under them and fall over them. With ``walking`` the given turns follow a standing pose."""
+    are cut to the ground under them and fall over them. With ``walking`` the given turns follow a standing pose.
+    ``portable`` gives an older file from this build a second name for copying to a machine without the core."""
     from . import solver
     more = {**({"seated": True} if seated else {}), **in_shoes(shoes)}
     if walking:
@@ -146,6 +181,11 @@ def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, sea
         more["walking"] = True
     path = find(identity, rotations, what, h, cache, **more)
     if path:
+        if portable and len(Path(path).suffixes) == 1:
+            import shutil
+            old, source = _names(identity, rotations, what, h, cache, more)
+            if source:
+                return str(shutil.copyfile(path, old.with_suffix(f".{source}.npz")))
         return path
     if not solver.available():
         raise solver.MissingSolver()
@@ -157,7 +197,8 @@ def wear(identity, rotations, what=("trousers", "tee"), h=0.014, cache=None, sea
     else:
         person, name = Person(identity=identity), "sit" if seated else "given"
         person.poses[name] = np.asarray(rotations, float)
-    path = os.path.join(folder(cache), key(identity, rotations, what, h, **more) + ".npz")
+    old, source = _names(identity, rotations, what, h, cache, more)
+    path = str(old.with_suffix(f".{source}.npz" if source else ".npz"))
     work = os.path.join(folder(cache), "work", os.path.basename(path)[:-4])
     poses = ("given", name) if walking else (name,)
     log = dress(person, poses, work, what, h=h, shoes=chosen(shoes), **(DRAPE if walking else {}))[0]
