@@ -22,7 +22,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
                  {"species": "ivy", "on": "trees.0", "age": 20}],            # a climber, and what it grows on
       "grass": {"preset": "meadow"},
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
-      "rocks": [{"preset": "boulders", "center": [6, -4]}],
+      "rocks": [{"preset": "boulder", "center": [6, -4]}],
       "people": [                          # a person, and a group; see geosky/people/cast.py
         {"look": "woman", "pose": "walk", "position": [3, -6], "look_at": "main"},
         {"count": 12, "area": {"center": [20, 30], "radius": 15}}

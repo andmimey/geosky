@@ -698,6 +698,10 @@ def _survey(place: dict, params: GrassParams, ground, bounds, z_low: float, z_hi
     return cells, viewpoint, facts
 
 
+#: how much more than the leaves the seed stalks thin out and thicken with the stretches of a field
+STALKS_FOLLOW = 1.8
+
+
 def field_shift(seed: int) -> float:
     """Where in the endless pattern of stretches this field lies."""
     return 40.0 + (seed * 3.77) % 500.0
@@ -721,9 +725,10 @@ def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: in
     end = layer["end"] if layer["end"] is not None else 1e6
     start = layer["start"] or 0.0
     last = viewpoint is not None and end >= viewpoint.limit * 0.999
+    # Seed stalks follow the stretches of a field most of all: a lush stretch is a haze of heads, a poor one has few.
+    field = 0.0 if layer["name"] == "thatch" else p.field_patches * (1.0 - 0.7 * p.mown) * (STALKS_FOLLOW if layer["name"].startswith("stalks") else 1.0)
     return {
-        "Level": layer["level"], "Density": layer["density"] * (1 + p.clumpiness * layer["clumped"]) / share
-                                            * (1.0 if layer["name"] == "thatch" else 1.0 + FIELD_THINS * p.field_patches * (1.0 - 0.7 * p.mown)),
+        "Level": layer["level"], "Density": layer["density"] * (1 + p.clumpiness * layer["clumped"]) / share * (1.0 + FIELD_THINS * field),
         "Seed": (seed * 1009 + index * 101) % 2_000_000, "Focus": (focus[0], focus[1], 0.0),
         "Start": start, "Start Fade": 0.22 * start, "End": end, "End Fade": 1e-3 if last else 0.22 * end,
         "Clumping": p.clumpiness if layer["clumped"] else 0.0, "Clump Size": p.clump_size, "Clump Shift": shift,
@@ -731,7 +736,7 @@ def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: in
         "Bare Threshold": -1.0 if p.bare <= 0 or layer["name"] == "thatch" else noise_threshold(1.0 - p.bare),
         "Footprint": layer["footprint"], "Width Min": low, "Width Max": high, "Height Min": low if p.mown < 0.5 else 0.94, "Height Max": high if p.mown < 0.5 else 1.06,
         "Height Patches": 0.0 if layer["name"] == "thatch" else 0.45 * p.clumpiness * (1.0 - 0.6 * p.mown),
-        "Field": 0.0 if layer["name"] == "thatch" else p.field_patches * (1.0 - 0.7 * p.mown), "Field Size": p.field_patch_size, "Field Shift": field_shift(seed),
+        "Field": field, "Field Size": p.field_patch_size, "Field Shift": field_shift(seed),
         "Normal Align": p.normal_align, "Max Slope": math.radians(p.max_slope),
         "Lean Random": 0.10 if p.mown > 0 else 0.20,
         "Stripe Width": p.mow_stripe_width, "Stripe Heading": bearing(p.mow_direction), "Stripe Lean": p.mow_lean,

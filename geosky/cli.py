@@ -359,6 +359,8 @@ def cmd_develop(a) -> int:
             if look.endswith(".json"):
                 with open(look) as f:
                     look = json.load(f)
+            elif look.lstrip().startswith("{"):
+                look = json.loads(look)               # a look written out on the command line
             look = looks.resolve(look)
             if a.exposure is not None:
                 look["exposure"] = "meter" if a.exposure == "meter" else float(a.exposure)

@@ -60,12 +60,13 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
     area = net.smooth(patch, NOISE_MEAN - 1.6 * NOISE_SPREAD, NOISE_MEAN + 1.6 * NOISE_SPREAD)
     blend = net.add(net.mul(area, 0.40), net.add(net.mul(tint, 0.30), net.mul(rand, 0.30)))
     spread = net.add(0.5, net.mul(net.sub(blend, 0.5), 2.2 * variation))
-    spread = net.sub(spread, net.mul(stretch, 0.30))             # a lush stretch is bluer green, a poor one yellower
+    spread = net.sub(spread, net.mul(stretch, 0.50))             # a lush stretch is bluer green, a poor one yellower
     green = net.color(tone(BLUISH), tone(FRESH), net.smooth(spread, 0.0, 0.5))
     green = net.color(green, tone(YELLOWISH), net.smooth(spread, 0.5, 1.05))
     flicker = net.math("FRACT", net.mul(rand, 7.31))
     level = net.add(1.0 - 0.32 * variation, net.mul(flicker, 0.64 * variation))
     level = net.mul(level, net.add(1.0 - 0.20 * variation, net.mul(area, 0.40 * variation)))
+    level = net.mul(level, net.sub(1.0, net.mul(stretch, 0.12)))  # and darker, as deep grass is
     green = net.color(green, tone(ROOT), net.mul(net.sub(1.0, net.smooth(along, 0.0, 0.30)), 0.65))
     green = net.color(green, tone(YELLOWISH), net.mul(net.smooth(along, 0.55, 1.0), 0.35))
     rib = net.sub(1.0, net.smooth(net.math("ABSOLUTE", across), 0.0, 0.28))
@@ -94,7 +95,7 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
 def field_withers(dryness: float) -> float:
     """How much larger the share of withered blades is in the poorest stretch of a field, and smaller in the lushest,
     with field_patches at 1. Green fields differ a little, half-dry ones a lot, and straw is straw everywhere."""
-    return 0.12 + 0.9 * dryness * (1.0 - dryness)
+    return 0.18 + 1.3 * dryness * (1.0 - dryness)
 
 
 def paint_material(name: str, sheen: float = 0.0, natural_leaf_light: bool = False):

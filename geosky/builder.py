@@ -837,6 +837,10 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict, ri
             obj = scene.frame(target, azimuth=float(cam.get("azimuth", 20.0)), elevation=cam.get("elevation"), lens=lens,
                               margin=float(cam.get("margin", 1.15)), eye_height=float(cam.get("eye_height", 1.6)),
                               name=name, ground_at=height_at)
+        if cam.get("roll"):
+            # Turned about the line of sight, clockwise as seen from behind the camera: the horizon runs up to the right.
+            from mathutils import Quaternion
+            obj.rotation_euler = (obj.rotation_euler.to_quaternion() @ Quaternion((0.0, 0.0, 1.0), -math.radians(float(cam["roll"])))).to_euler()
         if "shift_y" in cam:
             obj.data.shift_y = float(cam["shift_y"])
         if cam.get("depth_of_field"):

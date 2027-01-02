@@ -200,6 +200,10 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   or an explicit `location` and `look_at`. On land with a river, `"along": "river"` stands over
   the water where it passes the stage, `height` meters up, and looks up the valley at the river
   `ahead` meters on (120 and 1500 unless you say otherwise).
+  `"depth_of_field": {"distance": 7, "fstop": 2.8}` focuses at that many meters and blurs the rest: a picture taken from
+  within plants, or of one thing close to the lens, is not believable without it. `roll` in degrees turns the camera about
+  its line of sight (positive: the horizon runs up to the right). A hand-held horizon is rarely level to the degree, and a
+  camera that looks straight up needs `roll` to turn the picture at all.
 - `look`: how the picture is developed from the render: `"natural"` unless you say another (`geosky looks`), a dict
   such as `{"preset": "print", "film": {"grain": 0.01}}`, or `false` for the renderer's own picture. See "From render to photograph".
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
