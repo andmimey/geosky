@@ -192,7 +192,8 @@ class Paving:
         p = self.params
         u, v = self.own(x, y)
         fall = 0.01 * p.fall
-        sunk = p.uneven * (0.011 * fbm2(u / 2.6, v / 2.6, self.seed + 71, 2) + 0.016 * noise2(u / 7.0, v / 7.0, self.seed + 72))
+        sunk = p.uneven * (0.011 * fbm2(u / 2.6, v / 2.6, self.seed + 71, 2) + 0.016 * noise2(u / 7.0, v / 7.0, self.seed + 72)
+                           + 0.0075 * fbm2(u / 0.95, v / 0.95, self.seed + 74, 3))
         if p.road > 0.0:
             side = np.abs(v)
             half = 0.5 * p.road
