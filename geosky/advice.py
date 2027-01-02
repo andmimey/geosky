@@ -104,11 +104,16 @@ def _light(spec: dict) -> list[str]:
 
 def _sky(spec: dict) -> list[str]:
     sky = spec.get("sky") or {}
-    if spec.get("wood") is not None:
-        return []                                        # a roof of crowns hides it
-    if not spec.get("clouds") and not float(sky.get("high_clouds", 0.0) or 0.0) and not sky.get("overcast") and not sky.get("dusk"):
+    if spec.get("clouds") or sky.get("overcast") or sky.get("dusk") or spec.get("wood") is not None:   # a roof of crowns hides the sky
+        return []
+    place = spec.get("environment")
+    given = isinstance(place, dict) and any("high_clouds" in note for note in place.get("notes", ()))   # the environment's, not the author's
+    if not float(sky.get("high_clouds", 0.0) or 0.0):
         return ["sky: empty: a bare sky is rare in a good photograph; put clouds in the distance, low in the frame "
                 "({\"preset\": \"cumulus_field\"} some kilometers off), or high_clouds 0.2"]
+    if given:
+        return ["sky: only the thin high cloud that the environment brings: clouds in the distance, low in the frame, give it depth "
+                "({\"preset\": \"cumulus_field\"} some kilometers off)"]
     return []
 
 

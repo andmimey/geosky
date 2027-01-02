@@ -147,6 +147,12 @@ def sunlight(world, sun) -> tuple[tuple, tuple]:
     return _KNOWN[key]
 
 
+def skylight(world) -> tuple:
+    """What a level white card gets from the sky of ``world``, whatever kind of sky it is."""
+    with card(world, (0, 0, 1)) as (_, read):
+        return tuple(map(float, read()))
+
+
 def meter(scene, lamp, normal) -> tuple:
     """What an 18 percent gray card that faces ``normal`` sends back in open sunlight, clear of trees and of clouds."""
     with card(scene.world, normal, lamp) as (_, read):

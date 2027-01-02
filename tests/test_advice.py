@@ -53,3 +53,10 @@ def test_what_is_meant_is_not_nagged_about():
     plate = {"trees": [{"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [0, 0]}],
              "sky": {"sun_elevation": 35, "sun_azimuth": 250, "high_clouds": 0.1}, "cameras": [{"name": "main", "azimuth": 160, "elevation": 12}]}
     assert advice.advise(specs.normalize(plate)) == []
+
+
+def test_the_wisps_of_an_environment_still_leave_the_sky_thin():
+    plain = specs.normalize({"environment": "meadow", "cameras": [{"name": "main"}]})
+    assert any("only the thin high cloud" in line for line in advice.advise(plain))
+    own = specs.normalize({"environment": "meadow", "sky": {"high_clouds": 0.25}, "cameras": [{"name": "main"}]})
+    assert not any(line.startswith("sky:") for line in advice.advise(own))

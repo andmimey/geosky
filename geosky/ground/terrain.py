@@ -58,6 +58,7 @@ class TerrainParams(ParamSet):
     peaks: float = P(0.0, 0.0, 1.5, "For valley: a group of high peaks that closes the view up the valley, 0 for none. 0.5 stands a little above the other mountains, 1 towers over them. The river comes around its foot.", "landform")
     peaks_distance: float = P(5500.0, 500.0, 12000.0, "Distance in meters from the stage to the high peaks, along view_direction. About three times feature_size looks natural. For desert_plain the distance to the foot of the nearest mountains, which horizon_relief makes.", "landform")
     horizon_relief: float = P(0.0, 0.0, 2500.0, "Height in meters of extra distant hills a few kilometers out. Use 40 to 150 to close the view on flat ground, 0 for an open horizon.", "landform")
+    horizon_distance: float | None = P(None, 200.0, 12000.0, "Meters from the stage to where the hills of horizon_relief stand at their full height; the land begins to rise at about a third of the way. Left empty they come 3.5 km behind the detailed area. 1000 to 1500 brings a low rise close behind a field: lower horizon_relief with it, to 20 or 40, or it becomes a mountain. 8000 leaves only a line in the haze. Not for desert_plain (peaks_distance) and tundra.", "landform")
 
     washes: float = P(0.5, 0.0, 1.0, "For desert_plain: width and number of the dry stream beds, floors of pale sand between low banks. 0 for none, 0.5 a few steps wide, 1 broad.", "landform")
     dune_crossing: float = P(0.5, 0.0, 1.0, "For sand_sea: 0 gives long ridges side by side, all across the wind. Toward 1 a second set crosses them, as winds that change with the seasons build, and where the two meet stand peaks with several arms.", "landform")
@@ -952,6 +953,8 @@ def _advice(p: TerrainParams, terrain: Terrain, haze) -> list[str]:
         notes.append("The relief is more than a tenth of world_radius, so the ball will look like a lump. Lower relief.")
     if p.world_radius is not None and p.horizon_relief > 0.0:
         notes.append("horizon_relief raises hills on the far side of a small world. Set it to 0.")
+    if p.horizon_distance is not None and (p.horizon_relief <= 0.0 or p.landform in ("desert_plain", "tundra")):
+        notes.append("horizon_distance does nothing here: it moves the hills of horizon_relief" + (f", which the landform {p.landform} places by itself" if p.horizon_relief > 0.0 else ", and there are none"))
     if terrain.water_level is not None and terrain.report["water_share"] == 0.0:
         notes.append("No ground inside the detailed area lies under water_level.")
     return notes

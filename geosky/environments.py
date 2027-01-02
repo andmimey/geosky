@@ -35,6 +35,12 @@ CHOICES: dict[str, dict] = {
     "city": {"terrain": {"preset": "flat"}, "sky": {"sun_elevation": 40.0, "sun_azimuth": 140.0}, "paving": {"preset": "square"}},
 }
 
+#: Thin high cloud for a sky the spec leaves empty: a bare sky is rare. It is painted on the sky and costs no time. A spec that speaks
+#: of clouds in any way (``clouds``, ``sky.high_clouds``, an overcast, a dusk) gets none of it.
+HIGH_CLOUDS: dict[str, float] = {"forest": 0.2, "meadow": 0.25, "mountain": 0.2, "desert": 0.12, "tundra": 0.3, "wetland": 0.3, "coast": 0.25,
+                                 "ocean": 0.25, "city": 0.2}
+OWN_SKY = ("high_clouds", "overcast", "dusk")
+
 #: The cover of the ground where a spec brings land or grass of its own. Paving and the floor of a wood go only with the land chosen here.
 OWN_LAND: dict[str, dict] = {"forest": {"grass": {"preset": "wild"}}, "city": {"grass": {"preset": "park"}}}
 COVERS = ("floor", "paving")
@@ -69,6 +75,9 @@ def fill(spec: dict) -> dict:
         choices = {**{k: v for k, v in choices.items() if k not in COVERS}, **OWN_LAND[name]}
         if spec.get("floor") or spec.get("wood"):
             choices["grass"] = CHOICES[name].get("grass", choices["grass"])
+    sky = spec.get("sky")
+    if "clouds" not in spec and sky is not False and not (isinstance(sky, dict) and any(key in sky for key in OWN_SKY)):
+        choices = {**choices, "sky": {**choices.get("sky", {}), "high_clouds": HIGH_CLOUDS[name]}}
     for part, choice in choices.items():
         said = spec.get(part)
         if part == "terrain" and part not in spec and any(spec.get(other) not in (None, False) for other in ("island", "ground")):

@@ -99,12 +99,14 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Trees | 32 species, from English oak to umbrella thorn | `geosky/trees/` |
 | Bark | 22 kinds | `geosky/trees/bark*.py` |
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
+| Skies | the clear sky of any hour, an overcast, a dusk | `geosky/sky/states.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
 | Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
 | Water plants | common reed, bulrush, white water lily, each in the depth of water it lives in | `geosky/plants/` |
 | Ferns and desert shrubs | male fern, bracken; creosote bush, big sagebrush, brittlebush, ocotillo | `geosky/plants/` |
 | Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
-| Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
+| Grass and wildflowers | lawn, park, meadow, lush spring growth, dry field, wild, desert tufts, tundra; ten small flowers and five tall field plants, each sown in its own patches or set at a place in the picture | `geosky/ground/grass*.py`, `field*.py` |
+| Cereals | bearded wheat in drill rows, green to ripe, from the ear at the lens to the horizon | `geosky/ground/cereals.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
 | Desert ranges | ridges that branch into spurs, gullies, beds of hard rock and fans of gravel behind a desert plain | `geosky/ground/terrain_range.py` |
 | Snow and frost | fresh, dusting, deep, windblown, thaw, by the season and a snow line; hoar frost that the morning sun melts | `geosky/ground/snow*.py`, `frost*.py` |

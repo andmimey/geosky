@@ -145,6 +145,7 @@ class FoliageParams(ParamSet):
     translucency: float = P(0.42, 0.0, 0.8, "Share of light that passes through a leaf. Thin leaves (beech, birch, maple) 0.45, leathery ones (olive, magnolia) 0.25.", "color")
     glow: float = P(2.1, 0.5, 4.0, "Brightness of the light that comes through a leaf, against the color of its upper side. Raise it for a crown lit from the side or from behind. Only green, grown leaves follow it: young and dry ones stay at 2.1.", "color")
     natural_leaf_light: bool = P(False, doc="Give green leaves the share of light that real ones send back and let through: about 12 and 8 percent in green, and less in red and blue. This makes them darker than most painted colors and keeps crowns from glowing. leaf_color, translucency and glow then count only for leaves that have turned; the differences between single leaves stay. Not for needles.", group="color")
+    grazing_sheen: float = P(0.0, 0.0, 1.0, "With natural_leaf_light, how much more the waxy skin of a leaf mirrors where it is seen at a slant. 0 mirrors 2 percent from every side, 1 follows Fresnel's law: a pale sheen of sky on the leaves near the outline of a crown and on those that lie along the line of sight. It shows most under an overcast or hazy sky and against the light.", "color")
     pale_young_leaves: bool = P(False, doc="With natural_leaf_light, let leaves that have just opened send back and let through more light than grown ones, about 17 and 18 percent in green, as they hold less of the green pigment. They darken as they grow up. Without it they are as dark as summer leaves from the first day.", group="color")
     dry_leaf_light: bool = P(False, doc="With natural_leaf_light, let leaves that have turned take the light as dry ones do: they let hardly a tenth of it through. Crowns in autumn then have deep shade between their boughs, where painted leaves glow in each other's light. autumn_colors still sets their color.", group="color")
     turn_together: bool = P(False, doc="Let the leaves of one twig turn at nearly the same time. Boughs then differ more from each other than the leaves on them do, and a crown that turns shows large patches of one color. It counts where the season is a time of year.", group="color")
@@ -543,7 +544,7 @@ def _to_mesh(name: str, data: dict, materials: dict[int, object]):
 #: the parameters of sprays, which are models of their own and leave the other twigs as they are
 SPRAYS = tuple(n for n, f in FoliageParams.__dataclass_fields__.items() if f.metadata.get("group") == "sprays")
 # The options that only change how leaves take the light, and the words for them in the names of twigs.
-LIGHT = {"natural_leaf_light": "natural", "pale_young_leaves": "pale", "dry_leaf_light": "dry", "turn_together": "together"}
+LIGHT = {"natural_leaf_light": "natural", "grazing_sheen": "sheen", "pale_young_leaves": "pale", "dry_leaf_light": "dry", "turn_together": "together"}
 
 
 def _model_key(p, seed: int, stage: str) -> str:
@@ -556,7 +557,8 @@ def _model_key(p, seed: int, stage: str) -> str:
 
 def _light_name(p, season: str = "") -> str:
     """What sets twigs apart that differ only in how their leaves take the light and turn, in how many are left in autumn, or in their sprays."""
-    words = [word for option, word in LIGHT.items() if getattr(p, option) and (p.natural_leaf_light or option == "turn_together")]
+    words = [word if option != "grazing_sheen" else f"{word}{p.grazing_sheen:g}" for option, word in LIGHT.items()
+             if getattr(p, option) and (p.natural_leaf_light or option == "turn_together")]
     words += [f"{word}{value:.2g}" for word, value in (("sun", p.sun_leaves), ("worn", p.worn_leaves)) if value > 0.0]
     if season == "autumn" and p.fall_limit < p.autumn_progress:
         words.append(f"kept{p.fall_limit:g}")
