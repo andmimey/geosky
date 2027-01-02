@@ -1155,13 +1155,19 @@ def _lashes(rng, lids, params, skins=None):
     paths, radii = [], []
     for lid in lids:
         s = np.concatenate([[0], np.linalg.norm(np.diff(lid.root, axis=0), axis=1).cumsum()])
-        at, off = _lash_places(rng, lid.upper, max(6, s[-1] / MM * (5.4 if lid.upper else 3.0) * params.lash_density))
+        density = 5.4 if lid.upper else (2.0 if lid.drawn else 3.0)
+        at, off = _lash_places(rng, lid.upper, max(6, s[-1] / MM * density * params.lash_density))
         m = len(at)
         group = np.repeat(np.arange(m), rng.choice([1, 2, 3, 4], m, p=(.25, .30, .27, .18)))[:m]
         groups = group[-1] + 1
         pick = lambda a: np.column_stack([np.interp(at * s[-1], s, a[:, j]) for j in range(3)])
         root, out, normal = pick(lid.root), unit(pick(lid.out)), unit(pick(lid.normal))
+        if lid.drawn:
+            off *= .55
         root = root + out * (off * MM + rng.normal(0, .00007, m))[:, None] - normal * .00015
+        if lid.drawn and not lid.upper:
+            # Leave room for the upper rim to land during a blink.
+            root += .0004 * out + .0001 * lid.forward
         # toward the nose at the inner corner, strongly outward at the outer one; the sweep changes slowly along the lid
         fan = np.interp(at, [0, .25, .55, .82, 1], [-.42, -.12, .20, .62, .95] if lid.upper else [-.42, -.10, .18, .55, .80])
         fan = fan + .09 * Noise(rng, 1, .12)(at) + rng.normal(0, .07, groups)[group] + rng.normal(0, .085, m)
@@ -1170,11 +1176,11 @@ def _lashes(rng, lids, params, skins=None):
         length = length * np.where(rng.random(m) < .15, rng.uniform(.45, .78, m), 1.0)             # some are still growing
         # the angle above the horizontal: first out over the edge of the lid, then curling; the outer rows start steeper
         if lid.upper:
-            a0 = np.radians(-4 + 9 * off + rng.normal(0, 4, m))
+            a0 = np.radians((-19 if lid.drawn else -4) + 9 * off + rng.normal(0, 4, m))
             a1 = np.radians(params.lash_curl * np.interp(at, [0, .3, 1], [.8, 1, .92]) + rng.normal(0, 5, groups)[group] + rng.normal(0, 6, m))
         else:
-            a0, a1 = np.radians(-58 - 8 * off + rng.normal(0, 5, m)), np.radians(-24 + rng.normal(0, 5, groups)[group] + rng.normal(0, 10, m))
-        a = a0[:, None] + (a1 - a0)[:, None] * t ** 1.1
+            a0, a1 = np.radians((-43 if lid.drawn else -58) - 8 * off + rng.normal(0, 5, m)), np.radians(-24 + rng.normal(0, 5, groups)[group] + rng.normal(0, 10, m))
+        a = a0[:, None] + (a1 - a0)[:, None] * t ** (1.65 if lid.drawn and lid.upper else 1.1)
         lean = fan[:, None] * (.75 + .45 * t)
         d = unit((np.cos(a) * np.cos(lean))[..., None] * lid.forward + np.sin(a)[..., None] * lid.up + (np.cos(a) * np.sin(lean))[..., None] * lid.aside)
         path = np.concatenate([np.zeros((m, 1, 3)), (d[:, 1:] + d[:, :-1]).cumsum(1) * .5 * (length / (steps - 1))[:, None, None]], 1) + root[:, None]
@@ -1185,12 +1191,19 @@ def _lashes(rng, lids, params, skins=None):
         pull = pull - (pull @ lid.up)[:, None] * lid.up * .6             # they lean sideways to meet
         path = path + (pull * rng.uniform(.10, .55, groups)[group][:, None])[:, None] * t[None, :, None] ** 1.6
         paths.append(_over_skin(path, lid.forward, *skins[lid.side]) if skins else path)
-        radii.append((.000034 if lid.upper else .000025) * rng.uniform(.75, 1.12, m) * np.clip(shape + .15, .65, 1))
+        radius = (.000044 if lid.upper else .000032) if lid.drawn else (.000034 if lid.upper else .000025)
+        radii.append(radius * rng.uniform(.75, 1.12, m) * np.clip(shape + .15, .65, 1))
     order = rng.permutation(sum(map(len, radii)))
     points, radius = np.concatenate(paths)[order], np.concatenate(radii)[order]
-    dark = np.clip(params.pigment + .22 + rng.normal(0, .04, len(order)), .05, .97)
+    # Keep the original unseeded lash set for designed faces.
+    if lids[0].drawn:
+        dark = 1 - (1 - params.pigment) * rng.uniform(.16, .26, len(order))
+    else:
+        dark = np.clip(params.pigment + .22 + rng.normal(0, .04, len(order)), .05, .97)
     if params.lash_gray > 0:
         dark = np.where(rng.random(len(order)) < params.lash_gray, .013, dark)
+    if lids[0].drawn:
+        return Strands("lashes", points, radius, dark, _width(steps, .10), .45 * params.red, thin=1.)
     return Strands("lashes", points, radius, dark, _width(steps, .10), params.red)
 
 

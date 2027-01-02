@@ -163,17 +163,25 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     iris_seed = g.math("ADD", seed, offset) if offset else seed
     polar = g.vec(g.math("MULTIPLY", cx, 6.0), g.math("MULTIPLY", sy, 6.0), g.math("ADD", g.math("MULTIPLY", r, 0.7), iris_seed))
     ring = g.vec(g.math("MULTIPLY", cx, 2.0), g.math("MULTIPLY", sy, 2.0), iris_seed)
-    fibre = g.noise(polar, 7.0, 6.0)
+    # Coarse bundles survive a portrait where the individual fibres disappear.
+    fibre = g.noise(polar, 2.4 + .045 * offset if params.seed else 7., 6.0)
     fine = g.noise(polar, 19.0, 3.0)
     wob = g.math("SUBTRACT", g.noise(ring, 2.2, 2.0), 0.5)
     iris = np.array(params.iris[:3])
     glow = min(1.0, float(iris.mean()) / 0.08)                                       # a dark iris has no pale heart
-    inner = tuple(np.clip(iris * 1.45 + glow * np.array([0.14, 0.08, 0.0]), 0, 1))
-    c = g.mix(g.ramp(r, 0.36, 0.62), inner, tuple(iris))
+    if params.seed:
+        inner = tuple(np.clip(iris * [2.1, 1.75, 1.35] + glow * np.array([.06, .026, 0]), 0, 1))
+        c = g.mix(g.ramp(r, radius - .08, radius + .2), inner, tuple(iris))
+    else:
+        inner = tuple(np.clip(iris * 1.45 + glow * np.array([0.14, 0.08, 0.0]), 0, 1))
+        c = g.mix(g.ramp(r, 0.36, 0.62), inner, tuple(iris))
     coll_r = g.math("ADD", radius, g.math("MULTIPLY", wob, 0.14))                      # collarette: a wavy pale ring
     coll = g.math("MULTIPLY", g.ramp(g.math("ABSOLUTE", g.math("SUBTRACT", r, coll_r)), 0.0, 0.07, 1.0, 0.0), strength)
     c = g.mix(coll, c, tuple(np.clip(iris * 2.1 + glow * np.array([0.12, 0.08, 0.02]), 0, 1)))
-    c = g.mix(g.ramp(fibre, 0.30, 0.72), tuple(iris * 0.42), c)
+    if params.seed:
+        c = g.mix(g.ramp(fibre, .36, .58), tuple(iris * .25), c)
+    else:
+        c = g.mix(g.ramp(fibre, 0.30, 0.72), tuple(iris * 0.42), c)
     c = g.mix(g.math("MULTIPLY", g.ramp(fine, 0.5, 0.75), 0.35), c, tuple(np.clip(iris * 1.9, 0, 1)))
     crypt = g.math("MULTIPLY", g.ramp(g.noise(polar, 2.6, 2.0), 0.52, 0.70), g.ramp(r, 0.50, 0.62))
     c = g.mix(g.math("MULTIPLY", crypt, 0.55), c, tuple(iris * 0.25))
@@ -181,7 +189,13 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     if dull:
         grey = tuple(.37 * iris + .63 * iris.mean())
         c = g.mix(.69*dull, c, grey)
-    c = g.mix(g.math("MULTIPLY", g.ramp(r, edge - .09*dull, 1.0), darkness * (1 - .81*dull)), c, (0.025, 0.028, 0.03, 1.0))       # limbal ring, soft
+    rim = tuple(iris * .09) if params.seed else (0.025, 0.028, 0.03, 1.0)
+    c = g.mix(g.math("MULTIPLY", g.ramp(r, edge - .09*dull, 1.0), darkness * (1 - .81*dull)), c, rim)
+    if params.seed:
+        # Soft occlusion below the upper lid, in addition to the cast shadow.
+        top = 1 - params.upper_cover * MM / Ri
+        shade = g.ramp(g.math("DIVIDE", y, Ri), top - .68, top, 0., .43)
+        c = g.mix(shade, c, (0., 0., 0.))
     pd = params.pupil / 1.13                                            # the cornea magnifies the pupil by about 13%
     pr = g.math("DIVIDE", g.math("ADD", pd * MM / 2, g.math("MULTIPLY", side, -0.15 * MM / 4)), Ri)
     pr = g.math("MULTIPLY", pr, g.math("ADD", 1.0, g.math("MULTIPLY", wob, 0.10)))   # never a perfect circle
@@ -267,6 +281,9 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     glands = g.voronoi(g.vec(g.math("MULTIPLY", s, 1150.0), g.math("MULTIPLY", t, 2.2), 0.0), 1.0, "F1")   # meibomian openings, about 0.9 mm apart
     gl = g.math("MULTIPLY", g.ramp(glands, 0.10, 0.22, 1.0, 0.0), g.ramp(g.math("ABSOLUTE", g.math("SUBTRACT", t, 0.40)), 0.05, 0.12, 1.0, 0.0))
     tint = g.mix(g.math("MULTIPLY", gl, 0.5), tint, (1.0, 0.96, 0.86, 1.0))
+    if params.seed:
+        # The wet strip catches the sky. Leave a little shadow at the lash roots.
+        tint = g.mix(.42, tint, (.50, .31, .30))
     tint = g.mix(amount, (1, 1, 1, 1), tint)
     h = g.math("ADD", g.noise(g.vec(g.math("MULTIPLY", s, 2500.0), g.math("MULTIPLY", t, 5.0), 0.0), 1.0, 3.0), g.math("MULTIPLY", gl, 0.6))
     bump = g.node("ShaderNodeBump", ins={"Strength": 0.5, "Distance": 0.00004, "Height": h})

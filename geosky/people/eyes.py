@@ -51,6 +51,7 @@ class EyeParams(ParamSet):
     lip_color: float = P(0.42, 0.0, 1.0, "How much redder the lips are than the skin alone makes them. 1 looks painted.", "lips")
     lip_wet: float = P(1.0, 0.0, 2.0, "How much the lips shine, most toward the line between them.", "lips")
     seed: int = P(0, 0, None, "Another eye with the same settings.")
+    taper: float = P(0., 0., 1., "How close the inner fold comes to the lashes as it opens toward the temple.", "lids")
 
 
 @dataclass
@@ -78,6 +79,7 @@ class Lid:
     forward: np.ndarray
     up: np.ndarray
     aside: np.ndarray
+    drawn: bool = False
 
 
 @dataclass
@@ -310,10 +312,19 @@ def _press_fold(person: Figure, params: EyeParams) -> Figure:
         front = (np.linalg.norm(p, axis=1) > R) & (p[:, 2] > 0)
         u, line, slope = edge(p[:, 0])
         high = params.fold_height * MM * np.interp(u, [0, 0.15, 0.4, 0.75, 1.0], [0.50, 0.74, 1.0, 1.0, 0.80])
+        if params.taper:
+            high *= 1 + params.taper * np.interp(u, [.1, .35, .72, 1], [-.57, -.37, .27, .36])
         away = np.where(front, np.clip((p[:, 1] - line) / np.sqrt(1 + slope ** 2) - high, -0.01, 0.01), 0.01)
         ends = step(u, 0.0, 0.30) * step(u, 1.10, 0.80)
+        if params.seed:
+            # Fade a low crease into the inner corner before it meets the lashes.
+            ends *= step(high, .0012, .0023)
         groove = params.fold * ends * np.exp(-(away / 0.0013) ** 2)
         over = params.fold * ends * np.exp(-((away - 0.0028) / 0.0019) ** 2)
+        if params.seed:
+            # A deep cut turns the whole plate up toward the light.
+            groove *= .55
+            over *= .65
         v[near] += unit(v[near] - globe.center) * (0.0008 * over - 0.0008 * groove)[:, None] - np.outer(0.0009 * over, globe.up)
         if params.hood:
             # Drape the skin above the groove, leaving the lash line free to blink.
@@ -677,6 +688,10 @@ def parts(person: Figure, params: EyeParams | None = None) -> Parts:
             report[side].update(sizes)
         film, two = _lid_edge(o)
         sheets.append(film)
+        if params.seed:
+            for lid in two:
+                lid.drawn = True
+            film.values["film_t"] = np.minimum(1., 1.7 * film.values["film_t"])
         lids += two
         if params.corner > 0:
             sheets += _corner(o, params.corner, rng)

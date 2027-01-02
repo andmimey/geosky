@@ -79,7 +79,7 @@ WITHIN = {"nose_breadth": 2.75, "nose_protrusion": 2.2, "mouth_width": 4.2, "lip
 #: how skin, hair and eyes go together within one group, dark with dark. A guess.
 _PIGMENT = np.linalg.cholesky(np.array([[1.0, 0.35, 0.30], [0.35, 1.0, 0.45], [0.30, 0.45, 1.0]]))
 #: iris colors in linear RGB from pale to dark: gray blue, blue, green, hazel, brown, dark brown
-_IRIS = np.array([[0.17, 0.20, 0.22], [0.12, 0.15, 0.17], [0.10, 0.13, 0.09], [0.115, 0.095, 0.048], [0.080, 0.045, 0.021], [0.042, 0.021, 0.010]])
+_IRIS = np.array([[.16, .23, .29], [.08, .16, .24], [.09, .16, .09], [.16, .094, .04], [.11, .042, .017], [.029, .011, .006]])
 _norm = NormalDist()
 
 
@@ -466,7 +466,7 @@ def _one(plan, seed: int, k: int) -> Who:
         iris = 1.7 + 1.5 * (own_eyes - blue) / max(light - blue, 1e-6)
     else:
         iris = 3.6 + 1.4 * min(1.0, 0.45 * (own_eyes - light) + 0.55 * max(0.0, (melanin - 0.12) / 0.5)) * (0.7 + 0.3 * luck[3])
-    iris = [float(np.interp(iris, np.arange(len(_IRIS)), _IRIS[:, c]) * (0.9 + 0.2 * luck[4])) for c in range(3)]
+    iris = [float(np.interp(iris, np.arange(len(_IRIS)), _IRIS[:, c]) * (.78 + .44 * luck[4 + c])) for c in range(3)]
 
     # ---- styling leans with sex and is not bound to it
     styling = mix.get("styling")
@@ -506,8 +506,8 @@ def _one(plan, seed: int, k: int) -> Who:
             "moles": float(np.clip((0.35 + 1.1 * luck[9]) * (1 + 0.7 * old), 0, 3)), "lips": float(np.clip(inside * bare + 0.76 * (1 - inside) + 0.08 * _near(extra), 0.3, 1.0)), "blood": float(np.clip(1.0 + 0.15 * _near(extra), 0.7, 1.35)),
             "rough": float(np.clip(aged["rough"] + 0.03 * _near(extra), -0.1, 0.2)), **given_skin}
     fold = float(np.clip(fold + spread[5] * _near(tint), 0, 1.5))
-    eyes = {"iris": iris, "iris_depth": features.iris_depth(seed_own), "skin": melanin, "fold": fold, "fold_height": float(np.clip(3.3 + 0.9 * (fold - 1) - 0.7 * inside + 0.4 * _near(tint), 1.5, 5)), "upper_cover": float(np.clip(1.5 + 0.35 * inside + 0.25 * _near(tint), 0.9, 2.6)),
-            "seed": seed_own}
+    eyes = dict(iris=iris, iris_depth=features.iris_depth(seed_own), skin=melanin, seed=seed_own,
+                **features.lids(seed_own, fold=fold))
     eyes = years.aged_eyes(eyes, defaults["eyes"])
     eyes.update(mix.get("eyes") or {})
 

@@ -21,6 +21,7 @@ from .surface import MM, step
 @dataclass
 class Features(ParamSet):
     cleft: float = P(0., 0., 2., "Dip between the two sides of the tip.", "nose")
+    fit_lips: float = P(0., 0., 1., "Fit the two lips together on the drawn head.", "mouth")
     lead: float = P(0., -2., 2., "Lower lip forward through upper lip forward.", "mouth")
     antihelix: float = P(0., -2., 2., "Relief of the fork inside the ear.", "ears")
     bowl: float = P(0., -2., 2., "Depth of the ear bowl.", "ears")
@@ -63,13 +64,33 @@ def _draw(seed, name):
     return float(np.clip(np.random.default_rng([seed, 7123, crc32(name.encode())]).normal(), -2, 2))
 
 
+# Blend tendencies, then add independent variation. From the nose out, a tapered
+# fold starts low and opens. A smooth lid can still have a high or low outer corner.
+#             span tilt peak arch curve hood seat   upper lower height fold taper
+_EYES = np.array([
+    [-.35,   0,   .3,  1.1,  1.3, -.3, -.4,   1.12, .08, 3.6, 1.,  0],  # round
+    [ 1.1,  .2,  -.7, -1.1,  -.5,  .1,  .1,   1.96, 1.7, 2.6, .8, .2],  # long
+    [  .2, -.3,  -.8,  -.5,   .2, 1.5,  .2,   1.92, .95, 2.1, .5, .1],  # hooded
+    [   0,   0,   .2,   .2,   .6, -1., 1.4,   1.45, .45, 5.6, 1.,  0],  # deep
+    [  .5,  .4,   .4,  -.4,    0, 1.1, -.6,   1.71, .85, 2.1,  0,  0],  # smooth
+    [  .4,  .5,   .6,  -.2,   .3,  .2, -.2,   1.55, .55, 3.3, .9,  1],  # tapered
+    [ -.1, -1.4,  -.8,   .4,   .8, -.3,  .1,   1.38, .35, 3.8, .9, .1],  # down
+    [  .4, 1.5,   .8,  -.4,   .6,  .2,   0,   1.68,  .8, 2.6, .8, .6],  # up
+])
+
+
+def _eyes(seed):
+    rng = np.random.default_rng([seed, 834])
+    return rng.dirichlet([.13, .13, .12, .12, .06, .12, .1, .1]) @ _EYES
+
+
 def draw(seed, variety=0.5, population=False, given=(), sculpt=None):
     """Population identities already have their own sizes. Leave named measurements alone."""
     skip = {"eye_distance": "spacing", "eye_spacing": "spacing", "eye_width": "span", "eye_tilt": "tilt", "cheek_width": "cheeks", "nose_length": "length",
             "nose_width": "flare", "nose_bridge_width": "bridge", "ear_stand_off": "stand", "ear_length": "ear",
             "lip_height": "lips", "lip_balance": "balance", "philtrum_length": "philtrum", "lip_depth": "fullness",
             "nose_bend": "profile", "nose_tip_height": "turn", "mouth_tilt": "corners", "lid_hood": "hood"}
-    held = {"fit_mouth"} | {skip[k] for k in given if k in skip}
+    held = {"fit_mouth", "fit_lips"} | {skip[k] for k in given if k in skip}
     if "upper_lip" in given or "lower_lip" in given:
         held.update(("lips", "balance", "lead"))
     # A named sculpt takes the place of the matching local draw, even at zero.
@@ -81,20 +102,30 @@ def draw(seed, variety=0.5, population=False, given=(), sculpt=None):
             held.update(fields)
     face = Features(**{p["name"]: min(1., 2 * variety) * _draw(seed, p["name"]) for p in Features().describe()
                        if p["name"] not in held and (not population or p["group"] != "size")})
+    scale = min(1., 2 * variety)
+    for key, bias in zip(("span", "tilt", "peak", "arch", "curve", "hood", "socket"), _eyes(seed)):
+        if key not in held and not (population and key in ("span", "tilt", "socket")):
+            setattr(face, key, float(np.clip(.8 * getattr(face, key) + scale * bias, -2, 2)))
     fixed = {"mouth_width", "upper_lip", "lower_lip", "lip_height", "jaw_width", "chin_width", "lip_depth"}
     face.fit_mouth = float(not population and not fixed.intersection(given) and not (sculpt and "lip_corner" in sculpt))
     face.cleft = max(0., face.cleft)
     # A low outer corner and a sagging lower lid together read as distress.
     face.droop = min(face.droop, 2 + min(0., face.tilt))
-    face.tilt = max(-1.05, face.tilt)
-    face.lead = min(face.lead, 1.2)
+    face.tilt = max(-1.55, face.tilt)
+    # Two steep arcs and a raised lower corner can pinch the eye shut at the temple.
+    pinch = step(face.arch, 1., 1.3) * step(face.curve, 0., .6) * step(-face.droop, 0., .8)
+    face.arch -= .6 * pinch
+    face.droop *= 1 - pinch
+    face.fit_lips = float(not held.intersection({"lead", "balance", "bow", "lips", "fullness"}) and variety > 0)
+    if not face.fit_lips:
+        face.lead = min(face.lead, 1.2)
     low = max(-.35, face.corners)
     face.corners = low + .65 / 1.06 * step(-low, 0, .35)
     return face
 
 
 def iris_depth(seed):
-    return .34 + .13 * _draw(seed, "iris")
+    return .46 + .17 * _draw(seed, "iris")
 
 
 def _crowded(hood, peak):
@@ -102,23 +133,32 @@ def _crowded(hood, peak):
     return step(hood, .5, 1.5) * step(peak, 0., 1.)
 
 
+def lids(seed, scale=1., fold=1.):
+    """Cover is set here because settling replaces the height the head was born with."""
+    span, _, _, _, _, _, _, upper, lower, height, crease, taper = _eyes(seed)
+    breadth = _draw(seed, "span")
+    wide = step(scale * max(breadth, .8 * breadth + span), 1.35, 1.8)
+    upper += .23 * _draw(seed, "cover")
+    lower += .35 * _draw(seed, "lower")
+    height += .82 * _draw(seed, "height") - .46 * _draw(seed, "hood") + .9 * (fold - 1)
+    crease += .31 * _draw(seed, "crease") - .14 * _draw(seed, "hood") + .78 * (fold - 1)
+
+    def vary(base, value, low, high):
+        return float(np.clip(base + scale * (value - base), low, high))
+    return dict(upper_cover=vary(1.56, upper, 1.13 + .8 * wide, 1.94),
+                lower_cover=vary(.49, lower, .02 + 1.17 * wide, 1.9),
+                fold_height=vary(3.2, height, 2., 5.9),
+                fold=vary(1., crease if crease > .27 else 0., 0., 1.2),
+                taper=vary(0., taper + .22 * _draw(seed, "taper"), 0., 1.))
+
+
 def eyes(seed, melanin, variety=0.5):
     """A little pigment goes with the skin. Any shade can occur on any skin."""
     rng = np.random.default_rng([seed, 9841])
     dark = rng.normal(0.2 + 2.7 * melanin, 1)
-    palette = [[.13, .20, .25], [.09, .145, .16], [.105, .135, .076], [.14, .093, .038], [.087, .042, .016], [.033, .016, .009]]
-    rgb = [float(np.interp(dark, [-1.4, -.55, 0, .55, 1.2, 2.5], c) * rng.uniform(.84, 1.16)) for c in zip(*palette)]
-    scale = min(1., 2 * variety)
-    hood = scale * _draw(seed, "hood")
-    hood *= 1 - .6 * _crowded(hood, scale * _draw(seed, "peak"))
-    # Wide openings carry larger globes. Keep a strip of iris under each lid.
-    wide = step(scale * _draw(seed, "span"), 1.35, 1.85)
-    upper = 1.56 + scale * .19 * _draw(seed, "cover")
-    lower = .49 + scale * .36 * _draw(seed, "lower")
-    return dict(seed=seed + 1, iris=rgb, iris_depth=iris_depth(seed),
-                fold=float(np.clip(1 - .52 * hood + .26 * scale * _draw(seed, "crease"), 0, 1.65)),
-                fold_height=float(np.clip(3.2 - .85 * hood + .52 * scale * _draw(seed, "height"), 1.3, 6)),
-                upper_cover=float(max(upper, 1.32 + .64 * wide)), lower_cover=float(max(lower, -.15 + 1.39 * wide)))
+    palette = [[.15, .25, .34], [.07, .16, .23], [.082, .16, .095], [.18, .097, .029], [.105, .037, .013], [.026, .009, .005]]
+    rgb = [float(np.interp(dark, [-1.4, -.55, 0, .55, 1.2, 2.5], c) * rng.uniform(.8, 1.2)) for c in zip(*palette)]
+    return dict(seed=seed + 1, iris=rgb, iris_depth=iris_depth(seed), **lids(seed, min(1., 2 * variety)))
 
 
 def shape(model, figure, p, bones=None):
@@ -147,13 +187,14 @@ def shape(model, figure, p, bones=None):
         outer, inner = corners[v[corners, 0].argmax()], corners[v[corners, 0].argmin()]
         slope = (figure.rest[outer, 2] - figure.rest[inner, 2]) / MM
         tilt += 1.7 * step(-slope, .25, 1.) * step(-tilt, 0., .9)
-    rise = .73 * tilt * u * lid
+    rise = tilt * u * lid
     arc = step(z, -2, 3) * step(z, 14, 6) * lid * np.maximum(0, 1 - u * u)
     # A hood already brings the fold close to the rim. Leave room for its overhang.
     outer = _crowded(p.hood, p.peak) * step(u, 0., .65)
-    rise += arc * (1.23 * p.peak * u - 2.2 * p.arch * u * u) * (1 - .85 * outer)
+    rise += arc * (1.9 * p.peak * u - 2.7 * p.arch * u * u) * (1 - .85 * outer)
     lower = step(z, 0, -3) * step(z, -15, -6) * lid * np.maximum(0, 1 - u * u)
-    rise += lower * (2.6 * p.curve * u * u - 1.25 * p.droop * np.maximum(u, 0))
+    rise += lower * (3.2 * p.curve * u * u - 1.25 * p.droop * np.maximum(u, 0))
+    dy += (.24 * p.curve - .26 * p.droop) * spot(33, 1, -10, 12, 10, 4) * ~ball
     dz += rise
     dy += rise * z / 13
     # A rounded lower lid on a slant needs more depth to close in an upward gaze.
@@ -165,8 +206,8 @@ def shape(model, figure, p, bones=None):
     dy -= .48 * p.hood * hood
     dz -= .55 * p.hood * hood
     socket = np.sqrt((x - 31)**2 + (y - 12)**2 + z * z)
-    # Move the lateral orbital rim. The globe keeps its seat between the lids.
-    dy -= 1.65 * p.socket * spot(53, 11, -1, 11, 18, 22) * ~ball
+    # Share depth between the orbital rim and the globe.
+    dy -= .85 * p.socket * spot(53, 11, -1, 11, 18, 22) * ~ball
     # Leave less breadth for the cheeks when the adult jaw already stands out.
     crowd = 0.
     cheeks = p.cheeks
@@ -226,9 +267,10 @@ def shape(model, figure, p, bones=None):
     dz += .17 * p.lips * (z + 71) * mouth
     dz -= .57 * p.balance * spot(0, -20, -71, 18, 14, 5)
     dy -= 2.25 * p.fullness * spot(0, -21, -72, 20, 11, 11)
-    dy -= 1.55 * p.lead * (spot(0, -22, -66, 18, 10, 6) - spot(0, -21, -76, 18, 10, 6))
+    dy -= 1.55 * (1 - p.fit_lips) * p.lead * (spot(0, -22, -66, 18, 10, 6) - spot(0, -21, -76, 18, 10, 6))
     dz += 1.06 * p.corners * spot(25, -8, -72, 12, 14, 13)
-    dz += .57 * p.bow * (spot(6, -22, -62, 4, 7, 5) - spot(0, -22, -63, 4, 7, 5))
+    bow = p.bow + p.fit_lips * (.48 - .38 * p.bow)
+    dz += .57 * bow * (spot(6, -22, -62, 4, 7, 5) - spot(0, -22, -63, 4, 7, 5))
     dy += .55 * p.groove * (spot(0, -20, -57, 3, 6, 6) - .55 * spot(5, -20, -57, 3, 6, 6))
 
     # Keep the height of full lips. Draw the corners in a little on a very wide
@@ -254,9 +296,36 @@ def shape(model, figure, p, bones=None):
         dx += fit * narrow * step(x, 0, 20) * (2.6 * spot(24, 0, -106, 22, 23, 16)
                                                + 2.4 * spot(49, 36, -99, 21, 31, 17))
 
+    if p.fit_lips:
+        # Share the height between the lips. Move the seam with the bow
+        # and chin of this head, carrying the lining with the free edges.
+        upper, lower = figure["upper_lip"][rows], figure["lower_lip"][rows]
+        up, low = upper & (x < 1), lower & (x < 1)
+        # Roll the upper border out from under the philtrum.
+        dy -= p.fit_lips * (.85 * spot(4, -22, -65, 14, 7, 3.5) - .35 * spot(0, -21, -59, 11, 7, 3))
+        front = figure.rest[rows, 1] / MM + dy
+        high = figure.rest[rows, 2] / MM + dz
+        height = high[up].max() - high[low].min()
+        # The old overlap hid some height, especially on thin mouths.
+        # Keep their spread without taking more from a lip thinned by age.
+        band = p.fit_lips * step(x, 23, 8) * step(abs(y + 20), 14, 7)
+        trim = (1.15 + .12 * (17 - height)) * step(height, 7, 11.5)
+        dz -= trim * band * np.clip((z + 71) / 7, -1, 1) * step(abs(z + 71), 19, 9)
+        high = figure.rest[rows, 2] / MM + dz
+        height = high[up].max() - high[low].min()
+        share = .39 + .031 * np.tanh(p.balance + .45 * p.bow - .3 * p.lead)
+        seam = high[up].max() - share * height + .45 * step(height, 9.5, 7)
+        top = np.where(upper, 1., np.where(lower, 0., step(z, -73, -69)))
+        shift = top * (seam - .8 - high[up].min()) + (1 - top) * (seam + .8 - high[low].max())
+        dz += shift * band * step(abs(z + 70.6), 8, 1)
+        # Allow for the slope from the midface to the chin.
+        lead = front[low].min() - front[up].min()
+        offset = 1.55 + 1.05 * np.tanh(p.lead) - lead
+        dy -= offset * band * (step(z, -74, -68) - .5) * step(abs(z + 71), 19, 8)
+
     # Keep the two inner rows apart even when the lips thin with age.
-    # A wide gap here also parts the visible edges on a resting face.
-    if p.lips or p.balance or p.lead:
+    # Only use the inner gap to close the mouth if the visible edges were not fitted.
+    if p.lips or p.balance or p.lead or p.fit_lips:
         height = figure.rest[:, 2] / MM
         height[rows] += dz
         levels = []
@@ -268,10 +337,12 @@ def shape(model, figure, p, bones=None):
             levels.append(np.interp(figure.rest[rows, 0], figure.rest[edge, 0], height[edge]))
         gap = levels[0] - levels[1]
         half = np.where(figure["upper_lip"][rows], 1., np.where(figure["lower_lip"][rows], -1., np.clip((z + 71) / 2, -1, 1)))
-        dz += .5 * (np.clip(gap, .6, 1.32) - gap) * half * step(x, 23, 14) * step(abs(z + 71), 13, 4) * step(abs(y + 18), 12, 5)
+        repair = np.clip(gap, .6, None if p.fit_lips else 1.32) - gap
+        dz += .5 * repair * half * step(x, 23, 14) * step(abs(z + 71), 13, 4) * step(abs(y + 18), 12, 5)
 
     # Scale the globe and the skin touching it together, so the corners can still close.
     dx[ball] = dy[ball] = dz[ball] = 0
+    dy += .88 * p.socket * np.where(ball, 1, step(socket, 22, 13))
     dx += .79 * p.spacing * np.where(ball, 1, step(socket, 28, 14))
     for sign in (-1, 1):
         on = (side == sign) & (socket < 28)
@@ -305,11 +376,19 @@ def shape(model, figure, p, bones=None):
                 if p.fit_mouth:
                     # Ease the pull into the cheek. Tuck the seam back a little
                     # more below than above, so the upper lip overlaps it.
-                    tuck = spot(24, -8, -73.5, 4.5, 6, 3.6)[here]
-                    change[:, 1] += MM * p.fit_mouth * tuck
+                    tuck = spot(24, -8, -73.5, 4.5, 6, 3.6)
+                    if p.fit_lips:
+                        tuck = .32 * spot(24, -8, -73.5, 3.3, 5, 2.6)
+                    change[:, 1] += MM * p.fit_mouth * tuck[here]
             move[ids] += blend[here, None] * change
     move[~(figure["skin"] | figure["eyes"] | figure["mouth_sock"])] = 0
-    return replace(figure, rest=figure.rest + move, vertices=figure.vertices + move @ figure.turned())
+    shaped = replace(figure, rest=figure.rest + move, vertices=figure.vertices + move @ figure.turned())
+    if p.fit_lips:
+        # Keep the resting roll separate from the mouth that drives a smile.
+        base = shape(model, figure, replace(p, fit_lips=0., lead=min(p.lead, 1.2)), bones)
+        lip = np.flatnonzero(np.any(abs(shaped.rest - base.rest) > 1e-8, axis=1))
+        shaped.marks = dict(figure.marks, lip_roll=(lip, shaped.rest[lip] - base.rest[lip]))
+    return shaped
 
 
 def rings(seed):

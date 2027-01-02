@@ -287,7 +287,7 @@ def usual(look: str = "woman", seed: int = 0, age: float | None = None, heavy: f
         out[name] = round(float(value * scale.get(name, lean)), 3)
     if look == "man" and years < 40:
         young = float(step(years, 40, 28))
-        out.update(jaw_balance=young, lip_border=-.48 * young)
+        out.update(jaw_balance=young, lip_border=.18 * young)
     return out
 
 

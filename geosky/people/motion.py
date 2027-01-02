@@ -60,7 +60,7 @@ EYES_TURN = 18.0
 #: Whole faces an act goes to at full strength, on top of the face at rest. Closed lips: ``SMILE``; what a laugh adds: ``LAUGH``.
 SMILE = {"smile": 1.0, "cheek_raise": 0.95, "squint": 0.44, "wide_eyes": 0.12, "dimple": 0.12}
 #: ``wide_eyes`` takes back what ``squint`` does to the upper lid: glad eyes are narrow from below, and from above they look drunk.
-LAUGH = {"smile": 0.95, "cheek_raise": 1.0, "squint": 0.62, "wide_eyes": 0.34, "upper_lip_up": 0.74, "jaw_open": 0.50, "nose_wrinkle": 0.05}
+LAUGH = {"smile": 0.95, "cheek_raise": 1.0, "squint": 0.62, "wide_eyes": 0.44, "upper_lip_up": 0.74, "jaw_open": 0.50, "nose_wrinkle": 0.05}
 
 
 @dataclass
