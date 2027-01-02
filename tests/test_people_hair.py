@@ -377,3 +377,14 @@ def test_swing_keeps_roots_and_length_in_any_order(person, grown, style):
     assert np.median(np.linalg.norm(late[:, -1] - points[:, -1], axis=1)) > .5 * MM
     length = lambda a: np.linalg.norm(np.diff(a, axis=1), axis=2).sum(1)
     np.testing.assert_allclose(length(late), length(points), rtol=.01)
+
+
+@pytest.mark.parametrize("style, most", (("long", .15), ("bob", .21)))   # the line wavers, so some are left
+def test_the_two_sides_of_a_parting_do_not_mix(person, grown, style, most):
+    points = grown(style).points                                         # a bundle that lies across leaves a wedge of bare scalp
+    crown = person.vertices[person["skin"]][np.argmax(person.vertices[person["skin"], 2])]
+    top = points[:, 0, 2] > crown[2] - .012
+    edge = np.linspace(crown[0] - .03, crown[0] + .035, 131)
+    way = np.sign(points[top, 2, 0] - points[top, 0, 0])
+    wrong = min(np.mean((way != np.sign(points[top, 0, 0] - x))[np.abs(points[top, 0, 0] - x) < .008]) for x in edge)
+    assert wrong < most
