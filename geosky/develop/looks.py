@@ -18,7 +18,7 @@ _DEFAULTS = {
                        "latitude_low": 6.5, "latitude_high": 6.5, "black": 0.0, "white": 1.0,
                        "middle": 0.18, "crosstalk": 0.0, "color_return": 1.0},
              "saturation": 1.0, "blue_green": 1.0, "shadows": [0, 0], "highlights": [0, 0],
-             "balance": 0.5, "green_hue": 0.0, "grain": 0.0, "grain_size": 1.0,
+             "balance": 0.5, "green_hue": 0.0, "blue_hue": 0.0, "grain": 0.0, "grain_size": 1.0,
              "grain_color": 0.0, "grain_shadows": 1.0},
 }
 

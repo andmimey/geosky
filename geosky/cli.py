@@ -362,6 +362,15 @@ def cmd_develop(a) -> int:
                     print(f"At {after['width']} pixels wide the score went from {before['score']:.2f} to {after['score']:.2f}.")
                     print(f"Exposure compensation is {look['compensation']:+.2f} stops.")
                     print(f"Temperature is {look['film']['temperature']:+.0f} mired and saturation is {look['film']['saturation']:.2f}.")
+                    shadows, highlights = look["film"]["shadows"], look["film"]["highlights"]
+                    print(f"Split tones are [{shadows[0]:+.3f}, {shadows[1]:+.3f}] in shadows "
+                          f"and [{highlights[0]:+.3f}, {highlights[1]:+.3f}] in highlights.")
+                    print(f"Grain is {look['film']['grain']:.4f} and blue hue is {look['film']['blue_hue']:+.1f} degrees.")
+                    for note in after["notes"]:
+                        print(note)
+                    hue = match._hue_difference(after["picture"], after["reference"])
+                    if hue:
+                        print(hue)
                     print(f"At the limit are {', '.join(after['limits'])}." if after["limits"] else "No setting reached its limit.")
                 else:
                     print(match.summary(report))
@@ -406,7 +415,7 @@ def main(argv=None) -> int:
     sub.add_parser("looks", help="list the looks for developing a render").set_defaults(fn=cmd_develop)
     dev = sub.add_parser("develop", help="develop a scene-linear EXR into a PNG")
     dev.add_argument("exr")
-    dev.add_argument("--look", default="natural", help="look name or JSON file")
+    dev.add_argument("--look", default="natural", help="look name, JSON file or inline JSON object")
     dev.add_argument("--exposure", help="stops before compensation, or meter")
     dev.add_argument("--seed", type=int, default=0, help="seed for grain and dither")
     dev.add_argument("--frame", type=int, default=0, help="frame number for grain and dither")
