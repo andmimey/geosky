@@ -75,7 +75,7 @@ SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 # The look every picture is developed with unless the spec says another, or false for the renderer's own picture.
 DEFAULT_LOOK = "natural"
 
-PARTS = ("sky", "terrain", "island", "trees", "wood", "plants", "grass", "floor", "snow", "frost", "paving", "walls", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "wood", "plants", "grass", "floor", "snow", "frost", "paving", "walls", "litter", "rocks", "people", "sewing", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
          "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment", "keep_trees")
 
 

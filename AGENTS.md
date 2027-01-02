@@ -25,8 +25,8 @@ nearly always in this order. Go down it before you touch anything else; the firs
 | --- | --- | --- |
 | 1 | Plants with no history: every tree of one age, whole, healthy and evenly rounded | Mix ages (`age_range` from saplings to old), mix two or three species, give the main tree a real age (an oak of 170 is an individual, one of 45 is a lollipop) and its own `seed`. See "Old trees". |
 | 2 | Plants spread evenly | Stand them in groups with gaps: several small scatters, not one large one; a hedge or a wood's edge as a line; the single tree apart from it. Inside a wood use `wood`, which sorts its trees into tall and suppressed ones. See "A wood". |
-| 3 | Ground that is one thing to the horizon | `field_patches` on the grass, flowers in drifts (`flower_patchiness`), several kinds of plants in patches of their own size (`grass.plants`), `bare` spots, `litter` under trees, `rocks`, a path or a bank. Where two things meet (field and wood, water and shore) the edge is ragged and has its own plants. |
-| 4 | No air | `"air": "haze"` as soon as the view is deeper than a kilometer or looks toward the light. See "Air". |
+| 3 | Ground that is one thing to the horizon | `field_patches` on the grass, flowers in drifts (`flower_patchiness`), several kinds of plants in patches of their own size (`grass.plants`), `bare` spots, `litter` under trees, `rocks`, a path or a bank. A late hayfield is the color of its seed heads (`stalks` with `rusty_heads`). Where two things meet (field and wood, water and shore) the edge is ragged and has its own plants. |
+| 4 | No air | `"air": "haze"` as soon as the view is deeper than a kilometer or looks toward the light. Mist in mountains lies in banks with a shape and a place: `"air": {"banks": ["slopes", "valley"]}`. See "Air". |
 | 5 | An empty or even sky | Clouds in the distance, low in the frame (a `cumulus_field` 5 to 10 km off), `high_clouds` 0.2 behind them. A bare blue sky is rare in a good photograph. Or no blue at all: `"overcast": true` or `"dusk": true` in `sky`. |
 | 6 | Flat light | Sun at 15 to 40 degrees, from the side or from three quarters behind the subject, never behind the camera. `match_sun: true` keeps light and shade in their natural proportion. |
 | 7 | A camera no person would hold | Eye height 1.5 to 1.7 m, lens 27 to 50 mm for a landscape, the horizon off the middle, something near in the frame. A long lens from far away flattens the scene into a backdrop. |
@@ -331,7 +331,41 @@ ends over your head and leaves the distance clear, so give the land its `visibil
 - Clear mountain air is far clearer than one writes from habit: 150 to 250 km on a fine autumn day, not 60 to 80.
   With too much haze the shaded side of a mountain lifts to gray; in a photograph it is nearly black.
 - Inside a wood the painted haze turns shaded trunks blue: `"air"` there, or `terrain.visibility` 200.
-- `air` is level: it cannot hang in shreds on one slope. Mist banks with a shape are not in the tool yet.
+- Plain `air` is level: it cannot hang in shreds on one slope. For that, give it `banks` (next).
+
+#### Mist with a shape
+
+The slabs above are the same from one end of the land to the other. After rain, or on a cold morning, mist comes in
+banks. `air.banks` is a list of them; each is a word or a dict:
+
+    "air": {"banks": ["slopes"]}                             low cloud after rain: level shreds on the hillsides
+    "air": {"banks": ["valley", {"place": "gullies"}]}       a white valley floor, and mist in the side valleys
+    "air": {"banks": [{"seen": [[0.1, 0.5], [0.4, 0.55]], "wide": 250}]}         one bank where the picture needs it
+    "air": {"preset": "haze", "banks": [{"preset": "valley", "deep": 40}]}       mist in the even air of a hazy morning
+
+| Key | What it does |
+| --- | --- |
+| `place` | `valley`, `slopes` or `gullies`: found from the land itself |
+| `seen` | the line of one bank as points of the picture, [across, down] in shares from the upper left; it lies on the land that shows there, or at a third number in meters from the camera |
+| `along` | the same line as [x, y] or [x, y, z] in meters |
+| `wide`, `deep`, `tall` | meters across its line, above the ground, and up and down the slope from the line. A wood stands out of a bank less deep than its trees are tall |
+| `density` | 0.05 a veil, 0.25 hides what stands a few hundred meters behind, 0.8 white and solid |
+| `torn` | 0 one soft body, 0.5 holes and billows, 1 shreds |
+| `cover`, `between` | share of the slopes that carries mist, and how high on them, from valley floor 0 to summit 1 |
+
+- Real low cloud is a few thick banks and many thin ones. Give two or three dense ones behind a crest or a wood, so that a
+  dark edge stands before white, and lay a `veil` in front of something dark.
+- Banks alone leave the painted haze of the land on and wear the same haze. With a preset or a `visibility` beside them the
+  air is a medium, the painted haze goes off, and banks and air are both traced. Haze is painted or traced, never both.
+- **What it costs.** The grids are worked out on the processor while the scene is built, 1 to 30 s and about 1 GB of memory for
+  land 12 km deep, and kept as files like those of clouds: a second build with the same land, banks and camera reads them. Another camera
+  means other grids, because voxels are fine where the camera is near. So settle the camera first, and look at banks in a draft with
+  `"detail": 0.4`. A picture takes longer to render: a wide view with five banks took four times as long
+  as the same view without them.
+- To render on a machine whose processor is not yours to load, set `GEOSKY_CACHE` to a folder, build there without pictures
+  (`geosky build scene.json --no-render`), bring the folder over, and set `GEOSKY_CACHE_ONLY=1` on the other machine: it then
+  stops with the name of what is missing, where it would otherwise work it out again. This holds for clouds too.
+- To let mist drift through a film, raise `shift` by a few meters from picture to picture; every picture needs its own grids.
 
 ### Skies without a sun
 
@@ -408,40 +442,6 @@ The reason: these two skies are painted as one sees them from the ground, with t
 | A placed plant has balls or plates in place of heads | `distance` up: it is then drawn smaller, for its size follows from `top`. `fullness` 0.4 to 0.6, `head_size` 1, a little `seeding` |
 | A white field turns green far off | `far_heads` up; end no `range` before the horizon |
 | The crop is a brush: all ears at one height | `uneven` 0.12 and more, `droop` 0.5 |
-
-#### Mist with a shape
-
-The slabs above are the same from one end of the land to the other. After rain, or on a cold morning, mist comes in
-banks. `air.banks` is a list of them; each is a word or a dict:
-
-    "air": {"banks": ["slopes"]}                             low cloud after rain: level shreds on the hillsides
-    "air": {"banks": ["valley", {"place": "gullies"}]}       a white valley floor, and mist in the side valleys
-    "air": {"banks": [{"seen": [[0.1, 0.5], [0.4, 0.55]], "wide": 250}]}         one bank where the picture needs it
-    "air": {"preset": "haze", "banks": [{"preset": "valley", "deep": 40}]}       mist in the even air of a hazy morning
-
-| Key | What it does |
-| --- | --- |
-| `place` | `valley`, `slopes` or `gullies`: found from the land itself |
-| `seen` | the line of one bank as points of the picture, [across, down] in shares from the upper left; it lies on the land that shows there, or at a third number in meters from the camera |
-| `along` | the same line as [x, y] or [x, y, z] in meters |
-| `wide`, `deep`, `tall` | meters across its line, above the ground, and up and down the slope from the line. A wood stands out of a bank less deep than its trees are tall |
-| `density` | 0.05 a veil, 0.25 hides what stands a few hundred meters behind, 0.8 white and solid |
-| `torn` | 0 one soft body, 0.5 holes and billows, 1 shreds |
-| `cover`, `between` | share of the slopes that carries mist, and how high on them, from valley floor 0 to summit 1 |
-
-- Real low cloud is a few thick banks and many thin ones. Give two or three dense ones behind a crest or a wood, so that a
-  dark edge stands before white, and lay a `veil` in front of something dark.
-- Banks alone leave the painted haze of the land on and wear the same haze. With a preset or a `visibility` beside them the
-  air is a medium, the painted haze goes off, and banks and air are both traced. Haze is painted or traced, never both.
-- **What it costs.** The grids are worked out on the processor while the scene is built, 1 to 30 s and about 1 GB of memory for
-  land 12 km deep, and kept as files like those of clouds: a second build with the same land, banks and camera reads them. Another camera
-  means other grids, because voxels are fine where the camera is near. So settle the camera first, and look at banks in a draft with
-  `"detail": 0.4`. A picture takes longer to render: a wide view with five banks took four times as long
-  as the same view without them.
-- To render on a machine whose processor is not yours to load, set `GEOSKY_CACHE` to a folder, build there without pictures
-  (`geosky build scene.json --no-render`), bring the folder over, and set `GEOSKY_CACHE_ONLY=1` on the other machine: it then
-  stops with the name of what is missing, where it would otherwise work it out again. This holds for clouds too.
-- To let mist drift through a film, raise `shift` by a few meters from picture to picture; every picture needs its own grids.
 
 ### A sheet of cloud
 
