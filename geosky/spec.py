@@ -300,6 +300,8 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     render.setdefault("quality", "preview")
     render.setdefault("resolution", [1280, 960])
     out["render"] = render
+    if out["terrain"] is not None and out["terrain"].get("layout"):
+        out["terrain"] = _laid_out(out)
     out["look"] = spec.get("look", DEFAULT_LOOK)
     if out["look"] not in (None, False):
         from .develop import looks
@@ -309,6 +311,25 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
     out["notes"] = notes
     return out
+
+
+def _laid_out(spec: dict) -> dict:
+    """The terrain of a spec with a layout: what was pointed at in the picture of the first camera gets its place, and a lake its water."""
+    from .ground import terrain_layout
+    from .sight import View
+
+    land = dict(spec["terrain"])
+    if terrain_layout.points_at_picture(land["layout"]):
+        land["layout"] = terrain_layout.place(land["layout"], View.of_spec(spec["cameras"][0], spec["render"]))
+    plan = terrain_layout.resolve(land["layout"])
+    if plan.lakes or plan.islands:
+        bodies = spec["water"].get("body", [])
+        for body in bodies:
+            if "at" not in body and body.get("kind") != "river":
+                body.setdefault("level", plan.water)
+        if not bodies and land.get("water_level") is None:
+            land["water_level"] = plan.water
+    return land
 
 
 def _water(entries: list, notes: list) -> dict:

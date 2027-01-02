@@ -311,7 +311,8 @@ def crag_mask(grid: Grid, p) -> np.ndarray:
     """Where rock faces stand: 0 on gentle ground, rising to ``p.crags`` on steep slopes."""
     gy, gx = np.gradient(erosion.blur(grid.z, 1.5), grid.cell)
     start = np.tan(np.radians(max(p.rock_slope - 12.0, 8.0)))
-    return smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
+    mask = smoothstep(start, start * 1.8, np.hypot(gx, gy)).astype(np.float32) * p.crags
+    return mask * grid.layers["bare"] if "bare" in grid.layers else mask
 
 
 def cliff_layers(grid: Grid, p, seed: int) -> None:

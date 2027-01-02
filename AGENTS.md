@@ -222,6 +222,36 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   such as `{"preset": "print", "film": {"grain": 0.01}}`, or `false` for the renderer's own picture. See "From render to photograph".
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
 
+### Land you lay out
+
+A terrain preset with a seed gives land that is found: you look at it and choose a camera. When the picture comes first (a
+wall on the left that falls to the lake, a peak between two slopes), give `terrain.layout`:
+
+    "terrain": {"preset": "mountains", "view_width": 75, "size": 8000, "resolution": 1025, "layout": {
+        "floor": -60,
+        "crests": [
+            {"seen": [[0.0, 0.25, 3300], [0.12, 0.35, 3900], [0.25, 0.48, 4300]], "foot": [1500, 1100]},
+            {"line": [[1500, 5300, 900], [1700, 2700, 1100], [2400, 600, 1000]], "foot": 1400, "points": 40}],
+        "lakes": [{"around": [[-900, 120], [560, 120], [420, 5000], [-500, 5000]]}],
+        "islands": [{"seen": [0.52, 0.55], "wide": 30, "deep": 18, "high": 3}]}},
+    "cameras": [{"location": [0, 0, 9], "look_at": [0, 1000, 20], "lens": 24}]
+
+- **Heights are as you give them**; the stage is not moved to 0. Give the camera three numbers for `location` and `look_at`.
+  A camera with `[x, y]` and an `eye_height` also works, but then nothing may be `seen`.
+- `seen` copies a skyline: read points of the crest off the picture as shares of its width and height, and give each a distance. The
+  finished crest stands within about 1 percent of the picture's height of them. Crests behind one another need
+  honest distances (1, 3, 8, 15 km): they decide how large the gullies look and how much air lies between.
+- `foot` decides how steep a side is: a crest 800 m high with its foot 1200 m away is a mountain, 2500 m away a hill. `[left, right]` is as seen
+  by somebody walking along the line from its first point to its last.
+- `points` and `spurs` decide the character: 0 and 0.15 a smooth wooded hill, 40 and 0.3 a rocky ridge, 110 spires.
+- Lakes, islands and low ground go by the height `water` (0). Name the water itself under `"water"`, for example
+  `{"preset": "stony_lake"}`; it takes its level from the layout.
+- A `shelf` is where somebody stands who looks out over a valley: even ground, an edge, a steep slope below it.
+- The same rivers, creep and landslides work on it as on other land (`erosion`, `softness`, `talus_angle`, `crags`). `size` is the width of the
+  finest part, which lies in front of the camera when `view_width` is set; set that a few degrees wider than the lens sees.
+- It takes 3 s at a `resolution` of 513, 20 s at 1025 and 2 minutes at 2049, once: the land is kept in the cache (`GEOSKY_CACHE`), and colors,
+  snow and air can change without it being made again.
+
 ### Air
 
 Outdoors you never see a thing itself, you see it through air. A wood 2 km away is paler and bluer than the hedge in

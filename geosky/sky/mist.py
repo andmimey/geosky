@@ -25,6 +25,7 @@ import numpy as np
 
 from .. import cache
 from ..paramset import P, ParamSet
+from ..sight import View
 
 VERSION = 1
 SIGMA = 0.06                 # scattering per meter at density 1: things vanish 50 m inside such a bank
@@ -118,66 +119,6 @@ def banks_of(spec) -> list[BankParams]:
     if spec in (None, False, []):
         return []
     return [resolve(one) for one in (spec if isinstance(spec, (list, tuple)) else [spec])]
-
-
-# ------------------------------------------------------------------------------------ what the camera sees
-
-
-@dataclass
-class View:
-    """A camera in plain numbers: where it stands, its axes, and the tangents of half its picture's width and height."""
-
-    eye: tuple
-    right: tuple
-    up: tuple
-    ahead: tuple
-    half: tuple = (0.72, 0.54)
-    shift: tuple = (0.0, 0.0)               # of the picture against its axis, in the same tangents
-
-    @classmethod
-    def of_camera(cls, camera, size) -> "View":
-        """From a camera object, for pictures of ``size`` pixels."""
-        import bpy
-
-        bpy.context.view_layer.update()
-        matrix, data = camera.matrix_world, camera.data
-        right, up, back = (tuple(float(matrix[i][k]) for i in range(3)) for k in range(3))
-        long = data.sensor_width / data.lens                                  # of the longer side of the picture
-        half = [0.5 * long * n / max(size) for n in size]
-        return cls(tuple(float(c) for c in matrix.translation), right, up, tuple(-c for c in back), tuple(half),
-                   (data.shift_x * long, data.shift_y * long))
-
-    @classmethod
-    def looking(cls, eye, at, half=(0.72, 0.54)) -> "View":
-        ahead = np.asarray(at, float) - np.asarray(eye, float)
-        ahead /= np.linalg.norm(ahead)
-        right = np.cross(ahead, (0.0, 0.0, 1.0))
-        right = right / np.linalg.norm(right) if np.linalg.norm(right) > 1e-6 else np.array([1.0, 0.0, 0.0])
-        return cls(tuple(map(float, eye)), tuple(right), tuple(np.cross(right, ahead)), tuple(ahead), tuple(half))
-
-    def ray(self, across: float, down: float) -> np.ndarray:
-        """Direction of the line of sight through a point of the picture, given in shares from its upper left corner."""
-        d = np.asarray(self.ahead) + ((2.0 * across - 1.0) * self.half[0] + self.shift[0]) * np.asarray(self.right) \
-            + ((1.0 - 2.0 * down) * self.half[1] + self.shift[1]) * np.asarray(self.up)
-        return d / np.linalg.norm(d)
-
-    def spread(self) -> float | None:
-        """Half the angle of bearings the camera takes in, in radians, or None when it may look at any of them."""
-        steep = abs(math.asin(max(-1.0, min(1.0, self.ahead[2]))))
-        wide = math.hypot(self.half[0] + abs(self.shift[0]), self.half[1] + abs(self.shift[1]))
-        reach = math.atan(wide)
-        if steep + reach > math.radians(75.0):
-            return None
-        return min(math.atan(wide / math.cos(steep)) + math.radians(4.0), math.pi)
-
-    def holds(self, x, y) -> np.ndarray:
-        """Whether places lie in the bearings the camera takes in, or close around it."""
-        half = self.spread()
-        dx, dy = x - self.eye[0], y - self.eye[1]
-        if half is None:
-            return np.ones(np.shape(dx), bool)
-        turn = np.arctan2(dx, dy) - math.atan2(self.ahead[0], self.ahead[1])
-        return (np.abs((turn + np.pi) % (2.0 * np.pi) - np.pi) < half) | (np.hypot(dx, dy) < 25.0)
 
 
 def on_land(points, view: View, height_at, farthest: float = 15000.0) -> list[list[float]]:

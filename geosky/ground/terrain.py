@@ -20,14 +20,15 @@ land falls away from it on every side (:mod:`geosky.ground.terrain_ball`).
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from .. import environments
+from .. import cache, environments
 from ..paramset import P, ParamSet
 from . import terrain_ball as ball
 from . import terrain_erosion as erosion
+from . import terrain_layout as layouts
 from . import terrain_river as rivers
 from . import terrain_view as view
 from .terrain_covers import layers as cover_layers
@@ -57,6 +58,7 @@ class TerrainParams(ParamSet):
     shore_distance: float = P(25.0, 0.0, 2000.0, "For lake and coast: distance in meters from the origin north to the waterline. For valley: distance from the stage to the middle of the river, which passes on the left of someone looking up the valley; to see it, stand 100 m or more above the stage and aim 10 to 20 degrees to the left of view_direction.", "landform")
     peaks: float = P(0.0, 0.0, 1.5, "For valley: a group of high peaks that closes the view up the valley, 0 for none. 0.5 stands a little above the other mountains, 1 towers over them. The river comes around its foot.", "landform")
     peaks_distance: float = P(5500.0, 500.0, 12000.0, "Distance in meters from the stage to the high peaks, along view_direction. About three times feature_size looks natural. For desert_plain the distance to the foot of the nearest mountains, which horizon_relief makes.", "landform")
+    layout: dict | None = P(None, doc="Land laid out by hand in place of land found by the seed: crests as lines or as the skyline the camera sees, lakes with islands, flats, and the edge somebody stands on. `geosky params layout` and `geosky params crests` list its keys. It takes the place of landform, relief, feature_size, valley and the stage; heights are kept as given. erosion, softness, talus_angle and crags work on it as on other land, size is the width of its finest part, and the land is kept in the cache.", group="landform")
     horizon_relief: float = P(0.0, 0.0, 2500.0, "Height in meters of extra distant hills a few kilometers out. Use 40 to 150 to close the view on flat ground, 0 for an open horizon.", "landform")
 
     washes: float = P(0.5, 0.0, 1.0, "For desert_plain: width and number of the dry stream beds, floors of pale sand between low banks. 0 for none, 0.5 a few steps wide, 1 broad.", "landform")
@@ -286,6 +288,10 @@ def resolve(spec: dict) -> TerrainParams:
         raise ValueError(f"Each place in rockfalls needs four numbers, got {p.rockfalls}")
     if p.near_trees is not None and (missing := {"height", "pitch", "lens"} - set(p.near_trees)):
         raise ValueError(f"near_trees needs the camera's {sorted(missing)}")
+    if p.layout is not None:
+        layouts.resolve(p.layout)                     # a wrong key stops here
+        if p.world_radius is not None:
+            raise ValueError("terrain.layout does not go with world_radius")
     return p
 
 
@@ -314,6 +320,8 @@ def history_of(p: TerrainParams, seed: int = 0, until: float | None = None) -> "
 
 def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Terrain:
     """Make the land in numpy. Needs no Blender. ``until`` is for the pictures of a sequence: see :func:`history_of`."""
+    if p.layout is not None:
+        return _laid_out(p, seed)
     if p.landform == "valley":
         return history_of(p, seed, until).terrain(p.age)
     start = time.perf_counter()
@@ -351,6 +359,83 @@ def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Ter
         land.report["range"] = {"cell_m": round(carved["grid"].cell, 1), "points": len(land.range.get("points", ())), "top_m": round(float(carved["grid"].z.max()))}
     land.report["seconds"]["landform_and_erosion"] = round(time.perf_counter() - start - land.report["seconds"]["mesh"], 2)
     return land
+
+
+#: Parameters that do not change the shape of a layout's land, by group or by name.
+NOT_SHAPE = {"air", "dryness", "heath", "scrub", "forest", "tree_line", "bare_soil", "scree", "boulders", "sand", "beach", "shingle", "soil_color", "stone_color",
+             "rock_color", "sand_color", "snow_line", "surface_grain", "waves", "water_clarity", "water_silt", "white_water"}
+
+
+def _layout_file(p: TerrainParams, seed: int) -> str:
+    """The file in which the land of a layout is kept. Its name is a hash of all that the shape depends on, with the code that makes it."""
+    import hashlib
+    import json
+    import os
+    from dataclasses import fields
+
+    asked = {f.name: getattr(p, f.name) for f in fields(p) if f.name not in NOT_SHAPE and f.metadata.get("group") not in NOT_SHAPE}
+    mark = hashlib.sha1(json.dumps([seed, asked], sort_keys=True, default=float).encode())
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in ("layout", "erosion", "noise", "shape", "view", "mesh", "covers"):
+        with open(os.path.join(here, f"terrain_{name}.py"), "rb") as f:
+            mark.update(f.read().replace(b"\r\n", b"\n"))
+    return os.path.join(cache.folder("land"), f"land_{mark.hexdigest()[:14]}.npz")
+
+
+def _laid_out(p: TerrainParams, seed: int) -> Terrain:
+    """The land of ``p.layout``, from the cache or worked out and kept there. Either way it is read back, so both are the same."""
+    path, start = _layout_file(p, seed), time.perf_counter()
+    plan = layouts.resolve(p.layout)
+    tops = [q[2] for line in layouts.lines(plan) for q in line] or [plan.floor + 50.0]
+    own = replace(p, landform="hills" if p.landform == "hills" else "mountains", stage_radius=0.0, river_width=0.0, cliff_bands=False, horizon_relief=0.0,
+                  relief=float(np.clip(max(tops) - plan.floor, 1.0, 2500.0)), feature_size=float(np.clip(1100.0 * layouts.scale_of(plan), 10.0, 6000.0)))
+    kept = cache.load(path)
+    if kept is None:
+        cache.before_work("the land of this layout")
+        grids = layouts.grids(own, plan, seed)
+        for grid in grids:
+            _flow_layer(grid, own)
+        made = _finish(grids, own, seed, None, p.water_level, crag_height=lambda x, y: view.sample_nested(grids, x, y))
+        arrays, facts = _packed(made)
+        cache.save(path, arrays, {**facts, "report": {k: v for k, v in made.report.items() if k != "seconds"}})
+        kept = cache.load(path)
+    surface, sampler = _unpacked(*kept, own)
+    report = {**kept[1]["report"], "laid_out": {"crests": len(plan.crests), "lakes": len(plan.lakes), "islands": len(plan.islands)},
+              "cache_file": path, "seconds": {"mesh": 0.0, "landform_and_erosion": round(time.perf_counter() - start, 2)}}
+    return Terrain(own, surface, sampler, p.water_level, None, report)
+
+
+def _packed(land: Terrain) -> tuple[dict, dict]:
+    """Finished land as plain arrays: heights and layers of its mesh."""
+    def small(name, values):
+        return values.astype(np.float32 if name == "rest" else np.float16)
+
+    if "fan" in land.surface:
+        count = land.surface["fan"].x.size
+        z = land.surface["points"][:count, 2]
+        return {"z": z, **{f"layer_{k}": small(k, v[:count]) for k, v in land.surface["layers"].items()}}, {"levels": 0}
+    arrays, places = {}, []
+    for n, level in enumerate(land.sampler.levels):
+        arrays[f"z{n}"] = level.grid.z
+        arrays.update({f"layer{n}_{k}": small(k, v) for k, v in level.grid.layers.items()})
+        places.append([level.grid.x0, level.grid.y0, level.grid.cell, level.hole])
+    return arrays, {"levels": len(places), "places": places}
+
+
+def _unpacked(arrays: dict, facts: dict, p: TerrainParams) -> tuple[dict, Sampler]:
+    if not facts["levels"]:
+        fan = _fan_of(p)
+        z = arrays["z"].reshape(fan.x.shape)
+        layers = {k[6:]: v.reshape(fan.x.shape).astype(np.float32) for k, v in arrays.items() if k.startswith("layer_")}
+        surface = {**view.fan_arrays(fan, z), "fan": fan, "layers": {k: np.append(v.ravel(), v[0].mean()).astype(np.float32) for k, v in layers.items()}}
+        surface["water"] = _join_water(None, p.water_level, len(surface["points"]))
+        return surface, PointSampler(lambda x, y: (view.read_fan(fan, z, x, y), None), p.water_level)
+    levels = []
+    for n, (x0, y0, cell, hole) in enumerate(facts["places"]):
+        name = f"layer{n}_"
+        grid = Grid(x0, y0, cell, arrays[f"z{n}"], {k[len(name):]: v.astype(np.float32) for k, v in arrays.items() if k.startswith(name)})
+        levels.append(Level(grid, tuple(hole) if isinstance(hole, list) else hole))
+    return _ring_arrays(levels, p.water_level), Sampler(levels, p.water_level)
 
 
 def _finish(grids: list[Grid], p: TerrainParams, seed: int, river: rivers.River | None, water: float | None,
@@ -560,13 +645,18 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
         _add_micro_relief(grid, p, seed, base_cell, calm)
         levels.append(Level(grid, hole))
     weld_levels(levels)
-    if p.stage_radius > 0.0 or p.micro_relief > 0.0 or drawn:
+    if (p.stage_radius > 0.0 or p.micro_relief > 0.0 or drawn) and p.layout is None:       # the heights of a layout stay as given
         shift = float(sample_points(levels[0].grid, np.array([p.stage_x]), np.array([p.stage_y]))[0])
         for level in levels:
             level.grid.z -= shift
             if "wet" in level.grid.layers:
                 level.grid.layers["wet"] -= shift
         water = water - shift if water is not None and p.landform in ("lake", "coast") else water
+    return _ring_arrays(levels, water), Sampler(levels, water), water
+
+
+def _ring_arrays(levels: list[Level], water: float | None) -> dict:
+    """The mesh of nested squares as flat arrays, with its layers and the height of the water at each point."""
     surface = mesh_arrays(levels)
     which, where = surface.pop("origin").T
     values = {}
@@ -576,7 +666,7 @@ def _ring_surface(grids, p, seed, river, water, crag_height):
             values[name][which == n] = level.grid.layers[name].ravel()[where[which == n]]
     surface["water"] = _join_water(values.pop("wet", None), water, len(which))
     surface["layers"] = values
-    return surface, Sampler(levels, water), water
+    return surface
 
 
 def _cliffs(grids, x, y, cell, z, layers, seed, p):
@@ -636,11 +726,14 @@ def _cliffs(grids, x, y, cell, z, layers, seed, p):
     return z + change
 
 
+def _fan_of(p: TerrainParams) -> view.Fan:
+    return view.plan_fan((p.stage_x, p.stage_y), p.view_direction, p.view_width, p.resolution, 0.008 * p.size, 1.3 * p.size, MESH_REACH)
+
+
 def _fan_surface(grids, p, seed, river, water, crag_height, memo):
     """A mesh fitted to one view; see :mod:`geosky.ground.terrain_view`."""
     if "fan" not in memo:
-        memo["fan"] = view.plan_fan((p.stage_x, p.stage_y), p.view_direction, p.view_width, p.resolution,
-                                    0.008 * p.size, 1.3 * p.size, MESH_REACH)
+        memo["fan"] = _fan_of(p)
     fan = memo["fan"]
     if p.cliff_bands and river is not None:
         for grid in grids:
