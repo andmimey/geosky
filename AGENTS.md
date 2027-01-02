@@ -439,7 +439,7 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 | White grass on a clear morning | `"frost": "hoar"`; `minutes` is how long the sun needs to melt it, so shade stays white |
 
 Snow lies deepest near the first camera: give that camera the picture. It has a real depth within `reach` and is paint beyond. Exposure: a
-snow field in the sun should stay just below white. Rocks and walls carry caps; the branches of trees stay bare. For grass closer
+snow field in the sun should stay just below white. Rocks and walls carry caps and gather drifts in their lee; the branches of trees stay bare. For grass closer
 than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
 
 ### Paving and walls
@@ -465,6 +465,7 @@ than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
 - `leaf_litter`, `beech_wood`, `mossy`, `needles`. The leaves are those of the trees that stand there, each kind round its own trees; `species` names them where
   there are none. In autumn bright new ones lie on the brown mat of the year before; `fresh` sets their share by hand.
 - `leaves`, `moss`, `bare`, `roots`, `twigs` and `branches` say how much of each; `path` treads a track. `wet` darkens it all.
+- Trees in a wood shape each other: one tree more or less moves every limb, so look again at a camera among them after such a change.
 - Leaves are real within `reach` meters of a camera (16), fewer beyond, painted after. Look from 0.3 to 2 m up. Leave `litter` away: it is the same
   leaves on a lawn.
 
