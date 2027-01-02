@@ -1,0 +1,11 @@
+{
+  "name": "city_square", "seed": 8, "season": "summer",
+  "sky": {"sun_elevation": 33, "sun_azimuth": 235, "match_sun": true, "high_clouds": 0.3},
+  "terrain": {"preset": "flat"},
+  "paving": {"preset": "flagstones", "size": [36, 30], "position": [0, 6], "bearing": 90, "use": 0.25, "wet": 0.35, "green": 0.7, "weeds": 0.6},
+  "walls": [{"preset": "brick", "size": [22, 2.8], "position": [0, 15], "bearing": 180}],
+  "trees": [{"species": "plane", "age": 35, "position": [2.6, 8.2]}],
+  "plants": [{"species": "ivy", "on": "walls.0", "age": 14, "position": [-5.5, 14.8]}],
+  "cameras": {"location": [3.4, -4.2], "eye_height": 1.6, "lens": 26, "look_at": [-0.9, 9, 1.9]},
+  "render": {"resolution": [1500, 1000], "exposure": 0.3}
+}

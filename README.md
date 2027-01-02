@@ -104,6 +104,11 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
 | Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
+| Desert ranges | ridges that branch into spurs, gullies, beds of hard rock and fans of gravel behind a desert plain | `geosky/ground/terrain_range.py` |
+| Snow and frost | fresh, dusting, deep, windblown, thaw, by the season and a snow line; hoar frost that the morning sun melts | `geosky/ground/snow*.py`, `frost*.py` |
+| Paving | setts in rows and arcs, flagstones, slabs, asphalt, a street with curbs and gutters, a square; moss, weeds and puddles where they belong | `geosky/ground/paving*.py` |
+| Walls | brick in real bonds, ashlar, coursed stone, rubble, dry stone, board-marked concrete; climbers grow on them | `geosky/ground/walls*.py` |
+| Forest floor | leaf litter of the trees that stand there, by the season; needles, moss, roots, twigs and bare earth | `geosky/ground/forest_floor.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |

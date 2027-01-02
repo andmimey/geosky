@@ -65,6 +65,7 @@ class TerrainParams(ParamSet):
     polygon_size: float = P(14.0, 3.0, 60.0, "For tundra: distance in meters across one cell of the net. 8 to 25 is common.", "landform")
     hummocks: float = P(0.6, 0.0, 1.5, "For tundra: height of the mounds of moss and earth a stride wide that cover the ground. 0.3 is a gentle swell underfoot, 1 stands knee high.", "landform")
 
+    range_cell: float = P(0.0, 0.0, 60.0, "For desert_plain with horizon_relief: cell size in meters of the nearest mountains as a mesh of their own, eroded down to single gullies, with steps of hard rock and fans of gravel at the mouth of every valley. 9 for finals, 16 for drafts, 0 for the coarse ranges of the wide land. Takes half a minute to two minutes.", "landform")
     world_radius: float | None = P(None, 20.0, 5000.0, "Makes a small world: bends the land into a ball of this radius in meters, with the stage on top. Leave empty for level land. Seen from 1.6 m up, the skyline is the square root of 3.2 times the radius away: 28 m on a ball of 250 m, 57 m on one of 1000 m. Keep relief below a tenth of the radius, set horizon_relief to 0, and let plants grow square to the ground (normal_align 1 for grass).", "landform")
 
     # ---------------------------------------------------------------- erosion
@@ -209,6 +210,14 @@ PRESETS: dict[str, dict] = {
         "cover": "desert", "stones": 0.5, "stone_size": 0.22, "varnish": 0.35, "heath": 0.0, "scrub": 0.6, "rock_slope": 24.0, "scree": 0.5,
         "rock_color": [0.150, 0.092, 0.062], "micro_relief": 0.0, "surface_grain": 0.8, "visibility": 110.0,
     },
+    "desert_range": {
+        "description": "The stony desert plain before a real desert range: ridges that branch into spurs, a gully every hundred meters, steps of hard rock, and fans of gravel at the foot.",
+        "environments": ["desert", "mountain"],
+        "landform": "desert_plain", "size": 500.0, "relief": 1.3, "feature_size": 95.0, "roughness": 0.6,
+        "horizon_relief": 850.0, "peaks_distance": 4500.0, "erosion": 0.7, "talus_angle": 50.0, "crags": 0.0, "washes": 0.5, "range_cell": 9.0,
+        "cover": "desert", "stones": 0.5, "stone_size": 0.22, "varnish": 0.35, "heath": 0.0, "scrub": 0.6, "rock_slope": 24.0, "scree": 0.5,
+        "rock_color": [0.150, 0.092, 0.062], "micro_relief": 0.0, "surface_grain": 0.8, "visibility": 110.0,
+    },
     "sand_sea": {
         "description": "A sea of sand: dunes that cross and run together, with sharp winding crests, smooth slip faces at the angle of rest, and wind ripples.",
         "environments": ["desert"],
@@ -260,6 +269,7 @@ class Terrain:
     water_level: float | None
     river: rivers.River | None = None
     report: dict = field(default_factory=dict)
+    range: dict = field(default_factory=dict)      # the mesh of the nearest desert mountains, see terrain_range
     shore: dict = field(default_factory=dict)      # shore of water laid into the land, see terrain_material.ground_material
 
 
@@ -330,7 +340,15 @@ def generate(p: TerrainParams, seed: int = 0, until: float | None = None) -> Ter
         for grid in grids:
             grid.z = grid.z - ground
         river.raise_by(-ground)
+    carved = None
+    if p.range_cell > 0.0 and p.horizon_relief > 0.0 and p.landform == "desert_plain" and p.world_radius is None:
+        from . import terrain_range
+        carved = terrain_range.carve(grids, p, seed)
     land = _finish(grids, p, seed, river, water)
+    if carved is not None:
+        datum = float(draw(np.array([p.stage_x]), np.array([p.stage_y]), 0.01, p, seed)[0][0])
+        land.range = terrain_range.surface(carved, p, seed, datum)
+        land.report["range"] = {"cell_m": round(carved["grid"].cell, 1), "points": len(land.range.get("points", ())), "top_m": round(float(carved["grid"].z.max()))}
     land.report["seconds"]["landform_and_erosion"] = round(time.perf_counter() - start - land.report["seconds"]["mesh"], 2)
     return land
 
@@ -867,6 +885,13 @@ def _to_scene(terrain: Terrain, seed: int, collection=None) -> dict:
                                                     shore=terrain.shore if "shore" in layers else None))
     target.objects.link(ground)
     objects = [ground]
+    if terrain.range:
+        mesh = _mesh("terrain_range", terrain.range["points"], terrain.range["sizes"], terrain.range["corners"])
+        for name, values in terrain.range["layers"].items():
+            _attribute(mesh, materials.GROUND_LAYERS[name], values)
+        mesh.materials.append(materials.ground_material(p, "terrain_range", terrain.water_level, haze, calm=0.7))
+        objects.append(bpy.data.objects.new("terrain_range", mesh))
+        target.objects.link(objects[-1])
     if surface["water"] is not None:
         water = _water_object(surface, terrain.river is not None, p)
         if water is not None:
