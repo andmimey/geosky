@@ -306,7 +306,7 @@ SPECIES: dict[str, dict] = {
         "description": "Coast redwood (Sequoia sempervirens). A very tall straight trunk, thick and flared at the foot, with branches that stay short for its height and dip a little.",
         "environments": ["forest", "coast"],
         "age": 60,
-        "params": {"full_grown": 80, "clear_bole": 0.3, "calendar": "conifer", "phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 2, "interwhorl": 0.8,
+        "params": {"full_grown": 80, "character": 0.5, "clear_bole": 0.3, "calendar": "conifer", "phyllotaxis": "whorled", "whorl_count": 4, "whorl_count_lateral": 2, "interwhorl": 0.8,
                    "shoot_length": 0.95, "max_height": 75, "reach": 2.6, "side_vigor": 0.34, "twig_vigor": 0.78, "branch_angle": 80,
                    "horizontal": 0.8, "upward": 0.0, "leaf_years": 4, "shed_threshold": 0.14, "clear_trunk": 5.0, "sag": 4.0,
                    "reaction_wood": 0.4, "lateral_planar": 0.8, "node_spacing": 0.16, "irregularity": 0.4, "ground_clearance": 1.5,

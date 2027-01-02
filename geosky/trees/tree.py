@@ -14,9 +14,10 @@ from time import time as clock
 
 import numpy as np
 
-from . import keep as keeping, mesh as tmesh, species as kinds
+from . import foliage as leaves, keep as keeping, mesh as tmesh, species as kinds
 from .leaf_year import Crown, season_at
 from .mesh import MeshParams
+from .old_age import share
 from .params import TreeParams
 from .phenology import Year, calendar_for
 from .sim import Environment, Stand, Tree
@@ -46,6 +47,14 @@ def resolve(spec: dict) -> dict:
     foliage = part("foliage")
     # a twig starts as thick as the shoot tip it sits on, so there is no step where they join
     foliage.setdefault("twig_radius", params.tip_radius)
+    old = np.ceil(4.0 * share(_age(spec), params.full_grown)) / 4.0       # in steps, so that trees of like age share their twigs
+    if old > 0.0:
+        foliage.setdefault("sun_leaves", round(float(0.7 * old), 3))
+        if leaves._resolve(foliage)[1].leaf_type not in leaves.NEEDLE_TYPES:
+            foliage.setdefault("short_shoots", round(float(0.3 * old), 3))       # old wood lives on short shoots, and looks bare without
+        late = (float(spec["season"]) - 0.57) / 0.1 if is_date(spec.get("season")) else 0.0
+        if late > 0.0:
+            foliage.setdefault("worn_leaves", round(float(0.1 * min(late, 1.0) * old), 3))
     return {"params": params, "mesh": mesh_params, "bark": part("bark"), "foliage": foliage,
             "notes": list(getattr(params, "notes", [])) + list(getattr(mesh_params, "notes", []))}
 
