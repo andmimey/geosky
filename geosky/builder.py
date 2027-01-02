@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -524,7 +525,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 spec["air"], base=float(height_at(0.0, 0.0)) if height_at else 0.0, collection=scene.collection("air"), height_at=height_at,
                 views=[mist.View.of_camera(obj, _picture_size(spec, quality)) for obj, _ in cameras], seed=seed + 41,
                 painted=terrain.resolve(dict(spec["terrain"])).visibility if spec["terrain"] is not None else None,
-                land=[seed, terrain_until, spec["terrain"], spec["island"], asked])
+                land=[seed, terrain_until, spec["terrain"], spec["island"], asked, hashlib.sha1(terrain.land_code()).hexdigest()])
         report["notes"] += [f"air: {n}" for n in report["parts"]["air"].pop("notes")]
 
     # ---- haze: what stands on hazy land fades into the distance with it

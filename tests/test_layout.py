@@ -183,3 +183,12 @@ def test_presets_give_the_land_they_always_gave(name, width):
     made = terrain.generate(terrain.resolve({"preset": name, "resolution": 129, "view_width": float(width), **more}), 7)
     at = made.sampler.height_at(np.linspace(-180, 180, 5), np.linspace(-150, 190, 5))
     assert at == pytest.approx(BEFORE[name, width], abs=0.02 if name != "river_valley" else 0.2)
+
+
+def test_kept_land_goes_by_the_code_that_makes_it(monkeypatch):
+    """Land and the mist on it are kept in files. A new version of the code must not meet the old ones."""
+    p = terrain.resolve({"layout": {"crests": [{"line": [[-500, 900, 200], [500, 900, 200]], "foot": 300}]}})
+    before = terrain._layout_file(p, 1)
+    assert b"def cut(" in terrain.land_code() and before == terrain._layout_file(p, 1)
+    monkeypatch.setattr(terrain, "land_code", lambda: b"another version")
+    assert terrain._layout_file(p, 1) != before

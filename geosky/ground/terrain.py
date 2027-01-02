@@ -19,6 +19,7 @@ land falls away from it on every side (:mod:`geosky.ground.terrain_ball`).
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field, replace
 
@@ -402,19 +403,24 @@ NOT_SHAPE = {"air", "dryness", "heath", "scrub", "forest", "tree_line", "bare_so
              "rock_color", "sand_color", "snow_line", "surface_grain", "waves", "water_clarity", "water_silt", "white_water"}
 
 
+def land_code() -> bytes:
+    """The code that decides the shape of land. What is kept of the land, or lies on it like mist, goes by it, so that a new version of it is not met by old files."""
+    here, found = os.path.dirname(os.path.abspath(__file__)), b""
+    for name in ("terrain_layout", "terrain_erosion", "terrain_noise", "terrain_shape", "terrain_view", "terrain_mesh", "terrain_covers", "geology"):
+        with open(os.path.join(here, f"{name}.py"), "rb") as f:
+            found += f.read().replace(b"\r\n", b"\n")
+    return found
+
+
 def _layout_file(p: TerrainParams, seed: int) -> str:
     """The file in which the land of a layout is kept. Its name is a hash of all that the shape depends on, with the code that makes it."""
     import hashlib
     import json
-    import os
     from dataclasses import fields
 
     asked = {f.name: getattr(p, f.name) for f in fields(p) if f.name not in NOT_SHAPE and f.metadata.get("group") not in NOT_SHAPE}
     mark = hashlib.sha1(json.dumps([seed, asked], sort_keys=True, default=float).encode())
-    here = os.path.dirname(os.path.abspath(__file__))
-    for name in ("terrain_layout", "terrain_erosion", "terrain_noise", "terrain_shape", "terrain_view", "terrain_mesh", "terrain_covers", "geology"):
-        with open(os.path.join(here, f"{name}.py"), "rb") as f:
-            mark.update(f.read().replace(b"\r\n", b"\n"))
+    mark.update(land_code())
     return os.path.join(cache.folder("land"), f"land_{mark.hexdigest()[:14]}.npz")
 
 
