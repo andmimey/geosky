@@ -115,6 +115,33 @@ def block(size=1.0, cells=12):
     return points, edges[outer[edges].all(axis=1) & same.any(axis=1)]
 
 
+def steep_shore(x, y):
+    return -0.07 * (np.asarray(y, np.float64) - 45.0) + 0.0 * np.asarray(x)
+
+
+@pytest.fixture(scope="module")
+def steep_coast():
+    return Coast.made(steep_shore, 0.0, (0.0, 45.0), 1.5, 11.0, 165.0, reach=200.0, cells=201, plunges=1.0)
+
+
+def test_foam_is_not_drawn_out_into_stripes_on_a_steep_beach(steep_coast):
+    h, drawn = 0.1, []
+    x, y = np.meshgrid(np.arange(-15.0, 15.0, h), np.arange(40.0, 75.0, h))
+    for time in (24.0, 27.0, 30.0, 33.0):
+        here = Breakers(steep_coast, 1.5, 11.0, 165.0, 3, time).at(x, y, -steep_shore(x, y))
+        place = here["froth"].reshape(*x.shape, 2)
+        turn = np.linalg.svd(np.stack([np.gradient(place, h, axis=1), np.gradient(place, h, axis=0)], -1), compute_uv=False)
+        drawn.append((1.0 / np.maximum(turn[..., 1], 1e-3))[here["foam"].reshape(x.shape) > 0.15])
+    assert np.mean(np.concatenate(drawn) > 4.0) < 0.015
+
+
+def test_drops_leave_the_edge_of_a_sheet_that_is_thrown(steep_coast):
+    surf = Breakers(steep_coast, 1.5, 11.0, 165.0, 3, 27.0)
+    eye = sheet.Eye(0.0, 30.0, 2.0, 0.0, 70.0, 0.04)
+    rolled = Coast.made(steep_shore, 0.0, (0.0, 45.0), 1.5, 11.0, 165.0, reach=200.0, cells=201, plunges=0.0)
+    assert spray.off_breakers(surf, 0.0, eye).points.shape[0] > 1.5 * spray.off_breakers(Breakers(rolled, 1.5, 11.0, 165.0, 3, 27.0), 0.0, eye).points.shape[0]
+
+
 def test_the_outline_of_a_rock_is_taken_at_the_waterline():
     points, edges = block()
     one = things.section(points, edges, 0.2)

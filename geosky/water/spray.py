@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import profile
 from .waves import GRAVITY, ease
 
 LONGEST = 1.3             # seconds the longest flight takes
@@ -115,11 +116,14 @@ def off_breakers(surf, level: float, eye, amount: float = 1.0, density: float = 
     stage = np.where(counts > 0.5, one, two)
     # Most where the sheet lands, some off a bore for as long as it runs.
     burst = ease(0.75, 1.15, stage) * (ease(2.6, 1.3, stage) * (0.45 + 0.55 * thrown) + 0.16 * ease(6.0, 2.0, stage))
+    # A sheet of water that is thrown far frays along its edge while it is in the air.
+    lip = ease(0.5, 0.9, thrown) * (stage > 0.0) * ease(0.25, 0.6, stage) * ease(1.05, 0.95, stage)
+    burst = np.maximum(burst, 0.8 * lip)
     seen, away = in_view(x, y)
     kept = np.flatnonzero(seen & (dice[:, 0] < burst * np.clip(tall, 0.0, 1.6)) & (tall > 0.15) & (away > 1.0))
     if not kept.size:
         return NONE
-    tall, x, y, dice, radii, age, away, stage = (v[kept] for v in (tall, x, y, dice, radii, age, away, stage))
+    tall, x, y, dice, radii, age, away, stage, lip = (v[kept] for v in (tall, x, y, dice, radii, age, away, stage, lip))
     ex, ey, pace = (w.at(x, y) for w in (surf.beach.east, surf.beach.north, surf.beach.pace))
     fast = np.sqrt(GRAVITY * tall)
     hard = 0.45 + 0.75 * ease(2.4, 1.1, stage)
@@ -128,6 +132,16 @@ def off_breakers(surf, level: float, eye, amount: float = 1.0, density: float = 
     up = fast * hard * (0.10 + 0.95 * dice[:, 2] ** 2.2)
     ahead = pace * (0.80 + 0.50 * dice[:, 3])
     aside = fast * 0.55 * (dice[:, 4] - 0.5)
+    edge = np.flatnonzero((lip > 0.0) & (stage < 1.0))
+    if edge.size:
+        # These leave the tip of the sheet with the speed it has there.
+        h, t, falls = tall[edge], stage[edge], profile.fall_time(tall[edge])
+        out = profile.THROWS * t - 0.10 * dice[edge, 1]
+        start[edge] = np.stack([x[edge] + ex[edge] * out * h, y[edge] + ey[edge] * out * h, level + h * (1.0 - profile.FALLS * t ** 2 + 0.06 * (dice[edge, 2] - 0.5))], axis=1)
+        ahead[edge] = pace[edge] + profile.THROWS * h / falls * (0.75 + 0.45 * dice[edge, 3])
+        up[edge] = -2.0 * profile.FALLS * t * h / falls + fast[edge] * (0.45 * dice[edge, 2] - 0.05)
+        aside[edge] *= 0.5
+        radii[edge] = 0.0012 + 0.14 * (radii[edge] - 0.002)           # fine drops: nothing here has been beaten into foam yet
     places = flight(start, np.stack([ex * ahead - ey * aside, ey * ahead + ex * aside, up], axis=1), age)
     drawn, radii = _as_seen(radii, away, eye, dice[:, 3])
     above = (places[:, 2] > level + 0.05 * tall) & drawn

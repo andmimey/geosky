@@ -110,6 +110,7 @@ class Coast(Beach):
     pace: Window = None                 # meters a second at which crests run
     east: Window = None                 # the way they run, as a unit vector
     north: Window = None
+    broad: Window = None                # still depth over the broad shape of the beach, negative on land
 
     @classmethod
     def made(cls, height_at, level: float, at, height: float, period: float, toward: float, plunges: float | None = None, reach: float = 520.0,
@@ -127,7 +128,8 @@ class Coast(Beach):
         known = (level - survey(height_at, float(at[0]), float(at[1]), reach, cells).values) > 0.16
         spread = _nearest(known)
         ways = ways.reshape(SIZES.size, -1, 5)[:, spread].reshape(ways.shape)
-        return cls(plain.depth, plain.when, plain.slope, ways, window(pace), window(ex), window(ey))
+        broad = blur((level - survey(height_at, float(at[0]), float(at[1]), reach, cells).values).astype(np.float32), 7.0 / cell).astype(np.float64)
+        return cls(plain.depth, plain.when, plain.slope, ways, window(pace), window(ex), window(ey), window(broad))
 
 
 def _nearest(known: np.ndarray) -> np.ndarray:
@@ -226,6 +228,7 @@ class Breakers:
         self.middle = d.x0 + self.reach, d.y0 + self.reach
         self.swash = float(np.clip(2.0 * np.sqrt(2.0 * self.run / GRAVITY) / beach.slope, 1.15 * period, 1.9 * period))
         self.white, self.lasts = float(min(1.0, (height / 0.6) ** 0.5)), float(np.clip(0.7 + 0.6 * height, 0.7, 1.9))
+        self.pulls = 0.25 + 0.5 * height                      # depth from which a tongue takes the foam along
         self.deep = 5.2 * height + 1.0, 3.6 * height + 0.5    # the surf takes over from the open sea between these depths
 
     # ---------------------------------------------------------------------------------- shares
@@ -315,8 +318,9 @@ class Breakers:
             near = np.flatnonzero((q > 0.0) & (q < profile.AHEAD * tall) & (tall > 0.05) & (steep > 0.0))
             white, creases = np.zeros(n), np.zeros(n)
             if near.size:
-                # The lip is not thrown evenly along the crest.
-                ragged = 0.24 * noise2(s[near] / (1.3 * tall[near] + 0.3), number[near] * 3.1 + 0.5, self.seed + 53) + 0.09 * noise2(s[near] / (0.35 * tall[near] + 0.08), number[near] * 3.7 + 0.5, self.seed + 54)
+                # The lip is not thrown evenly along the crest. A sheet that is thrown far holds together better than a crest that crumbles.
+                sheet = ease(0.5, 0.9, thrown[near])
+                ragged = (0.24 - 0.13 * sheet) * noise2(s[near] / (1.3 * tall[near] + 0.3), number[near] * 3.1 + 0.5, self.seed + 53) + (0.09 - 0.065 * sheet) * noise2(s[near] / (0.35 * tall[near] + 0.08), number[near] * 3.7 + 0.5, self.seed + 54)
                 at = stage[near] + ragged * ease(0.0, 0.5, stage[near]) * ease(3.0, 1.5, stage[near])
                 dx, z, w = profile.front(q[near] / tall[near], at, thrown[near] * holds[near])
                 forward[near] = dx * tall[near] * steep[near]
@@ -364,8 +368,10 @@ class Breakers:
         film = np.where(over > 0.0, over ** 2 / (np.abs(over) + 0.11), np.maximum(over, -0.25))
         sheet = film - depth
         mixed = ease(0.02, 0.22 + 0.30 * self.height, depth)
-        # On the sand foam rides with the tongue that carries it.
-        drift += np.maximum(climb, 0.0) / beach.slope * (1.0 - ease(0.0, 0.25 + 0.5 * self.height, depth)) * 0.8
+        # On the sand foam rides with the tongue that carries it, which is drawn out evenly from its root to its tip.
+        # A step in the sand does not hold it up, so it goes by the broad shape of the beach.
+        tongue = np.maximum(climb, 0.0)
+        drift += 0.8 * tongue / beach.slope * np.clip((self.pulls - beach.broad.at(x, y)) / (self.pulls + tongue), 0.0, 1.0)
         rise = share * (sheet * (1.0 - mixed) + wave * mixed) + (1.0 - share) * np.where(depth > 0.0, 0.0, -0.02)
         ahead = ahead * share * mixed
         tip = np.where(over > 0.0, np.exp(-over / 0.03), 0.0) * self.white * (0.55 + 0.45 * ease(-0.3, 0.3, noise2(s / 2.2, across / 2.0, self.seed + 56)))

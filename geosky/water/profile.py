@@ -25,6 +25,7 @@ import numpy as np
 AHEAD = 2.6                  # heights of the wave ahead of the crest that the breaking moves
 STAGES = np.linspace(-1.0, 2.5, 71)
 PLACES = np.linspace(0.0, AHEAD, 131)
+THROWS = 1.12                # heights ahead of the crest at which a sheet that is thrown far lands
 FALLS = 0.86                 # share of its height that the sheet falls before it meets the water in front
 
 
@@ -65,7 +66,7 @@ def _line(stage: float, thrown: float) -> tuple[np.ndarray, np.ndarray, np.ndarr
     wall = _ease(1.6 * jet) * thrown
     x = _ROUND + (_UPRIGHT - _ROUND) * up + (_TUBE - _UPRIGHT) * wall
     z = _Z.copy()
-    far = 1.12 * thrown                              # how far ahead the sheet lands
+    far = THROWS * thrown                            # how far ahead the sheet lands
     t = np.linspace(0.0, 1.0, 15) * jet
     thick = (0.13 + 0.05 * jet) * np.clip(1.0 - np.linspace(0.0, 1.0, 15) ** 1.5, 0.0, 1.0) + 0.012
     top_x, top_z = far * t + 0.10 * up * t, 1.0 - FALLS * t ** 2
@@ -80,7 +81,7 @@ def _line(stage: float, thrown: float) -> tuple[np.ndarray, np.ndarray, np.ndarr
         keep = low_z[back] > z[0] - 0.9
         line_x = np.concatenate([top_x, low_x[back][keep], x])
         line_z = np.concatenate([top_z, low_z[back][keep], np.minimum(z, 0.99 - 0.9 * thick[0] * (z > 0.8))])
-        tip = np.exp(-((1.0 - np.linspace(0.0, 1.0, 15)) * far * jet / 0.22)) * _ease((jet - 0.25) / 0.5)
+        tip = np.exp(-((1.0 - np.linspace(0.0, 1.0, 15)) * far * jet / 0.13)) * _ease((jet - 0.25) / 0.5)
         white = np.concatenate([tip, tip[back][keep], np.zeros(x.size)])
     # After it has landed all of this turns into a bore.
     return np.append(line_x, AHEAD), np.append(line_z, 0.0), np.append(white, 0.0)
