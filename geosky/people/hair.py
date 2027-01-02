@@ -964,14 +964,15 @@ def _brow_shape(params):
     full = step(params.brow_dense, .72, 1.32)
     weights = np.array([.18, .30, .22, .10, .20]) + full * np.array([.14, -.04, -.13, .12, -.09])
     # Rise to the arch, where it turns, drop to the tail, height at the pupil (mm).
-    straight, soft, high = (1.8, .69, 2., 0.), (5.6, .59, 5.2, 0.), (8., .64, 7., .6)
-    low, rounded = (.8, .68, 1.6, -1.1), (5.8, .48, 6., .1)
+    # Seen from the height of the eyes a brow looks flatter than it is, and a level one worried.
+    straight, soft, high = (3.6, .69, 3.6, 0.), (6., .60, 5.6, 0.), (8., .64, 7., .6)
+    low, rounded = (3., .68, 3.4, -.9), (5.8, .48, 6., .1)
     rise, peak, fall, height = (straight, soft, high, low, rounded)[rng.choice(5, p=weights)]
     rise += rng.uniform(-.8, .8) + 6 * (params.brow_arch - .45)
     peak += rng.uniform(-.055, .055)
     fall += rng.uniform(-.85, .85)
-    gap, tail = rng.uniform(-2., 3.6), rng.uniform(-5., .3)
-    width = rng.uniform(.66, 1.19) + .09 * (full - .5)
+    gap, tail = rng.uniform(-2., 3.6), rng.uniform(-3., 1.5)
+    width = rng.uniform(.78, 1.25) + .09 * (full - .5)
     density = rng.uniform(.60, 1.24)
     return rise, peak, fall, height, gap, tail, width, density, rng.uniform(-.38, .38)
 
@@ -997,7 +998,7 @@ def _natural_brows(rng, skin, params, fit, weight):
 
     half = MM * params.brow_full * width * np.interp(u, [0, .13, .46, .72, 1], [2.2, 4.1, 4.2, 3.1, 1.3])
     k = off / (half * (1 + (params.brow_tail - 1) * step(u, .45, 1.)))
-    dense = step(abs(k), 1.32, .42) * step(u, 0., .14) * step(u, .985, .73)
+    dense = step(abs(k), 1.40, .25) * (.12 + .88 * step(u, .02, .30)) * step(u, -.01, .05) * step(u, .99, .70)
     dense *= params.brow_inner + (1 - params.brow_inner) * step(u, 0., .28)
     count = density * params.brow_dense
     keep = rng.random(len(p)) < dense * count
@@ -1007,9 +1008,9 @@ def _natural_brows(rng, skin, params, fit, weight):
     middle = step(u, .01, .27) * step(u, .98, .6)
     lift = 2.4 * step(u, .23, .02) + .07 - .55 * k
     way = np.column_stack([sign, np.zeros(n), slope + lift])
-    length = params.brow_length * MM * (.34 + .49 * middle) * rng.uniform(.65, 1.05, n)
+    length = params.brow_length * MM * (.46 + .52 * middle) * rng.uniform(.65, 1.05, n)
     points = _comb(rng, skin, root, normal, way, length, .40, .68, 8, wobble=.035, spread=.10)
-    radius = .000041 * (.68 + .32 * middle) * rng.uniform(.74, 1.2, n)
+    radius = .000039 * (.60 + .40 * middle) * rng.uniform(.74, 1.2, n)
     gray = .65 * params.gray * step(params.gray, .1, .5)
     pigment = _shades(rng, p, replace(params, gray=gray), .6)
     pigment = np.where(pigment == .013, pigment, np.clip(1.18 * pigment, .36, .97))
