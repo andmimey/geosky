@@ -630,6 +630,31 @@ class TwigBuilder:
         self._shoots_beside(m, path, count, 0.0, 1.0, U * p.sleeve_shoot_length, p.side_forks)
         return m
 
+    def spray(self, index: int) -> TwigMesh:
+        """A side shoot of older wood: flat, with shorter shoots left and right in turn, its outer end hanging by ``droop``."""
+        p, rng = self.p, self.rng
+        m = TwigMesh()
+        L = p.spray_length * rng.uniform(0.85, 1.15)
+        if p.leaf_type == "scale":
+            self._spray(m, np.zeros(3), Z, X, L)
+            return m
+        path = curved_path(np.zeros(3), Z, L, rng, bend=p.twig_bend, toward=-X, pull=0.9 * p.droop, steps=5)
+        thick = p.twig_tip_radius * 1.2
+        tube(m, path, thick, p.twig_tip_radius * 0.7, self.sides, rand=rng.random(), segments=3)
+        self._needle_shoot(m, path, open_tip=True)
+        hand = 1 if rng.random() < 0.5 else -1
+        for i in range(p.spray_shoots):
+            f = (i + rng.uniform(0.45, 0.95)) / (p.spray_shoots + 0.6)
+            q, t = path.at(f)
+            u = square_to(X + rng.normal(0, 0.12, 3), t)
+            a = np.radians(p.side_angle) + rng.normal(0, 0.14)
+            d = unit(np.cos(a) * t + np.sin(a) * hand * (1 if i % 2 else -1) * np.cross(t, u))
+            length = L * rng.uniform(0.42, 0.68) * (1.05 - 0.55 * f)
+            sub = curved_path(q, d, length, rng, bend=p.twig_bend, toward=unit(0.6 * t - 0.4 * X), pull=0.25 + 0.5 * p.droop, steps=4)
+            tube(m, sub, p.twig_tip_radius * 0.9, p.twig_tip_radius * 0.6, self.sides, rand=rng.random(), segments=2)
+            self._needle_shoot(m, sub, open_tip=True, size=0.9)
+        return m
+
 
 def hex_rgb(text: str) -> tuple[float, float, float]:
     """Linear RGB from a color such as '#4a6b2f'."""

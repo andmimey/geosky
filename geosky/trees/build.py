@@ -8,7 +8,7 @@ import numpy as np
 from .mesh import MeshData, TwigPoints
 
 
-def mesh_object(name: str, data: MeshData, collection=None, smooth: bool = True) -> bpy.types.Object:
+def mesh_object(name: str, data: MeshData, collection=None, smooth: bool = True, uv_name: str = "UVMap") -> bpy.types.Object:
     """A Blender mesh object from numpy arrays, with a UV map and point attributes."""
     mesh = bpy.data.meshes.new(name)
     nv, nl, nf = len(data.verts), len(data.loops), len(data.loop_start)
@@ -23,7 +23,7 @@ def mesh_object(name: str, data: MeshData, collection=None, smooth: bool = True)
     except (AttributeError, TypeError, RuntimeError):
         pass  # newer Blender derives face sizes from loop_start
     if data.uv is not None and len(data.uv) == nl:
-        uv = mesh.uv_layers.new(name="UVMap")
+        uv = mesh.uv_layers.new(name=uv_name)
         uv.data.foreach_set("uv", np.ascontiguousarray(data.uv, dtype=np.float32).ravel())
     for attr_name, values in data.attributes.items():
         values = np.asarray(values)
@@ -83,14 +83,14 @@ def _instancer_nodes(name: str, variants: bpy.types.Collection) -> bpy.types.Nod
 
 
 def twig_instancer(name: str, points: TwigPoints, select: np.ndarray, variants: bpy.types.Collection,
-                   collection=None, seed: int = 0, sleeve_unit: float | None = None) -> bpy.types.Object | None:
+                   collection=None, seed: int = 0, sleeve_unit: float | None = None, extra: dict | None = None) -> bpy.types.Object | None:
     """Scatter the objects of ``variants`` over the selected twig points.
 
     Instances are made by a Geometry Nodes modifier on a mesh of loose points, so a tree with
     tens of thousands of twigs stays one light object. Each instance receives ``gs_light`` and
     ``gs_rand`` so that leaf shaders can vary by exposure and by twig. With ``sleeve_unit``
     (the modeled length of a needle sleeve) each instance is stretched along its own axis to
-    the length of the shoot segment it covers.
+    the length of the shoot segment it covers. ``extra`` has more numbers for the shader, by name, one for each of ``points``.
     """
     idx = np.nonzero(select)[0]
     count = len([o for o in variants.objects])
@@ -110,6 +110,7 @@ def twig_instancer(name: str, points: TwigPoints, select: np.ndarray, variants: 
         ("gs_variant", "INT", "value", rng.integers(0, count, len(idx))),
         ("gs_light", "FLOAT", "value", points.light[idx]),
         ("gs_rand", "FLOAT", "value", points.rand[idx]),
+        *((k, "FLOAT", "value", v[idx]) for k, v in (extra or {}).items()),
     ):
         attr = mesh.attributes.new(attr_name, kind, "POINT")
         dtype = np.int32 if kind == "INT" else np.float32

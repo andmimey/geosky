@@ -14,7 +14,7 @@ from time import time as clock
 
 import numpy as np
 
-from . import foliage as leaves, keep as keeping, mesh as tmesh, species as kinds
+from . import crowded, far, foliage as leaves, keep as keeping, mesh as tmesh, species as kinds, sprays
 from .leaf_year import Crown, season_at
 from .mesh import MeshParams
 from .old_age import share
@@ -28,11 +28,11 @@ def resolve(spec: dict) -> dict:
 
     Returns ``{"params": TreeParams, "mesh": MeshParams, "bark": dict, "foliage": dict, "notes": [...]}``.
     A spec may give ``species`` (a preset name, or the path of a JSON file with a species of your
-    own), ``params`` (growth overrides), ``stages`` (growth overrides from a given age on), ``mesh``,
+    own), ``grown_in`` ("forest" for a tree that came up among others, see crowded.py), ``params`` (growth overrides), ``stages`` (growth overrides from a given age on), ``mesh``,
     ``bark`` and ``foliage`` (overrides or preset names for those parts).
     """
     base = kinds.get(spec.get("species", "generic"))
-    growth = {**base.get("params", {}), **spec.get("params", {})}
+    growth = crowded.apply(spec, base.get("params", {}), _age(spec))
     if spec.get("stages"):
         growth["stages"] = [*growth.get("stages", []), *spec["stages"]]
     params = TreeParams.from_dict(growth)
@@ -208,19 +208,26 @@ def build_skeleton(sk, res: dict, name: str, seed: int = 0, season="summer", col
     if twigs:
         from . import build as tbuild
         pts = tmesh.twig_points(sk, side_density=twigs.get("side_density", 0.5),
-                                sleeves=twigs.get("sleeve") is not None, seed=seed,
+                                sleeves=twigs.get("sleeve_unit") is not None, seed=seed,
                                 level=twigs.get("level", 0.5), side_angle=twigs.get("side_angle", 50.0),
                                 phyllotaxis=res["params"].phyllotaxis,
                                 short_shoots=twigs.get("short_shoots", 0.0), short_shoot_wood=twigs.get("short_shoot_wood", 0.012))
         pts.scale = pts.scale * twigs.get("scale", 1.0)
+        kind_of, shade = twigs.get("params"), None
+        if kind_of is not None and twigs.get("sleeve_unit") and (kind_of.sprays > 0.0 or kind_of.detail == "far"):
+            pts = sprays.add(pts, sk, kind_of, seed)
+            shade = sprays.shades(pts, sk, kind_of, seed)
+        if twigs.get("far") is not None:
+            objects.append(_far(name, pts, twigs["far"], kind_of, seed, shade, collection, report))
+            return _finish(sk, objects, name, report, collection, t0)
         count = 0
-        for kind, key_name in ((0, "end"), (1, "side"), (2, "sleeve")):
+        for kind, key_name in ((0, "end"), (1, "side"), (2, "sleeve"), (sprays.SPRAY, "spray")):
             variants = twigs.get(key_name)
             if variants is None:
                 continue
             unit = twigs.get("sleeve_unit") if kind == 2 else None
             obj = tbuild.twig_instancer(f"{name}_{key_name}_twigs", pts, pts.kind == kind, variants,
-                                        collection=collection, seed=seed + kind, sleeve_unit=unit)
+                                        collection=collection, seed=seed + kind, sleeve_unit=unit, extra=shade)
             if obj is not None:
                 objects.append(obj)
                 count += int((pts.kind == kind).sum())
@@ -245,6 +252,17 @@ def _wood(sk, res: dict, name: str, seed: int, material, collection, report: dic
     wood.data.materials.append(material)
     report.update(wood_vertices=int(len(data.verts)), wood_triangles=data.triangle_count)
     return wood
+
+
+def _far(name: str, points, how: dict, params, seed: int, shade, collection, report: dict):
+    """All twigs of a tree as one mesh of plain blades (see far.py)."""
+    from . import build as tbuild
+
+    data = far.sprays(points, params, seed, shade, how["share"]) if how["models"] is None else far.leaves(points, how["models"], seed)
+    obj = tbuild.mesh_object(name + "_foliage", data, collection=collection, smooth=False, uv_name="leaf_uv")
+    obj.data.materials.append(how["material"])
+    report["blades"] = len(data.loop_start)
+    return obj
 
 
 def _finish(sk, objects: list, name: str, report: dict, collection, started: float) -> dict:
@@ -336,7 +354,8 @@ class Seasons:
         report = {"time": round(float(time), 4), "season": word}
         objects = [_wood(sk, self.res, self.name, self.seed, self._bark, collection, report)]
         if self.twigs is not None:
-            objects += self.twigs.place(self.name, points, crown.key[rows], state, word, collection)
+            shade = sprays.shades(points, sk, self.twigs.p, self.seed) if crown.sprays is not None else None
+            objects += self.twigs.place(self.name, points, crown.key[rows], state, word, collection, shade)
             report["twig_instances"] = len(points)
             report["leaves"] = {k: round(float(v.mean()), 3) for k, v in state.items()}
         self._shown = _finish(sk, objects, self.name, report, collection, started)

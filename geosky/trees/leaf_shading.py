@@ -9,6 +9,7 @@ Everything is computed from attributes stored in the twig meshes; there are no i
 * ``gs_light`` and ``gs_rand`` come from the instancer: sky exposure and a random number per twig.
 * ``gs_turned`` and ``gs_young`` come from it too when the tree is shown at a time of year given as a
   number: how far autumn has come on this twig, and how much of the color of new leaves it still has.
+* ``gs_tone`` and ``gs_dry`` come from it for conifers with sprays (see sprays.py): a tone from -1 to 1 and how far a spray has died.
 """
 
 from __future__ import annotations
@@ -24,6 +25,10 @@ from .leaf_twigs import hex_rgb
 SHADE_LEAF, SUN_LEAF = (1.10, 1.12, 1.02), (0.90, 0.86, 0.84)
 #: the middle and the spread of the noise that picks the worn boughs, with what each leaf adds to it
 WORN_MIDDLE, WORN_SPREAD = 0.5, 0.11
+
+
+#: needles stand in each other's shade, which a plain blade in their place does not show
+BLADE_SHADE = 0.52
 
 
 class Graph:
@@ -158,13 +163,15 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     year: ``base_color`` is then the summer color and new leaves start from ``spring_color``.
     ``glow_saturation`` is the color strength of the light that comes through, against that of the leaf.
     ``fresh`` says that all leaves have just opened and ``base_color`` is that of spring.
+    Foliage of ``detail`` "far" is one mesh that carries what the shader otherwise reads from each twig.
     """
     mat, g, out = _material(name)
     by_twig = autumn is None
+    seat = "GEOMETRY" if p.detail == "far" else "INSTANCER"
     leaf = g.attribute("lf_rand").outputs["Factor"]
     edge = g.attribute("lf_edge").outputs["Factor"]
-    light = g.attribute("gs_light", "INSTANCER").outputs["Factor"]
-    twig = g.attribute("gs_rand", "INSTANCER").outputs["Factor"]
+    light = g.attribute("gs_light", seat).outputs["Factor"]
+    twig = g.attribute("gs_rand", seat).outputs["Factor"]
     r1, r2, r3 = g.random(leaf, twig)
     uv = g.node("ShaderNodeSeparateXYZ")
     g.set(uv.inputs[0], g.node("ShaderNodeUVMap", uv_map="leaf_uv").outputs[0])
@@ -175,7 +182,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     # --- green, by light and by chance
     c = base_color
     spread = p.color_variation
-    young = g.attribute("gs_young", "INSTANCER").outputs["Factor"] if by_twig else 0.0
+    young = g.attribute("gs_young", seat).outputs["Factor"] if by_twig else 0.0
 
     def leafy(tint):
         """A color made from the leaf color: that of new leaves on a twig that has just opened."""
@@ -193,11 +200,15 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     # some leaves lean yellow, a few are older and duller
     color = g.mix(g.smooth(r3, 0.70, 1.0, 0.0, 0.30 * spread), color, leafy(lambda c: (min(c[0] * 1.9, 1.0), min(c[1] * 1.35, 1.0), c[2] * 0.7)))
 
+    if needle and p.sprays > 0.0:
+        color = _spray_color(g, p, color, seat)
+    if needle and p.detail == "far":
+        color = g.scale_color(color, BLADE_SHADE)
     worn = None
     if p.worn_leaves > 0.0 and not needle:
         # boughs yellow together: the same slow noise through the crown for every leaf on them, and leaves in the shade go first
         place = g.node("ShaderNodeTexNoise", noise_dimensions="3D")
-        g.set(place.inputs["Vector"], g.node("ShaderNodeObjectInfo").outputs["Location"])
+        g.set(place.inputs["Vector"], g.node("ShaderNodeNewGeometry").outputs["Position"] if p.detail == "far" else g.node("ShaderNodeObjectInfo").outputs["Location"])
         g.set(place.inputs["Scale"], 0.55)
         g.set(place.inputs["Detail"], 1.0)
         tired = g.add(place.outputs[0], g.add(g.mul(g.sub(r1, 0.5), 0.16), g.mul(g.sub(0.5, light), 0.08)))
@@ -244,7 +255,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     if by_twig and p.autumn_colors and not p.evergreen:
         # every leaf starts at its own time within its twig, and moves along the palette as it dries
         palette = [hex_rgb(h) for h in p.autumn_colors]
-        when = g.attribute("gs_turned", "INSTANCER").outputs["Factor"]
+        when = g.attribute("gs_turned", seat).outputs["Factor"]
         if p.turn_together:
             stage, by_leaf, by_shoot = g.add(when, g.mul(g.sub(0.5, leaf), 0.13)), 0.22, 0.12
             begun = when                            # no leaf turns before its twig does
@@ -304,7 +315,8 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         g.set(bump.inputs["Distance"], p.leaf_length * 0.012)
         g.set(bump.inputs["Height"], g.add(rib, g.mul(fine_n.outputs[0], 0.07)))
         normal = bump.outputs[0]
-    rough = g.add(0.68 - 0.40 * p.gloss, g.add(g.mul(back, 0.22 * p.gloss + 0.05), g.mul(r2, 0.08)))
+    gloss = p.gloss * (0.4 if needle and p.detail == "far" else 1.0)      # a spray of needles does not shine as one plate does
+    rough = g.add(0.68 - 0.40 * gloss, g.add(g.mul(back, 0.22 * gloss + 0.05), g.mul(r2, 0.08)))
     if thick > 0.0:
         rough = g.sub(rough, g.mul(g.sub(1.0, back), g.smooth(light, 0.3, 0.9, 0.0, 0.14 * thick)))
     natural = p.natural_leaf_light and not needle
@@ -330,7 +342,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
     share = p.translucency * (0.55 if needle else 1.0)
     # part of the light goes through, so the reflecting part is raised to keep the stated color
     front = g.scale_color(front, 1.08 / (1.0 - share))
-    surface = _principled(g, front, rough, g.sub(0.30 + 0.35 * p.gloss, g.mul(back, 0.20)), normal)
+    surface = _principled(g, front, rough, g.sub(0.30 + 0.35 * gloss, g.mul(back, 0.20)) if gloss == p.gloss else 0.10, normal)
 
     hsv = g.node("ShaderNodeHueSaturation")
     g.set(hsv.inputs["Hue"], g.sub(0.5, g.mul(green, 0.014)) if by_twig else 0.5 - 0.014 * green)
@@ -345,6 +357,31 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
         painted = _blend(g, left, painted, living)  # what has turned keeps its painted color
     g.set(out.inputs["Surface"], painted)
     return mat
+
+
+
+def _spray_color(g, p, color, seat: str):
+    """The green of a conifer's foliage with the tone of its twig, bough and tree in it, and brown where the spray is dying."""
+    tone = g.attribute("gs_tone", seat).outputs["Factor"]
+    if p.detail == "far":                       # copies of one tree share their mesh, so they get a tone here
+        tone = g.add(tone, g.mul(g.sub(g.node("ShaderNodeObjectInfo").outputs["Random"], 0.5), 0.6))
+    k = p.spray_variation
+
+    def tinted(*factors):
+        n = g.node("ShaderNodeVectorMath", operation="MULTIPLY")
+        g.set(n.inputs[0], color)
+        g.set(n.inputs[1], tuple(1.0 + k * (f - 1.0) for f in factors))
+        return n.outputs[0]
+
+    color = g.mix(g.smooth(tone, -1.0, 1.0), tinted(0.45, 0.62, 0.86), tinted(1.85, 1.45, 1.05))
+    if p.dying <= 0.0:
+        return color
+    dry = g.attribute("gs_dry", seat).outputs["Factor"]
+    light = g.add(0.75, g.mul(g.attribute("lf_rand").outputs["Factor"], 0.5))
+    dead = hex_rgb(p.dying_color)
+    yellow = tuple(0.5 * a + 0.5 * b for a, b in zip(dead, hex_rgb("#8d8a3a")))
+    color = g.mix(g.smooth(dry, 0.0, 0.45), color, g.scale_color(yellow, light))
+    return g.mix(g.smooth(dry, 0.40, 1.0), color, g.scale_color(dead, light))
 
 
 def stem_material(name: str, p) -> bpy.types.Material:

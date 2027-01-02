@@ -11,6 +11,7 @@ PARTS = {
     "trees": ("geosky.trees.params", "TreeParams", None),
     "tree_mesh": ("geosky.trees.mesh", "MeshParams", None),
     "species": ("geosky.trees.species", None, "SPECIES"),
+    "wood": ("geosky.trees.wood", "WoodParams", "PRESETS"),
     "bark": ("geosky.trees.bark", "BarkParams", "PRESETS"),
     "foliage": ("geosky.trees.foliage", "FoliageParams", "PRESETS"),
     "sky.overcast": ("geosky.sky.states", "OvercastParams", "OVERCAST"),
