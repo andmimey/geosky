@@ -1,7 +1,7 @@
 """A standing jacket blocked on the draped shirt and trousers. All distances in metres."""
 import numpy as np
 from .geometry import Points
-from .finish import _unit, _sheet, _button
+from .finish import _unit, _sheet, _button, _thread, _ties
 
 
 def _ease(x):
@@ -93,9 +93,17 @@ def _panel(name, grid, side):
     return name, v, tri if side > 0 else tri[:, ::-1].copy()
 
 
-def _stud(p, n, size):
-    _, v, t = _button(p, n, [1, 0, 0] if abs(n[0]) < 0.9 else [0, 1, 0])
-    return "horn", p + size / 0.011 * (v - p), t
+def _pick(edge, normal):
+    """Short pick stitches just proud of the facing."""
+    s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(edge, axis=0), axis=1))]
+    t = np.arange(.002, s[-1] - .002, .005)[:, None] + [0., .00065, .0013]
+    p = edge + .0014 * normal
+    return _thread("pick", np.stack([np.interp(t, s, a) for a in p.T], -1))
+
+
+def _stud(p, n, size, name="horn"):
+    return _button(p, n, [1, 0, 0] if abs(n[0]) < .9 else [0, 1, 0], name, size,
+                   turn=np.sin(p[2] * 659) * .73)
 
 
 def _shoulders(v, f):
@@ -122,16 +130,18 @@ def _shoulders(v, f):
         line = shoulder[np.argsort(side * shoulder[:, 0])]
         rise = np.interp(side * tip[0] - back, side * line[:, 0], line[:, 2]) - tip[2]
         v[:, 0] -= side * back * reach * head
-        pad = 0.023 - 0.013 * _ease((over - 0.025) / 0.020)
+        pad = 0.012 - 0.006 * _ease((over - 0.025) / 0.020)
         v[:, 2] += (pad + 0.65 * rise) * reach ** 2 * head
         join = 0.0018 * head * reach * np.exp(-(f.seam_d / 0.004) ** 2)
         v -= join[:, None] * f.n
 
 
 class Jacket:
-    def __init__(self, shirt, trousers, trim):
+    def __init__(self, shirt, trousers, trim, tie=None, fine=True):
         f = shirt
         self.shirt = f
+        self.fine = fine
+        self.tie = f.turn[0] > .8 if tie is None else tie
         self.fall = next(v for name, v, t in trim if name == "fall").reshape(-1, 121, 3)
         self.neck = self.fall[0].mean(0)
         rise = trousers.v[_seam(trousers, "front rise")]
@@ -147,7 +157,7 @@ class Jacket:
         x, _, z = (f.v - self.neck).T
         pad = _ease((abs(x) - 0.065) / 0.10) * _ease((z + 0.19) / 0.115)
         v = f.v + (0.010 + 0.006 * abs(f.n[:, 1]))[:, None] * f.n
-        v[:, 2] += pad * 0.022
+        v[:, 2] += pad * 0.013
         v[:, 0] -= np.sign(x) * 0.009 * pad * _ease((abs(x) - 0.16) / 0.065)
         # At the inside elbow and underarm keep the fit the solver found.
         room = np.empty(len(v))
@@ -167,7 +177,7 @@ class Jacket:
             axis = np.linalg.svd(f.v[rim] - wrist, full_matrices=False)[2][-1]
             axis *= np.sign(axis[2])
             h = (f.v[ids] - wrist) @ axis
-            v[ids] += (0.010 - (v[ids] - f.v[ids]) @ axis)[:, None] * _ease(1 - h / 0.10)[:, None] * axis
+            v[ids] += (0.013 - (v[ids] - f.v[ids]) @ axis)[:, None] * _ease(1 - h / 0.10)[:, None] * axis
             # Divide the sleeve into upper and under sleeve at the elbow seam.
             # The other join is the existing underarm seam.
             flat = f.uv[piece == k, :, 0]
@@ -213,21 +223,27 @@ class Jacket:
         # Restore the room taken up by pressing around the bust.
         v[:, :2] += 0.006 * canvas[:, None] * _unit(v[:, :2] - self.neck[:2])
         _shoulders(v[:len(f.v)], f)
+        # The iron smooths the shoulder, but a bent sleeve keeps its short folds.
+        if hasattr(f, "creases"):
+            for sleeve, wrist, axis in self.cuffs:
+                v[sleeve] += f.creases[sleeve]
         self.v = v
         self.tri = tri
         self.seam_d = np.r_[seam, np.tile(seam[ids], len(layers))]
         self.hem_d = np.r_[np.where(torso, 1., f.hem_d), skirt[:, :, 2].ravel() - hem]
+        if self.tie:
+            self.bib = _face(f.v, f.tri[piece == 0])
         self.face = _face(v, tri[front])
         self.back = _face(v, tri[panels == 1])
         # Keep a strip of undercloth behind every opening.
-        self.show = (piece == 0) & (self.opening(f.v)[f.tri].max(1) > -0.042) & (f.v[f.tri, 2].max(1) > waist - 0.025)
+        self.show = (piece == 0) & (self.opening(f.v)[f.tri].max(1) > -0.042) & (f.v[f.tri, 2].max(1) > waist - 0.080)
         self.show |= (piece >= 2) & (f.hem_d[f.tri].min(1) < 0.029)
         self.show |= (piece < 2) & (f.hem_d[f.tri].min(1) < 0.035) & (f.v[f.tri, 2].max(1) > self.neck[2] - 0.10)
         self.keep = ~front | (self.opening(v)[tri].mean(1) < -0.006)
         tv = trousers.v[trousers.tri]
         low = tv[:, :, 2].min(1)
         fly = (tv[:, :, 1].mean(1) < self.neck[1]) & (abs(tv[:, :, 0].mean(1) - self.middle) < 0.095)
-        self.legs = (low < hem + 0.015) | (fly & (low < waist - 0.04))
+        self.legs = (low < hem + 0.015) | fly
 
     def pattern(self):
         """Keep the grain of the shirt block above the seat."""
@@ -236,6 +252,8 @@ class Jacket:
     def visible(self, trim):
         """Leave the collar, the top of the placket and the buttons in the V."""
         for name, v, tri in trim:
+            if self.tie and name.endswith("button"):
+                continue
             if name not in ("stand", "fall", "stitch"):
                 inside = (self.opening(v) > -0.006) & (v[:, 2] > self.waist + 0.020) & (v[:, 1] < self.neck[1])
                 tri = tri[inside[tri].any(1)]
@@ -248,17 +266,28 @@ class Jacket:
     def width(self, z):
         above = np.maximum(0, z - self.waist) / (self.neck[2] - self.waist)
         below = np.maximum(0, self.waist - z) / (self.waist - self.hem)
-        return 0.064 * above + 0.058 * below ** 4
+        return 0.064 * above + .048 * below ** 4 + .010 * _ease(below / .36)
 
     def opening(self, p):
         return self.width(p[:, 2]) - abs(p[:, 0] - self.centre(p[:, 2]))
 
     def pieces(self):
+        if getattr(self, "tie", False):
+            yield from self._tie()
+        for name, v, tri in self._pieces():
+            yield name, v, tri
+            if getattr(self, "fine", True) and name in ("horn", "coat button"):
+                yield _ties(v)
+
+    def _pieces(self):
         yield "jacket", self.v, self.tri[self.keep]
         for side in (-1, 1):
             yield from self.fronts(side)
-        for z in (self.waist, self.waist - 0.096):
-            yield _stud(self.face(self.middle - self.width(z), z, 0.005), [0, -1, 0], 0.020)
+        # The upper button lies under the returning lapel. Only the middle one crosses the opening.
+        for h, inset, lift in ((.09, .018, .001), (0., 0., .007), (-.096, .014, .003)):
+            z = self.waist + h
+            x = self.centre(z) - self.width(z) - inset
+            yield _stud(self.face(x, z, lift), [0, -1, 0], .019, "coat button")
         z = np.linspace(self.hem, self.hem + 0.18, 65)[:, None]
         u = np.linspace(0, 1, 9)
         overlap = _ease((self.hem + 0.18 - z) / 0.16)
@@ -266,12 +295,47 @@ class Jacket:
         lift = 0.005 * (1 + overlap) * _ease((self.hem + 0.18 - z) / 0.02)
         yield _sheet("vent", self.back(x, z, 0.002 - (1 - u) ** 2 * lift))
         for ids, wrist, axis in self.cuffs:
-            p = self.v[ids]
-            out = _unit(np.array([np.sign(wrist[0] - self.middle), 1., 0.]))
-            for h in (0.043, 0.058, 0.073):
-                delta = p - wrist - h * axis
-                r = p[np.argmin(np.linalg.norm(delta - 0.055 * out, axis=1))]
-                yield _stud(r + 0.001 * out, out, 0.014)
+            yield from self._sleeve_buttons(ids, wrist, axis)
+
+    def _tie(self):
+        """A small knitted knot with a dimple, and a blade tucked inside the fronts."""
+        centre = self.fall[0, [0, -1]].mean(0)
+        z = centre[2] - .036
+        u = np.linspace(-1, 1, 25)
+        t = np.linspace(0, 1, 101)[:, None]
+        x = (1 - t) * centre[0] + t * self.middle + u * (.012 + .027 * t)
+        h = (1 - t) * z + t * self.waist
+        p = self.bib(x, h)
+        p[:, :, 1] -= .006 + .003 * (1 - u ** 2) - .003 * np.exp(-((u / .25) ** 2 + (t / .12) ** 2))
+        yield _sheet("tie", p[::-1])
+        s = np.linspace(0, 1, 17)[:, None]
+        x = centre[0] + (.012 + .009 * s) * u
+        h = z - .002 + .039 * s - .003 * u ** 2
+        knot = self.bib(x, h)
+        knot[:, :, 1] = np.minimum(knot[:, :, 1], centre[1]) - .006 - .009 * (1 - u ** 2) - .003 * np.sin(np.pi * s)
+        yield _sheet("tie", knot)
+
+    def _sleeve_buttons(self, ids, wrist, axis):
+        """Follow the curve of the wrist. Space the centres by one diameter."""
+        p = self.v[ids]
+        out = _unit(np.array([np.sign(wrist[0] - self.middle), 1., 0.]))
+        out = _unit(out - axis * (out @ axis))
+        across = np.cross(axis, out)
+        along = (p - wrist) @ axis
+        near = (p - wrist) @ out > .01
+        p, along = p[near], along[near]
+        for h in .039 + .013 * np.arange(4):
+            distance = (along - h) ** 2 + ((p - wrist) @ across) ** 2
+            take = np.argsort(distance)[:12]
+            normal = out
+            if len(take) >= 3:
+                normal = np.linalg.svd(p[take] - p[take].mean(0), full_matrices=False)[2][-1]
+                if abs(normal @ out) < .6:
+                    normal = out
+                normal *= np.sign(normal @ out)
+            base = wrist + h * axis
+            depth = ((p[take] - base) @ normal).mean() / (normal @ out)
+            yield _stud(base + depth * out + .0009 * normal, normal, .013)
 
     def fronts(self, side):
         z = np.linspace(self.hem, self.waist, 95)[:, None]
@@ -279,23 +343,37 @@ class Jacket:
         edge = self.middle + side * self.width(z)
         yield _panel("front", self.face(edge + side * 0.017 * u, z, 0.001 + 0.003 * (1 - u)), side)
         # The gorge slopes down to the notch, 39 mm from the roll.
-        high = self.neck[2] - 0.076
+        high = self.neck[2] - .068
         z = np.linspace(self.waist, high, 101)[:, None]
         t = (z - self.waist) / (high - self.waist)
         u = np.linspace(0, 1, 25)
-        x = self.centre(z) + side * (self.width(z) + (0.008 + 0.064 * t) * u)
-        h = z - 0.030 * u * t
+        x = self.centre(z) + side * (self.width(z) + (.008 + .074 * t + .011 * np.sin(np.pi * t)) * u)
+        h = z - .027 * u * t
         lapel = self.facing(x, h)
-        lapel[:, :, 1] -= 0.008 * np.exp(-u * 8) * (0.4 + 0.6 * t)
+        lapel[:, :, 1] -= (.007 + .006 * np.sin(np.pi * t)) * np.exp(-u * 10)
+        # Let the blade clear the horn underneath and the inner end of the breast welt.
+        lapel[:, :, 1] -= .0045 * np.exp(-((z - self.waist - .09) / .045) ** 2 - ((u - .45) / .36) ** 2)
         yield _panel("lapel", self.roll(lapel, side), side)
-        pockets = [(-0.082, 0.044, 0.081)]
+        if getattr(self, "fine", True):
+            normals = side * _unit(np.cross(np.gradient(lapel, axis=1), np.gradient(lapel, axis=0)))
+            rim = lapel[:, -1] + .0026 * _unit(lapel[:, -2] - lapel[:, -1])
+            yield _pick(rim, normals[:, -1])
+            top = lapel[-1] + .0026 * _unit(lapel[-2] - lapel[-1])
+            yield _pick(top[13:], normals[-1, 13:])
         if side > 0:
-            pockets.append((0.135, 0.016, 0.046))
+            # A narrow bound slit on the left blade.
+            hole = lapel[-9, 14:21] + .00145 * normals[-9, 14:21]
+            yield _thread("buttonhole", np.array([hole + [0, 0, z] for z in (-.0008, 0, .0008)]), .00054)
+        pockets = [(-.082, .046, .108)]
+        if side > 0:
+            pockets.append((.138, .018, .075))
         for height, width, length in pockets:
             u = np.linspace(0, 1, 35)
-            x = self.centre(self.waist + height) + side * ((0.083 if height > 0 else 0.032) + u * length)
-            z = self.waist + height + (0.013 if height > 0 else -0.009) * u - np.linspace(0, width, 12)[:, None]
+            x = self.centre(self.waist + height) + side * ((.073 if height > 0 else .034) + u * length)
+            z = self.waist + height + (.004 + .012 * u if height > 0 else -.009) * u - np.linspace(0, width, 12)[:, None]
             flap = self.facing(x, z)
+            if height > 0:
+                flap[:, :, 1] += .0022
             if height < 0:
                 lip = flap[-1:] + np.array([[[0, 0.0006, -0.0015]], [[0, 0.002, -0.002]],
                                              [[0, 0.0034, -0.0015]], [[0, 0.004, 0]]])
@@ -307,7 +385,11 @@ class Jacket:
         tip[13:] = self.facing(tip[13, 0] + side * 0.023 * u, tip[13, 2] + 0.0186 * u)
         a = self.fall[:, 60::side][:, :31]
         outward = _unit((a[0] - self.neck) * (1, 1, 0))
-        inner = 0.74 * a[0] + 0.26 * a[-1] + 0.005 * outward
+        # Reveal more shirt where the fall follows a sloping shoulder.
+        slope = np.linalg.norm(a[-1, :, :2] - a[0, :, :2], axis=1)
+        reveal = .0116 + .002 * _ease((slope - .010) / .007)
+        inner = .71 * a[0] + .29 * a[-1] + .003 * outward
+        inner[:, 2] = a[0, :, 2] - reveal
         outer = a[-1] + 0.024 * outward + [0, 0, -0.008]
         s = np.linspace(0, 1, 21)[:, None, None]
         band = inner + s * (outer - inner) + 0.006 * np.sin(np.pi * s) * outward

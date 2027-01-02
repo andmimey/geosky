@@ -149,8 +149,13 @@ def front_share(person, v, tris, m):
     return float(e[d[:, 1] < y].sum() / e.sum())
 
 
-def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
-    """Measure and draft in the sewing pose. All cuts keep the names trousers and tee in the solver."""
+def soft_band(m):
+    """A pronounced waist usually holds soft elastic."""
+    return m["waist"] < 0.75 * m["hips"]
+
+
+def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0, refit=()):
+    """Measure and draft in the sewing pose. ``refit`` names the styles to adjust after a failed try."""
     m = measure(person)
     v0, _ = person.pose("dress")
     tris = person.collider(v0)[1]
@@ -167,14 +172,15 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0):
     top = next((k for k in what if k in ("tee", "longtee", "shirt", "oversized", "tank")), None)
     if bottom:
         L, y0 = m["_levels"], person.pose("dress")[1][person.J["left_leg"], 1]
-        under = None if bottom in ("wide", "tailored") else under_belly(v0, legs, m, y0, L["hips"] + 0.03)
-        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, style=bottom, under=under and (*under, y0),
+        high = bottom in refit and (bottom == "trousers" or bottom == "shorts" and not soft_band(m))
+        under = None if high or bottom in ("wide", "tailored") else under_belly(v0, legs, m, y0, L["hips"] + 0.03)
+        out.append(trousers(m, girth_at, form, leg_mid, h=h, ground=ground, style=bottom, high_waist=high, under=under and (*under, y0),
                             way=lambda z: crotch_way(person, v0, L["crotch"], z, *((under[1], y0) if under else ()))))
     if top:
         arm = v[np.unique(tris[(person.part[tris] == 1).all(axis=1)])]
         more = (j[person.J["left_hand"]],) if top in ("longtee", "shirt") else ()
         out.append(tee(m, form, (j[person.J["left_arm"]], j[person.J["left_elbow"]], arm, *more), (*out[0].info["y"], out[0].info["low"]) if out else None, girth_at,
-                       [drop_way(person, v0, m["_levels"]["hips"], m["_levels"]["shoulder"] - 0.02, side) for side in (-1, 1)], front_share(person, v0, tris, m), h=h, style=top))
+                       [drop_way(person, v0, m["_levels"]["hips"], m["_levels"]["shoulder"] - 0.02, side) for side in (-1, 1)], front_share(person, v0, tris, m), h=h, style=top, refit=top in refit))
     return m, out
 
 
@@ -465,7 +471,11 @@ def folded_over(v, tri, piece, k, side=0.09, level=75.0):
     return across, float(0.5e4 * twice[over].sum())
 
 
-def worn(log, slid=35.0, gap=1.0, tangled=5, fold=5.0):
+SLIDE_MM = 35.0
+FOLD_CM2 = 5.0
+
+
+def worn(log, slid=SLIDE_MM, gap=1.0, tangled=5, fold=FOLD_CM2):
     """Finished is not dressed: every pose reached, seams closed, the trousers where they were drafted to sit, and no cloth through
     cloth or skin, as far as the solver tells, nor a stuck fold across the back."""
     told = log.get("report") or {}
@@ -476,13 +486,24 @@ def worn(log, slid=35.0, gap=1.0, tangled=5, fold=5.0):
 def dress(person, *args, rooms=((0.023, 0), (0.023, 4), (0.027, 8)), **kw):
     """Sew, drape and pose, with more room at the folds of the body and arms held further out (degrees)
     in up to two more tries if the solver cannot go on."""
-    tries = []
+    tries, refit = [], set()
     for k, more in rooms:
-        result = _dress(person, *args, room=k, more=more, **kw)
+        result = _dress(person, *args, room=k, more=more, refit=refit, **kw)
         tries.append({"room": k, "arms_further_deg": more, "finished": result[0]["finished"], "frames": result[0]["frames"], "solve_s": result[0]["solve_s"]})
         tries[-1]["worn"] = worn(result[0])
         if tries[-1]["worn"]:
             break
+        # Opening the arms alone cannot help a band that slipped or seams that
+        # caught while closing. Keep the first cut for everything that went on.
+        log = result[0]
+        for pose in log["poses"].values():
+            if isinstance(pose, dict):
+                if pose.get("trousers", {}).get("band_slid_mm", 0) > SLIDE_MM:
+                    refit.update(("shorts", "trousers"))
+                if pose.get("tee", {}).get("upper_fold_cm2", 0) > FOLD_CM2:
+                    refit.add("tee")
+        if not log["finished"] and "trousers" not in refit:
+            refit.update(("tank", "shirt"))
     result[0]["tries"] = tries
     return result
 
@@ -494,9 +515,9 @@ def pose_and_push(person, pose, body_v):
 
 
 def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"), h=0.012, fps=30, sew=1.4, hold=0.3, fall=0.9,
-          settle=0.95, move=1.5, dt=0.004, params=None, name=None, keep_every=1, room=0.023, more=0, through=False, limit=420.0, on_seat=True, shoes=None):
+          settle=0.95, move=1.5, dt=0.004, params=None, name=None, keep_every=1, room=0.023, more=0, through=False, limit=420.0, on_seat=True, shoes=None, refit=()):
     t0 = time.time()
-    m, garments = cut(person, what, h, ground=-height(shoes) if shoes else 0.0)
+    m, garments = cut(person, what, h, ground=-height(shoes) if shoes else 0.0, refit=refit)
     opened = {p: arm_room(person, p, room) for p in poses if p != "arms_up"}
     for p, (deg, area) in opened.items():
         person.open_arms(p, deg + more)
@@ -550,7 +571,7 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
             job["garments"][-1]["firm"] = {"bend": 8, "young-mod": 2}
         if g.style == "shorts":
             # A pronounced waist holds soft elastic. On straight hips it needs a firmer grip.
-            soft = m["waist"] < 0.75 * m["hips"]
+            soft = soft_band(m) and "shorts" not in refit
             job["garments"][-1]["firm"] = {"young-mod": 0.15 if soft else 0.85, "bend": 5, "friction": 1.6 if soft else 2.5}
     job["ease-rest-shape"] = 0.0 if any("wide" in x for x in job["garments"]) else 1.0     # the solver cannot do it beside a shrinking garment
     job["timeline"] = timeline(job)
@@ -602,6 +623,11 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
             if "tee back" in a["piece_names"] and pose != "sit":      # someone who sits bends, and cloth may fold there
                 across, any_way = folded_over(v, a["tri"], a["piece"], list(a["piece_names"]).index("tee back"))
                 report[g].update(folded_over_cm2=round(across, 1), turned_over_cm2=round(any_way, 1))
+                if a["style"] == "tee" and across > FOLD_CM2:
+                    # A fold at the seat does not call for a shorter shoulder.
+                    upper = a["tri"][(a["uv"][a["tri"], 1] > m["_levels"]["armpit"]).all(axis=1)]
+                    high, _ = folded_over(v, upper, a["piece"], list(a["piece_names"]).index("tee back"))
+                    report[g]["upper_fold_cm2"] = round(high, 1)
         if "tailored" in what:
             press(garments[0], put["trousers_v"])
         np.savez_compressed(f"{out}_{pose}.npz", **put)

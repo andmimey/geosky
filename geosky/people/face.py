@@ -336,7 +336,8 @@ def eye_materials(params: EyeParams | None = None, iris_radius: float = 0.00527)
     g = _Nodes(made.new("teeth_gums"))
     tooth = g.node("ShaderNodeSeparateXYZ", ins={0: g.attr("tooth", "Vector")})                      # tone, near the neck, far back
     R = g.attr("rest", "Vector")
-    ivory = g.mix(tooth.outputs[0], (0.76, 0.69, 0.55, 1.0), (0.73, 0.65, 0.50, 1.0))
+    ivory = g.mix(tooth.outputs[0], (0.74, 0.665, 0.525, 1.0), (0.63, 0.535, 0.385, 1.0))               # no two are alike
+    ivory = g.mix(g.ramp(tooth.outputs[1], 0.0, 0.16, 0.30, 0.0), ivory, (0.47, 0.455, 0.43, 1.0))       # the edge is enamel alone, and dark behind
     ivory = g.mix(g.math("MULTIPLY", tooth.outputs[1], 0.45), ivory, (0.62, 0.48, 0.32, 1.0))           # the root shows through near the gum
     ivory = g.mix(g.math("MULTIPLY", g.noise(R, 500.0, 2.0), 0.25), ivory, (0.80, 0.72, 0.58, 1.0))
     back = g.math("SUBTRACT", 1.0, g.math("MULTIPLY", tooth.outputs[2], 0.62))                         # cheeks and lips take the light away
@@ -391,6 +392,14 @@ def hair_material(strands) -> bpy.types.Material:
         dot = g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: g.node("ShaderNodeNewGeometry").outputs["Incoming"], 1: tuple(-sun)})
         toward = g.ramp(dot.outputs["Value"], 0.0, 0.5)
     absorb = [g.math("MULTIPLY", much, g.math("ADD", float(a), g.math("MULTIPLY", toward, float(b * (1 + (SUN_MORE + 0.9 * strands.thin) * dark) - a)))) for a, b in zip(color, even)]
+    if strands.dye:
+        from .style import DYES
+        # Invert the reflectance approximation in figures.hair_color. Keep variation along the strand.
+        dye = np.square(np.log(np.clip(np.array(DYES[strands.dye]) / .65, .001, 1)) / 3.8)
+        strength = g.math("MULTIPLY", lighter, g.ramp(g.attr("pigment"), 0., 1., .85, 1.15))
+        absorb = [g.math("MULTIPLY", float(a), strength) for a in dye]
+        if strands.dye == "two-tone":
+            absorb = [g.math("ADD", a, g.ramp(along, .12, .42, dark, 0.)) for a, dark in zip(absorb, (1.5, 1.8, 2.2))]
     # hair that runs toward the eye mirrors the sun over its whole length, and brown hair looks gray there: less of a mirror at that angle
     seen = g.node("ShaderNodeNewGeometry")
     end_on = g.math("ABSOLUTE", g.node("ShaderNodeVectorMath", operation="DOT_PRODUCT", ins={0: seen.outputs["Tangent"], 1: seen.outputs["Incoming"]}).outputs["Value"])

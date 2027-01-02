@@ -374,7 +374,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             views = _views(cameras, spec)
             people.place(views)
             people.face_to({name: v.place for name, v in views.items()})
+            from .people.dressing import sew
             people.grade(views.values())
+            sew.prepare(people, out_dir, **spec["sewing"])
             report["parts"]["people"] = people.build(scene.collection("people"))
             _aim_again(cameras, people, report)
 

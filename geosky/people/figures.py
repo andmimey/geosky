@@ -17,17 +17,15 @@ import math
 import time
 from dataclasses import replace
 
-import bpy
 import numpy as np
 
-from . import age as ages, cast, face, hair as hair_shapes, hair_shell, hand_pose, lod, person, poses, sculpt, shoes, shoes_far, skin, suit, traits
+from . import age as ages, cast, hair as hair_shapes, hair_shell, hand_pose, lod, plain, poses, sculpt, shoes, shoes_far, style, suit, traits
 from .features import Features
 from .eyes import EyeParams
 from .hair import HairParams
 from .hands import HandParams
 from .model import Model
 from .sculpt import SculptParams
-from .skin import SkinParams
 from .surface import Figure, Nearest, step
 
 F = np.float32
@@ -47,6 +45,7 @@ class Baked:
     """What is the same for every body, since all share GNM's points: where blood, pigment, lips, eyes and brows are."""
 
     def __init__(self, model):
+        from . import person, skin
         figure = Figure.from_model(model)
         data = person.arrays(model, figure)
         f = skin.skin_fields(data)
@@ -63,6 +62,7 @@ class Baked:
 
     def colors(self, melanin, params: SkinParams, iris, pigment, red, gray, rows, lip_color=.42):
         """Linear RGB of the skin at the points ``rows``, by the mix of ``skin.make_skin`` without what is smaller than a pixel."""
+        from . import skin
         m, zones = float(melanin), params.zones
         region = self.mel[rows] - 1.0
         mel = (1.0 + np.minimum(region, 0) + np.maximum(region, 0) * (1 - 0.65 * m)) * m + self.lips[rows] * 0.16 * m
@@ -151,6 +151,8 @@ def _rigid(a, b):
 
 def crowd_material():
     """One material for everyone at a distance: color, cloth and hair come from the points of each body."""
+    import bpy
+    from . import skin
     mat = bpy.data.materials.get("geosky_people")
     if mat is not None:
         return mat
@@ -158,7 +160,8 @@ def crowd_material():
     g = skin.G(mat)
     cloth = g.math("GREATER_THAN", g.attr("inside"), 0.0)
     hairy = g.attr("hairy")
-    color = g.mix(cloth, g.attr("tint", "Vector"), g.attr("cloth", "Vector"))
+    fabric = g.mix(g.math("GREATER_THAN", g.attr("above_waist"), 0.), g.attr("cloth", "Vector"), g.attr("top", "Vector"))
+    color = g.mix(cloth, g.attr("tint", "Vector"), fabric)
     rough = g.add(g.mul(cloth, 0.88), g.mul(g.sub(1.0, cloth), g.add(0.52, g.mul(hairy, 0.02))))
     level = g.add(g.mul(cloth, 0.25), g.mul(g.sub(1.0, cloth), g.sub(0.42, g.mul(hairy, 0.12))))
     g.out(g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": color, "Roughness": rough, "Specular IOR Level": level,
@@ -344,7 +347,8 @@ class Stage:
             counts[str(level)] = counts.get(str(level), 0) + 1
             feet += facts.pop("ground")
             self.report.append({"name": p.name, "look": p.look, "seed": p.seed, "pose": p.pose, "position": [round(float(v), 2) for v in p.position[:2]],
-                                "facing": round(p.facing), "level": level, "pixels_tall": round(tall), **facts, "seconds": round(time.time() - began, 2)})
+                                "facing": round(p.facing), "level": level, "pixels_tall": round(tall), "hair": p.hair["style"], "hair_color": p.hair_color,
+                                "clothes": p.clothes, "palette": p.palette, "shoes": p.shoes, "sewn": bool(p.sewn), **facts, "seconds": round(time.time() - began, 2)})
         return {"count": len(self.people), "levels": dict(sorted(counts.items())), "seconds": round(time.time() - self.began, 1),
                 "people": self.report[:60]}
 
@@ -370,6 +374,8 @@ class Stage:
         return out
 
     def _full(self, p, collection) -> dict:
+        from . import person
+        from .skin import SkinParams
         body, turns, shift = self.pose(p, "full")
         with_age = ages.defaults(p.age, p.look, p.skin, int(p.skin.get("seed", 0)))
         bones, tone, strands = p.sculpt, p.skin, p.hair
@@ -389,8 +395,10 @@ class Stage:
             head = body.part("head")
             front = np.asarray(v)[head][body.rest[head, 1].argmin()] - np.asarray(joints)[body.J["head"]]
             look = np.asarray(joints)[body.J["head"]] + 40.0 * np.array([front[0], front[1], max(front[2] - 0.045, -0.03) if p.pose != "look_up" else front[2]])
+        if p.sewn:
+            turns = np.load(p.sewn)["rotations"]
         someone = person.build(self.model, body.identity, turns, look, skin_params, eyes, hair, name=p.name, expression=p.expression,
-                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look,
+                               hand_params=hands, suit=p.plain(), clothes=p.sewn, clothes_colors=p.colors, age=p.age, look=p.look,
                                shift=np.asarray(shift, float) - [0.0, 0.0, self.soles(p)], sculpt=sculpted, details=Features.from_dict(p.details),
                                shoes=p.shoes, shaved=ordinary)
         self._stand(someone.body, p)
@@ -403,6 +411,9 @@ class Stage:
         return {"ground": self._feet(p, body, v, joints), "height_m": round(float(np.ptp(body.rest[:, 2])), 2)}
 
     def _light(self, p, level, collection) -> dict:
+        import bpy
+        from . import face, person, skin
+        from .skin import SkinParams
         if self.baked is None:
             self.baked = Baked(self.model)
             self.heads = Heads(self.baked)
@@ -419,25 +430,39 @@ class Stage:
         if film is None:
             film = ages.defaults(p.age, p.look, p.skin, p.seed)["eyes"].get("lip_color", .42)
         tint = self.baked.colors(skin_params.melanin, skin_params, iris, hair.pigment, hair.red, hair.gray, rows, film)
-        locks = hair_color(hair.pigment, hair.red, hair.gray)
+        natural = hair_color(hair.pigment, hair.red, hair.gray)
+        locks = np.asarray(style.DYES[hair.dye]) if hair.dye else natural
         inside = np.full(len(v), -1.0)
-        if p.suit is not False:
-            cut = suit.Cut({"rest": body.rest, "rest_joints": body.joints, "joint_names": self.names, "segment": body.segment}) if level < 3 else \
-                self._plain_cut(level)
-            inside = cut(body.rest if level < 3 else self.baked.figure.rest[rows], cut.arm_share)
+        dressed = p.suit is not False and p.clothes != "none"
+        shaped = dressed and not suit.designed(skin_params)
+        if shaped:
+            key = level, p.clothes
+            if level < 3:
+                pattern = plain.Pattern(body.rest, body.joints, self.names, body.segment, small.triangles, p.clothes, level)
+            else:
+                if key not in self.made:
+                    self.made[key] = plain.Pattern(self.baked.figure.rest[rows], self.model.template_joints, self.names,
+                                                   self.baked.segment[rows], small.triangles, p.clothes, level)
+                pattern = self.made[key]
+            covered, garment, panels, color = pattern.dress(v, p.plain(), p.seed)
+        elif p.suit is not False:
+            cut = suit.Cut({"rest": body.rest, "rest_joints": body.joints, "joint_names": self.names, "segment": body.segment}, p.clothes) if level < 3 else \
+                self._plain_cut(level, p.clothes)
+            rest = body.rest if level < 3 else self.baked.figure.rest[rows]
+            inside = cut(rest, cut.arm_share)
         locks_shape = self.heads.of(hair, shell=level >= 2)
         head = self.heads.head
         identity_head = self._head_moves(body, small, rows)
         on_head = body.part("head")
         turn, center, to = _rigid(body.rest[on_head], v[on_head].astype(float))
         if getattr(hair, "beard", 0.0) > 0:
-            tint = tint + (locks - tint) * (min(hair.beard / 3.0, 1.0) * 0.8 * self._beard()[rows])[:, None]
+            tint = tint + (natural - tint) * (min(hair.beard / 3.0, 1.0) * 0.8 * self._beard()[rows])[:, None]
         faces, hairy = small.triangles, np.zeros(len(v))
         if level >= 2:
             sv, sf, bound, shade, edge = locks_shape
             shell = self.heads.carry(sv, bound, identity_head, turn, center, to)
             if level == 2:
-                tint = tint + (locks - tint) * (0.75 * self._brows(rows))[:, None]
+                tint = tint + (natural - tint) * (0.75 * self._brows(rows))[:, None]
             faces = np.concatenate([faces, sf + len(v)])
             v = np.concatenate([v, shell])
             bare = skin.lab_to_linear(skin.picture_lab(np.array([skin_params.melanin])))[0]
@@ -459,6 +484,22 @@ class Stage:
             v, cloth = np.concatenate([v, points.astype(F)]), np.concatenate([cloth, dye.astype(F)])
             tint = np.concatenate([tint, dye])
             inside, hairy = np.concatenate([inside, np.ones(len(points))]), np.concatenate([hairy, np.zeros(len(points))])
+        if shaped:
+            if panels is None:
+                if worn:
+                    garment[gone] = tucked
+                v[pattern.rows] = garment
+                cloth[pattern.rows] = color
+                inside[pattern.rows] = pattern.cover
+            else:
+                lost = np.zeros(len(v), bool)
+                lost[:len(rows)] = covered
+                faces = np.concatenate([faces[~lost[faces].all(1)], panels + len(v)])
+                v = np.concatenate([v, garment.astype(F)])
+                cloth = np.concatenate([cloth, color])
+                tint = np.concatenate([tint, color])
+                inside = np.concatenate([inside, np.ones(len(garment))])
+                hairy = np.concatenate([hairy, np.zeros(len(garment))])
         me = bpy.data.meshes.new(p.name)
         me.vertices.add(len(v))
         me.vertices.foreach_set("co", v.ravel())
@@ -469,7 +510,19 @@ class Stage:
         me.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
         me.update(calc_edges=True)
         face._put(me, "tint", tint)
+        above = np.zeros(len(v), F)
+        top = cloth
+        if dressed and not shaped:                     # preserve the original fashion portraits
+            dyes = p.plain()
+            above[:len(rows)] = rest[:, 2] - cut.waist
+            cloth[:len(rows)] = dyes["trousers"]
+            top = np.broadcast_to(dyes["top"], cloth.shape)
+            if "jacket" in dyes:
+                top = top.copy()
+                top[:len(rows)] = np.where(cut.shirt(rest)[:, None] > 0, dyes["top"], dyes["jacket"])
         face._put(me, "cloth", cloth)
+        face._put(me, "top", top)
+        face._put(me, "above_waist", above)
         face._put(me, "inside", inside)
         face._put(me, "hairy", hairy)
         me.materials.append(crowd_material())
@@ -485,7 +538,7 @@ class Stage:
                 points = self.heads.carry(s.points[:n], (s.root[0][:n], s.root[1][:n]), identity_head, turn, center, to)
                 gray = np.random.default_rng([p.seed, 5]).random(n) < hair.gray
                 pigment = np.where(gray, 0.013, np.clip(s.pigment[:n] + hair.pigment - s.middle, 0.02, 0.98))
-                drawn.append(replace(s, points=points, radius=s.radius[:n] / share, pigment=pigment, red=hair.red, bleach=hair.bleach if hair.style != "crop" else 0.0))
+                drawn.append(replace(s, points=points, radius=s.radius[:n] / share, pigment=pigment, red=hair.red, dye=hair.dye if s.name == "scalp" else None, bleach=hair.bleach if hair.style != "crop" else 0.0))
             for one in face.add_hair(ob, drawn):
                 person._own(one, p.name)
                 for c in list(one.users_collection):
@@ -493,13 +546,13 @@ class Stage:
                 collection.objects.link(one)
         return {"ground": self._feet(p, body, v, joints) if level < 3 else [], "height_m": round(float(np.ptp(body.rest[:, 2])), 2)}
 
-    def _plain_cut(self, level):
+    def _plain_cut(self, level, outfit):
         """Far off, where the suit ends is worked out once, on the ordinary body."""
-        key = f"cut_{level}"
+        key = f"cut_{level}_{outfit}"
         if key not in self.made:
             rows = self._lod(level).vertex_indices
             full = self.baked.figure.rest
-            cut = suit.Cut({"rest": full, "rest_joints": self.model.template_joints, "joint_names": self.names, "segment": self.baked.segment})
+            cut = suit.Cut({"rest": full, "rest_joints": self.model.template_joints, "joint_names": self.names, "segment": self.baked.segment}, outfit)
             cut.arm_share = cut.arm_share[rows]
             self.made[key] = cut
         return self.made[key]
@@ -536,8 +589,9 @@ class Stage:
 
     def view(self, camera, resolution) -> dict:
         """Make those near by as fine as this camera needs, before its picture."""
+        from . import person
         out = {}
         for someone in self.near:
-            facts = someone.view(camera, resolution, most=min(person.MOST_QUADS, MOST_QUADS / max(len(self.near), 1) * 1.5))
+            facts = someone.view(camera, resolution, most=min(person.MOST_QUADS, MOST_QUADS / max(len(self.near), 1) * 1.5), evenly=True)
             out[someone.body.name] = {k: facts[k] for k in ("distance", "quads", "edge_pixels")}
         return out

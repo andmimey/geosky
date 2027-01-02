@@ -1,5 +1,6 @@
 """The geosky command line. It starts Blender in the background and reports back as JSON.
 
+    geosky sew scene.json                   sew the clothes of a scene without Blender
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky develop render.exr --look print  make a PNG from a finished render
@@ -53,6 +54,16 @@ def run_blender(command: str, args: dict, quiet: bool = True) -> dict:
                 return json.load(f)
         tail = "\n".join((proc.stdout or "").splitlines()[-25:])
         return {"error": f"Blender exited with code {proc.returncode} and wrote no result", "log": tail}
+
+
+def cmd_sew(a) -> int:
+    from .people.dressing import sew
+    try:
+        sew.run(a.spec)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"geosky: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_build(a) -> int:
@@ -176,12 +187,22 @@ def cmd_film(a) -> int:
     return 1 if proc.returncode else 0
 
 
+#: parts of the catalog that are listed without Blender
+PEOPLE = ("people", "population", "style", "hair", "hair_color", "clothes", "colors", "occasion", "shoes", "sewing")
+
+
 def _catalog() -> dict:
     return run_blender("catalog", {})
 
 
+def _part(part) -> dict:
+    """The catalog, or only what it says of people when that is all that is asked for."""
+    from . import catalog
+    return catalog.collect(part) if part in PEOPLE else _catalog()
+
+
 def cmd_presets(a) -> int:
-    cat = _catalog()
+    cat = _part(a.part)
     out = {k: v.get("presets") for k, v in cat.items() if isinstance(v, dict) and v.get("presets") and (not a.part or k == a.part)}
     if a.environment and "error" not in cat:
         out = {k: {name: about for name, about in presets.items() if a.environment in cat[k].get("environments", {}).get(name, ())}
@@ -211,7 +232,7 @@ def cmd_environments(a) -> int:
 
 
 def cmd_params(a) -> int:
-    cat = _catalog()
+    cat = _part(a.part)
     out = {k: v.get("params") for k, v in cat.items() if isinstance(v, dict) and v.get("params") and (not a.part or a.part in (k, k.split(".")[0]))}
     print(json.dumps(out or cat, indent=1))
     return 0
@@ -286,49 +307,74 @@ def _dress(who: dict, outfit="everyday") -> str | None:
         identity, age = drawn.identity, drawn.age
     else:
         identity = traits.design(model, {**traits.LOOKS[who["look"]], **who["traits"]}, seed=who["seed"], variety=who["variety"])
-    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
+    step = {}
+    if who.get("pose") == "walk":
+        from .people.dressing import walk
+        turns = walk.turns(model, identity, who["seed"], who.get("shoes"), who.get("moment"))
+        step["walking"] = True
+    else:
+        turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
     if age is not None:
         identity = years.older(model, identity, age)                # as person.build does it, after the stance is worked out
     try:
-        if dressing.find(identity, turns, what=what, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
-            print("geosky: sewing and draping clothes for this person, once; some minutes", file=sys.stderr)
-        return os.path.abspath(dressing.wear(identity, turns, what=what, shoes=who.get("shoes")))
-    except dressing.MissingSolver as err:
-        print(f"geosky: {err}", file=sys.stderr)
-        return None
-    except dressing.NotWorn as err:
-        print(f"geosky: {err}. The plain suit stays on", file=sys.stderr)
+        if dressing.find(identity, turns, what=what, **step, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
+            print("geosky: sewing clothes for the first time (about 1 to 6 minutes)", file=sys.stderr)
+        return os.path.abspath(dressing.wear(identity, turns, what=what, shoes=who.get("shoes"), **step))
+    except (dressing.MissingSolver, dressing.NotWorn) as err:
+        from .people.style import fallback
+        print(f"geosky: {fallback(outfit, err)}", file=sys.stderr)
         return None
 
 
 def cmd_person(a) -> int:
+    from .people import cast, style
     given = lambda text: json.loads(text) if text else {}
+    views = a.views or ("figure" if a.pose == "walk" else "front")
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
-            "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
-            "sculpt": given(a.sculpt) if a.sculpt else None,
-            "shoes": (json.loads(a.shoes) if a.shoes.startswith("{") else a.shoes) if a.shoes else None,
-            "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
-            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
-    if a.who:
-        args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
-    if a.clothes and not a.bare:
-        if a.clothes == "suit" and args["shoes"] is None:
-            args["shoes"] = "leather"
-        from .people.dressing.colors import choose
-        from .people.shoes import chosen
-        shoes = chosen(args["shoes"])
-        try:
-            cloth, upper = choose(a.clothes, a.seed, given(a.colors) if a.colors and a.colors.startswith("{") else a.colors,
-                                  shoes.model if shoes else "sneaker")
-        except ValueError as err:
-            print(f"geosky: {err}", file=sys.stderr)
+            "eyes": given(a.eyes), "hands": given(a.hands), "sculpt": given(a.sculpt) if a.sculpt else None,
+            "weight": None if a.weight == "both" else a.weight,
+            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
+    if a.pose == "walk":
+        if a.clothes == "suit":
+            from .people.dressing.wardrobe import NO_JACKET
+            print(f"geosky: {NO_JACKET}", file=sys.stderr)
             return 2
-        args["clothes"] = _dress(args, a.clothes)
-        if args["clothes"]:                                                  # after sewing: the kept clothes do not depend on their colors
-            args["clothes_colors"] = cloth
-            if shoes and shoes.color is None:
-                args["shoes"] = dict(shoes.to_dict(), color=upper)
+        args.update(pose=a.pose, moment=a.moment)
+    try:
+        asked = {k: json.loads(v) if v.startswith(("{", "[")) or v == "false" else v
+                 for k in style.PARTS if (v := getattr(a, k))}
+        if a.beard and a.beard.replace(".", "", 1).isdigit():
+            asked["beard"] = float(a.beard)
+        if a.hair_params:
+            cut = asked.get("hair")
+            asked["hair"] = {**(cut if isinstance(cut, dict) and not set(cut) <= set(style.STYLES) else {"style": cut}), **given(a.hair_params)}
+        entry = dict(asked, age=a.age)
+        if args["skin_params"]:
+            entry["skin"] = args["skin_params"]
+        if a.who:
+            mix = given(a.who) if a.who.startswith("{") else {"preset": a.who}
+            args["who"] = entry["who"] = {**mix, **asked}
+        else:
+            entry["look"] = a.look
+        wear = cast.draw_who(entry, [a.seed], False)[0]
+    except (TypeError, ValueError) as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return 2
+    outfit, shoes = wear["clothes"], wear["shoes"]
+    args["hair"] = wear["hair"]
+    if not a.who and a.skin is None and "melanin" not in args["skin_params"]:
+        args["skin_params"]["melanin"] = wear["skin"]["melanin"]               # the skin this number has in a scene, which the hair was drawn for
+    args["suit"] = False if a.bare else style.plain(outfit, wear["colors"])
+    args["shoes"] = None if a.bare and a.shoes is None else shoes
+    visible = any(v.startswith("figure") or v == "foot" for v in args["views"])
+    if not a.bare and outfit != "none" and (a.clothes or visible):
+        if a.pose == "walk" and outfit == "suit":
+            print(f"geosky: {style.fallback(outfit, 'a jacket needs a standing pose')}", file=sys.stderr)
+        else:
+            fit = shoes["model"] if isinstance(shoes, dict) and set(shoes) == {"model", "color"} else shoes
+            args["clothes"] = _dress(dict(args, shoes=fit), outfit)
+            args["clothes_colors"] = wear["colors"]
     result = run_blender("person", args, quiet=not a.verbose)
     print(json.dumps(result, indent=1))
     return 1 if "error" in result else 0
@@ -420,6 +466,9 @@ def main(argv=None) -> int:
     match.add_argument("--out", help="save the comparison as JSON, or with --fit save the look (default look.json)")
     match.add_argument("--json", action="store_true", help="print the full measurements as JSON")
     match.set_defaults(fn=cmd_develop)
+    sew = sub.add_parser("sew", help="sew clothes from a scene or a build's sew.json")
+    sew.add_argument("spec")
+    sew.set_defaults(fn=cmd_sew)
     b = sub.add_parser("build", help="build a scene from a spec")
     b.add_argument("spec")
     b.add_argument("--out", help="output folder (default out/<name>)")
@@ -506,7 +555,10 @@ def main(argv=None) -> int:
     po.add_argument("--variety", type=float, default=0.5, help="how far everything not named by a trait may be from the average")
     po.add_argument("--age", type=float, help="years, 20 to 85: changes the face, and the skin and hair where nothing else is asked for")
     po.add_argument("--skin", type=float, help="0 very pale to 1 very dark")
-    po.add_argument("--hair", choices=["crop", "ponytail", "bun", "slick", "coily", "buzz", "edged", "lob", "layers", "bob", "shag", "long", "pixie", "curls", "textured", "swept back", "curly top", "side part", "tousled"])
+    po.add_argument("--hair", help="cut, JSON list, weights or details (geosky params style)")
+    po.add_argument("--hair-color", help="shade or dye, JSON list, weights or details")
+    po.add_argument("--beard", help="none, stubble, short, full or JSON")
+    po.add_argument("--occasion", help="street, office, sport or evening")
     po.add_argument("--skin-params", help="JSON; `geosky params skin` lists them")
     po.add_argument("--hair-params", help="JSON; `geosky params hair` lists them")
     po.add_argument("--eyes", help="JSON; `geosky params eyes` lists them")
@@ -514,10 +566,11 @@ def main(argv=None) -> int:
                     'or controls from 0 to 1: \'{"smile": 0.6, "blink_left": 1}\' (geosky/people/expression.py lists them)')
     po.add_argument("--sculpt", help='JSON, bones, lids, lips and nose beyond the traits: \'{"lean": 0.5}\'; `geosky params sculpt` lists them')
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
-    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure,figure_side,figure_back")
+    po.add_argument("--pose", choices=["stand", "walk"], default="stand")
+    po.add_argument("--moment", type=int, choices=range(6), help="moment in the walk, otherwise drawn by seed")
+    po.add_argument("--views", help="any of front,side,back,eye,hand,palm,foot,figure,figure_side,figure_back")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
-    from .people.dressing.wardrobe import OUTFITS
-    po.add_argument("--clothes", nargs="?", const="everyday", choices=OUTFITS, help="sew and drape an outfit (default everyday, first time takes minutes)")
+    po.add_argument("--clothes", nargs="?", const="everyday", help="sew an outfit, or none for the dark suit (geosky params style)")
     po.add_argument("--colors", help='palette for sewn clothes (e.g. navy for suit) or JSON such as {"shirt":"stripe","trousers":"gray","shoes":"black"}')
     po.add_argument("--shoes", help='sneaker, leather, or JSON: \'{"model": "sneaker", "color": [0.03, 0.05, 0.12]}\'; `geosky params shoes` lists them')
     po.add_argument("--bare", action="store_true", help="without the plain suit")

@@ -18,7 +18,7 @@ from dataclasses import replace
 import bpy
 import numpy as np
 
-from . import creases, ears, face, features, hand_pose, hands, motion, skin
+from . import creases, ears, face, features, hand_pose, hands, lod, motion, skin
 from . import age as years
 from . import shoes as footwear
 from . import suit as suits
@@ -26,6 +26,7 @@ from . import expression as faces
 from . import eyes as eye_shapes
 from . import hair as hair_shapes
 from . import sculpt as shapes
+from .dressing.wardrobe import Sewn
 from .eyes import EyeParams
 from .hair import HairParams
 from .hair_motion import Locks
@@ -179,6 +180,11 @@ class Person:
 
     def quads_for(self, camera, resolution, edge: float = 1.0) -> float:
         """About how many quads the skin is divided into when an edge is ``edge`` pixels long."""
+        long, seen = self._pixels(camera, resolution)
+        return float(((long / (edge * np.where(seen, 1.0, OUTSIDE))) ** 2 + 1).sum())
+
+    def _pixels(self, camera, resolution):
+        """How many pixels long an edge of each quad is, and which quads the camera has in its picture."""
         me, res = self.body.data, resolution
         n = len(me.polygons)
         c, a = np.empty(n * 3, F), np.empty(n, F)
@@ -190,12 +196,13 @@ class Person:
         wide = camera.data.sensor_width / 2 / camera.data.lens * min(1.0, res[0] / res[1])       # half the picture's width at 1 m
         seen = (np.abs(q[:, 0]) < depth * wide * 1.1) & (np.abs(q[:, 1]) < depth * wide * res[1] / res[0] * 1.1) & (depth > 0)
         pixel = np.maximum(np.where(seen, depth, np.linalg.norm(q, axis=1)), 0.01) * 2 * wide / res[0]
-        return float((a / (pixel * edge * np.where(seen, 1.0, OUTSIDE)) ** 2 + 1).sum())
+        return np.sqrt(a) / pixel, seen
 
-    def view(self, camera, resolution, edge: float = 1.0, most: float = MOST_QUADS) -> dict:
+    def view(self, camera, resolution, edge: float = 1.0, most: float = MOST_QUADS, evenly: bool = False) -> dict:
         """Make the person as fine as this camera needs: skin divided until its edges are ``edge`` pixels long, hair
         thinned with distance, and down on the skin when the camera is within half a meter. ``most`` is
-        the number of quads to stay under, for a scene that holds more than this person."""
+        the number of quads to stay under, for a scene that holds more than this person. ``evenly`` divides every quad
+        the same number of times and not by pixels: in scenes with a tree and grass, Cycles (5.3) left out whole bodies that were divided by pixels."""
         bpy.context.view_layer.update()
         eye = np.array(camera.matrix_world.translation)
         gap = np.linalg.norm(self.vertices @ np.array(self.body.matrix_world)[:3, :3].T
@@ -217,7 +224,14 @@ class Person:
         if count > most:
             edge *= float(np.sqrt(count / most)) * 1.05
         fine = self.body.modifiers.new("fine", "SUBSURF")
-        fine.levels, fine.use_adaptive_subdivision, fine.adaptive_space, fine.adaptive_pixel_size = 1, True, "PIXEL", edge
+        fine.levels = 1
+        if evenly:
+            long, seen = self._pixels(camera, resolution)
+            fine.render_levels = lod.even_level(long, seen, most)
+            count = len(long) * 4 ** fine.render_levels
+            edge = float(np.median(long[seen] if seen.any() else long)) / 2 ** fine.render_levels
+        else:
+            fine.use_adaptive_subdivision, fine.adaptive_space, fine.adaptive_pixel_size = True, "PIXEL", edge
         cycles = bpy.context.scene.cycles
         cycles.dicing_camera, cycles.offscreen_dicing_scale, cycles.max_subdivisions = camera, OUTSIDE, 9
         for name in ("skin", "hands"):
@@ -245,9 +259,9 @@ def _with_lips(skin: dict, look: str) -> dict:
 
 def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinParams | dict | None = None, eyes: EyeParams | dict | None = None,
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
-          suit: bool | tuple | None = True, age: float | None = None, look: str = "woman", shift=None,
+          suit: bool | tuple | Sewn | None = True, age: float | None = None, look: str = "woman", shift=None,
           sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None, shaved: bool = False,
-          details: features.Features | None = None) -> Person:
+          details: features.Features | None = None, *, seed=None, hair_color=None, beard=None, colors=None, occasion=None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
@@ -259,9 +273,13 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     ``shaved`` uses the low edge of a shaved beard for the skin shadow.
     ``details`` takes features.draw(seed) for a plain look. Leave it out for a designed face.
     ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
-    ``clothes`` is a garment file of ``dressing.wear`` for this very identity (with ``age``, what ``age.older`` makes of it) and these rotations: the body is shown as the cloth pressed it, and
+    Give ``seed`` to draw a style, or ask for a cut, hair_color, beard, clothes class, colors, occasion or shoes as in a mix.
+    Named outfits here use the plain shapes. For sewn clothes, ``clothes`` is a garment file of ``dressing.wear`` for this very identity (with ``age``, what ``age.older`` makes of it) and these rotations: the body is shown as the cloth pressed it, and
     the suit is left off; ``clothes_colors`` as ``dressing.garments.add`` takes them.
     ``shoes`` is "sneaker", "leather", ``shoes.ShoeParams`` or a dict of some of them; the body then stands higher by their soles. None is barefoot."""
+    from . import style
+    hair, shoes, clothes, suit = style.for_build(seed, look, age, skin_params, hair, shoes, clothes, suit,
+                                                hair_color=hair_color, beard=beard, colors=colors, occasion=occasion)
     shoes = footwear.chosen(shoes)
     with_age = years.defaults(age, look, skin_params, getattr(skin_params, "seed", 0))
     if not isinstance(skin_params, SkinParams):
@@ -271,6 +289,13 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         identity = years.older(model, identity, age)
     name = name or f"person_{next(_number)}"
     eyes = years.fill(EyeParams, eyes, {"skin": skin_params.melanin, **shapes.eyes(sculpt), **with_age["eyes"]})
+    if isinstance(suit, Sewn):
+        from .dressing import colors, wardrobe
+        clothes = wardrobe.wear(identity, rotations, wardrobe.OUTFITS[suit.outfit], shoes=shoes, walking=suit.walking)
+        clothes_colors, upper = colors.choose(suit.outfit, suit.seed, model=shoes.model if shoes else "sneaker")
+        if shoes and shoes.color is None:
+            shoes = replace(shoes, color=upper)
+        rotations = np.load(clothes)["rotations"]                        # the solver may have opened the arms
     plain = Figure.from_model(model, identity, rotations=rotations, translation=shift)
     figure = shapes.shape(model, features.shape(model, plain, details, sculpt), sculpt)
     if clothes is not None:
@@ -298,7 +323,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         moved = np.median((figure.vertices - worn["body_v"])[legs], axis=0)
     figure = ears.fold(figure, details)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
-    figure = faces.settle_teeth(figure, skin_params.seed)
+    figure = faces.settle_teeth(figure, skin_params.seed, look=look, age=age)
     parts = eye_shapes.parts(figure, eyes)
     data = arrays(model, figure, identity)
     data["shaved"] = shaved
@@ -320,7 +345,10 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     materials["hands"], materials["nails"] = bpy.data.materials.new("skin_hands"), bpy.data.materials.new("nail")
     hands.make_materials(made, skin_params, hand_params, materials["hands"], materials["nails"])
     _own(hands.add(body, made, materials["hands"], materials["nails"]), name)
-    if suit:
+    covered = None
+    if isinstance(suit, dict) and suit.get("outfit") not in (None, "none") and not suits.designed(skin_params):
+        materials["suit"], covered = suits.outfit(body, data, suit, skin_params.seed if seed is None else seed)
+    elif suit:
         materials["suit"] = suits.wear(body, data, materials, suits.COLOR if suit is True else suit)
     if shoes:
         for ob in footwear.wear(body, data, shoes):
@@ -333,8 +361,10 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     someone = Person(model, body, figure, parts, hair_shapes.grow(figure, parts.lids, hair), hair, materials, sheets, made["frames"])
     face._put(body.data, "roots", hair_shapes.under_skin(figure, someone.strands, hair))
     someone.posed = identity, rotations
-    if suit:
-        cut = suits.Cut(data)
+    if covered is not None:
+        someone.covered = covered
+    elif suit:
+        cut = suits.Cut(data, suit.get("outfit") if isinstance(suit, dict) else None)
         someone.covered = cut(data["rest"], cut.arm_share) > 0
     if clothes is not None:
         from .dressing import garments, hair as drape
@@ -344,6 +374,8 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         someone.cloth = drape.settle(scalp.points, hair, figure.vertices[figure["ears"]].mean(0), surfaces)
         for ob in someone.clothes:
             _own(ob, name)
+            if shift is not None:                                        # a scene puts the body and its children in place together
+                ob.parent = body
     if skin_params.creases > 0:
         shape = sculpt if isinstance(sculpt, SculptParams) else SculptParams.from_dict(sculpt or {})
         lean = np.clip(shape.lean - .6 * shape.cheek_fat, -1., 1.5)
@@ -364,7 +396,8 @@ VIEWS = ("front", "side", "back", "eye", "hand", "palm", "foot", "figure", "figu
 def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None = None, variety: float = 0.5, skin_params: dict | None = None,
              eyes: dict | None = None, hair: dict | None = None, views=("front",), scale: float = 1.0, samples: int = 192, expression="relaxed",
              hands: dict | None = None, suit: bool | None = True, weight: str | None = "right", age: float | None = None, who: dict | str | None = None,
-             sculpt: dict | None = None, clothes: str | None = None, clothes_colors: dict | None = None, shoes: dict | str | None = None) -> dict:
+             sculpt: dict | None = None, clothes: str | None = None, clothes_colors: dict | None = None, shoes: dict | str | None = None,
+             pose: str = "stand", moment: int | None = None) -> dict:
     """Pictures of one person in soft daylight, for ``geosky person``: the head, a hand, a palm, a foot or the whole figure. ``look`` and ``traits`` say who, as in
     ``traits.design``; ``skin_params``, ``eyes``, ``hair``, ``hands`` and ``sculpt`` change the parameters of those parts; ``expression`` is a whole face or a dict of controls; ``suit`` and ``shoes`` as for ``build``, and
     ``weight`` the leg the person stands on (``hand_pose.standing``), None for both; ``age`` in years sets what the others leave open.
@@ -397,9 +430,13 @@ def portrait(out: str, look: str = "woman", seed: int = 3, traits: dict | None =
         details = features.draw(face_seed, variety, given=traits or {}, sculpt=sculpt)
         wanted = {**people_traits.LOOKS[look], **(traits or {})}
         identity = people_traits.design(model, wanted, seed=seed, variety=variety)
-    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)      # the thighs hide a palm that hangs
     if clothes is not None:
         turns = np.load(clothes)["rotations"]                                # the arms may have been held a little further out for the cloth
+    elif pose == "walk":
+        from .dressing import walk
+        turns = walk.turns(model, identity, seed, shoes, moment)
+    else:
+        turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in views else 0.0, 0.0), weight=weight)
     with_age = years.defaults(age, look, skin_params, seed)
     ordinary = who is None and sculpt is None
     if who is None:

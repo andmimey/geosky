@@ -36,9 +36,9 @@ from statistics import NormalDist
 
 import numpy as np
 
-from ..paramset import P, ParamSet
+from ..paramset import P
 from . import age as years
-from . import features, tape
+from . import features, tape, style
 from . import traits as named
 
 F = np.float32
@@ -80,17 +80,11 @@ WITHIN = {"nose_breadth": 2.75, "nose_protrusion": 2.2, "mouth_width": 4.2, "lip
 _PIGMENT = np.linalg.cholesky(np.array([[1.0, 0.35, 0.30], [0.35, 1.0, 0.45], [0.30, 0.45, 1.0]]))
 #: iris colors in linear RGB from pale to dark: gray blue, blue, green, hazel, brown, dark brown
 _IRIS = np.array([[0.17, 0.20, 0.22], [0.12, 0.15, 0.17], [0.10, 0.13, 0.09], [0.115, 0.095, 0.048], [0.080, 0.045, 0.021], [0.042, 0.021, 0.010]])
-#: cuts for women and men with straight or wavy hair, and with coils. Which of them hair.py knows is asked there.
-#: the shares are guesses: hairdressers' guides say what is asked for, not how often. Names that hair.py does not have yet fall to ``_INSTEAD``
-_CUTS = {"smooth": ({"lob": .22, "layers": .19, "long": .08, "bob": .12, "shag": .06, "pixie": .07, "curls": .06, "ponytail": .11, "bun": .08, "slick": .005, "buzz": .005},
-                    {"textured": .16, "side part": .28, "swept back": .11, "curly top": .09, "edged": .06, "crop": .08, "buzz": .15, "slick": .03, "long": .03, "shag": .02, "ponytail": .02, "bun": .01}),
-         "coils": ({"coily": .86, "buzz": .14}, {"buzz": .45, "coily": .55})}
-_INSTEAD = {"shag": "bob", "curls": "bob", "swept back": "side part", "curly top": "textured", "edged": "coily", "lob": "bob", "layers": "long", "textured": "crop", "side part": "crop", "tousled": "bob", "pixie": "bob", "long": "bob", "ponytail": "bob", "bun": "bob", "slick": "crop", "coily": "buzz", "buzz": "crop"}
 _norm = NormalDist()
 
 
 @dataclass
-class PopulationParams(ParamSet):
+class PopulationParams(style.StyleParams):
     preset: str = P("world", doc=f"A whole mix to start from, or weights of several: {', '.join(PRESETS)}. Every other field given here replaces the preset's.", group="mix")
     sex: str = P(None, doc='"woman", "man", "between", a number from 0 (woman) to 1 (man), or weights: {"woman": 1, "man": 1}. A tendency of the body, with overlap.', group="mix")
     ancestry: str = P(None, doc=f"One name or weights: {', '.join(GROUPS)}; {', '.join(BLENDS)}, which are mixed in most people. "
@@ -104,7 +98,6 @@ class PopulationParams(ParamSet):
     height: float = P(None, 1.40, 2.10, "Height in meters. The rest of the body follows.", "exactly")
     bmi: float = P(None, 16.0, 45.0, "Weight in kilograms by the square of the height in meters.", "exactly")
     skin: float = P(None, doc=f"Melanin from 0 to 1, a name ({', '.join(SKINS)}), weights of names, or parameters of `geosky params skin`.", group="exactly")
-    hair: str = P(None, doc="A cut, weights of cuts, or parameters of `geosky params hair`.", group="exactly")
     eyes: dict = P(None, doc="Parameters of `geosky params eyes`.", group="exactly")
     traits: dict = P(None, doc='Parts of face and body in standard deviations, as in people/traits.py: {"jaw_width": 1}.', group="exactly")
 
@@ -125,6 +118,11 @@ class Who:
     texture: float                                                          # of the hair: 0 straight, 0.3 wavy, 0.55 curly, 1 tightly coiled
     skin: dict = field(default_factory=dict)
     hair: dict = field(default_factory=dict)
+    hair_color: str = ""
+    clothes: str = "none"
+    palette: str = ""
+    colors: dict = field(default_factory=dict)
+    shoes: object = None
     eyes: dict = field(default_factory=dict)
     traits: dict = field(default_factory=dict)                              # only what was asked for
     measures: dict = field(default_factory=dict)                            # the body as drawn, in millimeters (tape.py)
@@ -143,7 +141,8 @@ class Who:
     def settings(self) -> dict:
         """Arguments for ``person.build``."""
         from .eyes import EyeParams
-        return {"details": self.features(), "identity": self.identity, "skin_params": dict(self.skin), "hair": dict(self.hair), "eyes": EyeParams.from_dict(self.eyes), "age": self.age, "look": self.look}
+        return {"suit": style.plain(self.clothes, self.colors), "shoes": self.shoes, "details": self.features(), "identity": self.identity,
+                "skin_params": dict(self.skin), "hair": dict(self.hair), "eyes": EyeParams.from_dict(self.eyes), "age": self.age, "look": self.look}
 
     def to_dict(self) -> dict:
         """What was drawn as plain data, without the identity numbers."""
@@ -481,26 +480,25 @@ def _one(plan, seed: int, k: int) -> Who:
     lost = inside * bald if inside >= 0.5 else 0.0
     plain = years.settings(age, "woman", seed_own)["hair"]
     hair = {name: float(plain[name] + lost * (after[name] - plain[name])) for name in ("recession", "raised", "bald")}
-    hair |= {"gray": float(before["gray"]), "density": float(np.clip(after["density"] * (1 + 0.08 * _near(extra)), 0.4, 1.3)), "pigment": pigment, "seed": seed_own,
-             "red": float(0.75 + 0.2 * luck[5]) if redhead else float(0.18 + 0.25 * luck[5]), "bleach": float((0.05 + 0.22 * luck[6]) * (1 - old)),
+    hair |= style.natural_color(pigment, redhead, before["gray"], age, luck)
+    hair |= {"density": float(np.clip(after["density"] * (1 + 0.08 * _near(extra)), 0.4, 1.3)), "seed": seed_own,
              "recession": float(np.clip(hair["recession"] + 0.12 * _near(extra), 0, 1)), "raised": float(np.clip(hair["raised"] + 2.5 * _near(extra), -5, 28)),
              "brow_dense": float(np.clip(0.72 + 0.23 * inside + 0.08 * _near(extra), 0.45, 1.2)), "brow_full": float(np.clip((0.60 + 0.30 * inside + 0.22 * styling) * (1 + 0.14 * _near(extra)) * (1 + (0.12 if inside > 0.5 else -0.2) * old), 0.5, 1.7)),
              "brow_arch": float(np.clip(0.45 - 0.1 * inside + 0.1 * _near(extra), 0.1, 0.7)), "brow_lower": float(np.clip(-1.0 + 0.4 * _near(extra), -3, 2)),
              "brow_length": float(after["brow_length"] * (0.85 + 0.15 * inside)), "lash_length": float(np.clip(after["lash_length"] * (1.03 - 0.06 * styling) * (1 + 0.05 * _near(extra)), 5, 11)),
              "lash_density": float(after["lash_density"])}
-    hair |= _cut(mix.get("hair"), styling, texture, age, plan["cut"], cutting, hair["bald"])
     defaults = years.defaults(age, "man" if inside >= 0.5 else "woman", given_skin, seed_own)
     aged = defaults["skin"]
     if "brow_balance" in defaults["hair"]:
         hair.setdefault("brow_balance", defaults["hair"]["brow_balance"])
     if "lash_gray" in defaults["hair"]:
         hair["lash_gray"] = defaults["hair"]["lash_gray"]
-    given_hair = mix.get("hair") if isinstance(mix.get("hair"), dict) else {}
     for name, usual, low, high in (("brow_arch", 0.45, 0.0, 0.7), ("brow_lower", -1.0, -3.0, 2.0), ("brow_inner", 0.65, 0.2, 1.5)):       # age moves everybody's own brows
-        if name in defaults["hair"] and name not in given_hair:
+        if name in defaults["hair"]:
             hair[name] = float(np.clip(hair.get(name, usual) + defaults["hair"][name] - usual, low, high))
-    if hair["style"] == "buzz" and "recession" not in (mix.get("hair") if isinstance(mix.get("hair"), dict) else {}):          # nothing hides the line then: rounder in women
-        hair["recession"] *= 0.45 + 0.55 * inside
+    wear = style.draw(seed + k, inside, age, melanin, texture, natural=hair, styling=styling, beard_share=beard,
+                      cut=plan["cut"], rng=cutting, **{key: mix[key] for key in style.PARTS if key in mix})
+    hair = wear.pop("hair")
     shaved = float(np.clip(inside * 1.6 - 0.6, 0, 1) * beard * np.clip(0.18 + 0.5 * luck[7] ** 1.6, 0, 1) * (0.6 + 0.4 * pigment) * (0.35 + 0.65 * styling))
     pale = float(np.clip(1.25 - 3.0 * melanin, 0, 1))
     bare = (0.40 + 0.27 * melanin) * (1 + 0.18 * aged.get("dry_lips", 0.0))    # men's lips stay close to their skin, as in age.defaults: young ones carry more of the color there
@@ -514,7 +512,7 @@ def _one(plan, seed: int, k: int) -> Who:
     eyes.update(mix.get("eyes") or {})
 
     who = Who(seed=seed_own, sex=sex, look="man" if sex >= 0.5 else "woman", ancestry=shares, age=age, build=plan["build"] or _build_word(own_weight), height=height / 1000,
-              weight=float(np.exp(heavy) * (height / 1000) ** 2), styling=styling, texture=texture, skin=skin, hair=hair, eyes=eyes, traits=dict(mix.get("traits") or {}), measures=measures,
+              weight=float(np.exp(heavy) * (height / 1000) ** 2), styling=styling, texture=texture, skin=skin, hair=hair, **wear, eyes=eyes, traits=dict(mix.get("traits") or {}), measures=measures,
               face=np.concatenate([[s - 0.5], (1 - s) * origins, s * origins]), _own=(float(mix.get("variety", 0.7)), int(extra.integers(2 ** 31))))
     who.note = _note(who, bias)
     return who
@@ -524,65 +522,13 @@ def _build_word(z: float) -> str:
     return "slim" if z < -0.8 else "heavy" if z > 0.9 else "average"
 
 
-def _cut(asked, styling: float, texture: float, age: float, u: float, rng, bald: float = 0.0) -> dict:
-    """A haircut and its measures: weights by styling, texture and age, or what is asked for."""
-    from .hair import HairParams
-    there = {f.name: f.metadata for f in fields(HairParams)}
-    styles = there["style"]["choices"]
-    given = dict(asked) if isinstance(asked, dict) else {"style": asked} if asked else {}
-    numbers = rng.random(12)
-    if given and set(given) <= set(styles) and "style" not in given:
-        weights, given = _weights(given, styles, "hair"), {}
-    elif isinstance(given.get("style"), dict):
-        weights = _weights(given.pop("style"), styles, "hair")
-    else:
-        coils, k, weights = float(np.clip((texture - 0.42) / 0.18, 0, 1)), years.loose(age), {}
-        for kind, much in (("smooth", 1 - coils), ("coils", coils)):
-            for table, share in zip(_CUTS[kind], (1 - styling, styling)):
-                for style, w in table.items():
-                    w *= {"edged": 10 * max(texture - .36, 0), "curls": 4 * texture, "curly top": 4 * texture, "swept back": 1.2 - texture, "long": 1 - 0.75 * k, "layers": 1 - 0.7 * k, "lob": 1 + 0.6 * k, "textured": 1 - 0.6 * k, "side part": 1 + 0.8 * k, "ponytail": 1 - 0.6 * k, "crop": 1 + (1 - styling) * 0.5 * k, "bob": 1 + 0.8 * k, "pixie": 1 + 2 * k, "bun": 1 + 0.3 * k}.get(style, 1.0)
-                    if bald > 0.3 and style not in ("crop", "buzz", "coily", "edged"):       # combed or falling hair around a bald crown looks odd
-                        style = "crop"
-                    while style not in styles:
-                        style = _INSTEAD.get(style, "crop")
-                    weights[style] = weights.get(style, 0.0) + much * share * w
-    names, p = list(weights), np.cumsum(list(weights.values()))
-    style = given.get("style") or names[min(int(np.searchsorted(p, u * p[-1])), len(names) - 1)]
-    a, b, c, d, e, f, g, h = numbers[:8]
-    out = {"style": style, "wave": 0.15 + 2.9 * min(texture, 0.75) * (0.7 + 0.6 * a), "volume": 0.55 + 0.35 * b + 0.8 * min(texture, 0.6)}
-    if style in ("textured", "side part", "swept back", "curly top"):
-        out |= {"length": 24 + 12 * a, "shaved": float(np.clip(1.6 * b - 0.9, 0, 1)), "sweep": float(1 if c < 0.6 else -1) * (0.5 + 0.5 * d), "tufts": 0.3 + 0.3 * f}
-        if style == "side part":
-            out |= {"part": (1 if c < 0.6 else -1) * (24 + 14 * d)}
-    elif style in ("crop", "slick"):
-        out |= {"length": 14 + 34 * a if styling > 0.5 else 24 + 32 * a, "sides": 0.18 + 0.42 * b, "sweep": float(1 if c < 0.6 else -1) * (0.4 + 0.6 * d), "fringe": float(np.clip(1.5 * e - 0.5, 0, 1)),
-                "tufts": 0.25 + 0.4 * f, "nape": 0.08 + 0.2 * g}
-    elif style == "edged":
-        out |= {"coil": 1.5 + .8 * b, "afro": 30 + 22 * a, "shaved": float(np.clip(1.6 * c - .5, 0, 1))}
-    elif style in ("buzz", "coily"):
-        coil = float(np.interp(texture, [0.42, 0.65, 0.9, 1.0], [7, 4.2, 2.7, 2.2]))
-        long = (16 + 22 * a) if styling > 0.5 else (24 + 34 * a)
-        out |= {"clip": 3 + 8 * a, "coil": coil, "afro": min(long, 9 * (1.55 * coil + 0.8))}       # hair.py draws some ten turns; longer ones stretch to spikes
-    else:
-        side = 1 if c < 0.6 else -1
-        if style == "pixie":
-            out["fringe"] = 0.4 + 0.35 * e
-        out |= {"part": side * (3 + 27 * d), "fall": 24 * a if style == "pixie" else -22 + 55 * a, "layers": 0.5 + 1.3 * e, "bend": 0.4 + 1.0 * f, "long": 90 + 230 * a, "tie": 0.15 + 0.7 * g}
-    out["sideburn"] = 0.6 + 0.6 * h
-    if texture > 0.55 and not {"coily", "buzz"} & set(styles):                # no cut can draw coils: clipped close, where nobody sees them missing
-        out |= {"style": given.get("style", "crop"), "length": 5 + 2 * a, "sides": 0.85, "nape": 0.7, "tufts": 0.0, "fringe": 1.0}
-    return {k: v if isinstance(v, str) else float(v) for k, v in out.items() if k in there} | given
-
-
 def _note(who: Who, bias: float = 1.0) -> str:
     """What was drawn, in plain words."""
     sex = "woman" if who.sex < 0.3 else "man" if who.sex > 0.7 else "person between woman and man"
     parts = [f"{GROUPS[g]['label']}{f' {v:.0%}' if len(who.ancestry) > 1 else ''}" for g, v in who.ancestry.items()]        # tendencies, not a finding
     parts = ["nowhere in particular (bias 0)"] if bias < 0.05 else parts
     tone = next(w for top, w in ((.12, "very light"), (.24, "light"), (.36, "olive"), (.55, "brown"), (.75, "dark brown"), (2, "very dark")) if who.skin["melanin"] < top)
-    p, gray = who.hair.get("pigment", .7), who.hair.get("gray", 0)
-    color = "white" if gray > .85 else "gray" if gray > .5 else ("red" if who.hair.get("red", 0) > .7 else "blond" if p < .36 else "light brown" if p < .5 else "brown" if p < .64 else "dark brown" if p < .8 else "black")
-    color += " hair going gray" if .12 < gray <= .5 else " hair"
+    color = who.hair_color + (" hair going gray" if .12 < who.hair["gray"] < .45 and not who.hair.get("dye") else " hair")
     texture = "straight" if who.texture < .16 else "wavy" if who.texture < .42 else "curly" if who.texture < .7 else "tightly coiled"
     r, g, b = who.eyes["iris"]
     eyes = "blue" if b > r else "green" if g > r else "hazel" if r > .095 else "brown" if r > .058 else "dark brown"
@@ -733,11 +679,15 @@ def identity_of(model, who: Who) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- drawing
-def draw_group(model, mix=None, count: int = 10, seed: int = 0, chance: bool = False) -> list:
+def draw_group(model, mix=None, count: int = 10, seed: int = 0, chance: bool = False, *, ages=None) -> list:
     """``count`` people from a mix. Shares come out as asked, to the person, and ages and haircuts are spread evenly; ``chance`` draws everyone by
     themselves instead, as a crowd met at random. ``model`` may be None: then ``identity`` stays empty until ``identity_of``."""
     asked = read(mix)
-    people = [_one(plan, seed, k) for k, plan in enumerate(_plan(asked, int(count), seed, chance))]
+    plans = _plan(asked, int(count), seed, chance or count == 1)
+    if ages is not None:                                     # a scene can give each person an exact age
+        for plan, age in zip(plans, ages, strict=True):
+            plan["mix"] = dict(plan["mix"], age=years._check(age))
+    people = [_one(plan, seed, k) for k, plan in enumerate(plans)]
     if model is not None:
         for who in people:
             who.identity = identity_of(model, who)

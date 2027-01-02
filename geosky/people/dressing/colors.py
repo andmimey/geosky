@@ -5,7 +5,11 @@ from random import Random
 from geosky.paramset import P, ParamSet
 
 # Linear RGB. Stripe is the ground of a pinstriped shirt.
-DYES = dict(black=(.014, .015, .018), charcoal=(.044, .048, .055), gray=(.17, .18, .20), navy=(.019, .035, .070),
+DYES = dict(maroon=(.17, .018, .036), heather=(.41, .40, .39),
+            khaki=(.385, .311, .182), army=(.095, .106, .052),
+            indigo=(.022, .048, .101), washed_black=(.043, .042, .041), tobacco=(.44, .188, .046),
+            ecru=(.76, .69, .56), washed_blue=(.44, .60, .73), pale_pink=(.82, .64, .63),
+            black=(.014, .015, .018), charcoal=(.044, .048, .055), gray=(.18, .177, .17), navy=(.019, .035, .070),
             brown=(.064, .034, .022), tan=(.30, .128, .045), camel=(.39, .245, .122), white=(.80, .785, .75),
             blue=(.49, .64, .78), pink=(.79, .57, .57), lilac=(.62, .54, .73), pearl=(.58, .60, .62),
             stripe=(.72, .77, .80), denim=(.052, .093, .15), stone=(.46, .407, .33), sand=(.63, .54, .395),
@@ -25,6 +29,9 @@ PALETTES = {
         (3, "brown", "brown", "blue", "brown", "white"),
         (3, "black", "black", "white", "black", "black")],
     "formal": [
+        (4, "ecru", "charcoal", "ecru", "brown", "white"),
+        (4, "washed_blue", "gray", "washed_blue", "brown", "gray"),
+        (3, "pale_pink", "navy", "pale_pink", "brown", "white"),
         (5, "white", "charcoal", "white", "black", "white"),
         (5, "blue", "navy", "blue", "brown", "white"),
         (3, "gray", "black", "pearl", "black", "gray"),
@@ -33,6 +40,9 @@ PALETTES = {
         (3, "camel", "camel", "white", "brown", "white"),
         (2, "sky", "camel", "blue", "tan", "gray")],
     "everyday": [
+        (6, "indigo", "indigo", "ecru", "brown", "white"),
+        (4, "washed_black", "washed_black", "white", "black", "black"),
+        (4, "ecru", "ecru", "navy", "brown", "white"),
         (5, "denim", "denim", "white", "tan", "white"),
         (4, "sage", "charcoal", "sage", "black", "gray"),
         (4, "stone", "stone", "navy", "brown", "white"),
@@ -42,6 +52,9 @@ PALETTES = {
         (2, "slate", "charcoal", "gray", "black", "black"),
         (2, "teal", "black", "teal", "black", "white")],
     "streetwear": [
+        (6, "olive", "army", "ecru", "brown", "white"),
+        (5, "khaki", "khaki", "white", "brown", "white"),
+        (5, "navy", "navy", "gray", "black", "gray"),
         (4, "sand", "olive", "sand", "tan", "white"),
         (4, "black", "black", "charcoal", "black", "black"),
         (4, "forest", "stone", "forest", "brown", "white"),
@@ -51,6 +64,8 @@ PALETTES = {
         (2, "rust", "black", "rust", "black", "black"),
         (2, "moss", "olive", "sage", "brown", "gray")],
     "athletic": [
+        (5, "white_navy", "navy", "white", "black", "white"),
+        (5, "gray_maroon", "maroon", "heather", "brown", "white"),
         (4, "teal", "navy", "teal", "black", "white"),
         (4, "gray", "black", "gray", "black", "black"),
         (3, "white", "cobalt", "white", "black", "gray"),
@@ -68,6 +83,7 @@ class Colors(ParamSet):
     top: tuple = P(None, doc="Shirt, tee or tank. A dye name or linear RGB.")
     jacket: tuple = P(None, doc="Coat. Defaults to the trousers.")
     shoes: tuple = P(None, doc="Upper. A dye name or linear RGB.")
+    folds: float = P(1., 0., 2., doc="Small folds in the finished cloth. Zero keeps the drape alone.")
 
 
 def dye(value):
@@ -99,6 +115,19 @@ def choose(outfit, seed, colors=None, model="sneaker"):
         rgb = dye(value)
         return dict(color=rgb, line=tuple(x * .88 for x in rgb), stripe=value == "stripe")
     cloth = {bottom: fabric(legs), top: fabric(upper)}
+    if outfit == "athletic":
+        cloth[top]["binding"] = dye(legs) if dye(legs) != dye(upper) else DYES["white"]
+        cloth[bottom]["binding"] = dye(upper) if max(dye(upper)) > .3 else DYES["white"]
+    if outfit == "everyday":
+        cloth[bottom]["line"] = DYES["tobacco"]
+    if outfit == "suit":
+        cloth[bottom]["weave"] = Random(f"weave/{seed}").choice(["plain", "herringbone", "nailhead"])
+        cloth[top]["tie"] = Random(f"tie/{seed}").random() < .45
     if outfit == "suit" and pick.jacket is not None:
         cloth["jacket"] = fabric(pick.jacket)
-    return cloth, dye(pick.shoes if pick.shoes is not None else leather if model == "leather" else sneaker)
+    upper = dye(pick.shoes if pick.shoes is not None else leather if model == "leather" else sneaker)
+    if outfit in ("formal", "suit") and Random(f"belt/{seed}").random() < .5:
+        cloth[bottom]["belt"] = upper
+    if pick.folds != 1.:
+        cloth[bottom]["folds"] = pick.folds
+    return cloth, upper

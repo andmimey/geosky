@@ -297,8 +297,9 @@ class Motion:
             toward("squint", SMILE["squint"] * s, env(0.13, 1.25, 0.6))          # the eyes join last and leave first
             toward("wide_eyes", SMILE["wide_eyes"] * s, env(0.13, 1.25, 0.6))
             toward("dimple", SMILE["dimple"] * s, env(0.10, 1.2))
-            toward("brow_outer_up_left", 0.10 * s, env(0.0, 0.8, 0.3))
-            toward("brow_outer_up_right", 0.07 * s, env(0.03, 0.8, 0.3))
+            if not laugh:
+                toward("brow_outer_up_left", 0.10 * s, env(0.0, 0.8, 0.3))
+                toward("brow_outer_up_right", 0.07 * s, env(0.03, 0.8, 0.3))
             if one["kind"] == "smile":
                 pitch, roll = pitch + 1.2 * s * env(0.1, 1.6), roll + 3.0 * s * np.sign(one["tilt"] or 1) * env(0.15, 2.0)
                 continue
@@ -321,12 +322,12 @@ class Motion:
             if laugh:
                 breath = breath * (1 - held) + held * 0.4 + 2.2 * s * volume / full + 0.7 * s * ease((t - one["first"] - 0.05) / 0.45) * (1 - ease((t - one["first"] - 0.6) / 1.2))
                 open_ = begun * (1 - ease((t - one["end"] + 0.15) / 0.65))
-                toward("cheek_raise", LAUGH["cheek_raise"] * min(1, 1.15 * s), going * (0.90 + 0.10 * beats))
+                toward("cheek_raise", LAUGH["cheek_raise"] * min(1, 1.15 * s), going)
                 for side, sign in (("left", 1), ("right", -1)):
                     toward("smile_" + side, LAUGH["smile"], s * going * (1 + sign * one["tilt"]))
-                toward("squint", LAUGH["squint"], s * eyes * (0.80 + 0.30 * beats))
-                toward("wide_eyes", LAUGH["wide_eyes"], s * eyes * (0.80 + 0.30 * beats))
-                toward("upper_lip_up", LAUGH["upper_lip_up"], s ** 0.7 * open_ * (0.75 + 0.25 * fades) * (0.92 + 0.08 * beats))
+                toward("squint", LAUGH["squint"], s * eyes)
+                toward("wide_eyes", LAUGH["wide_eyes"], s * eyes)
+                toward("upper_lip_up", LAUGH["upper_lip_up"], s ** 0.7 * open_ * (0.75 + 0.25 * fades))
                 # between two pushes the teeth nearly meet: a jaw that hangs there leaves a dark slot under the lip
                 # The jaw starts opening before the first puff of breath. Keep the later beats quick.
                 start, length, force = one["bouts"][0][0]

@@ -29,7 +29,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulder", "center": [6, -4]}],
       "people": [                          # a person, and a group; see geosky/people/cast.py
-        {"look": "woman", "pose": "walk", "position": [3, -6], "look_at": "main"},
+        {"look": "woman", "pose": "walk", "clothes": "everyday", "position": [3, -6], "look_at": "main"},
         {"count": 12, "area": {"center": [20, 30], "radius": 15}}
       ],
       "clouds": {"preset": "fair_weather"},
@@ -267,7 +267,20 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     if spec.get("people"):
         from .people import cast                     # needs no body file; the body is read when the scene is built
-        out["people"] = cast.entries(spec["people"], notes)
+        out["people"] = cast.entries(as_list(spec["people"]), notes)
+        for entry in out["people"]:
+            outfit = entry.get("clothes")
+            if not outfit or outfit == "none" or "count" in entry:
+                continue
+            if entry.get("pose") == "walk" and outfit == "suit":
+                from .people.dressing.wardrobe import NO_JACKET
+                raise ValueError(NO_JACKET)
+            if entry.get("pose", "stand") in ("stand", "walk"):
+                entry.setdefault("detail", "full")
+        from .people.dressing.sew import Sewing
+        sewing = Sewing.from_dict(spec.get("sewing") or {})
+        out["sewing"] = sewing.to_dict()
+        notes.extend(sewing.notes)
     else:
         out["people"] = []
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
