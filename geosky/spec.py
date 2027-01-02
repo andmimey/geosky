@@ -9,6 +9,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
                                            # Or a time of year from 0 to 1 (0.3 late April, 0.85 early November)
       "environment": "meadow",             # fills in terrain, sky and grass where the spec has none (geosky/environments.py)
       "sky": {"sun_elevation": 35, "sun_azimuth": 140},
+      "air": "haze",                       # haze, mist or fog that the scene really stands in (geosky/sky/air.py)
       "terrain": {"preset": "meadow"},     # or false for a flat plane
       "island": {"preset": "meadow"},      # instead of terrain: a floating island of soil and rock
       "trees": [
@@ -67,7 +68,7 @@ SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 DEFAULT_LOOK = "natural"
 
 PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
-         "render", "look", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
+         "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
 
 
 def load(path: str) -> dict:
@@ -246,6 +247,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
         notes.append(f"litter needs a time of year: season {season!r} taken as {SEASON_TIMES[season]}")
         season = out["season"] = SEASON_TIMES[season]
     out["grass"] = part(spec.get("grass"))
+    air = spec.get("air")
+    out["air"] = None if air in (None, False) else ({"preset": air} if isinstance(air, str) else ({} if air is True else dict(air)))
+    if out["air"] is not None:
+        from .sky import air as air_part
+        air_part.resolve(out["air"])                  # a wrong name stops here
     out["clouds"] = [part(c) for c in as_list(spec.get("clouds"))]
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     if spec.get("people"):

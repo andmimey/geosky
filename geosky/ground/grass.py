@@ -77,6 +77,8 @@ class GrassParams(ParamSet):
     clumpiness: float = P(0.4, 0.0, 1.0, "How unevenly the grass stands: thick clumps next to thin spots, with height following. 0.1 for a lawn, 0.5 for a meadow, 0.9 for rough ground.", "patchiness")
     sparse: bool = P(False, doc="For ground with wide gaps between the plants, as in a desert: the distance is sown as thinly as the foreground. Without it distant grass always closes to a turf, which is right from about 30 tufts per square meter up.", group="patchiness")
     clump_size: float = P(0.9, 0.1, 20.0, "Size of those clumps in meters.", "patchiness")
+    field_patches: float = P(0.35, 0.0, 1.0, "How much the field differs from one stretch to the next, over tens of meters: greener, taller and thicker here, yellower, shorter and thinner there, as soil and water differ across any real field. 0 is one even carpet to the horizon, which gives a made picture away at once; 0.35 an ordinary meadow; 0.7 rough pasture or a field in a dry year.", "patchiness")
+    field_patch_size: float = P(28.0, 4.0, 300.0, "Size of those stretches in meters. Seen from eye height they lie in the picture as long flat bands.", "patchiness")
     bare: float = P(0.0, 0.0, 0.9, "Share of the ground left bare in ragged spots. 0.02 to 0.08 for a worn lawn, 0.2 for dry, poor soil.", "patchiness")
 
     # ---------------------------------------------------------------------- color
@@ -696,9 +698,20 @@ def _survey(place: dict, params: GrassParams, ground, bounds, z_low: float, z_hi
     return cells, viewpoint, facts
 
 
+def field_shift(seed: int) -> float:
+    """Where in the endless pattern of stretches this field lies."""
+    return 40.0 + (seed * 3.77) % 500.0
+
+
+def field_of(params: GrassParams, seed: int):
+    """(amount, size, shift) of the field's stretches for the shaders, or None for an even field."""
+    amount = params.field_patches * (1.0 - 0.7 * params.mown)
+    return (amount, params.field_patch_size, field_shift(seed)) if amount > 0 else None
+
+
 def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: int, viewpoint: Viewpoint | None) -> dict:
     """Socket values of one scatter node."""
-    from .grass_nodes import noise_threshold
+    from .grass_nodes import FIELD_THINS, noise_threshold
     p = params
     focus = viewpoint.focus if viewpoint else (0.0, 0.0)
     bearing = lambda deg: (math.sin(math.radians(deg)), math.cos(math.radians(deg)), 0.0)
@@ -709,7 +722,8 @@ def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: in
     start = layer["start"] or 0.0
     last = viewpoint is not None and end >= viewpoint.limit * 0.999
     return {
-        "Level": layer["level"], "Density": layer["density"] * (1 + p.clumpiness * layer["clumped"]) / share,
+        "Level": layer["level"], "Density": layer["density"] * (1 + p.clumpiness * layer["clumped"]) / share
+                                            * (1.0 if layer["name"] == "thatch" else 1.0 + FIELD_THINS * p.field_patches * (1.0 - 0.7 * p.mown)),
         "Seed": (seed * 1009 + index * 101) % 2_000_000, "Focus": (focus[0], focus[1], 0.0),
         "Start": start, "Start Fade": 0.22 * start, "End": end, "End Fade": 1e-3 if last else 0.22 * end,
         "Clumping": p.clumpiness if layer["clumped"] else 0.0, "Clump Size": p.clump_size, "Clump Shift": shift,
@@ -717,6 +731,7 @@ def _sockets(params: GrassParams, place: dict, layer: dict, index: int, seed: in
         "Bare Threshold": -1.0 if p.bare <= 0 or layer["name"] == "thatch" else noise_threshold(1.0 - p.bare),
         "Footprint": layer["footprint"], "Width Min": low, "Width Max": high, "Height Min": low if p.mown < 0.5 else 0.94, "Height Max": high if p.mown < 0.5 else 1.06,
         "Height Patches": 0.0 if layer["name"] == "thatch" else 0.45 * p.clumpiness * (1.0 - 0.6 * p.mown),
+        "Field": 0.0 if layer["name"] == "thatch" else p.field_patches * (1.0 - 0.7 * p.mown), "Field Size": p.field_patch_size, "Field Shift": field_shift(seed),
         "Normal Align": p.normal_align, "Max Slope": math.radians(p.max_slope),
         "Lean Random": 0.10 if p.mown > 0 else 0.20,
         "Stripe Width": p.mow_stripe_width, "Stripe Heading": bearing(p.mow_direction), "Stripe Lean": p.mow_lean,
@@ -856,7 +871,8 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
 
     # Models, node tree and materials.
     p = params
-    blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss, p.gust_sheen, p.natural_leaf_light)
+    blade = grass_materials.blade_material(f"{name}_blade", p.hue_shift, p.dryness, p.lightness, p.color_variation, p.translucency, p.gloss, p.gust_sheen, p.natural_leaf_light,
+                                           field=field_of(p, seed))
     paint = grass_materials.paint_material(f"{name}_plants", p.gust_sheen, p.natural_leaf_light)
     helper = _zone_object(f"{name}_zones", _clear_lens(zones, place, params, viewpoint))
     no_flowers = _zone_object(f"{name}_flower_zones", _clear_lens(zone_table(place, flowers=True), place, params, viewpoint))
@@ -909,7 +925,10 @@ def build(spec: dict, seed: int = 0, collection=None) -> dict:
         canopy = None
         if viewpoint:
             canopy = field_color(p)
-        soil = grass_materials.soil_material(f"{name}_soil", p.soil_color, p.thatch, 0.7 * (1 - p.dryness), canopy, *((viewpoint.focus[:2], viewpoint.limit) if viewpoint else ()))
+        wither = grass_materials.field_withers(p.dryness)
+        stretches = [field_color(replace(p, dryness=float(np.clip(p.dryness + sign * wither, 0.0, 1.0)))) for sign in (1.0, -1.0)] if viewpoint else None
+        soil = grass_materials.soil_material(f"{name}_soil", p.soil_color, p.thatch, 0.7 * (1 - p.dryness), canopy, *((viewpoint.focus[:2], viewpoint.limit) if viewpoint else ()),
+                                             field=field_of(p, seed), canopy_range=stretches)
         ground.data.materials.clear()
         ground.data.materials.append(soil)
     linked = time.perf_counter()

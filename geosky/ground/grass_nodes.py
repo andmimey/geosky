@@ -25,6 +25,17 @@ from .grass_wind import TABLE_STEP
 # Mean and spread of the two-octave noise used for patchiness, measured once, so that a wanted
 # share of the ground can be turned into a noise threshold.
 NOISE_MEAN, NOISE_SPREAD = 0.5, 0.10
+# In a stretch of the field that is as poor as it gets, with field_patches at 1: the share of plants missing, and how much shorter they are.
+FIELD_THINS, FIELD_GROWS = 0.45, 0.30
+
+
+def field_pattern(net, position, size, shift):
+    """-1 to 1: the stretches of a field, tens of meters across, where soil and water differ. Poor below zero, lush above.
+    The scatter and the shaders ask with the same numbers and get the same answer, so that a stretch is at once taller,
+    thicker and greener, or shorter, thinner and more withered."""
+    lifted = net.vec("ADD", net.vec("MULTIPLY", position, (1, 1, 0)), net.join(0.0, 0.0, shift))
+    value = net.noise(lifted, net.div(1.0, size), 3.0, 0.55)
+    return net.smooth(value, NOISE_MEAN - 1.7 * NOISE_SPREAD, NOISE_MEAN + 1.7 * NOISE_SPREAD, -1.0, 1.0)
 
 
 def noise_threshold(share: float) -> float:
@@ -153,6 +164,9 @@ SCATTER_SOCKETS = [
     ("Height Min", "NodeSocketFloat", 0.8, "Smallest vertical scale"),
     ("Height Max", "NodeSocketFloat", 1.2, "Largest vertical scale"),
     ("Height Patches", "NodeSocketFloat", 0.0, "How much height follows the clump pattern"),
+    ("Field", "NodeSocketFloat", 0.0, "How much height and density follow the stretches of the field"),
+    ("Field Size", "NodeSocketFloat", 28.0, "Size of those stretches in meters"),
+    ("Field Shift", "NodeSocketFloat", 0.0, "Offset of the pattern of stretches"),
     ("Normal Align", "NodeSocketFloat", 0.15, "0 grows straight up, 1 along the ground normal"),
     ("Max Slope", "NodeSocketFloat", 0.9, "Steepest ground that carries grass, radians"),
     ("Lean Random", "NodeSocketFloat", 0.1, "Largest random lean"),
@@ -220,6 +234,8 @@ def scatter_group(name: str, swings: dict | None = None):
     clump = pattern(g["Clump Size"], g["Clump Shift"])
     points = net.store(points, "tmp_clump", clump)
     clump = net.named("tmp_clump")
+    points = net.store(points, "tmp_field", field_pattern(net, pos, g["Field Size"], g["Field Shift"]))
+    stretch = net.mul(g["Field"], net.named("tmp_field"))
 
     # Chance that a point survives: level blend, clumps, own drifts, bare spots and zones.
     distance = net.length(net.vec("SUBTRACT", flat, g["Focus"]))
@@ -231,8 +247,9 @@ def scatter_group(name: str, swings: dict | None = None):
     drift = net.smooth(own, net.sub(g["Drift Threshold"], 0.05), net.add(g["Drift Threshold"], 0.05))
     bare_noise = net.noise(net.vec("ADD", flat, net.join(17.3, 5.1, net.mul(g["Clump Shift"], 3.0))), net.div(1.4, g["Clump Size"]), 2.0, 0.6)
     bare = net.smooth(bare_noise, net.sub(g["Bare Threshold"], 0.035), net.add(g["Bare Threshold"], 0.035))
+    thick = net.div(net.add(1.0, net.mul(FIELD_THINS, stretch)), net.add(1.0, net.mul(FIELD_THINS, g["Field"])))
     chance = begin
-    for factor in (end, clumped, drift, bare, zone):
+    for factor in (end, clumped, drift, bare, zone, thick):
         chance = net.mul(chance, factor)
     points = net.delete(points, net.compare("GREATER_EQUAL", net.random(0.0, 1.0, 11), chance))
 
@@ -436,6 +453,7 @@ def _matrix(net: Net, g, flat, zone, clump, heading_to=None):
     wide = net.random(g["Width Min"], g["Width Max"], 17)
     mirror = net.sub(net.mul(net.math("GREATER_THAN", net.random(0.0, 1.0, 18), 0.5), 2.0), 1.0)
     patches = net.mul(g["Height Patches"], net.smooth(clump, NOISE_MEAN - 1.8 * NOISE_SPREAD, NOISE_MEAN + 1.8 * NOISE_SPREAD, -1.0, 1.0))
+    patches = net.add(patches, net.mul(FIELD_GROWS, stretch))
     tall = net.mul(net.mul(net.random(g["Height Min"], g["Height Max"], 19), net.add(1.0, patches)), net.lerp(0.35, 1.0, zone))
     if heading_to is None:
         angle, scale = net.random(0.0, 6.28318, 20), net.join(net.mul(wide, mirror), wide, tall)

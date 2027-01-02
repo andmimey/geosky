@@ -148,10 +148,23 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     scene.reset()
     sky_spec = dict(spec["sky"])
     high_clouds, high_shift = sky_spec.pop("high_clouds", 0.0), sky_spec.pop("high_clouds_shift", 0.0)
+    sun_disc = bool(sky_spec.pop("sun_disc", False))
     sky = scene.set_sky(**sky_spec)
     if high_clouds:
         from .ground import terrain_air
         terrain_air.high_clouds(float(high_clouds), float(high_shift), seed=seed)
+    if sun_disc:
+        from .sky import air
+        if not air.sun_disc():
+            report["notes"].append("sky.sun_disc: this sky has no disc to show")
+    if spec["air"] is not None:
+        # Real air hazes everything by itself: the haze painted into the land and the clouds would count the distance twice.
+        if isinstance(spec["terrain"], dict):
+            if spec["terrain"].get("visibility") is not None:
+                report["notes"].append("air and terrain.visibility are both set: the distance is hazed twice; leave terrain.visibility out")
+            else:
+                spec = {**spec, "terrain": {**spec["terrain"], "visibility": None}}
+        spec = {**spec, "clouds": [{"visibility": 0.0, **c} if isinstance(c, dict) else c for c in spec["clouds"]]}
     report["parts"]["sky"] = scene.sky_info()
     subjects: list = []
     sampler = None
@@ -389,6 +402,14 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         x, y = float(hi.x) + 1.0, float(lo.y) - 1.0
         z = float(height_at(x, y)) if height_at else 0.0
         scene.add_scale_rod(location=(x, y, z))
+
+    # ---- air: haze, mist or fog as a medium that everything stands in
+    if spec["air"] is not None:
+        from .sky import air
+        with timed("air"):
+            report["parts"]["air"] = air.build(spec["air"], base=float(height_at(0.0, 0.0)) if height_at else 0.0,
+                                               collection=scene.collection("air"))
+        report["notes"] += [f"air: {n}" for n in report["parts"]["air"].pop("notes")]
 
     # ---- haze: what stands on hazy land fades into the distance with it
     if spec["terrain"] is not None:

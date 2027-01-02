@@ -7,7 +7,7 @@ import numpy as np
 
 from .. import leaf_optics
 from .grass_colors import BLUISH, BROWN, FRESH, ROOT, STRAW, YELLOWISH, shift_green
-from .grass_nodes import NOISE_MEAN, NOISE_SPREAD, Net
+from .grass_nodes import NOISE_MEAN, NOISE_SPREAD, Net, field_pattern
 
 def _surface(net: Net, color, translucent, roughness, specular, normal=None):
     """Plant tissue: matte reflection with a waxy gloss, plus light that passes through."""
@@ -42,11 +42,15 @@ def _sheen(net: Net, color, amount: float):
 
 
 def blade_material(name: str, hue: float, dryness: float, lightness: float, variation: float, translucency: float, gloss: float, sheen: float = 0.0,
-                   natural_leaf_light: bool = False):
+                   natural_leaf_light: bool = False, field=None):
     """Blade shader: pale root, green middle, yellower tip, withered parts in straw and brown.
 
-    With ``natural_leaf_light`` the living part sends back and lets through as much light as real leaves do."""
+    With ``natural_leaf_light`` the living part sends back and lets through as much light as real leaves do.
+    ``field`` is (amount, size in meters, shift): stretches of the field that are greener, or yellower and more withered."""
     mat, net, out = _new(name)
+    stretch = 0.0
+    if field and field[0] > 0:
+        stretch = net.mul(field[0], field_pattern(net, net.node("ShaderNodeNewGeometry").outputs["Position"], field[1], field[2]))
     along, across, rand = net.split(net.attribute("blade")["Vector"])[:3]
     withered = net.attribute("dry")["Factor"]
     tint, patch, plant_dry = (_plant(net, name) for name in ("plant_tint", "plant_patch", "plant_dry"))
@@ -56,6 +60,7 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
     area = net.smooth(patch, NOISE_MEAN - 1.6 * NOISE_SPREAD, NOISE_MEAN + 1.6 * NOISE_SPREAD)
     blend = net.add(net.mul(area, 0.40), net.add(net.mul(tint, 0.30), net.mul(rand, 0.30)))
     spread = net.add(0.5, net.mul(net.sub(blend, 0.5), 2.2 * variation))
+    spread = net.sub(spread, net.mul(stretch, 0.30))             # a lush stretch is bluer green, a poor one yellower
     green = net.color(tone(BLUISH), tone(FRESH), net.smooth(spread, 0.0, 0.5))
     green = net.color(green, tone(YELLOWISH), net.smooth(spread, 0.5, 1.05))
     flicker = net.math("FRACT", net.mul(rand, 7.31))
@@ -68,6 +73,7 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
 
     # A blade also withers when its own number falls inside the plant's share of dead blades.
     chance = net.math("FRACT", net.mul(rand, 3.77))
+    plant_dry = net.math("SUBTRACT", plant_dry, net.mul(stretch, field_withers(dryness)), clamp=True)
     lost = net.math("LESS_THAN", chance, plant_dry)
     dead = net.math("MAXIMUM", withered, lost)
     straw = net.color(tuple(STRAW), tuple(BROWN), net.smooth(net.math("FRACT", net.mul(rand, 13.7)), 0.35, 1.0))
@@ -83,6 +89,12 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
         surface = net.node("ShaderNodeMixShader", {0: dead, 1: living, 2: surface}).outputs[0]
     net.plug(surface, out.inputs["Surface"])
     return mat
+
+
+def field_withers(dryness: float) -> float:
+    """How much larger the share of withered blades is in the poorest stretch of a field, and smaller in the lushest,
+    with field_patches at 1. Green fields differ a little, half-dry ones a lot, and straw is straw everywhere."""
+    return 0.12 + 0.9 * dryness * (1.0 - dryness)
 
 
 def paint_material(name: str, sheen: float = 0.0, natural_leaf_light: bool = False):
@@ -112,7 +124,7 @@ def paint_material(name: str, sheen: float = 0.0, natural_leaf_light: bool = Fal
     return mat
 
 
-def soil_material(name: str, soil, cover, moss: float, canopy=None, focus=(0.0, 0.0), canopy_start: float = 0.0):
+def soil_material(name: str, soil, cover, moss: float, canopy=None, focus=(0.0, 0.0), canopy_start: float = 0.0, field=None, canopy_range=None):
     """Ground between the plants: crumbly soil, matted dead grass and a little moss.
 
     ``soil`` is the bare earth color (paths and trunks), ``cover`` how much thatch lies on it.
@@ -147,6 +159,12 @@ def soil_material(name: str, soil, cover, moss: float, canopy=None, focus=(0.0, 
         flat = net.vec("MULTIPLY", net.vec("SUBTRACT", where, (*focus, 0.0)), (1, 1, 0))
         far = net.smooth(net.length(flat), canopy_start * 0.75, canopy_start * 1.05)
         mottled = net.color(tuple(np.asarray(canopy) * 0.8), tuple(np.asarray(canopy) * 1.2), net.noise(where, 0.05, 6.0, 0.6))
+        if field and field[0] > 0 and canopy_range is not None:
+            # Past the last blade the field keeps its stretches: the same pattern, in the mean colors of poor and lush grass.
+            stretch = net.mul(field[0], field_pattern(net, where, field[1], field[2]))
+            poor, lush = (net.color(tuple(np.asarray(c) * 0.8), tuple(np.asarray(c) * 1.2), net.noise(where, 0.05, 6.0, 0.6)) for c in canopy_range)
+            mottled = net.color(mottled, poor, net.math("MULTIPLY", stretch, -1.0, clamp=True))
+            mottled = net.color(mottled, lush, net.math("MULTIPLY", stretch, 1.0, clamp=True))
         color = net.color(color, mottled, far)
     height = net.add(net.mul(crumbs, 0.7), net.add(net.mul(grain, 0.25), net.mul(fibers, net.mul(mat_share, 0.35))))
     bump = net.node("ShaderNodeBump", {"Height": height, "Strength": 0.7, "Distance": 0.012}).outputs[0]

@@ -16,6 +16,44 @@ you look at the pictures and the report and change the spec. This file is the wo
 `draft` is half size and 24 samples, for shape and layout. `preview` (the default) is full size
 and 64 samples. `final` is 256 samples.
 
+## What makes it look real
+
+A scene can be correct in every part and still look computed. What gives it away is nearly always on this list, and
+nearly always in this order. Go down it before you touch anything else; the first lines do ten times what the last do.
+
+| # | What gives it away | What to do |
+| --- | --- | --- |
+| 1 | Plants with no history: every tree of one age, whole, healthy and evenly rounded | Mix ages (`age_range` from saplings to old), mix two or three species, give the main tree a real age (an oak of 170 is an individual, one of 45 is a lollipop) and its own `seed`. See "Old trees". |
+| 2 | Plants spread evenly | Stand them in groups with gaps: several small scatters, not one large one; a hedge or a wood's edge as a line; the single tree apart from it. |
+| 3 | Ground that is one thing to the horizon | `field_patches` on the grass, flowers in drifts (`flower_patchiness`), `bare` spots, `litter` under trees, `rocks`, a path or a bank. Where two things meet (field and wood, water and shore) the edge is ragged and has its own plants. |
+| 4 | No air | `"air": "haze"` as soon as the view is deeper than a kilometer or looks toward the light. See "Air". |
+| 5 | An empty or even sky | Clouds in the distance, low in the frame (a `cumulus_field` 5 to 10 km off), `high_clouds` 0.2 behind them. A bare blue sky is rare in a good photograph. |
+| 6 | Flat light | Sun at 15 to 40 degrees, from the side or from three quarters behind the subject, never behind the camera. `match_sun: true` keeps light and shade in their natural proportion. |
+| 7 | A camera no person would hold | Eye height 1.5 to 1.7 m, lens 27 to 50 mm for a landscape, the horizon off the middle, something near in the frame. A long lens from far away flattens the scene into a backdrop. |
+| 8 | A render shown as a picture | Nothing to do: every build is developed (`look`). Do not switch it off, and do not sharpen or saturate afterward. |
+
+Work beside a photograph. Find one of the place and light you are after (your own, or one you may look at) and keep it
+open next to every build, at the same size. Do not work from memory or from a description: the eye forgives nothing it
+can compare.
+
+1. Camera first: the height of the horizon in the frame, how large the subject stands, what the lens does to the
+   distance. Nothing else can be judged before this matches.
+2. Then the direction and height of the sun, read from the shadows.
+3. Then the large shapes: the outline of the main tree, the line of the wood, the lie of the land.
+4. Then air and sky.
+5. Then the ground and everything small.
+6. The look last: `geosky match out/main.png photo.jpg`, then `--fit`.
+
+After each build name the three largest differences between the two pictures, mend the largest, build again. When the
+difference is in something the spec cannot say, that is a finding about geosky: write it into your report instead of
+covering it with the look.
+
+- `draft` quality is enough for steps 1 to 3. Judge air, ground and look at `preview` or better.
+- A reference is for your eyes. Do not put other people's pictures into a repository or a page, and do not name a
+  film or a photographer in a spec or a commit.
+- The report's `notes` speak up about some of this by themselves: a tree whose foot is hidden by grass on a rise, a
+  view that is too dark or too bright. Read them after every build.
+
 ## Commands
 
     geosky doctor                              is Blender found and new enough, is the compiled core in use
@@ -83,6 +121,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   1 a milky veil) for thin streaks of ice cloud behind everything. `match_sun: true` takes the strength and
   color of the sun from the sky model itself, so that light and shade stand in their natural proportion;
   the sun is then stronger than usual, so set the exposure again.
+  `sun_disc: true` lets the camera see the sun itself, for pictures that look toward it.
+- `air`: haze, mist or fog as a real medium that the whole scene stands in: `"haze"`, `"mist"`, or
+  `{"visibility": 8, "scale_height": 400}`. See "Air".
 - `terrain`: the land. Trees, rocks and the camera stand on it. The ground at the origin can be
   steep in `hills` and `mountains`: set `stage_radius` to level a spot for the subject. Land with
   a `visibility` is hazy, and the trees and rocks on it fade into the distance with it.
@@ -108,6 +149,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   longer glow; use it together with the sky's `match_sun`. Trees shown in spring also want
   `pale_young_leaves: true`, or their new leaves are as dark as those of summer. In autumn add `dry_leaf_light: true`, or the
   leaves that have turned glow; `turn_together: true` colors whole boughs at a time, and `fall_limit` 0.4 keeps the leaves on.
+  A field is not one carpet: `field_patches` (0.35 by itself) lays stretches some `field_patch_size` meters across
+  that are greener, taller and thicker, or yellower, shorter and thinner. 0.6 to 0.8 for rough pasture or a dry year.
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
@@ -160,6 +203,40 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `look`: how the picture is developed from the render: `"natural"` unless you say another (`geosky looks`), a dict
   such as `{"preset": "print", "film": {"grain": 0.01}}`, or `false` for the renderer's own picture. See "From render to photograph".
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
+
+### Air
+
+Outdoors you never see a thing itself, you see it through air. A wood 2 km away is paler and bluer than the hedge in
+front of it, the sky whitens toward the horizon and around the sun, and on a damp morning light stands in the air as
+shafts. A picture without this looks like a model on a table, however good the trees are.
+
+There are two ways to have it, and they are not meant to be mixed:
+
+| | `terrain.visibility` (the default, 45 km) | `air` |
+| --- | --- | --- |
+| what it is | haze painted into the land and what stands on it, by distance | a volume the renderer traces |
+| sky, sun, shadows | unchanged | the sky pales, the sun gets a glow, shadows fall through the air as shafts |
+| mist between trunks, fog | no | yes |
+| cost | none | a frame takes two to four times as long |
+
+    "air": "haze"                                      summer haze, 14 km
+    "air": {"visibility": 8, "scale_height": 400}      heavier and lying low
+    "air": {"preset": "mist", "base": -12}             mist that fills the valley below the camera
+
+`visibility` is in kilometers: how far one can see at ground level. `scale_height` is the height in meters over which the
+air thins to a third: 1200 for the haze of a day, 100 for a damp layer, a few meters for mist over a field, which trunks
+stand in and crowns stand out of. Presets: `clear` (40 km), `haze` (14), `heavy_haze` (6), `mist` (1.5), `ground_mist`,
+`fog` (0.3); `geosky presets air` describes them. With `air` set, leave `terrain.visibility` out: geosky then switches
+the painted haze off, on the land and in the clouds, so that distance is not counted twice.
+
+- Air shows most when you look toward the light, and hardly at all with the sun behind you. For shafts the sun must
+  come through gaps (a crown, a wood's edge, a broken cloud) toward the camera, 20 to 60 degrees off its axis, against
+  something dark.
+- Haze takes light out of the sun and gives it to the shade: contrast drops, which is right. Meter again
+  (`"render": {"exposure": "meter"}`) rather than pushing the sun.
+- `report.parts.air.sun_from_overhead` is the share of sunlight that would reach the ground from straight above; at
+  a low sun far less arrives, and fog under a low sun is dim and gray. That is what fog is.
+- Mist and fog want more samples than clear air: 128 and up before the air is smooth.
 
 ### A sheet of cloud
 
