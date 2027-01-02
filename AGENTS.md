@@ -319,11 +319,13 @@ tuning: it draws the wood in seconds.
 | Crown too dense, no sky showing through | raise `shed_threshold`, lower `budbreak` |
 | Crown too thin | lower `shed_threshold` and `break_threshold`, raise `budbreak` |
 | Bare inside, leaves only on the outside | lower `shade_cast` |
-| Old tree gone bare at the sides, with leaves in a cap on top | `renewal` 0.5 to 0.8, from the age it stops spreading on with `stages` |
-| Branches too low on the trunk | `clear_trunk`; `ground_clearance` trims what hangs low |
-| Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius` |
+| Old tree too thin or too dense in the crown | `renewal`, which comes by itself with old age: 1 for a closed crown, 0.3 for one that opens up, 0 for a wreck |
+| Old tree too even, or too ragged in outline | `broken_crown` up or down (see "Old trees") |
+| Old tree should have dead limbs, a dead top, bare twigs | `dead_wood` 0.3 to 1, with `lost_limbs` 4 to 10 |
+| Branches too low on the trunk | `clear_trunk`, in an old tree also `clear_bole`; `ground_clearance` trims what hangs low |
+| Trunk too thin or too thick | `pipe_exponent` (lower is stouter), `girth_gain`, `tip_radius`; in an old tree `ring_width` |
 | Thin twigs look like bent wire when the camera is a few meters away | under `"mesh"` `bends` 4 to 6 and `twig_sides` 6; in `foliage` `detail` high |
-| Bare thin whips with a few leaves at the end, seen from under an old crown | under `"mesh"` `shed` 1 to 1.5 leaves out the barest twigs; in `foliage` `short_shoots` 0.3 to 0.6 puts leaves along the wood behind the tips. Both act when the tree is drawn, so its trunk and limbs stay as they are |
+| Bare thin whips with a few leaves at the end, in a crown that is not old yet | under `"mesh"` `shed` 1 to 1.5 leaves out the barest twigs; in `foliage` `short_shoots` 0.3 to 0.6 puts leaves along the wood behind the tips. Both act when the tree is drawn, so its trunk and limbs stay as they are |
 | Dead twigs and branches vanish from one picture to the next, seen up close through a year | under `"mesh"` `wither` 0.1 to 0.3: they shrink away over that share of the year |
 | Bark too old for the trunk, or it should grow old in front of the camera | under `"bark"` `age` in years, 15 to 140: smooth skin first, then furrows, lichen and moss |
 | Too many triangles | raise `node_spacing`; under `"mesh"` lower `trunk_sides` or set `min_radius` |
@@ -341,6 +343,33 @@ tuning: it draws the wood in seconds.
 
 A different `seed` gives another individual of the same kind. Look at three or four seeds
 before deciding a parameter is wrong: single trees vary, as real ones do.
+
+### Old trees
+
+`{"species": "english_oak", "age": 220}` is all an old tree needs. From the age at which a species is `full_grown` (27
+years for a rowan, 45 for an oak, 80 for a redwood) its crown stops spreading, and growing old sets in over the next
+twenty years or so. The same tree at a lower age is not touched by any of it. Good to about 250 years for oak and beech, 150 for
+ash and maple, 80 for birch and rowan, 200 for spruce and pine, 400 for redwood.
+
+- The crown breaks up into the crowns of its limbs, each a mound of its own with gaps between: `broken_crown` (1; 0 for
+  an even dome, 1.5 for the pads of an old pine).
+- Every tree is a person: taller or broader, heavier on one side, leaning a little. Its `seed` decides, `character` says how
+  much (1; 0 makes them alike). Take another seed before you change a parameter.
+- Storms take a limb now and then: `lost_limbs`, in a hundred years (2).
+- Twigs are renewed in place, so the crown stays in leaf to its foot; `renewal` sets it by hand.
+- What dies falls, and so do long thin twigs with next to no leaves. `dead_wood` keeps a share of it standing.
+- The lower limbs of pines, redwoods and eucalypts go, up to a share `clear_bole` of the height.
+- The trunk grows by narrow rings (`ring_width`), and a kink from its youth swings out as it thickens.
+
+Set `full_grown` above the age of a tree to have it grow on as a young one: that is how trees of any age grew before.
+
+### Keeping grown trees
+
+An old tree takes half a minute to five to grow, and a scene is built many times. Name a folder and every tree is grown once:
+`"keep_trees": "grown"` in the spec, `--keep-trees grown` on the command line, or `GEOSKY_TREES` in the environment. Trees are
+found again by what their growth depends on (species and `params`, seed, age, place, `events`, the ground, obstacles and
+trees around them, geosky's own growth code), so change what you like: season, leaves, bark and camera grow nothing anew. An old
+oak takes 5 to 8 MB. The folder can be copied to another machine, and emptied at any time.
 
 ### Pruning and surroundings
 
@@ -660,8 +689,9 @@ under `compiled_core` whether it is in use; the results are the same either way.
 tree takes one to two minutes at preview quality. A full scene with terrain, grass and clouds
 takes under a minute at `draft` quality and five to ten at `preview`. A stand of 48 oaks with crown
 shyness takes 3 seconds to grow to 20 years, half a minute to 40, one minute to 60 and under three to
-100; the younger ages come up on the way. Trees over 60 years, and scatters of dozens of old trees, are slow: use
-`copies` to repeat a few grown trees instead, and `draft` quality until the layout is right.
+100; the younger ages come up on the way. Trees over 60 years are slow: about ten seconds for an oak of 80, a minute
+or two for one of 220, three for a beech or a spruce. Keep them (`keep_trees`, see "Keeping grown trees"), use `copies` to repeat a few grown trees in a
+large scatter, and `draft` quality until the layout is right.
 
 A cactus or succulent grows in well under a second and is drawn in one to six. An old saguaro or organ pipe with the camera
 a meter away takes 5 to 20 seconds and up to 9 million triangles, before its spines, which are copies. At 100 m any of

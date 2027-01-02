@@ -37,6 +37,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "render": {"quality": "preview", "resolution": [1600, 1200]},
       "export": ["usd"],                   # also write the scene as usd, glb, fbx or obj
       "scale_rod": true,
+      "keep_trees": "grown",               # a folder that grown trees are kept in, so that the next build need not grow them again
       "sequence": {"frames": 24, "vary": {"clouds.0.time": [30, 45]}}   # a film: see below
     }
 
@@ -68,7 +69,7 @@ SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 DEFAULT_LOOK = "natural"
 
 PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
-         "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment")
+         "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment", "keep_trees")
 
 
 def load(path: str) -> dict:
@@ -281,6 +282,7 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
         from .develop import looks
         looks.resolve(out["look"])                    # a wrong look stops here, before anything is grown
     out["scale_rod"] = bool(spec.get("scale_rod", False))
+    out["keep_trees"] = _beside(spec.get("keep_trees") or None, base_dir)
     out["export"] = [str(e).lower() for e in as_list(spec.get("export"))]
     out["notes"] = notes
     return out

@@ -59,6 +59,9 @@ def cmd_build(a) -> int:
         spec = json.load(f)
     out = a.out or os.path.join("out", str(spec.get("name", os.path.splitext(os.path.basename(a.spec))[0])))
     frames = _frame_list(getattr(a, "frames", None))
+    if getattr(a, "keep_trees", None):
+        from .trees.keep import FOLDER
+        os.environ[FOLDER] = os.path.abspath(a.keep_trees)
     if frames and not spec.get("sequence"):
         print("geosky: --frames is for a spec with a sequence; this one has none", file=sys.stderr)
         return 2
@@ -407,6 +410,7 @@ def main(argv=None) -> int:
     b.add_argument("--no-render", action="store_true", help="build and save the .blend only")
     b.add_argument("--no-blend", action="store_true", help="do not save a .blend file")
     b.add_argument("--frames", help="for a spec with a sequence: build only these pictures, as 1-12 or 1,5,9")
+    b.add_argument("--keep-trees", metavar="FOLDER", help="keep grown trees in this folder, so that the next build need not grow them again")
     b.add_argument("--full", action="store_true", help="print the whole report instead of the short one")
     b.add_argument("--verbose", action="store_true", help="show Blender's own output")
     b.set_defaults(fn=cmd_build)
@@ -420,6 +424,7 @@ def main(argv=None) -> int:
     t.add_argument("--name")
     t.add_argument("--out")
     t.add_argument("--no-blend", action="store_true")
+    t.add_argument("--keep-trees", metavar="FOLDER", help="keep grown trees in this folder, so that the next build need not grow them again")
     t.add_argument("--rod", action="store_true", help="stand a 2 m surveyor's rod beside the tree, to read its size against")
     t.set_defaults(fn=cmd_tree)
     pl = sub.add_parser("plant", help="one plant that is neither tree nor grass by itself: `geosky presets plants` lists them")

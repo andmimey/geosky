@@ -9,11 +9,12 @@ time. :class:`Seasons` keeps one grown tree and shows it at any number of such t
 
 from __future__ import annotations
 
+import os
 from time import time as clock
 
 import numpy as np
 
-from . import mesh as tmesh, species as kinds
+from . import keep as keeping, mesh as tmesh, species as kinds
 from .leaf_year import Crown, season_at
 from .mesh import MeshParams
 from .params import TreeParams
@@ -68,7 +69,7 @@ def grow(spec: dict, seed: int = 0, env: Environment | None = None, snapshots=No
 
 
 def grow_group(specs: list[dict], env: Environment | None = None, link_distance: float = 30.0,
-               ground_at=None, sun_bias=None) -> list[tuple]:
+               ground_at=None, sun_bias=None, keep: str | None = None) -> list[tuple]:
     """Grow several trees, letting those that stand near each other compete for light.
 
     Trees closer together than ``link_distance`` meters are grown in one light field, so a tree
@@ -76,8 +77,12 @@ def grow_group(specs: list[dict], env: Environment | None = None, link_distance:
     taller. Trees of different ages are planted in different years. Returns one
     ``(tree, resolved)`` pair per spec, in the same order. When any spec gives its ``season`` as a
     number, every tree also keeps its skeleton from the start of its last year as ``tree.before``.
+    ``keep`` names a folder that grown trees are kept in and read from (see keep.py); without it the
+    environment variable ``GEOSKY_TREES`` does. What comes back then stands in for the trees.
     """
-    env = env or Environment()
+    env, store = env or Environment(), keeping.folder(keep)
+    if ground_at is not None and env.ground_at is None:
+        store = None          # the trees stand at heights that their surroundings know nothing of
     n = len(specs)
     group = list(range(n))
 
@@ -112,6 +117,15 @@ def grow_group(specs: list[dict], env: Environment | None = None, link_distance:
                      name=specs[i].get("name", kinds.title(specs[i].get("species", "tree"))))
             t.events = list(specs[i].get("events", []))
             trees.append(t)
+        kept = None
+        if store:
+            name = keeping.name(trees, env, span, by_date, sun_bias)
+            kept = os.path.join(store, name) if name else None
+            found = keeping.read(kept, trees) if kept else None
+            if found:
+                for i, t, res in zip(members, found, resolved):
+                    out[i] = (t, res)
+                continue
         stand = Stand(trees, env=env, sun_bias=sun_bias)
         if by_date:
             # a tree shown part way through its last year needs to know how it began that year
@@ -121,6 +135,10 @@ def grow_group(specs: list[dict], env: Environment | None = None, link_distance:
             stand.grow(min(span, 1))
         else:
             stand.grow(span)
+        if kept:
+            # read back at once, so that the first build is the same to the last bit as those that follow
+            keeping.write(kept, trees)
+            trees = keeping.read(kept, trees) or trees
         for i, t, res in zip(members, trees, resolved):
             out[i] = (t, res)
     return out

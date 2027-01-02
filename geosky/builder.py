@@ -234,7 +234,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         if spec["wind"] is not None:
             env.add_wind(spec["wind"].get("azimuth", 270.0), spec["wind"].get("strength", 0.3))
         with timed("trees_grow"):
-            grown = tree.grow_group(spec["trees"], env=env, ground_at=height_at)
+            grown = tree.grow_group(spec["trees"], env=env, ground_at=height_at, keep=spec["keep_trees"])
         coll = scene.collection("trees")
         cache: dict = {}
         tree_reports = []
