@@ -362,6 +362,12 @@ def look_at(location, target, lens: float = 35.0, name: str = "camera", make_act
     return cam_obj
 
 
+def roll(camera, degrees: float) -> None:
+    """Turn a camera about its line of sight: positive clockwise, as the one who holds it would say, so the right end of the horizon rises
+    in the picture."""
+    camera.rotation_euler = (camera.rotation_euler.to_matrix() @ Matrix.Rotation(-math.radians(degrees), 3, "Z")).to_euler()
+
+
 def add_scale_rod(location=(0.0, 0.0, 0.0), height: float = 2.0, name: str = "scale_rod"):
     """A surveyor's ranging rod, ``height`` meters tall, to read size against: a thin pole banded
     red and white every half meter. It tells the scale of a scene without putting anyone in it."""

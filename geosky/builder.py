@@ -850,6 +850,8 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict, ri
                               margin=float(cam.get("margin", 1.15)), eye_height=float(cam.get("eye_height", 1.6)),
                               name=name, ground_at=height_at)
         if "shift_y" in cam:
+        if cam.get("roll"):
+            scene.roll(obj, float(cam["roll"]))
             obj.data.shift_y = float(cam["shift_y"])
         if cam.get("depth_of_field"):
             obj.data.dof.use_dof = True
