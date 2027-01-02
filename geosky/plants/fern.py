@@ -165,7 +165,8 @@ class Fern:
     def _color(self, turned: np.ndarray, dry: np.ndarray, young: np.ndarray, tone: np.ndarray) -> np.ndarray:
         p = self.p
         color = blend(rgb(p.color), rgb(p.color_young), young)
-        color = blend(blend(color, rgb(p.color_turning), turned), rgb(p.color_dry), dry)
+        dead = blend(rgb(p.color_dry), np.array([0.145, 0.110, 0.080]), 0.7 * self.weathered)
+        color = blend(blend(color, rgb(p.color_turning), turned), dead, dry)
         return color * (0.78 + 0.44 * tone)[..., None]
 
     # ------------------------------------------------------------------------------- feathers
@@ -236,6 +237,7 @@ class Fern:
 
     def _draw_fronds(self, s: dict, which: np.ndarray, level: int, bend: np.ndarray, wide: np.ndarray, surfaces: list, leaves: list) -> None:
         p = self.p
+        self.weathered = float(ramp(s["time"], 0.95, 1.40))                # rust fades to gray brown by the next summer
         rolling = bool((s["open"][which] < 1.0).any())
         pieces = ((56, 36, 20, 12) if rolling else (26, 18, 10, 7))[level]
         line = self._stalks(s, which, pieces, bend)
@@ -244,7 +246,7 @@ class Fern:
         young = 1.0 - ramp(get("open"), 0.55, 1.0)
         thick = p.stalk_radius * np.sqrt(np.clip(get("long") / p.length, 0.02, 1.4)) * (0.8 + 0.4 * get("tone")) * np.where(get("gone") < 1.0, 1.0, 0.0) * (1.0 - 0.9 * get("gone")) * wide
         radius = thick[:, None] * np.interp(t, [0.0, 0.1, 0.5, 1.0], [1.25, 1.0, 0.62, 0.14])[None] * (1.0 + 0.5 * young)[:, None]
-        stalk = self._color(0.6 * get("turned"), get("dry"), 0.3 * young, get("tone")) * 0.0 + blend(blend(rgb(p.color_stalk), rgb(p.color_turning), 0.6 * get("turned")), 0.8 * rgb(p.color_dry), get("dry")) * (0.8 + 0.4 * get("tone"))[:, None]
+        stalk = blend(blend(rgb(p.color_stalk), rgb(p.color_turning), 0.6 * get("turned")), 0.8 * blend(rgb(p.color_dry), np.array([0.145, 0.110, 0.080]), 0.7 * self.weathered), get("dry")) * (0.8 + 0.4 * get("tone"))[:, None]
         brown = p.scales * np.clip(1.0 - t / max(0.9 * p.stalk, 0.02), 0.0, 1.0)[None] + p.scales * 0.8 * young[:, None]
         stalk = blend(np.repeat(stalk[:, None], pieces + 1, 1), rgb("#6f5740"), np.clip(brown, 0.0, 0.85))
         surfaces.append(strips.tubes("fronds", "tissue", line, radius, (7, 5, 3, 3)[level], {"gs_color": stalk, "gs_dead": np.maximum(0.3, get("dry"))[:, None] * np.ones((n, pieces + 1))}, salt=s["ids"][which]))

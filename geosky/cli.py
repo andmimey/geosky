@@ -137,7 +137,7 @@ def cmd_plant(a) -> int:
     if "desert" in kind["environments"]:
         spec["ground"] = {"color": [0.33, 0.24, 0.16]}
     if lives_in_water(resolve({"species": a.species})):                   # it needs a pond, and is looked at from its bank
-        spec.update(terrain={"preset": "meadow"}, water={"preset": "pond", "at": [0, 0], "radius": 5.0, "depth": 1.5}, grass={"preset": "meadow", "natural_leaf_light": True})
+        spec.update(terrain={"preset": "meadow"}, water={"preset": "pond", "at": [0, 0], "radius": 5.0, "depth": 1.5}, grass={"preset": "park", "flower_density": 4.0, "natural_leaf_light": True})
         spec["plants"][0]["in"] = "water.0"
         spec["cameras"] = [{**camera, "elevation": 12 if kind["form"] == "reeds" else 28} for camera in spec["cameras"]]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:

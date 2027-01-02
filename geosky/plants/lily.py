@@ -21,7 +21,7 @@ from .parts import UP, Eyes, Surface, chance, sheet_faces
 from .tissue import blend, rgb
 
 #: pixel size in meters up to which a level is used, rings and sectors of a leaf
-LEVELS = ((0.0011, 11, 72), (0.004, 7, 40), (0.014, 4, 20), (np.inf, 2, 9))
+LEVELS = ((0.0011, 11, 120), (0.004, 7, 40), (0.014, 4, 20), (np.inf, 2, 9))
 LAYER = 0.0035                  # meters by which a leaf lies over another
 PETALS, STAMENS = 24, 70
 
@@ -65,7 +65,7 @@ class LilyParams(ParamSet):
     color: str = P("#4f6a35", doc="Color of a grown leaf, as the light it really sends back.", group="color")
     color_young: str = P("#6d4a36", doc="Color of a new one.", group="color")
     color_old: str = P("#948a3e", doc="Color of one that is about to go.", group="color")
-    color_dry: str = P("#5b4026", doc="Color of its spots and rims.", group="color")
+    color_dry: str = P("#574431", doc="Color of its spots and rims.", group="color")
     translucency: float = P(0.8, 0.0, 2.0, "Light that passes through a leaf, against that of an ordinary one.", "color")
     gloss: float = P(0.85, 0.0, 1.0, "Shine of the wax on a leaf.", "color")
 
@@ -213,10 +213,13 @@ class Lily:
         r = np.r_[0.0, np.linspace(0.0, 1.0, rings + 1)[1:] ** 0.85] if rings > 2 else np.linspace(0.0, 1.0, rings + 1)
         u = np.linspace(-1.0, 1.0, sectors + 1)
         # sectors crowd at the cut, whose two lobes have round tips
-        half = np.radians(p.notch) * (0.35 + 0.9 * own(0))
-        a = np.pi + np.sign(u) * (1.0 - (1.0 - np.abs(u)) ** 1.25) * (np.pi - half[:, None])
+        half = np.radians(p.notch) * (0.12 + 1.1 * own(0) ** 1.6)          # most are narrow, a few gape
+        a = np.pi + np.sign(u) * (1.0 - (1.0 - np.abs(u)) ** 1.5) * (np.pi - half[:, None])
         off = np.maximum((np.pi - np.abs(a - np.pi)) - half[:, None], 0.0)                    # angle to the rim of the cut
-        lobe = 1.0 - 0.34 * np.exp(-(off / 0.13) ** 1.5) + 0.035 * np.exp(-((off - 0.45) / 0.3) ** 2)
+        lobe = 1.0 - (0.32 + 0.16 * own(12))[:, None] * np.exp(-(off / 0.17) ** 1.25) + 0.035 * np.exp(-((off - 0.45) / 0.3) ** 2)
+        for bite in range(2):                                              # beetles and coots
+            where, wide = 0.6 + 5.0 * own(13 + 3 * bite), 0.11 + 0.10 * own(14 + 3 * bite)
+            lobe = lobe - (ramp(own(15 + 3 * bite), 0.86, 0.98) * 0.13)[:, None] * np.exp(-((a - where[:, None]) / wide[:, None]) ** 4)
         phase = 6.2832 * np.stack([own(1), own(2), own(3)], -1)
         edge = lobe * (1.0 + 0.018 * np.sin(3.0 * a + phase[:, :1]) + 0.010 * np.sin(7.0 * a + phase[:, 1:2]) + 0.05 * np.cos(a))
         rr = self.radius[which][:, None, None] * r[None, :, None] * edge[:, None]

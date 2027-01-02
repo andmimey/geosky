@@ -25,15 +25,15 @@ LEAFY = ((0.06, 0.30), (0.18, 0.85), (0.30, 0.55), (0.40, 0.10), (0.50, 0.05), (
 @dataclass
 class WandsParams(ParamSet):
     # --------------------------------------------------------------- wands
-    wands: int = P(24, 1, 100, "Wands of an old plant.", "wands")
-    wand_every: float = P(1.6, 0.05, 20.0, "Years from one new wand to the next.", "wands")
+    wands: int = P(32, 1, 100, "Wands of an old plant.", "wands")
+    wand_every: float = P(1.3, 0.05, 20.0, "Years from one new wand to the next.", "wands")
     length: float = P(4.3, 0.2, 10.0, "Length in meters of a grown wand.", "wands")
     length_spread: float = P(0.30, 0.0, 0.8, "How unequal they are.", "wands")
     grown: float = P(22.0, 1.0, 100.0, "Years in which a wand comes to nine tenths of its length.", "wands")
     rise: float = P(72.0, 10.0, 90.0, "Degrees over the horizon at which wands stand, on average.", "wands")
     rise_spread: float = P(19.0, 0.0, 60.0, "How much that differs: those at the rim lean out.", "wands")
     bow: float = P(9.0, -60.0, 90.0, "Degrees by which wands bend out on their way up.", "wands")
-    crook: float = P(0.10, 0.0, 1.0, "How much they sway from side to side.", "wands")
+    crook: float = P(0.14, 0.0, 1.0, "How much they sway from side to side.", "wands")
     radius: float = P(0.021, 0.002, 0.2, "Radius in meters of a grown wand at its foot.", "wands")
     base: float = P(0.11, 0.0, 1.0, "Radius in meters of the foot of an old plant.", "wands")
     dead: float = P(0.10, 0.0, 1.0, "Share of wands that have died and stand on, gray.", "wands")
@@ -57,7 +57,7 @@ class WandsParams(ParamSet):
     color_turning: str = P("#b49a45", doc="Color of leaves before they fall.", group="color")
     color_bark: str = P("#7c7464", doc="Color of the gray bark.", group="color")
     color_groove: str = P("#6a7046", doc="Color of the green bark that shows in the furrows.", group="color")
-    color_flower: str = P("#c8371f", doc="Color of the flowers.", group="color")
+    color_flower: str = P("#a63f2a", doc="Color of the flowers.", group="color")
     translucency: float = P(0.9, 0.0, 2.0, "Light that passes through a leaf, against that of an ordinary one.", "color")
     gloss: float = P(0.3, 0.0, 1.0, "Shine of a leaf.", "color")
 

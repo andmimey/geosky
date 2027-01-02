@@ -235,7 +235,8 @@ class Shrub:
         p, seed = self.p, self.seed
         middle = np.array([[0.0, 0.0, self.place.floor(0.0, 0.0)[0] + 0.5 * self.high]])
         grain = float(eyes.grain(middle, 0.6 * min(self.broad, self.high))[0])
-        level = int(np.searchsorted((NEAR, MIDDLE, THIN), grain))
+        big = max(p.leaf_length / 0.010, 1.0)                              # a large leaf shows its outline from farther off
+        level = int(np.searchsorted((NEAR * big, MIDDLE * big ** 0.5, THIN), grain))
         bark, twig = rgb(p.color_bark), rgb(p.color_twig)
         made = []
         for part, sides, skip, paint in ((self.stems, (9, 7, 4, 3)[level], 1, 0.0), (self.forks, (6, 5, 3, 3)[level], (1, 1, 2, 7)[level], 0.45), (self.twigs, (5, 3, 3, 3)[level], (1, 1, 4, 4)[level], 1.0)):
@@ -322,7 +323,7 @@ def _sprig(p: ShrubParams, level: int, kind: int) -> Surface:
     if level == 1:
         made.append(strips.kites("sprigs", "tissue", foot, way, side, size, 0.5 * p.leaf_width * size / p.leaf_length * 1.05, 0.68 if p.outline == "wedge" else 0.45, {"gs_shade": shade}))
         return Surface.join(made, f"sprig_{level}_{kind}")
-    pieces = {"sickle": 4, "wedge": 4, "oval": 6}[p.outline]
+    pieces = {"sickle": 4, "wedge": 4, "oval": 10}[p.outline]
     q = (np.arange(pieces) + 0.5) / pieces
     curl = rng.uniform(-0.1, 0.8, m)[:, None] * q[None]
     up = np.cross(side, way)
@@ -330,13 +331,17 @@ def _sprig(p: ShrubParams, level: int, kind: int) -> Surface:
     leaf = strips.walk(foot, unit(bent), size)
     r = np.linspace(0.0, 1.0, pieces + 1)
     shape = {"sickle": ([0.0, 0.25, 0.5, 0.75, 1.0], [0.35, 0.95, 1.0, 0.72, 0.12]), "wedge": ([0.0, 0.3, 0.6, 0.85, 1.0], [0.16, 0.26, 0.50, 0.90, 1.0]),
-             "oval": ([0.0, 0.14, 0.24, 0.45, 0.7, 0.88, 1.0], [0.07, 0.10, 0.62, 1.0, 0.82, 0.45, 0.06])}[p.outline]
+             "oval": (np.linspace(0.0, 1.0, 21), np.maximum(0.07, np.sin(np.pi * np.clip((np.linspace(0.0, 1.0, 21) - 0.13) / 0.87, 0.0, 1.0) ** 0.74) ** 0.85))}[p.outline]
     half = 0.5 * p.leaf_width * (size / p.leaf_length)[:, None] * np.interp(r, *shape)[None]
-    cols = 7 if p.outline == "wedge" else 3
-    leaves = strips.ribbons("sprigs", "tissue", leaf, side, half, cols, {"sickle": 0.25, "wedge": 0.22, "oval": 0.30}[p.outline], {"gs_shade": shade[:, None] * np.linspace(0.9, 1.06, pieces + 1)[None]})
+    cols = {"wedge": 7, "oval": 5}.get(p.outline, 3)
+    leaves = strips.ribbons("sprigs", "tissue", leaf, side, half, cols, {"sickle": 0.25, "wedge": 0.22, "oval": 0.24}[p.outline], {"gs_shade": shade[:, None] * np.linspace(0.9, 1.06, pieces + 1)[None]})
     if p.outline == "wedge":                                               # three teeth at the end
         grid = leaves.points.reshape(m, pieces + 1, cols, 3)
         grid[:, -1] += way[:, None] * (size[:, None] * np.array([-0.06, 0.15, -0.03, 0.20, -0.03, 0.15, -0.06])[None])[..., None]
+    if p.outline == "oval":                                                # the rims of a soft leaf wave, each side for itself
+        grid, c = leaves.points.reshape(m, pieces + 1, cols, 3), np.linspace(-1.0, 1.0, cols)
+        wave = np.sin(r[None, :, None] * rng.uniform(5.0, 9.0, (m, 1, 1)) + np.where(c > 0.0, 1.0, -1.0)[None, None] * rng.uniform(0.0, 3.1, (m, 1, 1)) + rng.uniform(0.0, 6.28, (m, 1, 1)))
+        grid += up[:, None, None] * (0.20 * half[..., None] * wave * np.abs(c) ** 1.5)[..., None]
     made.append(leaves)
     return Surface.join(made, f"sprig_{level}_{kind}")
 

@@ -189,13 +189,13 @@ def _plumes(shrub, f, at, way, long, grain, level) -> list:
     size = p.flower_size * f["size"] * (0.6 + 0.7 * f["c"]) * shrub.size ** 0.3
     color = blend(blend(rgb(p.color), rgb(p.color_flower), ramp(f["size"] * (1.0 - f["over"]), 0.6, 1.0) * 0.65), rgb(p.color_fruit), f["over"]) * (0.80 + 0.35 * f["b"])[:, None]
     if level == 2:
-        each = 4
+        each = 8
         who = np.repeat(np.arange(len(at)), each)
-        k = np.tile(np.arange(each), len(at))
+        k = 0.5 * np.tile(np.arange(each), len(at))
         a = 2.4 * k + 6.28 * f["a"][who]
         d = unit(up[who] + 0.28 * np.stack([np.cos(a), np.sin(a), 0.0 * a], -1))
-        foot = at[who] + up[who] * (size[who] * (0.10 + 0.22 * k))[:, None]
-        return [strips.kites("plumes", "tissue", foot, d, strips.square(np.stack([-np.sin(a), np.cos(a), 0.0 * a], -1), d), 0.34 * size[who], 0.045 * size[who], 0.4, {"gs_color": color[who], "gs_dead": f["over"][who]})]
+        foot = at[who] + up[who] * (size[who] * (0.10 + 0.24 * k))[:, None]
+        return [strips.kites("plumes", "tissue", foot, d, strips.square(np.stack([-np.sin(a), np.cos(a), 0.0 * a], -1), d), 0.16 * size[who], 0.026 * size[who], 0.4, {"gs_color": color[who], "gs_dead": f["over"][who]})]
     shapes = [_spire(lev, k) for lev in range(2) for k in range(KINDS)]
     pick = level * KINDS + np.minimum((chance(f["ids"], 1057, shrub.seed) * KINDS).astype(np.int64), KINDS - 1)
     return [Scatter("plumes", "spires", shapes, at, frames(up, np.stack([np.cos(6.28 * f["a"]), np.sin(6.28 * f["a"]), 0.0 * f["a"]], -1)), size, pick, {"gs_tint": color, "gs_dry": f["over"]})]
@@ -216,7 +216,11 @@ def _spire(level: int, kind: int) -> Surface:
     out = unit(d + 0.75 * np.stack([np.cos(b), np.sin(b), 0.0 * b], -1))
     long = 0.20 * (1.0 - share) ** 0.7 * rng.uniform(0.7, 1.3, n) + 0.035
     if level == 1:
-        made.append(strips.kites("plumes", "tissue", foot, out, strips.square(rng.normal(size=(n, 3)), out), long, 0.10 * long + 0.006, 0.5, {"gs_shade": rng.uniform(0.75, 1.15, n)}))
+        each = 6                                                           # crumbs along each side twig, never a whole twig as one leaf
+        who = np.repeat(np.arange(n), each)
+        spot = foot[who] + out[who] * (long[who] * rng.uniform(0.05, 0.95, n * each))[:, None]
+        tip = unit(out[who] + 0.7 * rng.normal(size=(n * each, 3)))
+        made.append(strips.kites("plumes", "tissue", spot, tip, strips.square(rng.normal(size=(n * each, 3)), tip), rng.uniform(0.022, 0.040, n * each), np.full(n * each, 0.0085), 0.5, {"gs_shade": rng.uniform(0.7, 1.2, n * each)}))
         return Surface.join(made, f"spire_{level}_{kind}")
     twig = strips.walk(foot, strips.lean(np.repeat(out[:, None], 3, 1), UP, np.array([0.1, 0.25, 0.4])[None] * np.ones((n, 1))), long)
     made.append(strips.ribbons("plumes", "tissue", twig, rng.normal(size=(n, 3)), np.full((n, 4), 0.0016), 2, 0.0, {"gs_shade": 0.9, "gs_dead": 0.3}))
