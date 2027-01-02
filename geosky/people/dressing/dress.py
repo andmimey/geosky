@@ -74,6 +74,12 @@ def firmness(g):
                 w = np.clip((0.062 - d) / 0.014, 0, 1)
             elif p.name == "tee front":
                 w = np.maximum(w, np.clip((0.022 - abs(p.uv[:, 0])) / 0.014, 0, 1))
+        # New cuts
+        if g.style == "tracksuit" and p.name == "tee front":
+            w = np.maximum(w, np.clip((.022 - abs(p.uv[:, 0])) / .014, 0, 1))
+        if g.style in ("sweater", "hoodie", "tracksuit") and "hem" in p.runs:
+            w = np.maximum(w, np.clip((.066 - d) / .014, 0, 1))
+        # End cuts
         out.append(w)
     return np.concatenate(out)
 
@@ -170,6 +176,26 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0, refit=()):
     out = []
     bottom = next((k for k in what if k in ("trousers", "tailored", "wide", "shorts")), None)
     top = next((k for k in what if k in ("tee", "longtee", "shirt", "oversized", "tank")), None)
+    # New cuts
+    for style in ("skirt", "dress_skirt"):
+        if style in what:
+            from .pattern import skirt
+            out.append(skirt(m, girth_at, form, h, style, style in refit))
+    if "track_pants" in what:
+        bottom = "track_pants"
+        if "ankles" in refit:
+            m["_raise_hem"] = .020
+    if "tracksuit" in what:
+        top = "tracksuit"
+    if "shirt_dress" in what:
+        top = "shirt_dress"
+    if "hoodie" in what:
+        top = "hoodie"
+        if "cuffs" in refit:
+            m["_loose_cuff"] = True
+    if "sweater" in what:
+        top = "sweater"
+    # End cuts
     if bottom:
         L, y0 = m["_levels"], person.pose("dress")[1][person.J["left_leg"], 1]
         high = bottom in refit and (bottom == "trousers" or bottom == "shorts" and not soft_band(m))
@@ -179,6 +205,10 @@ def cut(person, what=("trousers", "tee"), h=0.012, ground=0.0, refit=()):
     if top:
         arm = v[np.unique(tris[(person.part[tris] == 1).all(axis=1)])]
         more = (j[person.J["left_hand"]],) if top in ("longtee", "shirt") else ()
+        # New cuts
+        if top in ("sweater", "hoodie", "tracksuit", "shirt_dress"):
+            more = (j[person.J["left_hand"]],)
+        # End cuts
         out.append(tee(m, form, (j[person.J["left_arm"]], j[person.J["left_elbow"]], arm, *more), (*out[0].info["y"], out[0].info["low"]) if out else None, girth_at,
                        [drop_way(person, v0, m["_levels"]["hips"], m["_levels"]["shoulder"] - 0.02, side) for side in (-1, 1)], front_share(person, v0, tris, m), h=h, style=top, refit=top in refit))
     return m, out
@@ -496,14 +526,35 @@ def dress(person, *args, rooms=((0.023, 0), (0.023, 4), (0.027, 8)), **kw):
         # Opening the arms alone cannot help a band that slipped or seams that
         # caught while closing. Keep the first cut for everything that went on.
         log = result[0]
+        # New cuts
+        if log.get("report", {}).get("gap_before_joining_mm", 0) > 1:
+            refit.add("caught")
+        elif log.get("report", {}).get("moves_on_mm", 0) > 2:
+            refit.add("swing")
+        if log.get("report", {}).get("cloth_through_skin", 0):
+            refit.add("cuffs")
+        # End cuts
         for pose in log["poses"].values():
             if isinstance(pose, dict):
                 if pose.get("trousers", {}).get("band_slid_mm", 0) > SLIDE_MM:
                     refit.update(("shorts", "trousers"))
+                    # New cuts
+                    refit.update(("skirt", "dress_skirt"))
+                    # End cuts
                 if pose.get("tee", {}).get("upper_fold_cm2", 0) > FOLD_CM2:
                     refit.add("tee")
+                # New cuts
+                slip = pose.get("trousers", {}).get("band_slid_mm", 0)
+                if slip > 20:
+                    refit.add("ankles")    # keep the ankle band above the heel
+                if slip > 10 and pose.get("tee", {}).get("folded_over_cm2", 0) > FOLD_CM2:
+                    refit.add("tails")
+                # End cuts
         if not log["finished"] and "trousers" not in refit:
             refit.update(("tank", "shirt"))
+            # New cuts
+            refit.add("shirt_dress")
+            # End cuts
     result[0]["tries"] = tries
     return result
 
@@ -522,6 +573,27 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
     for p, (deg, area) in opened.items():
         person.open_arms(p, deg + more)
         opened[p] = (deg + more, area)
+    # New cuts
+    if ("tails" in refit or "caught" in refit) and ("dress_skirt" in what or "skirt" in what):
+        # Shorten the part tucked away below the waist if it caught on the seat.
+        for p in garments[-1].pieces[:2]:
+            lift = np.maximum(m["_levels"]["waist"] - p.uv[:, 1], 0) * (.48 if "dress_skirt" in what else .29)
+            p.uv[:, 1] += lift
+            p.xyz[:, 2] += lift
+    if "caught" in refit and ("sweater" in what or "hoodie" in what):
+        if "hoodie" in what:
+            sew += .55
+        # Keep the two side seams clear of each other while the waistband closes.
+        for p in garments[-1].pieces[:2]:
+            ease = np.clip((m["_levels"]["waist"] + .095 - p.uv[:, 1]) / .12, 0, 1)
+            p.xyz[:, 0] += .14 * p.uv[:, 0] * ease
+            p.xyz[:, 1] += (-.035 if p.name == "tee front" else .035) * ease
+    if more and ("dress_skirt" in what or "skirt" in what):
+        if "swing" in refit and "dress_skirt" in what:
+            move += .8     # change pose slowly so the hem does not swing so far
+        # A change of stride sets the whole skirt swinging.
+        settle += 2.4 if "swing" in refit and "walk" in poses else 1.2
+    # End cuts
     frames, times, stops = body_motion(person, poses, fps, sew + hold, fall, settle, move)
     keep = person.skin[person.tris].all(axis=1)
     tri = person.tris[keep]
@@ -560,6 +632,18 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
             fabric.update(fabric="shirting")
         elif g.style == "oversized":
             fabric.update(weight=0.235, bending=4.8e-6)
+        # New cuts
+        if g.style in ("dress_skirt", "skirt"):
+            fabric.update(weight=.15, bending=3.8e-6, friction=.34)
+        if g.style == "shirt_dress":
+            fabric.update(fabric="shirting")
+        if g.style in ("track_pants", "tracksuit"):
+            fabric.update(weight=.25, bending=6.3e-6)
+        if g.style == "hoodie":
+            fabric.update(weight=.42, bending=1.52e-5)
+        if g.style == "sweater":
+            fabric.update(weight=.32, bending=8.e-6, **{"young-mod": 380.})
+        # End cuts
         wide = g.info.get("wide", 1.0)                               # sewn that much wider, and shrunk to its cut once it hangs
         if wide > 1.0:
             fabric["strain-limit"] = 0.0                              # the solver takes one or the other
@@ -573,6 +657,11 @@ def _dress(person, poses=("stand",), out="out/person", what=("trousers", "tee"),
             # A pronounced waist holds soft elastic. On straight hips it needs a firmer grip.
             soft = soft_band(m) and "shorts" not in refit
             job["garments"][-1]["firm"] = {"young-mod": 0.15 if soft else 0.85, "bend": 5, "friction": 1.6 if soft else 2.5}
+        # New cuts
+        if more and g.style == "track_pants":
+            # A lighter elastic stretches over the hip while the ends meet.
+            job["garments"][-1]["firm"] = {"young-mod": .85, "bend": 5, "friction": 2.5}
+        # End cuts
     job["ease-rest-shape"] = 0.0 if any("wide" in x for x in job["garments"]) else 1.0     # the solver cannot do it beside a shrinking garment
     job["timeline"] = timeline(job)
     # Let the waist close without tension, then draw it in while the cloth falls, before it grips.

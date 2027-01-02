@@ -18,6 +18,40 @@ DYES = dict(maroon=(.17, .018, .036), heather=(.41, .40, .39),
 
 # Weight, name, trousers, top, leather, sneaker. A suit's coat matches its trousers.
 PALETTES = {
+    "tracksuit": [
+        (6, "pool", "navy", "navy", "black", "white"),
+        (5, "court", "forest", "forest", "brown", "white"),
+        (4, "relay", "charcoal", "maroon", "black", "white"),
+        (3, "lane", "navy", "cobalt", "black", "gray"),
+        (3, "granite", "charcoal", "gray", "black", "black")],
+    "shirt_dress": [
+        (5, "juniper", "forest", "forest", "brown", "white"),
+        (4, "chambray", "washed_blue", "washed_blue", "tan", "white"),
+        (4, "garnet", "wine", "wine", "black", "gray"),
+        (4, "midnight", "navy", "navy", "brown", "white"),
+        (3, "reed", "sage", "sage", "tan", "white"),
+        (2, "linen", "stone", "stone", "brown", "gray")],
+    "skirt": [
+        (5, "chalk", "navy", "white", "brown", "white"),
+        (4, "dove", "charcoal", "lilac", "black", "gray"),
+        (4, "berry", "wine", "ecru", "brown", "white"),
+        (4, "seagrass", "olive", "washed_blue", "tan", "white"),
+        (3, "honey", "camel", "stripe", "brown", "white"),
+        (3, "silver", "gray", "pale_pink", "black", "white")],
+    "hoodie": [
+        (5, "fog", "army", "heather", "brown", "white"),
+        (5, "coal", "khaki", "charcoal", "black", "white"),
+        (4, "pine", "black", "forest", "black", "black"),
+        (3, "brick", "olive", "maroon", "brown", "gray"),
+        (3, "dune", "brown", "sand", "tan", "white"),
+        (2, "ocean", "stone", "navy", "black", "gray")],
+    "sweater": [
+        (5, "oat", "indigo", "sand", "brown", "white"),
+        (4, "moor", "denim", "forest", "brown", "gray"),
+        (4, "heather", "washed_black", "heather", "black", "white"),
+        (3, "port", "indigo", "wine", "brown", "white"),
+        (3, "ink", "stone", "navy", "brown", "white"),
+        (2, "bracken", "indigo", "rust", "brown", "white")],
     "suit": [
         (6, "navy", "navy", "white", "brown", "white"),
         (4, "marine", "navy", "blue", "tan", "white"),
@@ -79,8 +113,8 @@ PALETTES = {
 @dataclass
 class Colors(ParamSet):
     palette: str = P(None, doc="Name in the outfit's list. Otherwise draw by seed.")
-    trousers: tuple = P(None, doc="Bottoms, including shorts. A dye name or linear RGB.")
-    top: tuple = P(None, doc="Shirt, tee or tank. A dye name or linear RGB.")
+    trousers: tuple = P(None, doc="Bottoms, including skirts and shorts. A dye name or linear RGB.")
+    top: tuple = P(None, doc="Upper garment or whole dress. A dye name or linear RGB.")
     jacket: tuple = P(None, doc="Coat. Defaults to the trousers.")
     shoes: tuple = P(None, doc="Upper. A dye name or linear RGB.")
     folds: float = P(1., 0., 2., doc="Small folds in the finished cloth. Zero keeps the drape alone.")
@@ -115,9 +149,14 @@ def choose(outfit, seed, colors=None, model="sneaker"):
         rgb = dye(value)
         return dict(color=rgb, line=tuple(x * .88 for x in rgb), stripe=value == "stripe")
     cloth = {bottom: fabric(legs), top: fabric(upper)}
+    if outfit == "shirt_dress":
+        cloth[bottom] = fabric(upper)
+        cloth[bottom]["belt"] = dye("brown" if leather != "black" else "black")
     if outfit == "athletic":
         cloth[top]["binding"] = dye(legs) if dye(legs) != dye(upper) else DYES["white"]
         cloth[bottom]["binding"] = dye(upper) if max(dye(upper)) > .3 else DYES["white"]
+    if outfit == "tracksuit":
+        cloth[top]["binding"] = DYES["ecru"]
     if outfit == "everyday":
         cloth[bottom]["line"] = DYES["tobacco"]
     if outfit == "suit":
@@ -126,7 +165,7 @@ def choose(outfit, seed, colors=None, model="sneaker"):
     if outfit == "suit" and pick.jacket is not None:
         cloth["jacket"] = fabric(pick.jacket)
     upper = dye(pick.shoes if pick.shoes is not None else leather if model == "leather" else sneaker)
-    if outfit in ("formal", "suit") and Random(f"belt/{seed}").random() < .5:
+    if outfit in ("formal", "suit", "skirt") and Random(f"belt/{seed}").random() < .5:
         cloth[bottom]["belt"] = upper
     if pick.folds != 1.:
         cloth[bottom]["folds"] = pick.folds

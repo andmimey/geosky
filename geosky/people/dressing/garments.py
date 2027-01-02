@@ -97,7 +97,7 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
     distance = n("CameraData").outputs["View Distance"]
     yarn = smooth(distance, .32 + .2 * fine, min(1.5, 1850 * pitch + .28) + .22 * fine)
     fleck = smooth(distance, .65, 2.35)
-    wool = weave in ("plain", "nailhead", "herringbone", "flannel", "worsted")
+    wool = weave in ("lambswool", "plain", "nailhead", "herringbone", "flannel", "worsted")
     denim = weave == "denim"
     fiber = noise(1750, .57 if wool else .9, 0.)
     nap = noise(620, .48 if wool else 1.)
@@ -127,6 +127,20 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
     big = add(big, mul(.000065, mul(near, mul(fleck, needle))))
     big = add(big, mul(.00032, mul(edge, noise(190))))
     tone = mul(tone, add(1., mul(groove, -.18)))
+    if weave == "fleece":
+        small = mul(.68, small)
+        tone = add(tone, mul(.24, mul(fleck, noise(710., .6))))
+        big = mul(groove, -.00058)
+    if weave == "poplin":
+        small = add(small, mul(yarn, mul(.000036, n.m("SINE", mul(4 * np.pi, y)))))
+    if weave == "crepe":
+        grain = mul(fleck, noise(1260., 1., 2.))
+        small = add(small, mul(.00021, grain))
+        tone = add(tone, mul(.46, grain))
+    if weave == "lambswool":
+        # Flecks of carded yarn and a soft halo even where the stitches merge.
+        tone = mul(tone, add(1., mul(.46, noise(135, .72, 3.))))
+        big = mul(groove, -.0007)
     if stripe:
         line = n.m("LESS_THAN", n.m("FLOORED_MODULO", s[0], .004), .0007)
         tone = mul(tone, add(.92, mul(smooth(distance, 1., 3.), add(.08, mul(-.46, line)))))
@@ -151,7 +165,7 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
         base = n.mix(mul(.095 if denim else .6, white), base, (.88, .86, .82, 1.))
     bump = n("Bump", {"Height": add(big, small), "Strength": 1., "Distance": 1.})
     b = n("BsdfPrincipled", {"Base Color": base, "Roughness": .96 if wool else max(.79, rough),
-                             "Sheen Weight": .38 if weave == "flannel" else .28 if wool else min(sheen, .13), "Sheen Roughness": .78 if wool else .65,
+                             "Sheen Weight": .52 if weave == "lambswool" else .38 if weave == "flannel" else .28 if wool else min(sheen, .13), "Sheen Roughness": .78 if wool else .65,
                              "Specular IOR Level": .055 if wool else .15, "Normal": bump.outputs[0]})
     n("OutputMaterial", {"Surface": b.outputs[0]})
     return n.mat
@@ -169,6 +183,13 @@ LOOK = {"trousers": dict(color=(0.070, 0.082, 0.105), pitch=0.00055, twill=1, ro
         "tee": dict(color=(0.62, 0.60, 0.55), pitch=0.0007, twill=0, rough=0.9, sheen=0.2, relief=0.22, rib=True, thick=0.0009, line=(0.60, 0.58, 0.53))}
 
 LOOK.update(
+    shirt_dress=dict(LOOK["tee"], rib=False, weave="poplin", pitch=.00029, relief=.21, thick=.00072),
+    dress_skirt=dict(LOOK["tee"], rib=False, weave="poplin", pitch=.00029, relief=.21, thick=.00072),
+    skirt=dict(LOOK["trousers"], weave="crepe", pitch=.0004, rough=.95, relief=.35, thick=.00083),
+    tracksuit=dict(LOOK["tee"], pitch=.00063, rough=.66, relief=.24, thick=.0016),
+    track_pants=dict(LOOK["tee"], pitch=.00063, rough=.66, relief=.24, thick=.0016),
+    hoodie=dict(LOOK["tee"], weave="fleece", pitch=.00092, relief=.22, thick=.0028),
+    sweater=dict(LOOK["tee"], weave="lambswool", pitch=.0021, relief=.51, thick=.0034),
     wide=dict(LOOK["trousers"], color=(0.115, 0.125, 0.110), line=(0.15, 0.16, 0.14), pitch=0.00065),
     oversized=dict(LOOK["tee"], color=(0.37, 0.32, 0.26), line=(0.35, 0.30, 0.24), pitch=0.00085, thick=0.0013),
     shorts=dict(LOOK["trousers"], color=(0.043, 0.063, 0.091), line=(0.06, 0.08, 0.11), twill=0, pitch=0.0004, thick=0.0006),
@@ -200,7 +221,9 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None, look=
     bottom = (colors or {}).get(str(d.get("trousers_style", "trousers")), (colors or {}).get("trousers", {}))
     folds = bottom.get("folds", 1.)
     belt = bottom.get("belt")
-    if str(d.get("tee_style")) == "shirt" and str(d.get("trousers_style")) == "tailored":
+    if str(d.get("trousers_style")) == "dress_skirt" and belt is None:
+        belt = (.064, .034, .022)
+    if str(d.get("tee_style")) in ("shirt", "shirt_dress") and str(d.get("trousers_style")) in ("tailored", "skirt", "dress_skirt"):
         finished = {g: Finished(d, g, rounds=2, folds=folds) for g in ("tee", "trousers")}
         shirt, legs = finished["tee"], finished["trousers"]
         legs.belt = belt is not None
@@ -278,11 +301,11 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None, look=
         curves.materials.append(thread(g + "_thread", tone))
         t = bpy.data.objects.new(g + "_thread", curves); bpy.context.scene.collection.objects.link(t)
         made += [ob, t]
-        if style == "shirt":
+        if f.buttoned:
             parts.extend(coat.visible(f.shirt(detail)) if coat else f.shirt(detail))
-        pearl = thread("button", (.82, .84, .85)) if style == "shirt" else None
+        pearl = thread("button", (.82, .84, .85)) if style in ("shirt", "shirt_dress", "dress_skirt") else None
         copper = thread("copper", (.46, .16, .06), metal=True) if style == "trousers" else None
-        tape = thread("binding", contrast) if style in ("tank", "shorts") else None
+        tape = thread("binding", contrast) if style in ("tank", "shorts", "tracksuit") else None
         rib = None
         for name, v, tri in parts:
             if not len(tri):
@@ -296,6 +319,10 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None, look=
                 if rib is None:
                     rib = cloth("rib", fine=fine, **dict(k, pitch=.00145, relief=.37))
                 mat = rib
+            elif name in ("drawstring", "hood seam"):
+                mat = thread(name, tone)
+            elif name in ("tip", "zipper"):
+                mat = thread(name, (.12, .11, .10), metal=True)
             elif name in ("binding", "cord", "chest band"):
                 mat = tape
             elif name == "waist button" and style == "trousers":
@@ -321,6 +348,10 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None, look=
                     part.data.attributes.new(attr, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
                 rim = part.modifiers.new("turned edge", "SOLIDIFY")
                 thickness = 2 * thick if name in ("stand", "fall") or name == "belt" else .001
+                if style == "hoodie":
+                    thickness = .0026
+                if name == "rib" and style == "sweater":
+                    thickness = .0036
                 rim.thickness = thickness
                 rim.offset = 0.
                 if name in ("stand", "fall", "placket", "sleeve placket", "belt", "leg patch", "rib"):
