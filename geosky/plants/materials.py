@@ -8,6 +8,7 @@ import bpy
 
 from ..ground.terrain_nodes import Graph
 from ..trees.leaf_twigs import hex_rgb
+from . import tissue
 from .climber import look as climber
 
 CORK = (0.180, 0.150, 0.118)
@@ -21,6 +22,10 @@ def make(kind: str, p, label: str):
     """The material ``kind`` for a plant with parameters ``p``, made once for all plants that look the same."""
     shared = kind in climber.READY or kind in climber.MAKERS                       # materials of the trees read many numbers
     looks = repr((kind, [(k, v) for k, v in sorted(p.to_dict().items()) if isinstance(v, str) or k in USED or shared]))
+    if kind == "pad" and getattr(p, "trunk", 0.0) > 0.0:
+        looks += "trunk"
+    if kind in tissue.MAKERS:                                                     # their colors are on the mesh
+        looks = repr((kind, [getattr(p, k, None) for k in tissue.USED if kind != "raft" and k != "color_dry" or kind == "raft"]))
     name = f"plant_{label}_{kind}_{hashlib.sha1(looks.encode()).hexdigest()[:6]}"
     mat = bpy.data.materials.get(name)
     if mat is None and kind in climber.READY:
@@ -126,6 +131,28 @@ def _petal(g: Graph, p) -> None:
     g.output(g.mix_shader(soft, front, through.outputs[0]))
 
 
+def _trunk_bark(g: Graph, rest, patch, fine):
+    """Color and height of the bark of a prickly pear that has become a tree: gray scales of uneven size, torn rather than cut, in rough furrows that
+    run up the trunk, and smoother gray between them."""
+    torn = g.vector("ADD", rest, g.vector("SCALE", g.noise(rest, 60.0, 5.0, 0.75, color=True), scale=0.034))
+    scales = g.voronoi(g.vector("MULTIPLY", torn, (1.0, 1.0, 0.55)), 62.0, feature="DISTANCE_TO_EDGE")
+    small = g.voronoi(g.vector("MULTIPLY", torn, (1.0, 1.0, 0.75)), 170.0, feature="DISTANCE_TO_EDGE")
+    split = g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.16)), 70.0, 6.0, 0.74)
+    run = g.noise(g.vector("MULTIPLY", torn, (1.0, 1.0, 0.13)), 52.0, 4.0, 0.62)
+    where = g.noise(rest, 13.0, 3.0, 0.6)                                 # rough here, worn smooth there
+    breaks = g.noise(rest, 34.0, 4.0, 0.7)                                # no seam goes all the way around a scale
+    seam = g.mul(g.step(scales, 0.060, 0.0), g.step(breaks, 0.50, 0.62), g.step(where, 0.36, 0.58))
+    furrow = g.mul(g.step(run, 0.43, 0.34), g.step(where, 0.28, 0.50, 0.35, 1.0))
+    gap = g.math("MAXIMUM", g.mul(seam, 0.75), furrow)
+    chip = g.mul(g.step(small, 0.10, 0.0), g.step(patch, 0.40, 0.62))
+    color = g.mix(g.step(patch, 0.30, 0.70), g.scale_color(CORK, 0.95), (0.232, 0.214, 0.190))
+    color = g.scale_color(color, g.add(0.48, g.mul(0.58, split), g.mul(0.42, where), g.mul(0.22, fine)))
+    color = g.mix(g.mul(gap, 0.60), color, CORK_DARK)
+    color = g.mix(g.mul(chip, 0.34), color, g.scale_color(CORK_DARK, 1.6))
+    height = g.add(g.mul(split, 0.0080), g.mul(gap, -0.0055), g.mul(chip, -0.0014), g.mul(fine, 0.0008))
+    return color, height
+
+
 def _pad(g: Graph, p) -> None:
     """The skin of a flat pad: waxy, scabbed and scratched, and cork where a pad has become part of the trunk."""
     rest, edge, years = _vector(g, "gs_rest"), g.attribute("gs_edge"), g.attribute("gs_years")
@@ -148,6 +175,9 @@ def _pad(g: Graph, p) -> None:
         color = g.mix(g.math("MAXIMUM", spots, scabs), color, g.scale_color(SCAB, 1.3))
     plates = g.voronoi(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.6)), 60.0, feature="DISTANCE_TO_EDGE")
     bark = g.mix(g.step(plates, 0.0, 0.14), CORK_DARK, g.scale_color(CORK, g.add(0.65, g.mul(0.8, patch))))
+    trunk = float(getattr(p, "trunk", 0.0)) > 0.0
+    if trunk:
+        bark, furrows = _trunk_bark(g, rest, patch, fine)
     rough_edge = g.step(g.add(cork, g.mul(g.sub(patch, 0.5), 0.9), g.mul(g.sub(0.5, along), 0.5)), 0.32, 0.55)
     rough_edge = g.mul(rough_edge, g.step(cork, 0.01, 0.12))
     color = g.mix(rough_edge, color, bark)
@@ -155,7 +185,7 @@ def _pad(g: Graph, p) -> None:
     dots = g.step(g.voronoi(rest, 1.05 / max(p.areole_spacing, 1e-3), randomness=0.25), 0.30, 0.12)
     color = g.mix(g.mul(fuzz, dots, 0.55), color, hex_rgb(p.spine_color))
     wrinkle = g.noise(g.vector("MULTIPLY", rest, (1.0, 1.0, 0.25)), 60.0, 3.0, 0.6)
-    relief = g.add(g.mul(fine, 0.0005), g.mul(patch, 0.0016), g.mul(broad, 0.004), g.mul(dry, wrinkle, 0.006), g.mul(rough_edge, g.step(plates, 0.0, 0.12), 0.004))
+    relief = g.add(g.mul(fine, 0.0005), g.mul(patch, 0.0016), g.mul(broad, 0.004), g.mul(dry, wrinkle, 0.006), g.mul(rough_edge, furrows if trunk else g.mul(g.step(plates, 0.0, 0.12), 0.004)))
     normal = g.bump(relief, 1.0, 1.0)
     g.output(g.principled(Base_Color=color, Roughness=g.mix_value(rough_edge, g.step(patch, 0.3, 0.7, 0.44, 0.60), 0.92), Normal=normal, Specular_IOR_Level=0.40,
                           Subsurface_Weight=0.06, Subsurface_Radius=(0.006, 0.010, 0.003), Subsurface_Scale=1.0))
@@ -211,4 +241,4 @@ def _horn(g: Graph, p) -> None:
     g.output(g.principled(Base_Color=color, Roughness=0.38, Specular_IOR_Level=0.5))
 
 
-MAKERS = {"pad": _pad, "leaf": _leaf, "horn": _horn, "skin": _skin, "spine": _spine, "petal": _petal, **climber.MAKERS}
+MAKERS = {"pad": _pad, "leaf": _leaf, "horn": _horn, "skin": _skin, "spine": _spine, "petal": _petal, **climber.MAKERS, **tissue.MAKERS}

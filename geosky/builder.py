@@ -364,10 +364,15 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         from .plants import build as plants
         with timed("plants"):
             standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"],
-                                    [(t, res, tspec) for tspec, (t, res) in zip(spec["trees"], grown)], held)
-            for entry, plant in zip(spec["plants"], standing.plants):
+                                    [(t, res, tspec) for tspec, (t, res) in zip(spec["trees"], grown)],
+                                    land=sampler, wind=spec["grass"], seed=seed, notes=report["notes"], walls=held)
+            for entry, plant in zip(standing.entries, standing.plants):
                 if entry.get("copies"):
                     plant.copies = _copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed)
+                    if bodies and sampler is not None:
+                        for made in [m for m in plant.copies if sampler.under_water(m.location.x, m.location.y)]:
+                            plant.copies.remove(made)
+                            bpy.data.objects.remove(made)
                     plant.report["copies"] = len(plant.copies)
         subjects.extend(standing.objects)
         exclusions.extend(standing.feet)
@@ -399,7 +404,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             views = _views(cameras, spec)
             people.place(views)
             people.face_to({name: v.place for name, v in views.items()})
+            from .people.dressing import sew
             people.grade(views.values())
+            sew.prepare(people, out_dir, **spec["sewing"])
             report["parts"]["people"] = people.build(scene.collection("people"))
             _aim_again(cameras, people, report)
 
@@ -412,7 +419,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
 
     # ---- ponds, lakes and the sea, with a surface fitted to the first camera
     with timed("water"):
-        pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]
+        pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"), loose, exclusions)["report"] for b in bodies]
 
     # ---- paving and walls, drawn for the first camera
     weedy, standing_walls = [], []
@@ -648,7 +655,9 @@ def _copies(built: dict, tspec: dict, origin, height_at, seed: int) -> list:
             coll.objects.unlink(obj)
         source.objects.link(obj)
     source.instance_offset = tuple(float(v) for v in origin)
-    if isinstance(c, dict):
+    if isinstance(c, dict) and "places" in c:
+        places, (lo, hi) = c["places"], c.get("scale", (0.85, 1.15))
+    elif isinstance(c, dict):
         entries = specs.expand_trees([{"species": name, "count": int(c.get("count", 5)), "area": c.get("area"),
                                        "spacing": c.get("spacing", 5.0), "position": list(origin[:2])}], seed + 17, "summer", [])
         places = [e["position"] for e in entries]

@@ -86,6 +86,24 @@ def test_measures_are_a_persons(people):
         assert L["crotch"] < L["hips"] < L["waist"] < L["bust"] < L["neck"]
 
 
+def test_the_tape_stays_above_the_waist_even_on_short_bodies(people):
+    from geosky.people import age, population, traits
+    from geosky.people.dressing.body import Person
+    from geosky.people.dressing.measure import measure
+
+    model = people["woman"].m
+    order = "ankle knee crotch hips waist underbust bust armpit shoulder neck".split()
+    for look in ("woman", "man"):
+        for seed in (1, 3, 4, 14, 15, 37, 139, 176):
+            person = Person(identity=traits.design(model, look, seed=seed))
+            levels = measure(person)["_levels"]
+            assert np.all(np.diff([levels[k] for k in order]) > 0), (look, seed, levels)
+    short = population.draw(model, "older_people", seed=4)
+    person = Person(identity=age.older(model, short.identity, short.age))
+    levels = measure(person)["_levels"]
+    assert levels["waist"] < levels["underbust"] < levels["bust"]
+
+
 def test_every_piece_is_a_sheet_without_folded_triangles(drafts):
     for m, garments in drafts.values():
         for g in garments:
@@ -498,6 +516,19 @@ def test_shorts_gather_at_the_waist_and_the_tank_has_bound_openings(people):
             assert len(set(seams)) == count and all(name.startswith(strip) for name in seams)
 
 
+def test_refitting_a_tight_tank_lengthens_the_binding_and_keeps_the_shorts(people):
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.pattern import length
+
+    outfit = wardrobe.OUTFITS["athletic"]
+    _, (shorts, tank) = cut(people["man"], outfit, 0.014)
+    _, (same, deeper) = cut(people["man"], outfit, 0.014, refit={"tank"})
+    assert np.array_equal(shorts.arrays()["uv"], same.arrays()["uv"])
+    for a, b in zip(tank.pieces, deeper.pieces):
+        if a.name.startswith("binding"):
+            assert length(b.uv[b.runs["foot"]]) > length(a.uv[a.runs["foot"]]) + 0.025
+
+
 def test_clothes_alone_or_by_class_use_the_same_outfit_to_find_and_sew(monkeypatch, people):
     from geosky import cli
     asked = []
@@ -584,6 +615,17 @@ def test_collar_on_a_round_neck():
     stitch = parts["stitch"].reshape(-1, 2, 3).mean(1)
     assert 0.0045 < np.linalg.norm(stitch - fall[-1, 60], axis=1).min() < 0.0055
 
+    # The same stand takes a longer, softer button-down fall.
+    oxford = list(f._collar(base[::5], oxford=True))
+    rolled = next(v for n, v, t in oxford if n == "fall").reshape(-1, 121, 3)
+    tip = rolled[-1, [0, -1]] - rolled[0, [0, -1]]
+    assert np.allclose(np.linalg.norm(tip, axis=1), .085, atol=.002)
+    assert np.all(np.linalg.norm(rolled[9, [4, -5], :2], axis=1) > .075)
+    buttons = [v for n, v, t in oxford if n == "point button"]
+    assert len(buttons) == 2
+    for j, v in zip((4, -5), buttons):
+        assert np.linalg.norm(rolled[-4, j] - v[0:33].mean(0)) < .002
+
 
 def test_suit_asks_for_the_shirt_and_leather_shoes(monkeypatch, people):
     from geosky import cli
@@ -619,6 +661,15 @@ def test_suit_flaps_welt_buttons_and_notches():
     coat.cuffs = [(np.arange(i, i + 3), np.array([s * 0.19, -0.03, 0.8]), np.array([0., 0., 1.])) for i, s in [(0, -1), (3, 1)]]
     parts = list(coat.pieces())
     assert sum(name == "horn" for name, _, _ in parts) == 8
+    assert sum(name == "coat button" for name, _, _ in parts) == 3
+    assert sum(name == "buttonhole" for name, _, _ in parts) == 1
+    assert sum(name == "pick" for name, _, _ in parts) == 4
+    studs = [v.mean(0) for n, v, t in parts if n == "horn"]
+    assert np.allclose(np.diff(np.array(studs).reshape(2, 4, 3)[:, :, 2]), .013, atol=.001)
+    coat.bib = coat.face
+    blade, knot = coat._tie()
+    assert .075 < np.ptp(blade[1][:, 0]) < .080
+    assert .036 < np.ptp(knot[1][:, 2]) < .046
     pockets = [np.ptp(v[:, 2]) for name, v, _ in parts if name == "pocket"]
     assert len(pockets) == 3 and sum(h > 0.04 for h in pockets) == 2
     for name, v, _ in parts:
@@ -645,6 +696,8 @@ def test_lapels_mirror_and_clear_the_front():
         a, b, c = v[tri].transpose(1, 0, 2)
         assert np.cross(b - a, c - a)[:, 1].sum() < 0
         pair.append(v * [side, 1, 1])
+        blade = v.reshape(101, -1, 3)[-1, 3:-4]
+        assert .085 < np.linalg.norm(blade[-1] - blade[0]) < .095
         # Across the blade, clear both half thicknesses as well as the air gap.
         x, y, z = v.T
         blade = (abs(x) - coat.width(z) > 0.040) & (abs(x) - coat.width(z) < 0.050) & (z > 1.29)
@@ -673,3 +726,321 @@ def test_dyes_follow_the_seed_and_stay_out_of_the_wardrobe(monkeypatch, people):
     assert drawn[0][0]["tailored"]["color"] == DYES["navy"]
     cloth, upper = drawn[1]
     assert cloth["shirt"]["stripe"] and cloth["jacket"]["color"] == DYES["gray"] and upper == DYES["tan"]
+
+
+def test_walking_keeps_a_separate_garment_even_for_the_same_turns(tmp_path, monkeypatch):
+    from geosky.people.dressing import dress, walk
+    identity, turns = np.zeros(5), np.zeros((4, 3))
+    # The standing name before walks were added, independent of the installed solver.
+    assert wardrobe.key(identity, turns, code="x") == "8f348526eeaa08a2d732"
+    monkeypatch.setattr(solver, "core", lambda: object())
+    monkeypatch.setattr(walk, "Walker", lambda identity, rotations: type("Walker", (), {"poses": {}})())
+    calls = []
+
+    def sew(person, poses, work, *args, **kwargs):
+        import os
+        calls.append(poses)
+        os.makedirs(os.path.dirname(work))
+        np.savez(work + "_walk.npz", identity=identity, rotations=turns, body_v=turns, push=turns)
+        return ({"tries": [{"worn": True}]},)
+
+    monkeypatch.setattr(dress, "dress", sew)
+    path = wardrobe.wear(identity, turns, walking=True, cache=tmp_path)
+    assert path == wardrobe.wear(identity, turns, walking=True, cache=tmp_path)
+    assert calls == [("given", "walk")]
+    with np.load(path) as made:
+        assert made["walking"]
+    assert wardrobe.find(identity, turns, cache=tmp_path) is None
+    assert wardrobe.find(identity, turns + .01, walking=True, cache=tmp_path) is None
+
+
+def test_person_walk_uses_the_seed_and_standing_keeps_its_turns(people, monkeypatch):
+    from geosky import cli
+    from geosky.people import hand_pose, poses
+    asked = []
+    monkeypatch.setattr(cli, "run_blender", lambda *a, **kw: {})
+    monkeypatch.setattr(dressing, "find", lambda *a, **kw: "kept")
+    monkeypatch.setattr(dressing, "wear", lambda who, turns, **kw: asked.append((who, turns, kw)) or "kept")
+    command = ["person", "woman", "--seed", "3", "--clothes", "everyday"]
+    for option in ([], ["--pose", "walk"], ["--pose", "walk", "--moment", "0"]):
+        assert cli.main(command + option) == 0
+    model = people["woman"].m
+    who, stand, args = asked[0]
+    assert "walking" not in args
+    np.testing.assert_array_equal(stand, hand_pose.standing(model, who, weight="right"))
+    body = poses.Body(model, who)
+    assert asked[1][2]["walking"]
+    np.testing.assert_array_equal(asked[1][1], poses.solve(body, "walk", seed=3, fingers=body.hands())[0])
+    assert not np.allclose(asked[1][1], asked[2][1])
+    assert cli.main(["person", "man", "--pose", "walk", "--clothes", "suit"]) == 2
+    assert len(asked) == 3
+
+
+def test_scene_keeps_the_outfit_and_needs_the_whole_body():
+    from geosky import spec
+    walker = dict(look="woman", pose="walk", clothes="everyday", moment=4)
+    out = spec.normalize({"people": [walker, "man"]})
+    assert out["people"] == [dict(walker, detail="full"), {"look": "man"}]
+    with pytest.raises(ValueError, match="jacket"):
+        spec.normalize({"people": dict(walker, clothes="suit")})
+
+
+def test_a_swinging_thumb_clears_the_thigh(people):
+    from geosky.people import hand_pose, traits
+    from geosky.people.dressing.walk import Walker, turns
+    model = people["man"].m
+    identity = traits.design(model, traits.LOOKS["man"], seed=5)
+    step = turns(model, identity, 5, moment=1)
+    walker = Walker(identity, step)
+    frames = walker.path(["given", "walk"], steps=30)
+    assert len(frames) == 12
+    assert min(hand_pose._room(model, v) for v in frames[::2]) > .008
+    np.testing.assert_allclose(frames[-1], walker.pose("walk")[0], atol=1e-6)
+    legs = [model.J[name] for name in ("left_leg", "left_knee", "right_leg", "right_knee")]
+    np.testing.assert_array_equal(walker.named("walk")[legs], step[legs])
+
+
+def test_sewn_clothes_travel_without_the_core_but_not_across_sources(tmp_path, monkeypatch):
+    from geosky import native
+    from geosky.people.dressing import body, dress
+    identity, turns = np.zeros(5), np.zeros((4, 3))
+    monkeypatch.setattr(body, "Person", lambda identity: type("P", (), {"poses": {}})())
+    monkeypatch.setattr(solver, "core", lambda: object())
+    monkeypatch.setattr(native, "core", type("C", (), {"cloth_run": None}))
+    core = tmp_path / "core"
+    core.write_bytes(b"Linux")
+    monkeypatch.setattr(native, "FILE", core)
+
+    def sew(person, poses, work, *args, **kwargs):
+        import os
+        os.makedirs(os.path.dirname(work))
+        np.savez(work + "_given.npz", identity=identity, rotations=turns, body_v=turns, push=turns)
+        return ({"tries": [{"worn": True}]},)
+
+    monkeypatch.setattr(dress, "dress", sew)
+    path = wardrobe.wear(identity, turns, cache=tmp_path)
+    monkeypatch.setattr(native, "core", None)
+    monkeypatch.setattr(solver, "core", lambda: None)
+    assert wardrobe.wear(identity, turns, cache=tmp_path) == path
+    from pathlib import Path
+    with monkeypatch.context() as patch:
+        read = Path.read_bytes
+        patch.setattr(Path, "read_bytes", lambda p: b"changed" if p.name == "cloth.rs" else read(p))
+        assert wardrobe.find(identity, turns, cache=tmp_path) is None
+    monkeypatch.setattr(wardrobe, "shapes_a_body", lambda: [b"changed"])
+    assert wardrobe.find(identity, turns, cache=tmp_path) is None
+
+
+def test_sew_takes_the_same_turns_from_a_scene_and_from_a_build(tmp_path, monkeypatch, people):
+    import json
+    from geosky import cli, spec
+    from geosky.people import cast, figures
+    from geosky.people.dressing import sew
+    raw = {"people": [{"pose": "walk", "look": "woman", "age": 50, "moment": 2, "clothes": "formal",
+                       "look_at": "main", "shoes": "leather"}, {"look": "man", "position": [2, 0]}],
+           "cameras": [{"name": "main", "location": [1, -4, 2]}]}
+    scene = tmp_path / "scene.json"
+    scene.write_text(json.dumps(raw))
+    s = spec.normalize(raw)
+    stage = figures.Stage(s["people"], s["seed"], cast.Site(), [])
+    stage.place()
+    stage.face_to({"main": [1, -4, 2]})
+    monkeypatch.setenv("GEOSKY_CACHE", str(tmp_path))
+    with pytest.raises(solver.MissingSolver, match="geosky sew"):
+        sew.missing(stage, tmp_path)
+    jobs = []
+    monkeypatch.setattr(wardrobe, "wear", lambda *args, **kw: jobs.append((args, kw)))
+    for path in (scene, tmp_path / "sew.json"):
+        assert cli.main(["sew", str(path)]) == 0
+    assert len(jobs) == 2
+    for a, b in zip(jobs[0][0], jobs[1][0]):
+        np.testing.assert_array_equal(a, b)
+    assert jobs[0][1] == jobs[1][1] == {"shoes": "leather", "walking": True, "portable": True}
+
+
+def _finish(person, outfit):
+    """The same pattern, once on its starting form and once on a flat table for measuring trim."""
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.finish import Finished
+    _, pair = cut(person, wardrobe.OUTFITS[outfit][:2], .02)
+    for garment, g, style in zip(pair, ("trousers", "tee"), wardrobe.OUTFITS[outfit]):
+        a = garment.arrays()
+        d = {g + "_" + k: v for k, v in a.items()}
+        d.update(body_v=person.pose("sew")[0], body_skin=person.skin, jacket=outfit == "suit")
+        d[g + "_style"], d[g + "_v"] = style, a["start"]
+        f = Finished(d, g)
+        # Check the raised panels on the body first, including the curved hems and darts.
+        for name, v, tri in (f.shirt() if f.buttoned else f.details()):
+            assert len(tri) and np.isfinite(v).all(), name
+            _, uv = f.patterns.get(id(v), (None, None))
+            if uv is None:
+                continue
+            piece = next(k for k in range(len(f.names)) if
+                         f.flat[f.piece == k, 0].min() <= uv[0, 0] <= f.flat[f.piece == k, 0].max())
+            on, valid = f.onto(piece, uv, 0)
+            gap = np.linalg.norm(v - on, axis=1)
+            assert valid.all()
+            if name == "locker loop":
+                assert .005 < gap.max() < .006 and gap[[0, -1]].max() < .002
+            else:
+                assert gap.max() <= .00201, name
+        # The finish maps every point through the triangle it belongs to.
+        f.v = np.c_[f.flat, np.zeros(len(f.flat))]
+        f.n = np.tile([0., 0., 1.], (len(f.v), 1))
+        f.tri = f.flat_tri
+        yield f
+
+
+def _sizes(parts, name, count):
+    pieces = [v for label, v, tri in parts if label == name]
+    assert len(pieces) == count
+    for v in pieces:
+        assert np.isfinite(v).all() and abs(v[:, 2]).max() <= .00201
+    return np.array([np.ptp(v[:, :2], axis=0) for v in pieces])
+
+
+def test_oxford_trim_and_flannel(people):
+    for person in people.values():
+        l, f = _finish(person, "formal")
+        parts = list(f.shirt())
+        assert sum(n == "thread" for n, v, t in parts) >= 11
+        assert _sizes(parts, "placket", 1)[0, 0] == pytest.approx(.033)
+        assert np.allclose(_sizes(parts, "chest pocket", 1), [.110, .130], atol=.002)
+        assert np.allclose(_sizes(parts, "sleeve placket", 2), [.018, .106])
+        assert _sizes(parts, "box pleat", 1)[0, 0] == pytest.approx(.038)
+        assert any(name == "locker loop" for name, *_ in parts)
+        assert sum(name == "point button" for name, *_ in parts) == 2
+        buttons = [v for name, v, _ in parts if name == "button"]
+        assert len(buttons) == 9
+        assert all(.010 <= np.ptp(v[:, 0]) <= .011 for v in buttons[:6])
+        assert np.allclose(np.diff([v[:, 1].mean() for v in buttons[:6]]), -.09, atol=.012)
+        # The last two front lines are inset 6 mm from the folded edges.
+        x = next(v for n, v, t in parts if n == "placket")[:, 0].mean()
+        stitches = np.array(f.stitches())[:, 2]
+        placket = stitches[stitches[:, 2] > .0019]
+        assert len(placket) > 180 and np.allclose(abs(placket[:, 0] - x), .0105)
+        assert all(np.isclose(np.ptp(v[:, 2]), .0024) for v in buttons[:6])
+        parts = list(l.details())
+        assert len([v for n, v, t in parts if n == "leg cuff"]) == 4
+        assert np.allclose(_sizes(parts, "leg welt", 4)[:, 0], .128)
+        assert np.allclose(_sizes(parts, "leg pleat", 2)[:, 1], .142)
+        assert all(len(t) for n, v, t in parts if n == "leg loop")
+
+
+def test_jeans_and_tube_tee(people):
+    for person in people.values():
+        l, f = _finish(person, "everyday")
+        parts = list(l.details())
+        assert np.allclose(_sizes(parts, "leg patch", 2)[:, 0], .136)
+        coin = _sizes(parts, "leg coin", 1)[0]
+        assert .050 < coin[0] < .067 and .070 < coin[1] < .074
+        mouth = next(v for n, v, t in parts if n == "leg coin").reshape(24, -1, 3)[-1]
+        assert np.ptp(mouth[:, 0]) == pytest.approx(.053)
+        tack = next(v for n, v, t in parts if n == "waist button")
+        assert np.ptp(tack[:, 0]) == pytest.approx(.016)
+        assert np.ptp(tack[:, 2]) == pytest.approx(.003)
+        assert np.allclose(_sizes(parts, "leg loop", 5), [.012, .036])
+        assert sum(n == "rivet" for n, *_ in parts) == 4
+        assert sum(n == "waist button" for n, *_ in parts) == 1
+        assert sum(len(t) for _, _, t in parts) > sum(len(t) for _, _, t in l.details(False))
+        for g, rows in [(l, [.010, .012]), (f, [.020, .024])]:
+            hem = g.flat[g.piece == 0, 1].min()
+            assert np.allclose([line[:, 1].min() - hem for k, line in g.lines() if k == 0], rows, atol=.001)
+        rib = [v for n, v, t in f.details() if n == "rib"]
+        assert len(rib) == 2
+        for v in rib:
+            assert abs(v[:, 2]).max() < .002
+            lo, hi = v.reshape(9, -1, 3)[[0, -1]]
+            assert .018 < np.median(np.linalg.norm(hi - lo, axis=1)) < .023
+
+
+def test_sateen_fatigues(people):
+    for person in people.values():
+        l, f = _finish(person, "streetwear")
+        parts = list(l.details())
+        front = _sizes(parts, "leg utility", 2)
+        assert (front[:, 0] > .13).all() and np.allclose(front[:, 1], .234)
+        assert np.allclose(_sizes(parts, "leg cargo", 2)[:, 1], .168)
+        assert np.allclose(_sizes(parts, "leg flap", 2)[:, 1], .0565, atol=.002)
+        assert sum(n == "flap button" for n, *_ in parts) == 2
+        _sizes(list(f.details()), "rib", 2)
+
+
+def test_track_binding_and_split(people):
+    for person in people.values():
+        l, f = _finish(person, "athletic")
+        parts = list(l.details())
+        assert np.allclose(_sizes(parts, "elastic", 2)[:, 1], .03)
+        assert sum(n == "cord" for n, *_ in parts) == 2
+        assert np.allclose(_sizes(parts, "binding", 4)[:, 1], .064)
+        assert 0 < l.show.sum() < len(l.tri)
+        for grid in l.tape.values():
+            assert np.allclose(np.linalg.norm(grid[-1, 1:] - grid[0, 1:], axis=1), .009)
+        _sizes(list(f.details()), "binding", 6)
+        f.chest_band = True
+        assert _sizes(list(f.details()), "chest band", 1)[0, 1] == pytest.approx(.044)
+        f.chest_band = False
+        assert not any(n == "chest band" for n, *_ in f.details())
+
+
+def test_small_folds_run_across_the_shortened_edges():
+    from geosky.people.dressing.finish import Finished, _sheet
+    # Press the right half of a rectangle together along the weft.
+    u, h = np.meshgrid(np.arange(33) * .014, np.arange(25) * .014)
+    _, uv, tri = _sheet("", np.stack([u, h], 2))
+    x, y = uv.T
+    v = np.c_[x - .13 * np.maximum(0., x - .224), y, x * 0]
+    d = dict(tee_v=v, tee_tri=tri, tee_uv=uv, tee_ties=np.empty((0, 2), int),
+             tee_seam=np.empty(0, int), tee_seam_names=np.array([], str),
+             tee_piece_names=["panel"], tee_piece=np.zeros(len(v), int),
+             tee_border=(x == 0) | (y == 0) | (x == x.max()) | (y == y.max()))
+    flat = Finished(d, "tee", rounds=2, folds=0)
+    cloth = Finished(d, "tee", rounds=2)
+    reference = Finished({k.replace("tee_", "panel_"): value for k, value in d.items()}, "panel", rounds=2)
+    assert np.array_equal(flat.v, reference.v) and np.array_equal(flat.tri, reference.tri)
+    assert np.array_equal(flat.v[:, 2], np.zeros(len(flat.v)))
+    assert np.array_equal(flat.v[:, :2], cloth.v[:, :2])
+    z = cloth.v[:, 2]
+    assert .0004 < abs(z).max() < .001
+    assert z[flat.v[:, 0] > .26].std() > 2 * z[flat.v[:, 0] < .16].std()
+    a, b = cloth.tri[:, :2].T
+    dx, dy = abs(flat.v[b] - flat.v[a])[:, :2].T
+    dz = abs(z[b] - z[a])
+    assert dz[dy < 1e-8].mean() > 2 * dz[dx < 1e-8].mean()
+
+
+def test_tuck_follows_the_band_and_leaves_the_cuffs_free(people):
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.finish import Finished
+    person = people["woman"]
+    _, pair = cut(person, ("tailored", "shirt"), .02)
+    d = dict(body_v=person.pose("sew")[0], body_skin=person.skin)
+    for item, g, style in zip(pair, ("trousers", "tee"), ("tailored", "shirt")):
+        a = item.arrays()
+        d.update({g + "_" + k: value for k, value in a.items()})
+        d[g + "_v"], d[g + "_style"] = a["start"], style
+    legs, top = (Finished(d, g, rounds=1) for g in ("trousers", "tee"))
+    before = top.v.copy()
+    top.tuck(legs)
+    torso = np.repeat(top.piece[top.flat_tri[:, 0]] < 2, 4)
+    sleeves = np.unique(top.tri[~torso])
+    assert top.show[~torso].all() and np.array_equal(before[sleeves], top.v[sleeves])
+    assert not top.show.all()
+    assert top.v[top.tri[torso & top.show], 2].min() > legs.v[:, 2].max() - .07
+    assert all(top.outside(v)[tri].any(1).all() for _, v, tri in top.shirt(False))
+    legs.belt = True
+    trim = list(legs.details(False))
+    assert sum(name == "buckle" for name, *_ in trim) == 2
+    assert sum(name == "leg loop" for name, *_ in trim) == 5
+    belt, = [v.reshape(11, -1, 3) for name, v, tri in trim if name == "belt"]
+    height = np.linalg.norm(belt[-1] - belt[0], axis=1)
+    assert .026 < np.median(height) < .034
+    assert np.allclose(height, .030)
+
+
+def test_belt_uses_the_shoe_dye_and_fold_strength_is_for_finishing():
+    from geosky.people.dressing.colors import choose, DYES
+    for outfit in ("formal", "suit"):
+        legs = [choose(outfit, seed, {"shoes": "tan", "folds": 0})[0]["tailored"] for seed in range(12)]
+        assert {leg.get("belt") for leg in legs} == {None, DYES["tan"]}
+        assert all(leg["folds"] == 0 for leg in legs)

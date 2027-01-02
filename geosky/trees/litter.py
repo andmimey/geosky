@@ -337,6 +337,9 @@ class Litter:
         points = TwigPoints(position=now["position"], forward=now["along"], up=now["normal"], scale=now["scale"], kind=np.zeros(n, np.int8),
                             light=np.full(n, 0.55), rand=_hash(ids, 61), length=np.zeros(n), node=np.zeros(n, np.int64))
         library = self._leaf_models()
+        if not len(library.objects):
+            # a tree whose twigs have no single leaves to shed, such as a spruce: its needles belong to the floor of the wood
+            return {"objects": [], "report": {**report, "on_ground": 0, "in_air": 0}}
         obj = tbuild.twig_instancer(f"{self.tree.name}_litter", points, np.ones(n, bool), library, collection=collection)
         variant = np.minimum((_hash(ids, 62) * len(library.objects)).astype(np.int32), len(library.objects) - 1)
         obj.data.attributes["gs_variant"].data.foreach_set("value", variant)

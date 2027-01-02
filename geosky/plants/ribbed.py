@@ -14,7 +14,7 @@ the stem is 4 to 5 m tall (Steenbergh and Lowe, Ecology of the Saguaro II, Natio
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -62,6 +62,7 @@ class RibbedParams(ParamSet):
     arm_vigor: float = P(1.05, 0.1, 3.0, "Growth of an arm against the main stem in its best years. It has a grown plant behind it, so it is never a slow seedling.", "arms")
     arm_reach: float = P(0.85, 0.1, 1.2, "How high the tips of the arms come in the end, as a share of max_height.", "arms")
     drooping: float = P(0.12, 0.0, 1.0, "Share of arms that a hard frost has bent down before they turned up again.", "arms")
+    arm_variety: float = P(0.0, 0.0, 1.0, "How much plants and their arms differ. 0: every plant has as many arms, all sweep up alike. 1, as in the wild: none to twice as many, from low to high on the stem, stubs and giants, some lazy, some twisted, some hanging, now and then an arm on an arm; and no two stems are equally thick, tall or straight.", "arms")
 
     # ---------------------------------------------------------------- ribs
     ribs: int = P(22, 3, 60, "Ribs of an old stem.", "ribs")
@@ -429,6 +430,8 @@ class Ribbed:
     """A grown plant of this form."""
 
     def __init__(self, p: RibbedParams, moment: Moment, seed: int, place: Place):
+        if p.arm_variety > 0.0:
+            p = self._own(p, int(seed))
         self.p, self.moment, self.seed, self.place = p, moment, int(seed), place
         self.water = water_at(moment.season) if p.water is None else p.water
         years = moment.grown(p.grow_from, p.grow_until)
@@ -441,7 +444,76 @@ class Ribbed:
         wave = [p.crook * ripple(s, 2.2 * max(p.girth, 0.02) + 0.5, 5 + k, seed) * ramp(s, 0.0, 0.8) for k in range(2)]
         heading = unit(np.stack([wave[0] + lean * np.sin(az), wave[1] + lean * np.cos(az), np.ones(len(s))], -1))
         self.stems.append(Stem(self, 0, years, growth, 0.5 * p.girth, p.girth_height, (s, heading), np.zeros(3), False))
-        self._grow_arms(growth)
+        (self._grow_arms if p.arm_variety <= 0.0 else self._grow_wild_arms)(growth)
+
+    @staticmethod
+    def _own(p: RibbedParams, seed: int) -> RibbedParams:
+        """The species' numbers as this one plant has them."""
+        v, c = p.arm_variety, lambda k: float(chance(k, 140, seed))
+        few = 1.9 * c(0) ** 1.25                                           # some never have an arm, a few are candelabras
+        return replace(p, arms=int(round(p.arms * (1.0 + v * (few - 1.0)))), arm_age=p.arm_age * (1.0 + 0.45 * v * (c(1) - 0.45)), arm_every=p.arm_every * (1.0 + v * (c(2) - 0.5)),
+                       max_height=p.max_height * (1.0 + 0.44 * v * (c(3) - 0.55)), growth_rate=p.growth_rate * (1.0 + 0.30 * v * (c(4) - 0.5)), girth=p.girth * (1.0 + 0.34 * v * (c(5) - 0.5)),
+                       lean=p.lean + 4.5 * v * c(6) ** 2, lean_azimuth=(p.lean_azimuth + 360.0 * v * c(7)) % 360.0, crook=p.crook * (1.0 + 1.6 * v * c(8)), top_taper=min(p.top_taper * (1.0 + 1.5 * v * (c(9) - 0.5)), 1.0))
+
+    def _grow_wild_arms(self, growth: Growth) -> None:
+        """Arms of which each has a history of its own. They bud where the stem was strong in a good year, and each then grows as light, load and frost let it."""
+        p, seed, main, v = self.p, self.seed, self.stems[0], self.p.arm_variety
+        mix = lambda a, b: a + v * (b - a)
+        born, hosts, taken = p.arm_age, [(main, growth, 0.0)], []
+        for k in range(p.arms):
+            c = lambda n: float(chance(k, 150 + n, seed))
+            if k:
+                born += p.arm_every * (0.15 + 1.5 * c(0) ** 1.5) * (0.55 + 0.45 / (1.0 + 0.25 * k))
+            years = self.years - born
+            if years <= 0.0:
+                break
+            host, law, since = hosts[0]
+            old = [h for h in hosts[1:] if h[1].height(born - h[2]) > 1.6]
+            if old and c(1) < 0.16 * v:                                     # an arm on an arm
+                host, law, since = old[int(c(2) * len(old)) % len(old)]
+            tall = float(law.height(born - since))
+            share = mix(p.arm_low, 0.36 if host is main else 0.45), mix(p.arm_high, 0.88)
+            foot = tall * (share[0] + (share[1] - share[0]) * c(3) ** 0.8)
+            # of some places around the stem it takes one where no other arm is in its way
+            best, around = -1.0, 0.0
+            for n in range(7):
+                a = 6.2832 * float(chance(k * 16 + n, 170, seed))
+                room = min((abs(np.angle(np.exp(1j * (a - b)))) + 0.9 * abs(foot - h) for b, h, on in taken if on is host), default=3.0)
+                if min(room, 1.3) + 0.25 * float(chance(k * 16 + n, 171, seed)) > best:
+                    best, around = min(room, 1.3) + 0.25 * float(chance(k * 16 + n, 171, seed)), a
+            taken.append((around, foot, host))
+            out = p.arm_out * mix(1.0, 0.50 + 1.35 * c(4) ** 1.6)
+            vigor = mix(1.0, 0.22 + 1.05 * c(5) ** 0.8)
+            t = np.linspace(0.0, 1.0, 260)
+            low = np.radians(p.arm_angle + mix(7.0, 30.0) * (2.0 * c(6) - 1.0))
+            kind, end = c(7), np.pi / 2 - np.radians(mix(0.0, 14.0) * c(8) ** 2)
+            if kind < p.drooping + 0.10 * v:                                # frost has taken hold of it: it hangs, and its tip looks up again
+                deep = np.radians(50.0 + 45.0 * c(9))
+                pitch = low + (end - low) * ramp(t, 0.55 + 0.2 * c(10), 1.0) - deep * np.sin(np.pi * np.clip(t / 0.78, 0.0, 1.0)) ** 1.5
+                out *= 1.1 + 0.6 * c(11)
+            elif kind < p.drooping + 0.34 * v:                              # a lazy one goes up aslant and is upright only late
+                pitch = low + np.radians(25.0) + (end - low - np.radians(25.0)) * ramp(t, 0.25, 1.0) ** 1.6
+                out *= 1.25 + 0.5 * c(11)
+            else:                                                          # an elbow, tight or wide
+                pitch = low + (end - low) * ramp(t, 0.05 + 0.30 * c(9), 0.70 + 0.30 * c(10))
+            bend = out / max(float(np.mean(np.cos(pitch))), 0.05)
+            reach = max(p.arm_reach * p.max_height * (1.0 - mix(0.5 * p.arm_spread, 0.45) * c(12)) - foot + 0.4 * out, 0.4 * out + 2.0 * p.girth)
+            top = max(mix(reach, reach * (0.30 + 0.85 * vigor)), 1.2 * p.girth)
+            s = np.r_[t * bend, np.linspace(bend, max(bend * 1.01, 1.05 * top + 0.1), 500)[1:]]
+            pitch = np.r_[pitch, np.full(499, end)]
+            # some wind about the stem on their way
+            turn = around + v * np.radians(150.0) * (c(13) - 0.5) * np.abs(2.0 * c(14) - 1.0) * 2.0 * ramp(s, 0.25 * bend, 2.2 * bend)
+            crook = p.crook * (1.0 + 2.2 * v * c(15))
+            wave = np.stack([crook * ripple(s, 1.6 * max(p.girth, 0.02) + 0.3, 200 + 5 * k + n, seed) for n in range(2)] + [np.zeros(len(s))], -1)
+            heading = unit(np.stack([np.cos(pitch) * np.cos(turn), np.cos(pitch) * np.sin(turn), np.sin(pitch)], -1) + wave)
+            own = Growth(p.growth_rate * p.arm_vigor * mix(1.0, vigor), 0.22 * min(p.slow_start, 0.6), top)
+            thick = 0.5 * p.girth * p.arm_girth * mix(1.0, 0.74 + 0.48 * c(16)) * (1.0 if host is main else 0.9)
+            center, frame = host.at(np.array([foot]))
+            flat = heading[0] * [1.0, 1.0, 0.0]
+            sideways = unit(flat - (flat @ frame[0, :, 2]) * frame[0, :, 2])
+            start = center[0] + sideways * 0.74 * float(np.interp(foot, host.s, host.rho))
+            self.stems.append(Stem(self, k + 1, years, own, thick, 0.45 * p.girth_height, (s, heading), start, True))
+            hosts.append((self.stems[-1], own, born))
 
     def _grow_arms(self, growth: Growth) -> None:
         p, seed, main = self.p, self.seed, self.stems[0]

@@ -48,6 +48,13 @@ After each build name the three largest differences between the two pictures, me
 difference is in something the spec cannot say, that is a finding about geosky: write it into your report instead of
 covering it with the look.
 
+- A bare horizon reads as the edge of a model. Close it with a far wood: two or three grown trees of 45 to 70 years,
+  each with `"copies": {"count": 170, "area": {"center": [-100, 830], "size": [1500, 60]}, "spacing": 6, "scale": [0.6, 1.2]}`,
+  in a band 600 to 1000 m from the camera and wider than the view. Five hundred copies cost a few seconds to build and
+  little to render, and in haze they read as a wood line. Fewer than a hundred read as single trees. Land between
+  camera and band can hide it: look at a draft.
+- Young trees do not make a wood's edge: a real one is closed to the ground by shrubs, and there are no temperate
+  shrubs yet. Until then keep the foot of a wood out of the frame, behind a rise or tall grass.
 - `draft` quality is enough for steps 1 to 3. Judge air, ground and look at `preview` or better.
 - A reference is for your eyes. Do not put other people's pictures into a repository or a page, and do not name a
   film or a photographer in a spec or a commit.
@@ -106,6 +113,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `season`: `spring`, `summer`, `autumn` or `winter`, or a time of year from 0 to 1 (0.3 is late
   April, 0.85 early November). With a time, every tree is shown at that day by its own calendar:
   an oak half turned, a larch already bare, a spruce unchanged. A tree may give its own `season`.
+  For the full green of summer write 0.55 or the word: at 0.45 many broadleaf trees still carry the yellow green of
+  young leaves.
 
 - `trees`: a list. Each tree has `species`, `age`, `position`, `seed`, `season`, and optional
   `params` (growth), `mesh`, `bark`, `foliage` overrides, and `events` (pruning). `species` is a
@@ -148,6 +157,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   on one side. `near_trees` takes the height, pitch and lens of the camera and stands single conifers in the groves that it
   sees up close; without it they are painted on. `world_radius` bends the land into a ball to stand
   on, with the origin on top: see "A world to stand on".
+  Pale rock is the quickest giveaway of a mountain: real rock sends back about a tenth of the light. If yours reads
+  as chalk, give `rock_color` values near 0.1.
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
   that should stand on a page.
@@ -182,7 +193,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   the whole body, `azimuth` and `elevation` go round them. `"people.1.4"` is the fifth of a group. Tall grass hides feet: use
   `park` or `lawn` where they should show. See `examples/oak_walk.json`, `people_meadow.json` (30 people) and `people_crowd.json` (200).
   One person outside a scene can wear sewn clothes: `geosky person woman --clothes` (1 to 6 minutes the first time, then kept; needs `geosky native`). With `--shoes` as well, the trousers are cut and draped over those shoes. People in scenes wear the suit, and shoes (`"shoes": "leather"`, or false for barefoot).
-- `water`: a pond, a lake or the sea, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
+- `water`: a pond, a lake, the sea or a river that runs, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
   `"sea"`. A list holds several. See "Water".
 - `water` with a `drop` instead of a preset: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
@@ -254,6 +265,10 @@ the painted haze off, on the land and in the clouds, so that distance is not cou
 - `report.parts.air.sun_from_overhead` is the share of sunlight that would reach the ground from straight above; at
   a low sun far less arrives, and fog under a low sun is dim and gray. That is what fog is.
 - Mist and fog want more samples than clear air: 128 and up before the air is smooth.
+- Clear mountain air is far clearer than one writes from habit: 150 to 250 km on a fine autumn day, not 60 to 80.
+  With too much haze the shaded side of a mountain lifts to gray; in a photograph it is nearly black.
+- Inside a wood the painted haze turns shaded trunks blue: `"air"` there, or `terrain.visibility` 200.
+- `air` is level: it cannot hang in shreds on one slope. Mist banks with a shape are not in the tool yet.
 
 ### A sheet of cloud
 
@@ -281,6 +296,8 @@ A body of water lies where the land is low. You say where, and the outline and t
     "water": {"preset": "lake", "at": [40, 250], "depth": 9}     fills the hollow that is there
     "water": {"preset": "lake", "level": -3}                     floods all ground below that height
     "water": "sea"                                               on the terrain preset coast, or without any land
+    "water": "surf_beach"                                        the same coast with waves that break; also steep_beach, rocky_shore
+    "water": "mountain_river"                                    the river of a land that has one; also glacier_river, lowland_river
 
 - Trees that a `count` would have put into the water are left out, grass stops at the edge, and the camera stands on the
   water where there is no land.
@@ -297,7 +314,7 @@ A body of water lies where the land is low. You say where, and the outline and t
 | --- | --- |
 | "is no hollow, so water runs off it" | give `radius` to dig a basin, or move `at` to the hollow that the message names |
 | The hollow runs over before it is as deep as asked | the report says so; `radius` digs it deeper |
-| The mirror image is torn to streaks | lower `wind_speed` to 1 or less; `patchiness` 0 for one even surface |
+| The mirror image is torn to streaks | lower `wind_speed` to 1 or less; `patchiness` 0 for one even surface. A large lake is a perfect mirror at 0.3 to 0.5 and smears the far shore downward, as calm water does in photographs, at about 0.7 |
 | Flat and dull, like paint | turn the camera toward the sun or a dark far shore; raise `wind_speed` to 3 |
 | The bed does not show | lower `silt`, `algae` and `peat`; raise the camera |
 | Outline too round, or too ragged | `irregularity` |
@@ -307,8 +324,27 @@ A body of water lies where the land is low. You say where, and the outline and t
 | Waves come from the wrong side | `swell_direction` for the surf, `wind_direction` for the rest: both are the bearing they run toward |
 | Steps along the waterline | lower `fine_cell` of the terrain, or raise its `resolution` |
 
-Waves near a shore rise, steepen and turn to foam, but do not curl over. Rocks and trunks in the water make no
-waves and no foam of their own. Rivers belong to `terrain`; they are drawn with the same water, and do not move yet.
+**Surf.** `"surf": "breaking"` (set in `surf_beach`, `steep_beach` and `rocky_shore`) makes every wave its own: they come in sets
+(`sets`), break first where they are high and the bed is shallow, spill on a gentle beach and plunge with a hollow front on a steep one
+(`beach_slope`, or `curl` by hand), leave foam that opens into lace, and run up the sand in tongues. `bars` of sand under the water decide where they
+break. Look along the beach or down from a headland; straight out to sea from a low camera each wave is a line. 9 to 12 seconds
+of `swell_period` give clean, separate waves. `"surf": "even"`, the default of the older presets, is a softer, regular surf.
+
+**Things in the water.** `"wakes": 1` lets rocks, trunks and stems act on it: rings and a calm lee on a lake, surge, splashes and skirts of foam in
+the sea, water piled up in front and a wake behind in a river, and stone that is wet and dark above the waterline. Sink rocks well
+(`"sink": 0.3`), so that they stand in the bed.
+
+**Rivers.** A river preset takes over the river of the terrain (`river_valley`, or `river_width` on hills or mountains) and makes it run: its bed rises to
+shallow riffles between deep pools (`riffles`), the current goes where it is deep and around rocks, and waves stand over the shallows while swirls and foam go
+along (`liveliness`). Without such a preset the river of a terrain is a still surface, as before. For a view from the bank put the stage by the
+water with `"shore_distance": 26`, a `river_width` of 10 to 20, a `fine_cell` of 0.1 and `resolution` 1025, and let the camera look along the river
+toward bright sky, where its waves show.
+
+**A natural edge.** `"margin": 1` (set in `natural_pond`) gives a pond or lake a wet shelf and a waterline that runs in and out around tussocks. Close to it
+the terrain needs `"fine_cell": 0.05` and its `stage_x`, `stage_y` near that shore.
+
+To stand something in the water yourself, `geosky.water.water_over(sampler, x, y)` gives the height of the surface and the depth at any place, with
+the `sampler` that `terrain.build` returns.
 
 ## Steering a tree
 
@@ -382,6 +418,13 @@ ash and maple, 80 for birch and rowan, 200 for spruce and pine, 400 for redwood.
 - What dies falls, and so do long thin twigs with next to no leaves. `dead_wood` keeps a share of it standing.
 - The lower limbs of pines, redwoods and eucalypts go, up to a share `clear_bole` of the height.
 - The trunk grows by narrow rings (`ring_width`), and a kink from its youth swings out as it thickens.
+- A species with one leader (redwood, spruce, fir, larch) keeps it, and its bole straightens. An old pine stays crooked.
+- Short leafy shoots sit along its thin old wood (`short_shoots`, 0.3). They fill the crown in depth, so that an old oak has as many
+  leaves over every square meter of ground as a young one. Conifers have none, nor trees that are dense without: ash, maples,
+  horse chestnut, plane, Lombardy poplar.
+- Its leaves differ by where they grew: darker and shinier in the sun, thin and pale in the shade (`sun_leaves`, 0.7), and from
+  August on, when `season` is a time of year, some boughs yellow early (`worn_leaves`, up to 0.1). These three stand under
+  `"foliage"` and can be set for a tree of any age.
 
 Set `full_grown` above the age of a tree to have it grow on as a young one: that is how trees of any age grew before.
 
@@ -391,7 +434,7 @@ An old tree takes half a minute to five to grow, and a scene is built many times
 `"keep_trees": "grown"` in the spec, `--keep-trees grown` on the command line, or `GEOSKY_TREES` in the environment. Trees are
 found again by what their growth depends on (species and `params`, seed, age, place, `events`, the ground, obstacles and
 trees around them, geosky's own growth code), so change what you like: season, leaves, bark and camera grow nothing anew. An old
-oak takes 5 to 8 MB. The folder can be copied to another machine, and emptied at any time.
+oak takes 5 to 8 MB, and twice that when `season` is a time of year, since the start of its last year is kept as well. The folder can be copied to another machine, and emptied at any time.
 
 ### Pruning and surroundings
 
@@ -466,7 +509,7 @@ be filmed this way:
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `trees.0.bark.age` | 15 to 140: the bark of a trunk through its life, every ridge in its place |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
-| `water.time` | seconds: waves run, break and run up the beach, and the lanes of wind drift (`wind_speed` and the others may change with it). 0.04 from picture to picture is real time |
+| `water.time` | seconds: waves run, break and run up the beach, a river runs, and the lanes of wind drift (`wind_speed` and the others may change with it). 0.04 from picture to picture is real time |
 | `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
 | `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |
@@ -531,13 +574,13 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 
 | `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
 | --- | --- | --- | --- | --- |
-| `forest` | `flat` | floor `leaf_litter` with `woodland` grass; a `wood` brings its own floor | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
-| `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
-| `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
+| `forest` | `flat` | floor `leaf_litter` with `woodland` grass; a `wood` brings its own floor | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond`, `natural_pond` |
+| `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond`, `natural_pond`, `lowland_river` |
+| `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake`, `stony_lake`, `mountain_river` |
 | `desert` | `stony_desert`; also `desert_range`, `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
 | `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
 | `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
-| `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
+| `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added), `surf_beach`, `rocky_shore` |
 | `ocean` | none | none | none | `sea` (added) |
 | `city` | `flat` | paving `square`, no grass | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
 
@@ -658,9 +701,9 @@ sea, beside a dry wash on the stony plain, and on a low rise in the tundra.
 
 ## Plants that are neither trees nor grass
 
-`plants` holds cacti, rosette succulents and climbers. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
+`plants` holds reeds and water lilies, ferns, desert shrubs, cacti, rosette succulents and climbers. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
 `season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`. A climber also takes `on`,
-what it grows over: see "Plants that climb" below.
+what it grows over: see "Plants that climb" below. A water plant takes `in`, the water it lives in, and a scatter a `pattern`.
 
     {
       "season": 0.39,
@@ -678,6 +721,9 @@ list for each form:
 - `pads`: flat pads that grow on pads.
 - `rosette`: thick leaves in a spiral around a short stem.
 - `climber`: shoots that hold on to a trunk, a rock, a wall or the ground, or wind round a stem.
+- `reeds`, `lily`: stands in and beside still water.
+- `fern`: fronds around one crown, or one by one from a creeping root.
+- `shrub`, `wands`: bushes of dry land, and ocotillo.
 
 `age` is in years and may have a fraction. Cacti and succulents are slow, and most of what you see is age: a saguaro is 3 cm
 high at 10 years, a meter at 30, and has its first arms after 60. To get a larger plant, raise `age` before you touch a
@@ -707,7 +753,50 @@ pictures of the build, so give a close view of a large scene a build of its own.
 | Too many pads | lower `budding`; `height` and `reach` are where new ones stop |
 | Rosette like a star with an empty middle | more `spear` (rolled leaves in the middle) and `leaves`, lower `inner` |
 | Leaves too stiff and even | `unruly`, `recurve`, `folded` |
+| Saguaros that all look drawn by one hand | `wild_saguaro`, or `arm_variety` 1 on `saguaro`: number, height, length and way of the arms differ, and so do the stems |
+| An old prickly pear on thin green pads | `tree_prickly_pear`, or `trunk` 1 with `trunks` 1 or 2 on `prickly_pear` at 25 years or more |
 | An agave that is only a dry stump | it has flowered: lower `age`, raise `flower_age`, or set `flowering` to `none` |
+
+### Plants in and beside water
+
+`common_reed`, `bulrush` and `white_water_lily` live in still water of the depth that their kind stands: reed from 0.2 m above the water to
+1 m deep, bulrush to 0.75 m, lilies from 0.4 to 1.9 m. With `in` one entry fills all such ground along a water and leaves gaps (`examples/reed_pond.json`).
+
+    "water": {"preset": "pond", "at": [0, 4], "radius": 12, "depth": 1.9},
+    "plants": [
+      {"species": "bulrush", "in": "water.0", "exclude": [{"x": 0, "y": -9, "radius": 6}]},
+      {"species": "common_reed", "in": "water.0", "exclude": [{"x": 0, "y": -9, "radius": 6}]},
+      {"species": "white_water_lily", "in": "water.0"}]
+
+- `water.0` is the first entry of `water`. `exclude` keeps places open: put one where the camera stands and looks out, or it looks into reeds.
+  `area` limits the plant to a part of the shore, and is needed for a water without an end, such as a flooded plain.
+- The first entry takes its places first, and the next ones stand between them. `cover` is the share of the shore a plant takes, `patch` the
+  size of its patches.
+- Without `in`, `position` is the middle of one stand of some meters. If its species cannot live there the notes say how deep the water is. `count` with
+  `area` sets several stands where the depth fits.
+- A pond 1 m deep or less grows over from bank to bank. Give it 1.8 m or more for open water in the middle.
+- Reeds and ferns bend in the wind of the scene's `grass`, gusts included. For a wind of their own set `wind_lean`, `gust_strength` and the rest in
+  `params`; film `plants.0.params.wind_time` along with `grass.wind_time`, or only the latter if the plants have no wind of their own.
+- Reeds come up in April, have plumes from August and are straw from November on; storms break some, and last year's stand among the green ones until
+  June. The brown spike of a bulrush bursts into down from January on. Lilies float from May to October and flower from June to September, at
+  midday: `open` 0 shuts them for the evening.
+
+### Ferns and desert shrubs
+
+`male_fern` and `bracken` belong under trees. Both unroll in spring, at 0.30 to 0.40; bracken is yellow at 0.75, rust brown at 0.82 and lies flat from 0.95 to
+May. One `bracken` is a colony: `spread` is its radius in meters. Scatter several for a slope.
+
+`creosote_bush`, `big_sagebrush`, `brittlebush` and `ocotillo` fill the plain between the cacti. Brittlebush flowers at 0.2, creosote and ocotillo at 0.3, sagebrush
+in September.
+
+A scatter of these follows its species' `pattern`: `even`, as roots that keep neighbors away give it; `clumped`, young ones around old ones; `random`.
+Old species have none unless the entry names one. With a pattern, `spacing` is the mean distance and may be left out: then the size of each plant decides, and
+small ones fit between large ones. `area` may also be what a camera sees: `{"from": [0, -10], "bearing": 0, "angle": 70, "near": 4, "far": 60}`.
+
+    {"species": "creosote_bush", "count": 120, "age_range": [5, 70], "area": {"from": [0, 0], "bearing": 0, "angle": 80, "near": 5, "far": 70}},
+    {"species": "prickly_pear", "pattern": "clumped", "count": 14, "age_range": [3, 18], "area": {"center": [0, 20], "radius": 18}}
+
+Scattered plants of the land never stand in water, and those that would have are left out, with a note.
 
 ### Plants that climb
 
@@ -774,9 +863,15 @@ no grain. So every build keeps the render as light, `main.exr` beside `main.png`
     "look": {"preset": "print", "compensation": -0.3, "film": {"saturation": 0.85, "grain": 0.01}}
 
 - The EXR stays, so trying another look costs a second: `geosky develop out/main.exr --look seventies`.
+- For a visible sun try `"lens": {"glare": 0.015, "spread": 0.15}` for a faint veil, or `glare` 0.025
+  for more. The sun must be bright in the EXR. This spreads its light in a circle and makes no star rays.
+- To turn a cyan sky toward violet try `"film": {"blue_hue": 22.8}`. Start with less if the picture also
+  has blue water. Negative values turn blue toward cyan. The shift acts on light before the film curve.
 - When you work toward a reference picture, do not tune by eye alone. `geosky match out/main.png reference.jpg` says
-  what differs most (tone, color, sharpness, grain, corners), and `geosky match --fit out/main.exr reference.jpg`
-  fits a look to it. What still differs after that is in the scene, not in the look: mend it there.
+  what differs most and estimates which settings may reach a limit, assuming the first picture used `natural`.
+  `geosky match --fit out/main.exr reference.jpg` fits a look and reports the limits it actually reached.
+  It needs smooth areas in both pictures to judge grain. A JPEG can hide fine grain even in a clear sky.
+  Check the mix of colors in the scene if one color covers much more of the picture than in the reference.
 - A look cannot add what the scene lacks. Air, the shape of a tree and the mix of plants come first.
 - A transparent picture is not developed.
 

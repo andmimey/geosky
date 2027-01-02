@@ -30,6 +30,23 @@ def white_balance(image, temperature=0.0, tint=0.0):
     return image * (gains / (gains @ LUMA)).astype(np.float32)
 
 
+def blue_hue(image, degrees):
+    """Turn blue toward violet in balanced linear light, or toward cyan for negative values.
+
+    As with green_hue, 60 degrees adds the full channel difference.
+    The clear sky study used 22.8 degrees, adding 0.38 of blue minus
+    green to red and taking 0.08 of it from green.
+    """
+    if not degrees:
+        return image
+    blue = np.maximum(image[..., 2] - image[..., 1], 0)
+    shift = blue * (degrees / 60)
+    result = image.copy()
+    result[..., 0] += shift
+    result[..., 1] -= shift * (0.08 / 0.38)
+    return result
+
+
 def _bend(stops, latitude, height, slope, softness):
     """Distance from middle gray on one side of the curve, in display values.
 
@@ -152,6 +169,7 @@ def apply(image, film: dict, seed=0, frame=0, monochrome_filter=None):
     image = halation(image, film.get("halation", 0), film.get("halation_radius", 0.006),
                      film.get("halation_color", (1, 0.35, 0.12)), film.get("halation_threshold", 1))
     image = white_balance(image, film.get("temperature", 0), film.get("tint", 0))
+    image = blue_hue(image, film.get("blue_hue", 0))
     image = finish.encode(respond(image, film.get("curve", {})))
     image = color(image, film.get("saturation", 1), film.get("shadows", (0, 0)),
                   film.get("highlights", (0, 0)), film.get("balance", 0.5), film.get("green_hue", 0),

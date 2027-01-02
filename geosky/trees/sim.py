@@ -297,6 +297,7 @@ class Tree:
         #: how far the tree is into old age, from 0 to 1, and what sets it apart from others of its kind
         self.old = 0.0
         self.habit = old_age.Habit(seed, params.character)
+        self.was_cut = False       # whether a cut has ever set buds free to start over as leaders
         start = UP
         if params.lean > 0.0:
             tilt, bearing = np.radians(params.lean), np.radians(params.lean_azimuth)
@@ -583,7 +584,12 @@ class Tree:
 
     def _rank_order(self, topo: Topology) -> np.ndarray:
         """Branching order as growth sees it: a shoot released by a cut starts over as a leader."""
-        return np.maximum(topo.order - self.nodes.rebase, 0)
+        rank = np.maximum(topo.order - self.nodes.rebase, 0)
+        if self.old > 0.0 and not self.was_cut:
+            # Where sprouts took over their limbs in turn, the orders beyond them have dropped. They are no leaders for that, or the
+            # crown of an old redwood would fill with upright stems that nothing holds back.
+            rank = np.maximum(rank, topo.order > 0)
+        return rank
 
     def _growth_limits(self, topo: Topology) -> np.ndarray:
         """Slow-down of shoot growth with height and with distance from the trunk."""
@@ -615,9 +621,10 @@ class Tree:
         renewal = old_age.RENEWAL * self.old if p.renewal is None else p.renewal
         if self.old > 0.0:
             # in an old crown the bud beside a shoot that ends carries it on
-            goes_on = die & (self._renewal_rng.random(len(tips)) < renewal * self.old)
-            forks = tips[goes_on], old_age.turn_tips(self, self._renewal_rng, tips[goes_on])
-            die &= ~goes_on
+            goes_on, lead = die & (self._renewal_rng.random(len(tips)) < renewal * self.old), old_age.leads(self, order[tips])
+            turning = tips[goes_on & ~lead]
+            forks = turning, old_age.turn_tips(self, self._renewal_rng, turning)
+            die &= ~goes_on & ~lead
         N.tip[tips[die]] = 2
         tips = tips[~die]
         # leaders grow at the full rate of the species; only side branches differ from each other
@@ -657,6 +664,7 @@ class Tree:
             t = B.t
             where = (1 - a) + a * t ** 2 if a >= 0 else (1 + a) - a * (1 - t) ** 2
             released = B.boost > 1.0
+            self.was_cut |= bool(released.any())
             waited = np.maximum(age - 1, 0)
             if p.apical_control < 0.0:
                 # near the foot of the crown buds open wherever they sit on the shoot, and keep for longer

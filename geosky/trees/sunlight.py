@@ -186,7 +186,9 @@ def look(spec: dict, width: int = 720) -> tuple[np.ndarray, dict]:
     cells = [grid.low[n] + (np.arange(grid.shape[n]) + 0.5) * grid.cell for n in (0, 1)]
     near = grid.lit[:, :, 1][np.hypot(cells[0][:, None] - eye[0], cells[1][None] - eye[1]) < 60.0]
     here = tuple(np.clip(((eye - grid.low) / grid.cell).astype(int), 0, np.array(grid.shape) - 1))
-    facts = {"trees": len(rows), "sun_on_ground": round(float(near.mean()), 3), "ground_in_sun": round(float((near > 0.5).mean()), 3), "lit_air": round(seen["lit_air"], 3),
+    under = [(s.area.sum() * size * size, math.hypot(x - eye[0], y - eye[1])) for which, x, y, turn, size in rows for s in (shapes[which],)]
+    around = min(60.0, max(d for _, d in under) + 1.0)
+    facts = {"trees": len(rows), "leaf_layers": round(sum(a for a, d in under if d < around) / (math.pi * around ** 2), 1), "sun_on_ground": round(float(near.mean()), 3), "ground_in_sun": round(float((near > 0.5).mean()), 3), "lit_air": round(seen["lit_air"], 3),
              "open_sky": round(float((seen["open"] > 0.5).mean()), 3), "sun_reaches_camera": round(float(grid.lit[here]), 2)}
     return _sheet(seen, grid, eye, planned, width), facts
 

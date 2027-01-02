@@ -148,6 +148,8 @@ class FoliageParams(ParamSet):
     pale_young_leaves: bool = P(False, doc="With natural_leaf_light, let leaves that have just opened send back and let through more light than grown ones, about 17 and 18 percent in green, as they hold less of the green pigment. They darken as they grow up. Without it they are as dark as summer leaves from the first day.", group="color")
     dry_leaf_light: bool = P(False, doc="With natural_leaf_light, let leaves that have turned take the light as dry ones do: they let hardly a tenth of it through. Crowns in autumn then have deep shade between their boughs, where painted leaves glow in each other's light. autumn_colors still sets their color.", group="color")
     turn_together: bool = P(False, doc="Let the leaves of one twig turn at nearly the same time. Boughs then differ more from each other than the leaves on them do, and a crown that turns shows large patches of one color. It counts where the season is a time of year.", group="color")
+    sun_leaves: float = P(0.0, 0.0, 1.0, "How much leaves differ by where in the crown they grew. Those in full sun are thicker: a little darker, shinier, and with less light coming through. Those in the shade are thin and pale. At 0 the sunny ones are only lighter in color. An old tree has 0.7 unless told otherwise. Not for needles.", "color")
+    worn_leaves: float = P(0.0, 0.0, 0.6, "Share of the leaves that have begun to yellow before autumn or lie damaged, whole boughs of them together, as from August on. An old tree gets up to 0.1 of them late in summer, if the season is a time of year. Not for needles.", "color")
     gloss: float = P(0.45, 0.0, 1.0, "Shine of the upper side. 0.2 matte (rowan), 0.7 shiny (pear, magnolia).", "color")
     veins: float = P(9.0, 2.0, 30.0, "Side veins along each half of the blade.", "color")
     vein_slope: float = P(0.8, 0.0, 3.0, "Slant of the side veins toward the tip. 0 runs straight out, 1 at 45 degrees.", "color")
@@ -548,13 +550,14 @@ def _model_key(p, seed: int, stage: str) -> str:
     """A short name for the twig models that these parameters make; the models' random numbers come from it too. What only says
     where twigs stand, how their leaves take the light or how many of them fall is left out, so it changes nothing else about
     the twigs."""
-    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "fall_limit", *LIGHT, *SPRAYS)}
+    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "fall_limit", "sun_leaves", "worn_leaves", *LIGHT, *SPRAYS)}
     return hashlib.sha1(json.dumps([shape, seed, stage], sort_keys=True).encode()).hexdigest()[:8]
 
 
 def _light_name(p, season: str = "") -> str:
     """What sets twigs apart that differ only in how their leaves take the light and turn, in how many are left in autumn, or in their sprays."""
     words = [word for option, word in LIGHT.items() if getattr(p, option) and (p.natural_leaf_light or option == "turn_together")]
+    words += [f"{word}{value:.2g}" for word, value in (("sun", p.sun_leaves), ("worn", p.worn_leaves)) if value > 0.0]
     if season == "autumn" and p.fall_limit < p.autumn_progress:
         words.append(f"kept{p.fall_limit:g}")
     if p.sprays > 0.0:

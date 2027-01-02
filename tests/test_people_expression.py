@@ -501,3 +501,57 @@ def test_tears_and_lid_edges_stay_where_eyes_stand_close():
             side = before.name.rsplit("_", 1)[1]
             corner = np.nanmax([lid.root @ at[side].aside for lid in parts.lids if lid.side == side][0])
             assert (after.vertices @ at[side].aside).max() < corner + 3 * MM, (before.name, degrees)
+
+
+@pytest.fixture(scope="module")
+def smiling(body):
+    m, people = body
+    return expression.Face(m, expression.settle_teeth(people["woman"].figure, 3, look="woman", age=25))
+
+
+def display(f, v):
+    """Free lip edge to biting edge at the middle, in mm, before subdivision."""
+    middle = np.abs(v[:, 0] - v[f["upper_lip"], 0].mean()) < .004
+    teeth = middle & f["teeth"]
+    upper = v[middle & f["upper_lip"], 2].min() - v[teeth & ~f["lower_teeth_and_gums"], 2].min()
+    lower = v[teeth & f["lower_teeth_and_gums"], 2].max() - v[middle & f["lower_lip"], 2].max()
+    return upper / MM, lower / MM
+
+
+@needs_body
+def test_incisors_at_rest(body):
+    for look, face in body[1].items():
+        young, old = [expression.settle_teeth(face.figure, 3, look=look, age=y) for y in (25, 70)]
+        a, b = [display(f, face.upright(f.vertices)) for f in (young, old)]
+        assert abs(a[0] - (3.4 if look == "woman" else 1.9)) < .8
+        assert abs(b[0]) < .8 and b[1] > a[1] + 1
+        assert sum(a) == pytest.approx(sum(b), abs=.1)                  # the bite stays the same
+
+
+@needs_body
+def test_teeth_and_lids_in_a_laugh(smiling):
+    from geosky.people import motion
+
+    face = smiling
+    play = motion.Motion(4, [("laugh", .5, {"strength": .9})], {"seed": 3})
+    t = np.arange(.5, 2., .005)
+    peak = play(t[play.curves(t)["jaw_open"].argmax()]).values
+    smile = face({"smile": .8, "upper_lip_up": .35, "jaw_open": .06})
+    assert 8 < display(face.figure, face.upright(smile))[0] < 11
+    for pose in (peak, "laugh"):
+        v = face(pose)
+        upper, lower = display(face.figure, face.upright(v))
+        assert 10 < upper < 13 and 4 < lower < 7
+        assert 3.2 < opening(face, v, "left") < 4.8
+
+
+@needs_body
+def test_inside_of_mouth_stays_inside(smiling):
+    face = smiling
+    rng = np.random.default_rng(10)
+    for i in range(200):
+        values = {name: rng.random() ** (1 + i % 3) for name in face.names}
+        values["jaw_side"] *= (-1) ** i
+        v = face.upright(face(values))
+        mouth = expression._Mouth(face.figure, v)
+        assert mouth.out(v[mouth.parts])[0].max() <= 0, i

@@ -4,6 +4,7 @@ A form is one way of building a plant. To add one, write a module and add a line
 
 * a :class:`~geosky.paramset.ParamSet` with its parameters, named in the table,
 * ``HOLDS_ON = True``, if an entry of the spec may say what the plant is ``on``, and
+* parameters ``shallowest`` and ``deepest``, in meters of water, if it lives in or beside water; it may then be ``in`` one, and
 * ``grow(p, moment, seed, place)``, which returns the grown plant: any object with
 
   - ``bounds()``: the lowest and highest corner, two rows of x, y, z in the plant's own meters,
@@ -30,6 +31,11 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "pads": ("geosky.plants.pads", "PadsParams", "cacti built from flat pads that grow on pads"),
     "rosette": ("geosky.plants.rosette", "RosetteParams", "thick leaves in a spiral around a short stem"),
     "climber": ("geosky.plants.climber", "ClimberParams", "shoots that hold on to a trunk, a rock, a wall or the ground, or wind round a stem"),
+    "reeds": ("geosky.plants.reeds", "ReedsParams", "stands of tall shoots in and beside still water: reed and bulrush"),
+    "fern": ("geosky.plants.fern", "FernParams", "fronds that unroll in spring, in a funnel around one crown or one by one from a creeping root"),
+    "shrub": ("geosky.plants.shrub", "ShrubParams", "shrubs of dry land, many stems from one root"),
+    "wands": ("geosky.plants.wands", "WandsParams", "long thorny wands from one foot, which leaf out after rain"),
+    "lily": ("geosky.plants.lily", "LilyParams", "round leaves that lie on still water, with flowers between them"),
 }
 
 
@@ -62,7 +68,9 @@ class Place:
     """Where a plant grows. ``ground_at(x, y)`` gives heights in the world and is None for a level plane at 0. ``wood`` holds
     the skeletons of the scene's trees, ``stones`` its rocks as Blender objects and ``obstacles`` the solids of the spec. ``copied`` says that the plant is repeated on ground it
     knows nothing about. ``on`` is what the entry names for it to hold on to, a :class:`~geosky.plants.support.Support`, and None for the ground;
-    ``start`` is the ``position`` of that entry, if it has one, to which the plant comes up nearest; ``shade`` is the trees' light field."""
+    ``start`` is the ``position`` of that entry, if it has one, to which the plant comes up nearest; ``shade`` is the trees' light field. ``waters`` knows
+    the water of the scene (:class:`~geosky.plants.waterside.Waters`), ``within`` the ground that a plant ``in`` one of them may fill, as its west, south, east and
+    north end in the world, ``open`` a function that is true where the entry lets plants come up, and ``crowd`` one that tells how dense other stands are already."""
 
     origin: np.ndarray = field(default_factory=lambda: np.zeros(3))
     ground_at: object = None
@@ -73,6 +81,10 @@ class Place:
     on: object = None
     start: object = None
     shade: object = None
+    waters: object = None
+    within: tuple | None = None
+    open: object = None
+    crowd: object = None
 
     def floor(self, x, y) -> np.ndarray:
         """Height of the ground at ``x``, ``y``, all three counted from the origin."""
@@ -80,6 +92,15 @@ class Place:
         if self.ground_at is None:
             return np.zeros(len(x)) - self.origin[2]
         return np.asarray(self.ground_at(x + self.origin[0], y + self.origin[1]), float).reshape(len(x)) - self.origin[2]
+
+    def depth(self, x, y) -> np.ndarray:
+        """Meters of water over the ground at ``x``, ``y``, counted from the origin: below 0 on a bank, and -1000 where there is no water near."""
+        x, y = np.asarray(x, float) + self.origin[0], np.asarray(y, float) + self.origin[1]
+        return self.waters.depth(x, y) if self.waters else np.full(np.broadcast_shapes(x.shape, y.shape), -1e3)
+
+    def free(self, x, y) -> np.ndarray:
+        """True at points of the world where the entry lets a plant come up."""
+        return np.ones(np.shape(x), bool) if self.open is None else self.open(x, y)
 
 
 def load(form: str):

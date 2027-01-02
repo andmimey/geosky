@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import numpy as np
 
 from ..spacing import keep_apart
-from . import ferns
 from .terrain_noise import fbm2
 
 #: models of a fern and of a branchlet
@@ -134,8 +133,8 @@ def _lies_free(log: dict, floor, views) -> bool:
 
 # ------------------------------------------------------------------------------------------ Blender
 
-def add(floor, views, top, seed: int, collection) -> dict:
-    """Draw it all. ``top`` has the height and the slope of the finished floor. Returns how many there are of each."""
+def add(floor, views, top, time: float, seed: int, collection) -> dict:
+    """Draw it all. ``top`` has the height and the slope of the finished floor, ``time`` is the time of year. Returns how many there are of each."""
     p = floor.params
     if not (p.logs > 0.0 or p.fallen or p.branchlets > 0.0 or p.ferns > 0.0):
         return {}
@@ -145,7 +144,7 @@ def add(floor, views, top, seed: int, collection) -> dict:
     if laid["branchlets"]["x"].size:
         _branchlets(floor, laid["branchlets"], top, seed, collection)
     if laid["ferns"]["x"].size:
-        _ferns(floor, laid["ferns"], top, seed, collection)
+        _ferns(floor, laid["ferns"], top, views, time, seed, collection)
     return {"logs": len(laid["logs"]), "branchlets": int(laid["branchlets"]["x"].size), "ferns": int(laid["ferns"]["x"].size)}
 
 
@@ -209,38 +208,28 @@ def _logs(floor, logs: list, top, seed: int, collection) -> None:
         build.mesh_object(f"fallen_trunk_{n}", data, collection=collection).data.materials.append(material)
 
 
-def _ferns(floor, at: dict, top, seed: int, collection) -> None:
+def _ferns(floor, at: dict, top, views, time: float, seed: int, collection) -> None:
+    """Male ferns (plants/fern.py) of several ages, each as fine as the nearest of its copies needs it, repeated through the drifts."""
     import bpy
 
-    from ..trees import build, mesh as tmesh
-    from .floor_build import _strewn
+    from ..plants.build import Plant
+    from ..plants.forms import Place
+    from ..plants.parts import Eyes
+    from ..trees.build import hidden_collection
+    from .floor_build import _frames, _strewn
 
     x, y, draw = at["x"], at["y"], at["draw"]
-    library = build.hidden_collection("fern_models")
-    materials = [_fern_material("fern_green", False), _fern_material("fern_dead", True)]
+    library, kind = hidden_collection("fern_models"), np.minimum((FERNS * draw(8)).astype(int), FERNS - 1)
+    z = top.height(x, y, 0.1)
     for i in range(FERNS):
-        f = ferns.fern(np.random.default_rng([seed, 9, i]))
-        n = len(f["tris"])
-        obj = build.mesh_object(f"fern_{i}", tmesh.MeshData(f["verts"].astype(np.float32), f["tris"].ravel(), np.arange(n) * 3, np.full(n, 3), None, {"fern_color": f["color"]}), collection=library, smooth=False)
-        for m in materials:
-            obj.data.materials.append(m)
-        obj.data.polygons.foreach_set("material_index", np.asarray(f["kind"], np.int32))
+        home = bpy.data.collections.new(f"fern_model_{i}")
+        library.children.link(home)
+        one = Plant({"species": "male_fern", "name": f"fern_{i}", "age": 7 + 2 * i, "season": time, "seed": seed + i, "params": {}}, Place(), home)
+        mine = np.column_stack([x, y, z])[kind == i]
+        if len(mine):
+            away = min((float(np.linalg.norm(mine - v.place, axis=1).min()), v.pixels) for v in views)
+            one.draw(Eyes(np.array([[0.0, -max(away[0], 0.8), 1.0]]), np.array([1.0 / away[1]])))
     up = 0.5 * top.up(x, y, 0.3) + np.column_stack([0.10 * _normal(draw, 3), 0.10 * _normal(draw, 5), np.full(len(x), 0.5)])
     up /= np.linalg.norm(up, axis=1, keepdims=True)
-    from .floor_build import _frames
-    _strewn("ferns", np.column_stack([x, y, top.height(x, y, 0.1) - 0.01]), _frames(up, 2.0 * np.pi * draw(7)), at["size"], (FERNS * draw(8)).astype(int), draw(9), library, collection)
+    _strewn("ferns", np.column_stack([x, y, z - 0.01]), _frames(up, 2.0 * np.pi * draw(7)), at["size"], kind, draw(9), library, collection)
     bpy.context.view_layer.update()
-
-
-def _fern_material(name: str, dead: bool):
-    import bpy
-
-    from .. import leaf_optics
-    from .terrain_nodes import Graph
-
-    g = Graph(bpy.data.materials.new(name))
-    color = g.node("ShaderNodeAttribute", attribute_name="fern_color").outputs["Vector"]
-    own = g.node("ShaderNodeAttribute", attribute_type="INSTANCER", attribute_name="gs_rand").outputs["Fac"]
-    color = g.vector("SCALE", color, scale=g.add(0.78, g.mul(own, 0.44)))
-    g.output(leaf_optics.dried(g.material, color, color, 0.0, 0.7) if dead else leaf_optics.tissue(g.material, leaf_optics.LEAF, color, ferns.LIVING, 0.42))
-    return g.material

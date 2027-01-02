@@ -1,6 +1,6 @@
 """The species of the ``plants`` part. Each names its ``form``, which is how it is built, and the ``environments`` it lives in.
 
-``age`` is a good age to show the species at. ``params`` are parameters of its form (`geosky params plants`), tuned to the size,
+``pattern`` says how the plants of a scatter stand to each other (scatter.py). ``age`` is a good age to show the species at. ``params`` are parameters of its form (`geosky params plants`), tuned to the size,
 growth and habit that floras and field studies give for the plant.
 
 A species of your own goes in a JSON file with the same fields, and its path takes the place of the name in a spec. With
@@ -96,9 +96,78 @@ SPECIES: dict[str, dict] = {
                    "vein_contrast": 0.55, "stalk_color": "#8c9455", "shoot_color": "#61593c", "shoot_radius": 0.004, "skin_color": "#89857d", "skin_color2": "#79746c", "stripes": 0.4,
                    "lenticels": 0.45, "lenticel_width": 0.004, "lenticel_height": 0.003, "crust": "none", "lumps": 0.5, "algae": 0.15},
     },
+    "wild_saguaro": {
+        "description": "Saguaro (Carnegiea gigantea) as it stands in the wild, where no two are alike: from bare spears to candelabras, with arms from low and high on the stem, stubs, lazy and twisted ones and some that frost has bent down.",
+        "form": "ribbed", "environments": ["desert"], "pattern": "random", "age": 130,
+        "params": {"arm_variety": 1.0},
+    },
+    "tree_prickly_pear": {
+        "description": "Indian fig (Opuntia ficus-indica), a prickly pear that becomes a small tree: an old one stands on a round, brown, woody trunk that was its first pads, under a crown of large gray-green ones. Nearly without long spines; yellow flowers in May, red fruit.",
+        "form": "pads", "environments": ["desert", "coast", "city"], "pattern": "clumped", "age": 30,
+        "params": {"height": 3.1, "reach": 1.9, "budding": 1.25, "vigor_years": 4.5, "trunks": 2, "trunk": 1.0, "trunk_girth": 0.26, "pad_length": 0.37, "pad_width": 0.56, "pad_thickness": 0.022, "widest": 0.60, "fan": 48, "twist": 62,
+                   "upright": 0.42, "droop": 0.16, "buckle": 0.30, "areole_spacing": 0.042, "areole_size": 0.0022, "spines": 1, "spine_length": 0.012, "bare": 0.8, "cork_age": 6, "color": "#6f8560", "wax": 0.55, "blemish": 0.6},
+    },
+    "common_reed": {
+        "description": "Common reed (Phragmites australis). Dense stands of leafy stems to 3 m in and beside still water, with brown plumes from August that turn to silver; straw-colored and broken in winter.",
+        "form": "reeds", "environments": ["wetland", "meadow", "forest", "coast"], "pattern": "clumped", "age": 8,
+        "params": {},
+    },
+    "bulrush": {
+        "description": "Bulrush or broadleaf cattail (Typha latifolia). Gray-green strap leaves that stand in fans from the mud, and stems with a brown velvet cylinder from July that bursts into white down in late winter.",
+        "form": "reeds", "environments": ["wetland", "meadow", "forest", "city"], "pattern": "clumped", "age": 7,
+        "params": {"spread": 1.3, "creep": 0.22, "grown": 3.0, "density": 26, "clumps": 0.65, "shallowest": -0.10, "deepest": 0.75, "cover": 0.45, "patch": 3.0, "height": 1.95, "height_spread": 0.14, "follow": 0.5,
+                   "stem_radius": 0.0125, "slant": 4, "bow": 4, "habit": "foot", "leaves": 9, "leaf_from": 0.02, "leaf_until": 0.09, "leaf_length": 1.85, "leaf_width": 0.017, "leaf_angle": 8, "arch": 38,
+                   "arch_late": 3.6, "fold": 0.10, "twist": 210, "one_sided": 0.15, "taper": 0.78, "head": "spike", "heading": 0.34, "head_length": 0.30, "head_width": 0.027, "head_from": 0.41,
+                   "head_ripe": 0.62, "head_color": "#54341f", "head_old": "#cfc2a6", "sprout_from": 0.24, "sprout_until": 0.34, "stretch": 0.24, "wither_from": 0.68, "wither_until": 0.88,
+                   "leaf_fall": 0.15, "breaking": 0.62, "falls_from": 1.20, "falls_until": 1.62, "color": "#5b7556", "color_young": "#6f8f50", "color_turning": "#a19455", "color_dry": "#ae9468", "gloss": 0.35},
+    },
+    "white_water_lily": {
+        "description": "White water lily (Nymphaea alba). Round leaves of a hand's length that lie on the surface over half a meter to two of water, from May to October, and white flowers with yellow hearts from June to September.",
+        "form": "lily", "environments": ["wetland", "forest", "meadow", "city"], "pattern": "clumped", "age": 7,
+        "params": {},
+    },
+    "male_fern": {
+        "description": "Male fern (Dryopteris filix-mas). A funnel of arching fronds a meter long around a scaly crown, in the shade of woods. They unroll in April and May, and brown and sink in winter.",
+        "form": "fern", "environments": ["forest", "mountain", "city"], "pattern": "clumped", "age": 12,
+        "params": {},
+    },
+    "bracken": {
+        "description": "Bracken (Pteridium aquilinum). Single fronds on tall stalks from a root that creeps far, each spread like a roof of many feathers; yellow and rust brown from September, and a flat brown mat in winter.",
+        "form": "fern", "environments": ["forest", "mountain", "meadow"], "pattern": "clumped", "age": 10,
+        "params": {"habit": "creeping", "spread": 1.6, "creep": 0.35, "density": 9.0, "grown": 4.0, "length": 1.45, "length_spread": 0.28, "stalk": 0.44, "stalk_radius": 0.0048, "rise": 86, "arch": 62, "arch_from": 0.34,
+                   "division": 2, "pairs": 13, "pinna_length": 0.34, "pinna_angle": 72, "widest": 0.0, "droop": 24, "lobes": 13, "lobe_shape": 0.34, "unroll_from": 0.33, "unroll_until": 0.45, "unroll_time": 0.13,
+                   "turn_from": 0.69, "turn_until": 0.80, "dry_from": 0.74, "dry_until": 0.86, "fall_from": 0.86, "fall_until": 1.02, "gone_from": 1.35, "gone_until": 1.72,
+                   "color": "#52702f", "color_young": "#7f9a4c", "color_turning": "#a68d47", "color_dry": "#7f583b", "color_stalk": "#6f7a3c"},
+    },
+    "creosote_bush": {
+        "description": "Creosote bush (Larrea tridentata). An open fan of gray stems with small, shining olive leaves at their ends; yellow flowers in spring and white woolly fruit after them. It covers the hot plains, evenly spaced.",
+        "form": "shrub", "environments": ["desert"], "pattern": "even", "age": 40,
+        "params": {},
+    },
+    "big_sagebrush": {
+        "description": "Big sagebrush (Artemisia tridentata). A lumpy gray-green cushion on twisted trunks with shredding bark; spires of tiny flowers in September that stay as straw.",
+        "form": "shrub", "environments": ["desert", "mountain"], "pattern": "even", "age": 30,
+        "params": {"height": 1.15, "width": 1.5, "belly": 0.36, "lumps": 0.34, "grown": 20, "stems": 6, "stem_every": 2.0, "base": 0.05, "rise": 52, "rise_spread": 26, "upturn": 26, "crook": 0.42, "forks": 10, "twigs": 10,
+                   "bare": 0.24, "fork_angle": 44, "branch_length": 0.46, "stem_radius": 0.026, "dead": 0.16, "sprigs": 9, "sprig_length": 0.060, "outline": "wedge", "leaves": 15, "leaf_length": 0.021, "leaf_width": 0.0075,
+                   "leaf_angle": 44, "drought": 0.30, "dry_month": 0.62, "flower": "plume", "flowers": 0.15, "flower_size": 0.27, "flower_from": 0.58, "flower_until": 0.84, "fruit": 0.75, "fruit_until": 1.35,
+                   "color": "#7d876f", "color_young": "#8b9478", "color_dry": "#8a7b5c", "color_bark": "#6f655a", "color_twig": "#8a8270", "color_flower": "#a59a4c", "color_fruit": "#9c8a68", "translucency": 0.5, "gloss": 0.05},
+    },
+    "brittlebush": {
+        "description": "Brittlebush (Encelia farinosa). A low, even dome of silver leaves that is covered with yellow daisies on bare stalks from February to May; in the dry summer it drops most leaves.",
+        "form": "shrub", "environments": ["desert"], "pattern": "even", "age": 8,
+        "params": {"height": 0.72, "width": 1.15, "belly": 0.06, "lumps": 0.10, "grown": 5, "stems": 12, "stem_every": 0.25, "base": 0.04, "rise": 42, "rise_spread": 36, "upturn": 22, "crook": 0.20, "forks": 8, "twigs": 6,
+                   "bare": 0.30, "fork_angle": 34, "branch_length": 0.50, "stem_radius": 0.008, "dead": 0.05, "sprigs": 5, "sprig_length": 0.070, "outline": "oval", "leaves": 7, "leaf_length": 0.052, "leaf_width": 0.027,
+                   "leaf_angle": 56, "drought": 0.70, "dry_month": 0.58, "flower": "daisy", "flowers": 1.05, "flower_size": 0.034, "stalk": 0.32, "flower_from": 0.08, "flower_until": 0.42, "fruit": 0.6, "fruit_until": 0.80,
+                   "color": "#a1a893", "color_young": "#a9b09c", "color_dry": "#8f8260", "color_bark": "#9a8d76", "color_twig": "#a8a085", "color_flower": "#e0b21e", "color_fruit": "#a08f6c", "translucency": 0.5, "gloss": 0.05},
+    },
+    "ocotillo": {
+        "description": "Ocotillo (Fouquieria splendens). A sheaf of thorny gray wands 3 to 5 m long that never branch; green with small leaves for some weeks after rain, with red torches of flowers at the tips in spring.",
+        "form": "wands", "environments": ["desert"], "pattern": "random", "age": 45,
+        "params": {},
+    },
 }
 
-FIELDS = ("description", "form", "environments", "age", "params", "based_on")
+FIELDS = ("description", "form", "environments", "pattern", "age", "params", "based_on")
 
 
 def title(name) -> str:

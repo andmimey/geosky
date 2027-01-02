@@ -24,8 +24,17 @@ REST = "geosky_still"         # where a point lies while the water is still
 OPEN = "geosky_open"          # share of the open water's waves
 SURF = "geosky_surf"          # foam of breaking waves, 0 to 1
 TILT = "geosky_tilt"          # slope of the surf, east and north
+FORMED = "geosky_formed"      # 1 where the mesh itself has the shape of the water, as in a breaking wave
+MILK = "geosky_milk"          # share of fine bubbles in the water, which make it pale
+FROTH = "geosky_froth"        # where the foam at a point came from: along the crests and across them, in meters
+RING = "geosky_ring"          # way and strength of the ripples that a stone throws back, and how far away it is
+LEE = "geosky_lee"            # share of the wind that reaches a point behind what stands in the water
+DRIFT = "geosky_drift"        # for a river, like FROTH half a round later; the picture changes over from one to the other
+SHARE = "geosky_share"        # how far it has changed over
+RUFFLE = "geosky_ruffle"      # how strong the small ripples of a river are
 
 FOAM = (0.80, 0.83, 0.84)
+BUBBLES = (0.30, 0.46, 0.44)  # water full of fine bubbles
 
 
 @dataclass
@@ -42,6 +51,9 @@ class Look:
     pixel: float = 0.001             # radians of the view that one pixel takes
     sun_height: float = 0.5          # sine of the sun's elevation
     laid: bool = False               # the mesh carries the layers of geosky.water.body.surface
+    formed: bool = False             # and those of geosky.water.breakers: crests that curl over, bubbles, foam that is carried along
+    rings: bool = False              # the surface carries RING and LEE, for things that stand in still water
+    runs: bool = False               # the surface is a river's from geosky.water.river: ripples and foam go along with the water
     seed: int = 0
     river: dict | None = None        # for a river: its "width", "white_water", and "bars" for one laid out in pools and runs
 
@@ -51,11 +63,14 @@ def mesh(name: str, points: np.ndarray, sizes: np.ndarray, corners: np.ndarray, 
     from ..ground.terrain import _attribute, _mesh
 
     made = _mesh(name, points, sizes, corners)
-    for key, attribute in (("depth", DEPTH), ("open", OPEN), ("foam", SURF)):
-        _attribute(made, attribute, layers[key])
-    for key, attribute in (("rest", REST), ("tilt", TILT)):
+    for key, attribute in (("depth", DEPTH), ("open", OPEN), ("foam", SURF), ("formed", FORMED), ("milk", MILK), ("lee", LEE), ("share", SHARE), ("ruffle", RUFFLE)):
+        if key in layers:
+            _attribute(made, attribute, layers[key])
+    for key, attribute in (("rest", REST), ("tilt", TILT), ("froth", FROTH), ("drift", DRIFT), ("ring", RING)):
+        if key not in layers:
+            continue
         flat = np.zeros((len(points), 3), np.float32)
-        flat[:, :2] = layers[key]
+        flat[:, :layers[key].shape[1]] = layers[key]
         made.attributes.new(attribute, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", flat.ravel())
     return made
 
@@ -86,17 +101,28 @@ def water_material(look: Look, name: str, haze: dict | None = None):
     ruffled, broken = _wind_lanes(g, look, x, y)
     if look.river:
         ruffled, broken = _river_runs(g, look)
-    sx, sy, curve, caps, unseen = _waves(g, look, name, x, y, ruffled)
+    if look.rings:
+        ruffled = g.mul(ruffled, g.attribute(LEE))
+    if look.runs:
+        sx, sy, curve, caps, unseen = _carried_waves(g, look, name, g.attribute(RUFFLE))
+    else:
+        sx, sy, curve, caps, unseen = _waves(g, look, name, x, y, ruffled)
+    if look.rings:
+        rx, ry = _thrown_back(g, look, x, y)
+        sx, sy = g.add(sx, rx), g.add(sy, ry)
     if look.laid:
         tx, ty, _ = g.split(g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=TILT).outputs["Vector"])
         sx, sy = g.add(sx, tx), g.add(sy, ty)
 
     # ------------------------------------------------------------------ which way the surface faces
-    if look.laid:
+    if look.laid and not look.formed:
         up = (0.0, 0.0, 1.0)
         facing = g.vector("NORMALIZE", g.combine(g.mul(sx, -1.0), g.mul(sy, -1.0), 1.0))
     else:
         up = g.geometry("Normal")
+        if look.formed:
+            own = g.attribute(FORMED)
+            up = g.vector("NORMALIZE", g.vector("ADD", g.vector("SCALE", up, scale=own), g.combine(0.0, 0.0, g.sub(1.0, own))))
         push = g.combine(g.mul(sx, -1.0), g.mul(sy, -1.0), 0.0)
         level = g.vector("SUBTRACT", push, g.vector("SCALE", up, scale=g.vector("DOT_PRODUCT", push, up, output=1)))
         facing = g.vector("NORMALIZE", g.vector("ADD", up, level))
@@ -121,7 +147,12 @@ def water_material(look: Look, name: str, haze: dict | None = None):
     g.plug(bent.inputs["Normal"], facing)
     body = g.node("ShaderNodeBsdfDiffuse")
     own = g.vector("SUBTRACT", (1.0, 1.0, 1.0), left(g.add(in_way, out_way)))
-    g.plug(body.inputs["Color"], g.vector("MULTIPLY", own, tuple(float(v) for v in look.optics.deep)))
+    deep = g.vector("MULTIPLY", own, tuple(float(v) for v in look.optics.deep))
+    if look.formed:
+        milk = g.attribute(MILK)
+        deep = g.mix(g.mul(milk, 0.62), deep, BUBBLES)
+        g.plug(bent.inputs["Color"], g.vector("SCALE", left(out_way), scale=g.sub(1.0, g.mul(milk, 0.75))))
+    g.plug(body.inputs["Color"], deep)
     g.plug(body.inputs["Normal"], up)
     below = g.node("ShaderNodeAddShader")
     g.tree.links.new(bent.outputs[0], below.inputs[0])
@@ -133,7 +164,7 @@ def water_material(look: Look, name: str, haze: dict | None = None):
     surface = g.mix_shader(mirrored, below.outputs[0], glass.outputs[0])
 
     # ------------------------------------------------------------------ foam
-    white, froth = _foam(g, look, x, y, caps, broken, up)
+    white, froth = (_lace if look.formed else _foam)(g, look, x, y, caps, broken, up)
     if froth is not None:
         surface = g.mix_shader(white, surface, froth)
 
@@ -186,6 +217,45 @@ def _river_runs(g, look: Look):
     return riffle, white
 
 
+def _vector(g, name: str):
+    return g.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=name).outputs["Vector"]
+
+
+def _thrown_back(g, look: Look, x, y):
+    """Slope of the ripples around things in still water: thrown back, close together at the edge and lost after a stride, never an even ring."""
+    east, north, gap = g.split(_vector(g, RING))
+    sea = look.waves.sea
+    uneven = g.noise(g.combine(x, y, 0.35 * look.time), 2.1, 2.0, 0.5)
+    broken = g.step(g.noise(g.combine(x, y, 0.9 * look.time + 9.0), 5.0, 2.0, 0.5), 0.36, 0.62, 0.15, 1.0)
+    slope = 0.0
+    for length, share, pace in ((0.17, 0.6, 0.52), (0.075, 0.5, 0.36)):
+        k = 2.0 * np.pi / length
+        phase = g.add(g.mul(gap, k), g.mul(uneven, 9.0), -k * pace * look.time)
+        slope = g.add(g.mul(g.math("SINE", phase), g.math("EXPONENT", g.mul(gap, -0.36 / length)), share), slope)
+    amount = g.mul(slope, broken, float(0.24 * np.clip(sea.wind / 3.0, 0.15, 1.3)))
+    # Water climbs a little at the edge of a stone.
+    foot = g.mul(g.math("EXPONENT", g.mul(gap, -1.0 / 0.012)), -0.45)
+    amount = g.add(amount, foot)
+    return g.mul(east, amount), g.mul(north, amount)
+
+
+def _carried_waves(g, look: Look, name: str, ruffle):
+    """Like :func:`_waves` for a river: the small waves lie twice where the water has carried them, and the picture changes over from one to the other before
+    the differences in speed have torn it."""
+    share = g.attribute(SHARE)
+    other = g.sub(1.0, share)
+    # Two patterns that have nothing to do with each other are flatter together than each alone.
+    even = g.math("DIVIDE", 1.0, g.math("SQRT", g.add(g.mul(share, share), g.mul(other, other))))
+    sums, square = [0.0, 0.0], 0.0
+    for number, (place, part) in enumerate(((FROTH, other), (DRIFT, share))):
+        x, y, _ = g.split(_vector(g, place))
+        sx, sy, _, _, unseen = _waves(g, look, f"{name}_{number}", x, y, ruffle)
+        weight = g.mul(part, even)
+        sums = [g.add(g.mul(one, weight), total) for one, total in zip((sx, sy), sums)]
+        square = g.add(g.mul(unseen, weight, weight), square)
+    return sums[0], sums[1], 0.0, None, square
+
+
 def _waves(g, look: Look, name: str, x, y, ruffled):
     """Slope of the surface east and north, how it gathers light, its whitecaps, and the mean square slope of what a pixel cannot show."""
     waves = look.waves
@@ -211,7 +281,7 @@ def _waves(g, look: Look, name: str, x, y, ruffled):
         share = g.step(far, ends[0], ends[1], 1.0, 0.0, smooth=False)
         strength = g.math("SQRT", share)
         long = patch.length > 30.0
-        calm = left if long else (g.step(left, 0.0, 0.6, 0.35, 1.0) if look.laid else 1.0)
+        calm = left if long else (g.step(left, 0.0, 0.6, 0.75 if look.formed else 0.35, 1.0) if look.laid else 1.0)
         lanes = ruffled if patch.length < 200.0 and not (long and waves.sea.fetch > 20000.0) else 1.0
         force = g.mul(calm, lanes) if not (isinstance(calm, float) and isinstance(lanes, float)) else 1.0
         amount = g.mul(strength, force)
@@ -243,6 +313,104 @@ def _light_net(g, look: Look, depth, curve):
     focus = g.math("DIVIDE", 1.0, g.math("MAXIMUM", g.math("ABSOLUTE", g.add(g.mul(curve, way), 1.0)), 0.22))
     strength = g.mul(g.math("EXPONENT", g.mul(depth, -0.25)), look.light_net)
     return g.mix_value(strength, 1.0, g.mul(focus, 0.85))
+
+
+def _lace(g, look: Look, x, y, caps, broken, up):
+    """Foam that is carried along. Fresh it is thick and lumpy. As it ages holes open in it, round ones first, until only a lace of threads is
+    left, and that parts into shreds. Returns its cover and its shader."""
+    amount = g.mul(g.attribute(SURF), look.foam)
+    if caps is not None:
+        amount = g.math("MAXIMUM", amount, g.mul(caps, look.foam))
+    along, across, _ = g.split(_vector(g, FROTH))
+    if look.runs:
+        # Foam changes over where it is thin, so the two patterns are not seen to melt into each other.
+        ax, ay, _ = g.split(_vector(g, DRIFT))
+        turned = g.add(g.attribute(SHARE), g.mul(g.sub(g.noise(g.combine(x, y, 0.0), 2.3, 3.0, 0.6), 0.5), 0.8))
+        amount = g.mul(amount, g.step(g.math("ABSOLUTE", g.sub(turned, 0.5)), 0.0, 0.11, 0.22, 1.0))
+        turned = g.step(turned, 0.4999, 0.5001)
+        along, across = g.mix_value(turned, along, ax), g.mix_value(turned, across, ay)
+    flat = g.combine(along, g.mul(across, 0.72), 0.05 * look.time)
+    half = (0.5, 0.5, 0.5)
+    bend = lambda scale, size: g.vector("SCALE", g.vector("SUBTRACT", g.noise(flat, scale, 2.0, 0.5, color=True), half), scale=size)
+    flat = g.vector("ADD", g.vector("ADD", flat, bend(0.55, 0.9)), bend(2.6, 0.16))
+    # Threads between round holes of four sizes. Holes differ in size from place to place.
+    wide = g.noise(flat, 0.42, 3.0, 0.55)
+    solid = g.mul(g.sub(wide, 0.5), 0.95)
+    for scale, thick, share in ((1.1, 0.30, 0.34), (2.9, 0.34, 0.30), (7.5, 0.36, 0.24), (19.0, 0.40, 0.16)):
+        edge = g.voronoi(flat, scale, feature="DISTANCE_TO_EDGE")
+        solid = g.add(solid, g.mul(g.step(edge, 0.0, thick, 1.0, 0.0), share))
+    shreds = g.noise(flat, 2.1, 5.0, 0.62)
+    solid = g.add(solid, g.mul(g.sub(shreds, 0.5), 0.34))
+    # The share of the water that is white grows with the amount: threads first, holes last. Between threads lies a film of single bubbles.
+    full = g.add(solid, g.mul(amount, 0.84), g.step(amount, 0.55, 0.95, 0.0, 0.32))
+    film = g.mul(g.step(full, 0.62, 1.00), g.step(g.noise(flat, 42.0, 2.0, 0.6), 0.36, 0.66), 0.42)
+    white = g.mul(g.math("MAXIMUM", g.step(full, 0.86, 1.14), film), g.step(amount, 0.015, 0.10))
+    if broken is not None:
+        white = g.math("MAXIMUM", white, broken)
+    # Thick foam is a heap of bubbles and clots, in heads of every size.
+    thick, own = g.step(amount, 0.50, 0.95), g.combine(along, across, 0.11 * look.time)
+    clots = [g.voronoi(own, scale, feature="SMOOTH_F1") for scale in (3.4, 9.0, 24.0)]
+    grain = g.noise(own, 60.0, 3.0, 0.65)
+    shade = g.mul(g.step(clots[0], 0.15, 0.75, 1.04, 0.80), g.step(clots[1], 0.15, 0.75, 1.03, 0.80), g.step(clots[2], 0.15, 0.75, 1.02, 0.86))
+    heads = g.add(g.mul(clots[0], -0.085), g.mul(clots[1], -0.042), g.mul(clots[2], -0.017), 0.065)
+    relief = g.add(g.mul(heads, g.step(thick, 0.0, 1.0, 0.12, 1.0)), g.mul(shreds, 0.02), g.mul(grain, 0.004))
+    froth = g.node("ShaderNodeBsdfDiffuse")
+    g.plug(froth.inputs["Color"], g.scale_color(FOAM, g.mix_value(thick, 1.0, shade)))
+    g.plug(froth.inputs["Normal"], g.bump(relief, 1.0, 0.9, up))
+    # On a river foam is thin and wet, and some of the water shows through it.
+    return g.mul(white, g.step(thick, 0.0, 1.0, *((0.66, 0.90) if look.runs else (0.86, 0.97)))), froth.outputs[0]
+
+
+def spray_material(name: str):
+    """Drops and shreds of foam in the air: white, with some of the light coming through."""
+    import bpy
+    from ..ground.terrain_nodes import Graph
+
+    mat = bpy.data.materials.new(name)
+    g = Graph(mat)
+    front, back = g.node("ShaderNodeBsdfDiffuse"), g.node("ShaderNodeBsdfTranslucent")
+    for one in (front, back):
+        g.plug(one.inputs["Color"], FOAM)
+    g.output(g.mix_shader(0.38, front.outputs[0], back.outputs[0]))
+    return mat
+
+
+def spray_object(name: str, points: np.ndarray, radii: np.ndarray):
+    """Drops as a cloud of points."""
+    import bpy
+
+    cloud = bpy.data.pointclouds.new(name)
+    cloud.resize(len(points))
+    cloud.attributes["position"].data.foreach_set("vector", points.astype(np.float32).ravel())
+    size = cloud.attributes.get("radius") or cloud.attributes.new("radius", "FLOAT", "POINT")
+    size.data.foreach_set("value", radii.astype(np.float32))
+    cloud.materials.append(spray_material(name))
+    return bpy.data.objects.new(name, cloud)
+
+
+def wet_stone(materials, plane, high: float, strength: float = 1.0) -> None:
+    """Make rocks dark and shiny up to about ``high`` meters above a water level ``plane`` (height, and its rise per meter to the east and north), with an
+    uneven edge, and green with algae right at the waterline."""
+    from ..ground.terrain_nodes import Graph
+
+    for mat in {m.name: m for m in materials}.values():
+        g = Graph(mat, keep=True)
+        faces = [n for n in g.tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"]
+        if not faces:
+            continue
+        where = g.geometry("Position")
+        x, y, z = g.split(where)
+        above = g.sub(z, g.add(plane[0], g.mul(x, plane[1]), g.mul(y, plane[2])))
+        uneven = g.sub(g.noise(where, 1.6 / max(high, 0.05) ** 0.5, 6.0, 0.68), 0.5)
+        line = g.add(above, g.mul(uneven, 1.1 * high))
+        wet = g.mul(g.step(line, 0.72 * high, 0.94 * high, 1.0, 0.0), min(strength, 1.0))
+        green = g.mul(g.step(g.add(above, g.mul(uneven, 0.6 * high)), 0.12 * high, 0.45 * high, 0.55, 0.0), min(strength, 1.0))
+        for face in faces:
+            for name, change in (("Base Color", lambda v: g.mix(wet, v, g.vector("MULTIPLY", v, g.mix(green, (0.34, 0.34, 0.35), (0.19, 0.22, 0.12))))),
+                                 ("Roughness", lambda v: g.mix_value(wet, v, 0.24))):
+                socket = face.inputs[name]
+                old = socket.links[0].from_socket if socket.links else (tuple(socket.default_value)[:3] if name == "Base Color" else float(socket.default_value))
+                g.plug(socket, change(old))
 
 
 def _foam(g, look: Look, x, y, caps, broken, up):

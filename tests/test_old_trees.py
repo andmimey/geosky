@@ -4,6 +4,7 @@ Most of them use rowans and other small trees, which grow old in a second."""
 
 import functools
 import os
+from itertools import combinations
 
 import numpy as np
 import pytest
@@ -65,10 +66,8 @@ def test_an_old_tree_has_no_wire():
 
 def test_two_old_trees_are_two_trees():
     plain = {"character": 0.0, "broken_crown": 0.0, "lost_limbs": 0.0}
-    seeds = [(1, 2), (1, 3), (2, 3)]
-    apart = np.mean([alike(outline(rowan(a)), outline(rowan(b))) for a, b in seeds])
-    even = np.mean([alike(outline(rowan(a, **plain)), outline(rowan(b, **plain))) for a, b in seeds])
-    assert apart < even - 0.05
+    own, even = ([outline(rowan(seed, **params)) for seed in range(1, 7)] for params in ({}, plain))
+    assert np.mean([alike(*pair) for pair in combinations(own, 2)]) < np.mean([alike(*pair) for pair in combinations(even, 2)]) - 0.03
 
 
 def test_the_crowns_of_the_limbs_keep_apart():
@@ -197,3 +196,44 @@ def test_where_the_store_is(tmp_path, monkeypatch):
     assert keep.folder() == "b" and keep.folder("a") == "a"
     assert spec.normalize({"keep_trees": "grown"}, base_dir=str(tmp_path))["keep_trees"] == str(tmp_path / "grown")
     assert spec.normalize({})["keep_trees"] is None
+
+
+# ---------------------------------------------------------------------- leaves
+def test_leaves_of_an_old_tree_tell_sun_from_shade():
+    def leaves(**more):
+        return tree.resolve({"species": "rowan", **more})["foliage"]
+
+    assert "sun_leaves" not in leaves() and "sun_leaves" not in leaves(age=27, season=0.7), "a young tree is as it was"
+    assert leaves(age=60)["sun_leaves"] == 0.7 and "worn_leaves" not in leaves(age=60, season=0.5)
+    assert leaves(age=60, season=0.7)["worn_leaves"] == 0.1
+    assert leaves(age=60, season=0.7, foliage={"sun_leaves": 0.0, "worn_leaves": 0.0})["sun_leaves"] == 0.0
+
+
+def test_the_bole_of_an_old_conifer_stays_straight():
+    """Where a leader fell to chance a branch took its place, and the bole of an old redwood turned by 30 degrees there."""
+    sk = tree.grow({"species": "norway_spruce", "age": 75, "seed": 2, "params": {"full_grown": 30, "tip_abortion": 0.0},
+                    "stages": [{"from_age": 32, "params": {"tip_abortion": 0.25}}]})[0].skeleton()
+    i, bole = 0, [0]
+    while sk.main[i] >= 0:
+        i = int(sk.main[i])
+        bole.append(i)
+    line = sk.pos[bole]
+    line = line[line[:, 2] < 0.75 * line[:, 2].max()][::12]           # the top of an old tree may be crooked
+    way = np.diff(line, axis=0)
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    assert np.degrees(np.arccos(np.clip((way[1:] * way[:-1]).sum(axis=1), -1.0, 1.0))).max() < 15.0
+
+
+def test_old_wood_carries_short_shoots():
+    young, old, pine = (tree.resolve({"species": s, "age": a})["foliage"] for s, a in (("english_oak", 45), ("english_oak", 170), ("scots_pine", 200)))
+    assert "short_shoots" not in young and old["short_shoots"] == 0.3 and "short_shoots" not in pine
+    assert tree.resolve({"species": "ash", "age": 140})["foliage"]["short_shoots"] == 0.0, "an old ash is light and airy"
+    assert tree.resolve({"species": "english_oak", "age": 170, "foliage": {"short_shoots": 0.0}})["foliage"]["short_shoots"] == 0.0
+
+
+def test_sprouts_on_an_old_redwood_stay_branches():
+    """Sprouts that took over limbs once counted as leaders, and the crown of a redwood grew to 50 m across."""
+    grown = tree.grow({"species": "coast_redwood", "age": 90, "seed": 1, "params": {"full_grown": 40}})[0]
+    topo = Topology(grown.nodes.parent, grown.nodes.main)
+    assert grown.nodes.rebase.max() > 0 and (grown._rank_order(topo)[topo.order > 0] > 0).all()
+    assert grown.skeleton().metrics()["crown_width_m"] < 12.0

@@ -9,7 +9,7 @@ A file holds the trees of one group, which grew in each other's shade. Its name 
 depends on: the growth parameters, seeds, ages, places and cuts of all of them, the ground under them, what stands around
 them, and the code that grows them. So nothing has to be cleared after a change; a tree that would come out otherwise has
 another name. Mesh, bark, foliage and season are not part of it. Files hold plain arrays in single precision or less,
-compressed, 5 to 8 MB for an old oak, and no objects that only one version could read.
+compressed, 5 to 8 MB for an old oak and twice that with the start of its last year, and no objects that only one version could read.
 """
 
 from __future__ import annotations

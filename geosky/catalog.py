@@ -31,7 +31,13 @@ PARTS = {
     "population": ("geosky.people.population", "PopulationParams", "PRESETS"),
     "skin": ("geosky.people.skin", "SkinParams", None),
     "eyes": ("geosky.people.eyes", "EyeParams", None),
-    "hair": ("geosky.people.hair", "HairParams", None),
+    "hair": ("geosky.people.style", "HairParams", "CUTS"),
+    "style": ("geosky.people.style", "StyleParams", None),
+    "hair_color": ("geosky.people.style", None, "HAIR_COLORS"),
+    "clothes": ("geosky.people.style", None, "CLOTHES"),
+    "colors": ("geosky.people.style", "Colors", "PALETTE_NAMES"),
+    "occasion": ("geosky.people.style", None, "OCCASIONS"),
+    "sewing": ("geosky.people.dressing.sew", "Sewing", None),
     "sculpt": ("geosky.people.sculpt", "SculptParams", None),
     "hands": ("geosky.people.hands", "HandParams", None),
     "shoes": ("geosky.people.shoes", "ShoeParams", None),
@@ -39,10 +45,12 @@ PARTS = {
 }
 
 
-def collect() -> dict:
+def collect(only=None) -> dict:
     """Parameters (name, default, range, meaning) and presets (name, description) of every part, and the environments its presets belong to."""
     out = {}
     for part, (module_name, cls_name, presets_name) in PARTS.items():
+        if only and part != only:
+            continue
         entry: dict = {}
         try:
             module = importlib.import_module(module_name)

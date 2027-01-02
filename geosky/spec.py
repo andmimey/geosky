@@ -31,7 +31,7 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
       "litter": true,                      # the trees' fallen and falling leaves and dead branches
       "rocks": [{"preset": "boulder", "center": [6, -4]}],
       "people": [                          # a person, and a group; see geosky/people/cast.py
-        {"look": "woman", "pose": "walk", "position": [3, -6], "look_at": "main"},
+        {"look": "woman", "pose": "walk", "clothes": "everyday", "position": [3, -6], "look_at": "main"},
         {"count": 12, "area": {"center": [20, 30], "radius": 15}}
       ],
       "clouds": {"preset": "fair_weather"},
@@ -275,7 +275,20 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     if spec.get("people"):
         from .people import cast                     # needs no body file; the body is read when the scene is built
-        out["people"] = cast.entries(spec["people"], notes)
+        out["people"] = cast.entries(as_list(spec["people"]), notes)
+        for entry in out["people"]:
+            outfit = entry.get("clothes")
+            if not outfit or outfit == "none" or "count" in entry:
+                continue
+            if entry.get("pose") == "walk" and outfit == "suit":
+                from .people.dressing.wardrobe import NO_JACKET
+                raise ValueError(NO_JACKET)
+            if entry.get("pose", "stand") in ("stand", "walk"):
+                entry.setdefault("detail", "full")
+        from .people.dressing.sew import Sewing
+        sewing = Sewing.from_dict(spec.get("sewing") or {})
+        out["sewing"] = sewing.to_dict()
+        notes.extend(sewing.notes)
     else:
         out["people"] = []
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]
@@ -405,6 +418,7 @@ def expand_trees(entries: list, seed: int, season: str, notes: list, base_dir: s
 def expand_plants(entries: list, seed: int, season, notes: list, base_dir: str | None = None) -> list[dict]:
     """One dict per plant, scattered and lined up as trees are. Plants know no season words, only the time of year, and their age may
     have a fraction. One that is ``on`` a tree, a rock or a wall has a ``position`` only if its entry gives one, and takes up no room."""
+    from .plants import scatter
     from .plants.support import check
 
     word = SEASON_TIMES.get(season, season)
@@ -416,12 +430,28 @@ def expand_plants(entries: list, seed: int, season, notes: list, base_dir: str |
         many = [key for key in ("count", "area", "lineup", "copies") if e.get(key)] if held[n] else []
         if many:
             raise ValueError(f"plants[{n}]: {many[0]} is for plants on the ground. For several on one support set \"params\": {{\"rooted\": 3}}, or write an entry for each")
+    plans: dict = {}
+    for n, e in enumerate(named):
+        if str(e.get("species", "")).lower().endswith(".json"):
+            e["species"] = _beside(e["species"], base_dir)
+        scatter.check(e, f"plants[{n}]")
+        if (int(e.get("count", 1)) > 1 or e.get("area")) and e.get("in") is None and not held[n] and scatter.pattern_of(e):
+            # where they stand follows from the land, so for now they only get a number and an age
+            count, gap = int(e.get("count", 1)), e.get("spacing")
+            around = {"center": list(e.get("position", (0.0, 0.0)))[:2], "radius": float(gap or 2.0) * math.sqrt(count)}
+            plans[n] = {"area": e.pop("area", None) or around, "pattern": scatter.pattern_of(e), "spacing": gap}
+            e.update(spacing=0.0, area={"center": around["center"], "radius": 1.0})
+    filled = {n: e.pop("area") for n, e in enumerate(named) if e.get("in") is not None and e.get("area")}
     plants = expand_trees([{**e, "entry": n, **({"spacing": 0.0} if held[n] else {})} for n, e in enumerate(named)], seed, word, said, base_dir)
     notes += [note.replace("trees[", "plants[") for note in said]
     turn: dict = {}
     for place, plant in enumerate(plants):
         n = plant.pop("entry")
         check(plant.get("on"), place, f"plants[{n}]")
+        if n in plans:
+            plant["plan"] = {"entry": n, **plans[n]}
+        if n in filled:
+            plant["area"] = filled[n]
         if held[n] and "position" not in named[n]:
             plant.pop("position")
         turn[n] = turn.get(n, -1) + 1

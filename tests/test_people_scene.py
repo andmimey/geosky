@@ -257,3 +257,31 @@ def test_shoes_far_off_are_the_shoes_near_by():
             posed = m(who, None, turns, shift)[0]
             near = np.concatenate([one.v for one in shoes.make(shoes.Foot(rest, posed, joints, segment, m.J, "left"), params).values()])
             assert np.median(Points(near).query(p[:len(p) // 2])[0]) < 0.004
+
+
+def test_people_in_a_scene_are_divided_evenly_and_within_the_limit():
+    from geosky.people.lod import even_level
+    long, seen = np.full(35000, 5.0), np.ones(35000, bool)
+    assert even_level(long, seen, 1e9) == 2                                  # 5 pixels, 2.5, 1.25
+    assert even_level(2 * long, seen, 1e9) == 3
+    assert even_level(8 * long, seen, 3e6) == 3                              # finer would be 9 million quads
+    assert even_level(0.1 * long, seen, 1e9) == 1                            # the cage itself is never shown
+    assert even_level(8 * long, ~seen, 1e9) == 1                             # behind the camera
+
+
+@needs_body
+def test_forward_hand_passes_beside_its_own_thigh(body):
+    poses, _, fingers, bodies = body
+    for one, seed in zip(bodies, (11, 4)):
+        for moment in range(6):
+            turns, shift = poses.solve(one, "walk", seed=seed, moment=moment, fingers=fingers)
+            _, joints = one(turns, shift)
+            for side, sign in (("left", 1), ("right", -1)):
+                wrist = joints[one.J[side + "_hand"]]
+                hip = joints[one.J[side + "_leg"]]
+                if wrist[1] > hip[1]:
+                    continue
+                tips = [joints[i] for n, i in one.J.items() if n.startswith(side + "_hand_") and n.endswith("_4")]
+                assert sign * (wrist[0] - hip[0]) > 0.10
+                assert min(sign * (tip[0] - hip[0]) for tip in tips) > 0.05
+                assert hip[1] - wrist[1] < 0.27

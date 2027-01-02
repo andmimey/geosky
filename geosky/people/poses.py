@@ -66,7 +66,14 @@ def _turn(axis, a):
 
 def _stride(carry, other, arm, far) -> dict:
     leg = lambda hip, knee, foot, toe, on: dict(hip=hip, knee=knee, foot=foot, toe=toe, out=5, on=on)
-    return {"lean": 3, "legs": (leg(*carry), leg(*other)), "arms": (dict(swing=arm[0], elbow=arm[1]), dict(swing=far[0], elbow=far[1])),
+
+    def swinging(swing, elbow):
+        if swing < 0:
+            return dict(swing=swing, elbow=elbow)
+        # The bent elbow already carries the wrist forward. Keep room for the curled fingers as they pass the thigh.
+        return dict(swing=0.6 * swing, elbow=elbow - 0.15 * swing, inward=0.14, spread=max(0, 3 - swing / 4), drop=max(0, swing - 9))
+
+    return {"lean": 3, "legs": (leg(*carry), leg(*other)), "arms": (swinging(*arm), swinging(*far)),
             "twist": 0.35 * arm[0], "gaze": -4}
 
 
@@ -343,6 +350,11 @@ def solve(body: Body, pose="stand", seed: int = 0, ground=None, seat: float | No
             break
         v, posed = body(rotations, shift, rough=True)
         v = np.asarray(v, float)
+        # A broad hip or a thick forearm may need more room. A degree at the shoulder buys about a centimetre.
+        if body.full and any("spread" in arm for arm in spec["arms"]):
+            for arm, room in zip(spec["arms"], hand_pose._rooms(body.model, v)):
+                if "spread" in arm and room < 0.010:
+                    arm["spread"] += min(3.0, 110 * (0.010 - room))
         gap = lambda which: float((v[which, 2] - height(v[which, 0], v[which, 1])).min())
         before = shift.copy()
         if "seat" in spec:
@@ -427,14 +439,14 @@ def _arm(work, body, R, at, side, arm, out_by, height, miss):
     J, s, rest = body.J, 1.0 if side == "left" else -1.0, body.joints
     names = (f"{side}_arm", f"{side}_elbow", f"{side}_hand")
     chest = R[J["spine_3"]]
-    own_along, own_palm, _ = hand_pose.frame(rest, J, side)
+    own_along, own_palm, thumb = hand_pose.frame(rest, J, side)
     own = _frame(own_along, own_palm)
     if "swing" in arm:
         # arms hang by their weight, so from the plumb line and not from the chest
         turn = _rz(np.degrees(np.arctan2(chest[1, 0], chest[0, 0])))
-        out = arm.get("out", out_by)
+        out = arm.get("out", out_by) + arm.get("spread", 0)
         upper = turn @ _rx(-arm["swing"]) @ np.array([s * np.sin(np.radians(out)), 0.0, -np.cos(np.radians(out))])
-        hinge = unit(_cross(upper, turn @ [-0.25 * s, -1.0, 0.0]))
+        hinge = unit(_cross(upper, turn @ [-arm.get("inward", 0.25) * s, -1.0, 0.0]))
         lower = _turn(hinge, np.radians(arm["elbow"])) @ upper
         low = work.bones(R, names, upper, lower, hinge)
         along = unit(low @ (rest[J[names[2]]] - rest[J[names[1]]]))
@@ -442,7 +454,11 @@ def _arm(work, body, R, at, side, arm, out_by, height, miss):
         want = turn @ np.array([-s, 0.28, 0.0])
         palm, want = unit(palm - along * (palm @ along)), unit(want - along * (want @ along))
         angle = np.arctan2(_cross(palm, want) @ along, palm @ want)
-        work.set(names[2], _turn(unit(rest[J[names[2]]] - rest[J[names[1]]]), np.clip(angle, -1.4, 1.4)))
+        wrist = _turn(unit(rest[J[names[2]]] - rest[J[names[1]]]), np.clip(angle, -1.4, 1.4))
+        if arm.get("drop"):
+            # At the front of the swing the hand hangs a little below the forearm, with the wrist slightly extended.
+            wrist = wrist @ _turn(unit(_cross(own_along, -thumb - 0.7 * own_palm)), np.radians(arm["drop"]))
+        work.set(names[2], wrist)
         return
     hip, knee, foot = (at[J[f"{side}_{n}"]] for n in ("leg", "knee", "foot"))
     shoulder = at[J[names[0]]]

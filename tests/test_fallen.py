@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from geosky.ground import fallen, ferns
+from geosky.ground import fallen
 from geosky.ground import forest_floor as floors
 from geosky.spacing import keep_apart
 
@@ -75,17 +75,6 @@ def test_ferns_keep_together_and_have_room():
 def test_drifts_cover_the_share_of_the_ground_asked_for(share):
     x, y = np.random.default_rng(1).uniform(-150, 150, (2, 20000))
     assert fallen.drifts(x, y, share, 5).mean() == pytest.approx(share, abs=0.06)
-
-
-def test_a_fern_is_a_crown_of_fronds_with_dead_ones_below():
-    f = ferns.fern(np.random.default_rng(1))
-    v, t = f["verts"], f["tris"]
-    assert t.max() < len(v) and len(f["kind"]) == len(t) and len(f["color"]) == len(v)
-    assert set(np.unique(f["kind"])) == {ferns.GREEN, ferns.DEAD}
-    assert 1.0 < np.ptp(v[:, 0]) < 2.2 and 0.35 < v[:, 2].max() < 1.1 and v[:, 2].min() > -0.5
-    top = v[t[f["kind"] == ferns.GREEN]][:, :, 2].mean()
-    assert v[t[f["kind"] == ferns.DEAD]][:, :, 2].mean() < 0.6 * top
-    assert np.ptp(ferns.fern(np.random.default_rng(1), 0.5)["verts"][:, 0]) == pytest.approx(0.5 * np.ptp(v[:, 0]))
 
 
 def test_keep_apart_leaves_each_its_room():

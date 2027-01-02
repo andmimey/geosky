@@ -176,6 +176,41 @@ class Strand:
 
 
 @dataclass
+class Margin:
+    """The edge of still water as it is where nobody has dug it: a low wet shelf, a waterline that runs in and out around tussocks, and shallows between them.
+
+    It changes ground within a hand or two of the ``level`` and is laid over ``under``, the basin that was dug, if there is one."""
+
+    level: float
+    amount: float
+    seed: int
+    under: Basin | None = None
+
+    def uneven(self, x, y) -> np.ndarray:
+        """Small ups and downs of the ground, about -1 to 1."""
+        out = 0.0
+        for k, (wide, share) in enumerate(((2.3, 0.85), (0.95, 0.65), (0.40, 0.34), (0.17, 0.09))):
+            out = out + share * noise2(x / wide, y / wide, self.seed + 5541 + k)
+        # Tussocks stand close together in some places and are missing in others. Their sides stay flat enough to be earth: anything steeper is taken for rock.
+        heads = ease(0.0, 0.55, noise2(x / 0.44, y / 0.44, self.seed + 5549)) * ease(-0.15, 0.25, noise2(x / 1.9, y / 1.9, self.seed + 5550))
+        return out + 0.42 * heads
+
+    def ground(self, x, y, z) -> np.ndarray:
+        if self.under is not None:
+            z = self.under.ground(x, y, z)
+        x, y, z = np.asarray(x, np.float64), np.asarray(y, np.float64), np.asarray(z, np.float64)
+        above = z - self.level
+        near = np.abs(above) < 1.2
+        if not np.any(near) or self.amount <= 0.0:
+            return z
+        out, a = z.copy(), above[near]
+        flat = a * (1.0 - 0.62 * min(self.amount, 1.0) * np.exp(-((a / 0.16) ** 2)))
+        reach = np.where(a > 0.0, 0.30, 0.45)
+        out[near] = self.level + flat + 0.115 * self.amount * np.exp(-((a / reach) ** 2)) * self.uneven(x[near], y[near])
+        return out
+
+
+@dataclass
 class Pool:
     """Water that stands at one level. ``cover`` is above 0 where it may lie, and None where it lies on all ground below the level."""
 
@@ -195,6 +230,20 @@ class Pool:
     def water_at(self, x, y) -> np.ndarray:
         """Level of the water at points, minus infinity where this water never stands."""
         return np.where(self.allowed(x, y), self.level, -np.inf)
+
+
+@dataclass
+class Channel(Pool):
+    """Water that runs: the river of the land, whose level falls along its course. ``bed`` is a :class:`geosky.water.stream.Riffles`."""
+
+    bed: object = None
+
+    def allowed(self, x, y) -> np.ndarray:
+        return np.isfinite(self.water_at(x, y))
+
+    def water_at(self, x, y) -> np.ndarray:
+        x, y = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(y, np.float64))
+        return self.bed.level(x, y)
 
 
 def _joined(z: Window, at: tuple[int, int], level: float, margin: int = 3) -> tuple[Window, np.ndarray]:
@@ -304,12 +353,35 @@ def lay(land, pools: list[Pool], runup: list[float] | None = None, bare: float =
         surface["layers"]["slope"][moved] = sampler.slope_at(x[moved], y[moved]) / 90.0
     above = np.full(len(points), DRY, np.float32)
     for pool, run in zip(pools, runup or [0.0] * len(pools)):
+        if isinstance(pool, Channel):
+            level = pool.water_at(x, y)
+            near = np.isfinite(level)
+            above[near] = np.minimum(above[near], points[near, 2] - level[near])
+            continue
         near = pool.allowed(x, y) | (_around(pool, x, y) if pool.cover is not None else False)
         above[near] = np.minimum(above[near], points[near, 2] - pool.level - run)
     surface["layers"]["shore"] = above
     # Grass stands down to the water's edge, thinly over the last hand's width, and not on a beach.
-    surface["layers"]["dry"] = ease(0.0, 0.08, above - bare).astype(np.float32)
+    dry = ease(0.0, 0.08, above - bare)
+    for pool, run in zip(pools, runup or [0.0] * len(pools)):
+        if isinstance(pool.basin, Margin):
+            # It grows right into the shallows in one place and leaves wet earth bare in the next.
+            near = above < 0.6
+            torn = above[near] + run + 0.085 * pool.basin.amount * (noise2(x[near] / 0.62, y[near] / 0.62, pool.basin.seed + 5561) + 0.7 * noise2(x[near] / 0.21, y[near] / 0.21, pool.basin.seed + 5562))
+            dry[near] = ease(-0.02, 0.14, torn - bare)
+    surface["layers"]["dry"] = dry.astype(np.float32)
     sampler.pools = list(pools)
+
+
+def water_over(ground, x, y) -> tuple[np.ndarray, np.ndarray]:
+    """Height of the still water surface and depth of the water at points, for what is to stand in it, such as reeds.
+
+    ``ground`` is the sampler of the land, which :func:`geosky.ground.terrain.build` returns and every scene hands to what stands on it. It knows ponds, lakes,
+    the sea and rivers once they are planned. Where there is no water the height is minus infinity and the depth 0. Waves are left out: they go up and
+    down around this height."""
+    level = np.asarray(ground.water_at(x, y), np.float64)
+    depth = level - np.asarray(ground.height_at(x, y), np.float64)
+    return np.where(depth > 0.0, level, -np.inf), np.where(depth > 0.0, depth, 0.0)
 
 
 def _around(pool: Pool, x: np.ndarray, y: np.ndarray, reach: int = 24) -> np.ndarray:

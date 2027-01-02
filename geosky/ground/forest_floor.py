@@ -46,7 +46,7 @@ class FloorParams(ParamSet):
     fallen: list = P([], doc="Fallen trunks at places of your own: {\"at\": [x, y] of the middle, \"bearing\": degrees, \"length\": m, \"radius\": m, \"sunk\": share of it in the ground, 0.2}. One or two that lie across the view give a forest floor its scale.", group="fallen")
     ferns: float = P(0.0, 0.0, 6.0, "Ferns per square meter of a drift. 0.5 stand apart, 1.5 close over the ground.", "ferns")
     fern_drifts: float = P(0.35, 0.0, 1.0, "Share of the ground that drifts of ferns cover. Ferns keep together where there is light and water and leave the litter bare elsewhere; 1 spreads them evenly, which looks planted.", "ferns")
-    fern_size: float = P(1.0, 0.2, 2.5, "Size of the ferns. 1 is a sword fern, 1.5 m across and up to the knee; 0.5 for small ones in a dry wood.", "ferns")
+    fern_size: float = P(1.0, 0.2, 2.5, "Size of the ferns. 1 is a grown male fern, 1.5 m across and up to the hip; 0.5 for small ones in a dry wood. For other kinds, such as bracken, use ``plants``.", "ferns")
     radius: float = P(90.0, 3.0, 2000.0, "Forest floor reaches this far from the middle of the trees, in meters.", "area")
     center: list | None = P(None, doc="Middle of it, [x, y]. Empty: the middle of the trees, or the first camera where there are none.", group="area")
     reach: float = P(16.0, 2.0, 80.0, "Every leaf is a real one this far from a camera, in meters; fewer beyond, and painted past twice that.", "detail")
@@ -61,7 +61,7 @@ PRESETS = {
               "leaves": 0.45, "moss": 0.85, "wet": 0.45, "branches": 0.12, "relief": 0.8},
     "needles": {"description": "The dry brown floor of a pine wood: needles, twigs and a little moss.", "environments": ["forest", "mountain"],
                 "leaves": 0.9, "species": {"scots_pine": 1}, "moss": 0.3, "twigs": 16.0, "branches": 0.10},
-    "redwood": {"description": "Under coast redwoods: red-brown shed branchlets, sword ferns in drifts, moss on old fallen trunks.", "environments": ["forest", "coast"],
+    "redwood": {"description": "Under coast redwoods: red-brown shed branchlets, ferns in drifts, moss on old fallen trunks.", "environments": ["forest", "coast"],
                 "leaves": 0.9, "species": {"coast_redwood": 1}, "moss": 0.35, "bare": 0.12, "twigs": 12.0, "branches": 0.12, "branchlets": 60.0,
                 "logs": 20.0, "log_length": 15.0, "log_radius": 0.4, "ferns": 0.8, "fern_drifts": 0.40, "reach": 20.0},
 }

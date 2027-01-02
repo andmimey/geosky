@@ -290,3 +290,11 @@ def test_first_jaw_opening_takes_six_frames():
     assert jaw[0] < .01 and jaw[6] > .15
     assert np.diff(jaw[:7]).max() < .08
     assert jaw[10] - jaw[8] > .18
+
+
+def test_only_the_jaw_follows_each_burst():
+    play_laugh = play(3, [("laugh", 1., {"strength": .9})], fidget=0)
+    curves = play_laugh.curves(np.arange(1.5, 1.84, .005))
+    assert np.ptp(curves["jaw_open"]) > .17
+    for name in ("upper_lip_up", "cheek_raise", "smile_left", "smile_right", "squint"):
+        assert np.ptp(curves[name]) < .025, name

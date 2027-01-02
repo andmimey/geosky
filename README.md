@@ -101,6 +101,8 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
 | Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
+| Water plants | common reed, bulrush, white water lily, each in the depth of water it lives in | `geosky/plants/` |
+| Ferns and desert shrubs | male fern, bracken; creosote bush, big sagebrush, brittlebush, ocotillo | `geosky/plants/` |
 | Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
 | Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
@@ -113,7 +115,7 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |
-| Ponds, lakes, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon; waves and surf that move with time | `geosky/water/` |
+| Ponds, lakes, rivers, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon, surf on a beach or among rocks; rivers that run over riffles and pools; all of it moves with time | `geosky/water/` |
 | Drops of water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
 
 `geosky environments` lists them by where they belong: forest, meadow, mountain, desert, tundra, wetland, coast, ocean, city.
@@ -169,6 +171,7 @@ Each part can be built at one moment and filmed through many.
 | Clouds | `time`, in minutes of the cloud's life: turrets rise, roll over, fray and are replaced; high sheets drift and slide over themselves |
 | Grass | `wind_time`, in seconds: a gust crosses the field and the grass springs back |
 | Cacti and succulents | `age`, in years, and `season`: arms bud, pads grow on pads, pleats fill after rain, flowers open |
+| Water plants and ferns | `season`: reeds come up green, flower, turn to straw and break; fronds unroll, rust and fall over; lilies open. They bend in the wind of the grass (`grass.wind_time`) |
 | Climbers | `age`, in years: shoots find their way over what they grow on, hold on and thicken. `season`: leaves come, turn and fall, wisteria flowers |
 | Rocks | `age`, from a fresh break to blunt, stained edges under lichen and moss. `wear` goes on from there until the rock is a ball, and `greenery` covers it |
 | Terrain | `age` of a `river_valley`: the river cuts its valley, worked out by erosion |
@@ -187,13 +190,15 @@ season in each year. `--steps` gives one picture a year in full leaf, for compar
 ## People (experimental)
 
 A start on people, to stand beside the trees: a body with computed skin, eyes, lips, brows, lashes, hair,
-nails and toes. They wear a plain dark suit (`--bare` leaves it off), or real clothes: `--clothes` sews them to the body's own measures, by class: `everyday`, `streetwear`, `athletic`, `formal` (a button shirt and tailored trousers) or `suit`. The seed picks their colors, or you do: `--colors navy`.
+nails and toes. The seed picks a haircut, color, beard, outfit, palette and shoes. Keep any of them fixed and the other draws stay put.
+Use `--clothes none` for the plain dark suit or `--bare` to leave it and the shoes off.
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
 geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
 geosky person woman --expression laugh
-geosky person woman --hair coily
+geosky person woman --seed 12 --hair coily --hair-color "soft black"
+geosky person man --hair '{"bob":2,"long":1}' --beard stubble --clothes formal --colors blue
 geosky person man --age 70           # the same man, older: face, skin and hair
 geosky person man --seed 8 --skin 0.55 --views front,side,eye --traits '{"jaw_width": 1}'
 geosky person man --sculpt '{"lean": 0.7, "nose_bump": 0.6}'      # hollow cheeks, a clear jaw, a bent nose
@@ -202,6 +207,7 @@ geosky person man --views figure     # from head to foot, the weight on one leg
 geosky person woman --clothes --views figure   # sewn and draped: 1 to 6 minutes the first time, then kept; needs `geosky native`
 geosky person man --views figure,foot --shoes leather          # or sneaker, or JSON with a color and a sole height
 geosky person man --clothes --shoes sneaker --views figure      # trousers cut to the ground under the soles, and falling over the shoe
+geosky person woman --clothes streetwear --shoes sneaker --pose walk      # in the middle of a step; all classes but the suit
 ```
 
 ```python
@@ -250,7 +256,7 @@ from the public files.
 Everything on the body is worked out, with no photographs. The skin is pores with furrows between them, laid over the body
 at true scale, and its color is pigment and blood; `melanin` runs evenly from very pale to very dark, set by published
 measurements of faces. The eyes have a cornea, a hollow iris, a strip of tears and a fitted lid; hair is grown strand by
-strand, in eight cuts (crop, bob, long, ponytail, bun, slick, coily, buzz) and a beard. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
+strand, from a buzz to long layers, with optional beard. Skin is divided until its edges are a pixel long and hair is thinned with distance, so the same
 person serves for a close-up of an eye and for a figure far off. The face has 24 controls with plain
 names, such as `smile`, `blink_left` and `brow_lower`, and whole expressions made of them; lids slide over the eye, and
 lashes, brows and hair go along (`geosky/people/expression.py`). For a film, `geosky/people/motion.py` gives all of it as functions of time: blinks, gaze,
@@ -266,6 +272,29 @@ People stand in scenes like trees and rocks, near by or far off, alone or as a c
            {"count": 30, "area": {"view": "main", "near": 8, "far": 150}}],
 "cameras": [{"name": "main", "location": [0, -9], "look_at": [0, 0, 1.5]},
             {"name": "face", "look_at": "people.0", "distance": 0.8}]
+```
+
+Use `hair`, `hair_color`, `beard`, `clothes`, `colors`, `shoes` and `occasion` in a scene or a Python mix.
+Each takes a name, a list, weights or settings. For example, try
+`{"count": 8, "occasion": "office", "hair": ["lob", "crop"], "hair_color": {"brown": 2, "gray": 1}, "clothes": {"class": "formal", "colors": {"shirt": "stripe"}}}`.
+`geosky params style` lists the choices. Try `geosky presets hair_color`, `hair`, `clothes`, `colors` or `occasion` for one list.
+In Python, `person.build(m, seed=12, hair_color="copper", clothes="formal")` uses the colored plain shapes.
+Without a style request, the low-level builder keeps its old defaults.
+The five outfits are everyday, streetwear, athletic, formal and suit. A suit jacket needs a standing pose.
+
+The person command sews for figure, figure_side, figure_back and foot views, where the clothes or hems show.
+Head, eye, hand and palm views skip sewing. An explicit `--clothes` asks for sewing in any view.
+In a scene, `"sewing": {"pixels": 480, "limit": 2}` at the top level gives the defaults.
+Standing and walking people qualify by their height in the closest view. Single people given clothes directly go first, even below the threshold.
+Then the largest go first. Set the limit to zero to skip sewing. Groups, distant people and failed fittings use the outfit's
+colors and lengths on the plain suit. A `suit` color still asks for one solid color.
+
+Sewing needs the compiled core. Where Blender has none, sew ahead and copy the files it lists to the `wardrobe` folder of the other side.
+Give the camera a location and target for automatic choices, or use the list written during the build.
+
+```
+geosky sew scene.json               # a scene without trees, rocks or plants
+geosky sew out/scene/sew.json       # any other: build it once, and it writes down what is missing
 ```
 
 They walk, stand, sit on the ground or on a rock, look up or lean on a trunk, with their feet on the slope they stand on
@@ -330,11 +359,13 @@ than silently drawn.
 | `geosky/trees/species.py` | The species presets |
 | `geosky/trees/mesh.py`, `build.py` | Skeleton to mesh; mesh and twigs into Blender |
 | `geosky/trees/bark*.py`, `foliage.py`, `leaf_*.py` | Bark and foliage |
-| `geosky/plants/` | Cacti, succulents and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
+| `geosky/plants/` | Cacti, succulents, water plants, ferns, shrubs and climbers: `species.py` names them, `forms.py` lists the ways to build one and how to add another |
 | `geosky/sky/`, `geosky/ground/` | Clouds and their life; terrain, rivers, islands, grass and rocks |
 | `geosky/sky/daylight.py`, `geosky/leaf_optics.py` | How strong the sun is against its sky, read from a white card; how much light green leaves send back and let through |
 | `geosky/water/body.py`, `basin.py` | Ponds, lakes and the sea: parameters and presets; where they lie on the land |
 | `geosky/water/waves.py`, `surf.py`, `optics.py`, `sheet.py`, `look.py` | Wind waves; breakers on a beach; the color of water; the mesh; the material of all water |
+| `geosky/water/breakers.py`, `profile.py`, `spray.py` | Unequal waves that curl over, spill and run up the sand; the drops they throw up |
+| `geosky/water/river.py`, `stream.py`, `current.py`, `things.py` | A river that runs: its bed, its flow, its waves; what rocks and trunks do to water |
 | The rest of `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |

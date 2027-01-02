@@ -96,6 +96,7 @@ class HairParams(ParamSet):
     lash_curl: float = P(66.0, 0.0, 85.0, "How steeply the tips of the upper lashes rise, in degrees over the horizontal. 30 is nearly straight.", "lashes")
     seed: int = P(0, 0, None, "Another head of hair with the same settings.")
     swing: float = P(1., 0., 2., "How loosely the ends swing with a moving head. 0 stiff, 1 natural, 2 loose.", "cut")
+    dye: str = P(None, doc="Scalp dye, leaving brows and beard natural. See geosky presets hair_color.", group="color")
 
 
 @dataclass
@@ -112,6 +113,7 @@ class Strands:
     bleach: float = 0.0
     deep: tuple = (0.0, 0.24)        # how much more the roots absorb, and up to which share of the length
     thin: float = 0.0                # 1 for short hair, which the sun shines through at the edge: it absorbs more toward the sun
+    dye: str | None = None
 
     def __len__(self):
         return len(self.points)
@@ -1155,6 +1157,7 @@ def grow(person: Figure, lids=(), params: HairParams | None = None) -> list:
     streams = [np.random.default_rng(s) for s in np.random.SeedSequence(params.seed).spawn(6)]
     skin, line = _Skin(person), Hairline(person, params, streams[0])
     scalp, near = _scalp(streams[1], skin, line, params, person["ears"] | person["eye_sockets"])
+    scalp.dye = params.dye
     out = [scalp]
     if params.baby > 0 and params.style != "edged":
         out.append(_baby(streams[2], skin, line, params, near))

@@ -15,14 +15,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..paramset import P, ParamSet
-from . import age as years, features
+from ..paramset import P
+from . import age as years, features, style
 from .sculpt import eyes as sculpt_eyes, lip_tone
 
 LOOKS = ("woman", "man")
-#: shoes of people who were not given any, and how common they are: model, color of the upper (None is the model's own), weight
-SHOES = (("sneaker", None, 5), ("sneaker", (0.030, 0.030, 0.032), 4), ("sneaker", (0.030, 0.042, 0.080), 2), ("sneaker", (0.20, 0.20, 0.19), 2),
-         ("sneaker", (0.075, 0.080, 0.050), 1), ("leather", None, 3), ("leather", (0.012, 0.011, 0.011), 3), ("leather", (0.17, 0.085, 0.038), 1))
 #: muted colors for the plain suits of a group, linear RGB: blue-black, slate, olive, umber, wine, moss gray, stone gray, dusty blue. Nothing
 #: near a skin color, which reads as bare from afar
 SUITS = ((0.025, 0.030, 0.038), (0.070, 0.080, 0.092), (0.075, 0.078, 0.042), (0.095, 0.062, 0.040), (0.075, 0.026, 0.030),
@@ -38,7 +35,7 @@ HABITS = {"area": (("stand", 0.36), ("hands_on_hips", 0.07), ("walk", 0.27), ("s
 
 
 @dataclass
-class PeopleParams(ParamSet):
+class PeopleParams(style.StyleParams):
     who: dict = P(None, doc='A mix of weights to draw people from: {"sex": {"woman": 1, "man": 1}, "ancestry": {...}, "age": [25, 60], "build": {...}}, or the name of one, such as "large_city". `geosky params population` lists the fields. What else is given here (look, age, skin, hair, eyes, traits) wins over it. Left out, a group is a broad mix of the world.', group="who")
     look: str = P("", doc="woman or man, the traits to start from. Left out, the seed decides.", group="who")
     seed: int = P(None, 0, None, "Who it is: another number is another person of the same look.", "who")
@@ -46,13 +43,11 @@ class PeopleParams(ParamSet):
     age: float = P(None, 20, 85, "Years, 20 to 85: face, skin and hair follow. Left out, someone of 25.", "who")
     traits: dict = P(None, doc='Body and face by name, in standard deviations: {"height": 1, "jaw_width": -1}. people/traits.py lists them.', group="who")
     skin: float = P(None, doc='How dark the skin is, 0 to 1, or the parameters of `geosky params skin`: {"melanin": 0.4, "age": 0.6}. Left out, it is drawn.', group="who")
-    hair: str = P(None, doc='A cut, such as "crop" or "bob", or the parameters of `geosky params hair`. Left out, it goes with the look and the skin.', group="who")
     eyes: dict = P(None, doc="Parameters of `geosky params eyes`.", group="who")
     sculpt: dict = P(None, doc='Bones, lids, lips and nose beyond the traits, the parameters of `geosky params sculpt`: {"lean": 0.5}. Seen on a person near a camera.', group="who")
     hands: dict = P(None, doc="Parameters of `geosky params hands`.", group="who")
     expression: str = P("relaxed", doc='A whole face ("laugh") or controls ({"smile": 0.6}); people/expression.py lists them. Seen on a person near a camera.', group="who")
-    suit: str = P(None, doc='Color of the plain suit: "#4a5240", or linear RGB. Left out, a muted one is drawn; false leaves it off.', group="who")
-    shoes: str = P(None, doc='sneaker, leather, or the parameters of `geosky params shoes`: {"model": "sneaker", "color": [0.03, 0.05, 0.12]}. A list in a group. Left out, a pair is drawn; false is barefoot.', group="who")
+    suit: str = P(None, doc='Color of the plain suit: "#4a5240", or linear RGB. Overrides clothes. Left out, the drawn outfit is worn. False leaves it off.', group="who")
     pose: str = P("", doc="What they do: people/poses.py lists the names. A list of names in a group. Left out, one stands and a group does a bit of everything.", group="pose")
     moment: int = P(None, 0, None, "Which moment of a pose that has several: walk has 0 to 5, sit_ground 0 and 1. Left out, the seed draws it.", "pose")
     on: str = P(None, doc='What someone sits on or leans against: "rocks.0", "trees.0". A height in meters for sit is a bench of that height (0.45).', group="pose")
@@ -106,7 +101,7 @@ def entries(value, notes: list) -> list[dict]:
             from .shoes import chosen
             for one in entry["shoes"] if isinstance(entry["shoes"], (list, tuple)) else [entry["shoes"]]:
                 try:
-                    made = chosen(one)
+                    made = chosen(style.footwear(one, .5, "sneaker"))
                 except (ValueError, TypeError, AttributeError) as wrong:
                     raise ValueError(f"people[{n}].shoes: {wrong}") from None
                 notes += [f"people[{n}].shoes: {note}" for note in (made.notes if made else [])]
@@ -141,6 +136,15 @@ class Person:
     expression: object = "relaxed"
     suit: object = None
     shoes: object = None
+    hair_color: str = ""
+    clothes: str = "none"
+    palette: str = ""
+    colors: dict = field(default_factory=dict)
+    sewn: str | None = None
+
+    def plain(self):
+        return style.plain(self.clothes, self.colors) if self.clothes != "none" else self.suit
+
     on: object = None
     look_at: object = None
     detail: object = "auto"
@@ -240,10 +244,14 @@ def draw_who(entry: dict, seeds: list, group: bool) -> list[dict]:
         mix["age"] = list(entry["age_range"])
     if entry.get("variety") is not None:
         mix["variety"] = entry["variety"]
-    for key in ("skin", "hair", "eyes", "traits", "age"):
+    mix.update({k: entry[k] for k in style.PARTS if entry.get(k) is not None})
+    for key in ("skin", "eyes", "traits", "age"):
         if entry.get(key) is not None and not isinstance(entry[key], (list, tuple)):
             mix[key] = entry[key]
-    drawn = people.draw_group(None, mix, len(seeds), seeds[0]) if group else [people.draw(None, mix, seeds[0])]
+    ages = None
+    if isinstance(entry.get("age"), (list, tuple)):
+        ages = [float(_one(entry["age"], np.random.default_rng([seed, 2203]))) for seed in seeds]
+    drawn = people.draw_group(None, mix, len(seeds), seeds[0], ages=ages)
     out = []
     for one, seed in zip(drawn, seeds):
         rng = np.random.default_rng([seed, 2203])
@@ -253,14 +261,10 @@ def draw_who(entry: dict, seeds: list, group: bool) -> list[dict]:
             skin.update(asked if isinstance(asked, dict) else {"melanin": float(asked)})
         elif group and "skin_range" in entry and entry.get("skin") is None:
             skin["melanin"] = float(np.clip(skin.get("melanin", 0.3), *sorted(entry["skin_range"])))
-        if isinstance(entry.get("hair"), (list, tuple)):
-            asked = _one(entry["hair"], rng)
-            hair.update(asked if isinstance(asked, dict) else {"style": asked})
-        if isinstance(entry.get("age"), (list, tuple)):
-            age = float(_one(entry["age"], rng))
         eyes = {**one.eyes, **sculpt_eyes(entry.get("sculpt")), **(mix.get("eyes") or {})}
         out.append(dict(look=one.look, variety=0.0, traits={}, age=age, skin=skin, hair=hair, eyes=eyes,
-                        details=one.features(entry.get("sculpt")).to_dict(), identity=one))
+                        details=one.features(entry.get("sculpt")).to_dict(), identity=one,
+                        clothes=one.clothes, colors=one.colors, palette=one.palette, shoes=one.shoes, hair_color=one.hair_color))
     return out
 
 
@@ -283,29 +287,28 @@ def _plain_who(entry: dict, seed: int, group: bool) -> dict:
     skin.setdefault("melanin", drawn)
     skin.setdefault("seed", seed)
     skin.setdefault("lips", lip_tone(skin["melanin"], seed, look))
-    hair = _one(entry.get("hair"), rng)
-    hair = dict(hair) if isinstance(hair, dict) else {"style": hair} if hair else {}
-    luck = rng.random()
-    hair.setdefault("style", ("lob" if luck < 0.6 else "layers") if look == "woman" else "textured" if luck < 0.3 else "side part")
-    if look == "woman" and hair["style"] == "buzz" and "own_line" not in hair:
-        hair.setdefault("recession", 0.15)                                                         # nothing hides the line then, and it is rounder in women
-    dark = float(np.clip(rng.normal(0.42 + 0.75 * skin["melanin"], 0.14), 0.18, 0.95))              # fair hair hardly goes with dark skin
-    gray = float(rng.random() < 0.18) * float(rng.uniform(0.2, 0.9))
     age = _one(entry.get("age"), rng)
     if age is None and entry.get("age_range") and group:
         age = float(rng.uniform(*entry["age_range"]))
     if age is not None and not 20 <= age <= 85:
         raise ValueError(f"people: age {age:g} is not between 20 and 85; people here are adults")
-    for key, value in (("pigment", dark), ("gray", gray if group else 0.0), ("seed", seed)):
-        if key != "gray" or age is None:                                                          # gray comes with the years then
-            hair.setdefault(key, value)
+    wear = style.draw(seed, look, age, skin["melanin"], **{k: entry[k] for k in style.PARTS if k in entry})
+    designed = entry.get("hair")
+    if skin.get("aging") == 0 and isinstance(designed, dict) and {"style", "pigment", "seed"} <= designed.keys():
+        # A designed look keeps even the defaults it left out.
+        given = dict(designed)
+        if "hair_color" in entry:
+            given.update({k: wear["hair"][k] for k in ("dye", "gray", "pigment", "red", "bleach") if k in wear["hair"]})
+        if "beard" in entry:
+            given["beard"] = wear["hair"]["beard"]
+        wear["hair"] = given
     variety = float(entry.get("variety", 0.6))
     traits = dict(entry.get("traits") or {})
     from .traits import face_seed
     seed = face_seed(look, seed)
     base = {**features.eyes(seed, skin["melanin"], variety), **sculpt_eyes(entry.get("sculpt"))}
     eyes = {**years.aged_eyes(base, years.defaults(age, look, skin)["eyes"]), **(entry.get("eyes") or {})}
-    return dict(look=look, variety=variety, traits=traits, age=age, skin=skin, hair=hair, eyes=eyes,
+    return dict(look=look, variety=variety, traits=traits, age=age, skin=skin, **wear, eyes=eyes,
                 details=features.draw(seed, variety, given=traits, sculpt=entry.get("sculpt")).to_dict())
 
 
@@ -325,16 +328,12 @@ def _somebody(entry: dict, n: int, k: int, seed: int, group: bool, who: dict) ->
         suit = tuple(float(v) for v in base * (np.exp(rng.normal(0.0, 0.16)) if group else 1.0) * (1 + (rng.normal(0.0, 0.05, 3) if group else 0)))
     elif suit is not False:
         suit = linear(suit)
-    shoes = entry.get("shoes")
-    if shoes is None or shoes is True:
-        rng = np.random.default_rng([own, 6151])                                                  # apart, so that nothing else of a person changes
-        weights = np.array([w for *_, w in SHOES], float)
-        model, color, _ = SHOES[int(rng.choice(len(SHOES), p=weights / weights.sum()))]
-        shoes = {"model": model, **({"color": color} if color else {})}
-    else:
-        shoes = _one(shoes, np.random.default_rng([own, 6151]))
+    if entry.get("suit") is not None:
+        who["clothes"] = "none"
+    elif who.get("clothes") == "none":
+        suit = SUITS[0]
     sculpt = dict(entry["sculpt"]) if entry.get("sculpt") is not None else None
-    return dict(entry=n, seed=own, **who, shoes=shoes, sculpt=sculpt, hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
+    return dict(entry=n, seed=own, **who, sculpt=sculpt, hands=dict(entry.get("hands") or {}), suit=suit, on=entry.get("on"),
                 expression=_one(entry.get("expression", "relaxed"), rng), look_at=entry.get("look_at"), detail=entry.get("detail", "auto"),
                 moment=entry.get("moment"))
 
