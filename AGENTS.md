@@ -278,8 +278,9 @@ ash and maple, 80 for birch and rowan, 200 for spruce and pine, 400 for redwood.
 - The lower limbs of pines, redwoods and eucalypts go, up to a share `clear_bole` of the height.
 - The trunk grows by narrow rings (`ring_width`), and a kink from its youth swings out as it thickens.
 - A species with one leader (redwood, spruce, fir, larch) keeps it, and its bole straightens. An old pine stays crooked.
-- Short leafy shoots sit along its thin old wood (`short_shoots`, 0.3, not for conifers). They fill the crown in depth: without them
-  an old oak has hardly more than half the leaves over every square meter of ground that a young one has.
+- Short leafy shoots sit along its thin old wood (`short_shoots`, 0.3). They fill the crown in depth, so that an old oak has as many
+  leaves over every square meter of ground as a young one. Conifers have none, nor trees that are dense without: ash, maples,
+  horse chestnut, plane, Lombardy poplar.
 - Its leaves differ by where they grew: darker and shinier in the sun, thin and pale in the shade (`sun_leaves`, 0.7), and from
   August on, when `season` is a time of year, some boughs yellow early (`worn_leaves`, up to 0.1). These three stand under
   `"foliage"` and can be set for a tree of any age.

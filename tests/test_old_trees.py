@@ -227,6 +227,7 @@ def test_the_bole_of_an_old_conifer_stays_straight():
 def test_old_wood_carries_short_shoots():
     young, old, pine = (tree.resolve({"species": s, "age": a})["foliage"] for s, a in (("english_oak", 45), ("english_oak", 170), ("scots_pine", 200)))
     assert "short_shoots" not in young and old["short_shoots"] == 0.3 and "short_shoots" not in pine
+    assert tree.resolve({"species": "ash", "age": 140})["foliage"]["short_shoots"] == 0.0, "an old ash is light and airy"
     assert tree.resolve({"species": "english_oak", "age": 170, "foliage": {"short_shoots": 0.0}})["foliage"]["short_shoots"] == 0.0
 
 
