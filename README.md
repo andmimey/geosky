@@ -196,7 +196,7 @@ Use `--clothes none` for the plain dark suit or `--bare` to leave it and the sho
 
 ```
 geosky people fetch                  # once: downloads the body (76 MB), converts it and builds its levels
-geosky person woman                  # a portrait; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
+geosky person woman                  # a portrait in sewn clothes; set GEOSKY_DEVICE=GPU to draw on the graphics card (about a minute)
 geosky person woman --expression laugh
 geosky person woman --seed 12 --hair coily --hair-color "soft black"
 geosky person man --hair '{"bob":2,"long":1}' --beard stubble --clothes formal --colors blue
@@ -283,8 +283,8 @@ In Python, `person.build(m, seed=12, hair_color="copper", clothes="formal")` use
 Without a style request, the low-level builder keeps its old defaults.
 The five outfits are everyday, streetwear, athletic, formal and suit. A suit jacket needs a standing pose.
 
-The person command sews for figure, figure_side, figure_back and foot views, where the clothes or hems show.
-Head, eye, hand and palm views skip sewing. An explicit `--clothes` asks for sewing in any view.
+The person command sews for every view in which clothes show, portraits included; only eye, hand and palm go without.
+An explicit `--clothes` asks for sewing in any view. The first sewing of a person takes 1 to 6 minutes and is kept; `--bare` or `--clothes none` skips it.
 In a scene, `"sewing": {"pixels": 480, "limit": 2}` at the top level gives the defaults.
 Standing and walking people qualify by their height in the closest view. Single people given clothes directly go first, even below the threshold.
 Then the largest go first. Set the limit to zero to skip sewing. Groups, distant people and failed fittings use the outfit's

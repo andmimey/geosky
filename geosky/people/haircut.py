@@ -143,7 +143,7 @@ def cut(rng, skin, line, c, root, normal, p, upright, steps=40):
     wander = Noise(rng, 1, .030)
     part_x = crown[0] + c.part * MM
     end = crown[1] + .016
-    zig = .0016 * wander(p[:, 1:2]) + rng.normal(0, .0035 * c.soft, n)
+    zig = .0009 * wander(p[:, 1:2]) + rng.normal(0, .0035 * c.soft, n)
     beside = p[:, 0] - part_x - zig
     side = np.where(beside > 0, 1.0, -1.0)
     behind = np.maximum(p[:, 1] - end, 0)
@@ -372,7 +372,10 @@ def cut(rng, skin, line, c, root, normal, p, upright, steps=40):
     before = solid(path[:, -1].astype(float))[1][:, 1] < 0               # where it came to lie, not where it grows: some slides over the shoulder
     parted = (c.comb in ("part", "side")) * (p[:, 1] < end + .01) * np.where(in_fringe, f_side if c.fringe > 0 else 0, side)
     group = p + .3 * np.column_stack([parted, in_fringe - 1.0 * first, before])          # nor do the short ones of the first line, which it would stretch
-    return path, solid, group
+
+    def sides(q):                                                        # the side of the parting a root belongs to
+        return (c.comb in ("part", "side")) * (q[:, 1] < end + .01) * np.where(q[:, 0] - part_x - .0009 * wander(q[:, 1:2]) > 0, 1.0, -1.0)
+    return path, solid, group, sides, np.where(in_fringe, sides(p), parted)
 
 
 def grow(rng, skin, line, params, root, normal, p, upright, gather):
@@ -386,7 +389,7 @@ def grow(rng, skin, line, params, root, normal, p, upright, gather):
     else:
         steps = 24 if c.top > 90 else 14 if c.top else 40
         count = len(p) if c.style in ("lob", "layers") else 3600
-    path, solid, group = cut(rng, skin, line, c, root[:count], normal[:count], p[:count], upright, steps)
+    path, solid, group, sides, lies = cut(rng, skin, line, c, root[:count], normal[:count], p[:count], upright, steps)
     if not c.lock:
         path = clear(path, solid)
     if c.top and not c.lock:
@@ -405,7 +408,12 @@ def grow(rng, skin, line, params, root, normal, p, upright, gather):
         good = np.flatnonzero(np.max(np.abs(path[..., 0] - line.crown[0]), axis=1) < .14 * line.size)
         if not len(good):
             good = np.arange(count)
-        mine = good[Nearest(p[good])(p)[1][:, 0]]
+        # Each hair follows a guide of its own side. The nearest one may lie across
+        # the parting, and whole wedges would leave the scalp bare.
+        apart = lambda q, side: q + .3 * side[:, None] * np.array([1.0, 0, 0])
+        guides = Nearest(apart(p[good], lies[good]))
+        guides.cell = .012                                               # from the size of the key it would come out too wide, and slow
+        mine = good[guides(apart(p, sides(p)))[1][:, 0]]
         t = np.linspace(0, 1, steps)[None, :, None]
         offset = (p - p[mine])[:, None]
         pull = .73 if c.lock else .52

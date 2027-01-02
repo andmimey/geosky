@@ -134,10 +134,13 @@ def _shoulders(v, f):
         v[:, 2] += (pad + 0.65 * rise) * reach ** 2 * head
         join = 0.0018 * head * reach * np.exp(-(f.seam_d / 0.004) ** 2)
         v -= join[:, None] * f.n
+    return joints[model.J["left_arm"], 0] - joints[model.J["right_arm"], 0]
 
 
 class Jacket:
-    def __init__(self, shirt, trousers, trim, tie=None, fine=True):
+    upper = 1
+
+    def __init__(self, shirt, trousers, trim, tie=None, fine=True, look=None):
         f = shirt
         self.shirt = f
         self.fine = fine
@@ -222,7 +225,14 @@ class Jacket:
         v += canvas[:, None] * (_press(v, tri, canvas == 0, 185) - v)
         # Restore the room taken up by pressing around the bust.
         v[:, :2] += 0.006 * canvas[:, None] * _unit(v[:, :2] - self.neck[:2])
-        _shoulders(v[:len(f.v)], f)
+        shoulders = _shoulders(v[:len(f.v)], f)
+        if look is None:
+            look = f.d.get("look")
+        if look is None:
+            # Saved drapes store only the block. Compare the shoulder joints with the seat.
+            look = "woman" if shoulders < np.ptp(seat[:, 0]) * .88 else "man"
+        self.upper = -1 if look == "woman" else 1
+        f.relief(v, (self.middle, waist))
         # The iron smooths the shoulder, but a bent sleeve keeps its short folds.
         if hasattr(f, "creases"):
             for sleeve, wrist, axis in self.cuffs:
@@ -283,11 +293,18 @@ class Jacket:
         yield "jacket", self.v, self.tri[self.keep]
         for side in (-1, 1):
             yield from self.fronts(side)
-        # The upper button lies under the returning lapel. Only the middle one crosses the opening.
-        for h, inset, lift in ((.09, .018, .001), (0., 0., .007), (-.096, .014, .003)):
-            z = self.waist + h
-            x = self.centre(z) - self.width(z) - inset
-            yield _stud(self.face(x, z, lift), [0, -1, 0], .019, "coat button")
+        # The top button hides under the roll. The last hangs free.
+        z = self.waist + .09
+        yield _stud(self.face(self.centre(z) - self.upper * (self.width(z) + .018), z, .001),
+                    [0, -1, 0], .019, "coat button")
+        for side, z in ((self.upper, self.waist), (-self.upper, self.waist - .096)):
+            p = self._front(side, z, .019)
+            dx = self._front(side, z, .021) - self._front(side, z, .017)
+            dz = self._front(side, z + .002, .019) - self._front(side, z - .002, .019)
+            n = side * _unit(np.cross(dx, dz))
+            yield _stud(p + .0015 * n, n, .019, "coat button")
+        slit = self._front(self.upper, self.waist - .096, np.linspace(.008, .030, 13))
+        yield _thread("lower hole", np.array([slit + [0, -.0021, h] for h in (-.0008, 0, .0008)]), .00055)
         z = np.linspace(self.hem, self.hem + 0.18, 65)[:, None]
         u = np.linspace(0, 1, 9)
         overlap = _ease((self.hem + 0.18 - z) / 0.16)
@@ -337,11 +354,20 @@ class Jacket:
             depth = ((p[take] - base) @ normal).mean() / (normal @ out)
             yield _stud(base + depth * out + .0009 * normal, normal, .013)
 
+    def _front(self, side, z, inset):
+        """Carry both fronts past centre, then round them away below the fastening."""
+        overlap = .019 * (1 - _ease((self.waist - z) / .160)) * (1 - _ease((z - self.waist) / .065))
+        x = self.centre(z) + side * (self.width(z) - overlap + inset)
+        # Keep two thicknesses of wool apart right up to the buried edge.
+        over = _ease(overlap / .009) if side == self.upper else 0.
+        lay = (1 - _ease((inset - .038) / .034)) * (1 - _ease((z - self.waist - .030) / .035))
+        lift = (.0026 + .0031 * over) * lay - .001
+        return self.face(x, z, lift)
+
     def fronts(self, side):
-        z = np.linspace(self.hem, self.waist, 95)[:, None]
-        u = np.linspace(0, 1, 9)
-        edge = self.middle + side * self.width(z)
-        yield _panel("front", self.face(edge + side * 0.017 * u, z, 0.001 + 0.003 * (1 - u)), side)
+        z = np.r_[np.linspace(self.hem, self.waist, 105), np.linspace(self.waist, self.waist + .065, 25)[1:]][:, None]
+        u = np.linspace(0, 1, 25)
+        yield _panel("front", self._front(side, z, .072 * u), side)
         # The gorge slopes down to the notch, 39 mm from the roll.
         high = self.neck[2] - .068
         z = np.linspace(self.waist, high, 101)[:, None]
@@ -353,9 +379,12 @@ class Jacket:
         lapel[:, :, 1] -= (.007 + .006 * np.sin(np.pi * t)) * np.exp(-u * 10)
         # Let the blade clear the horn underneath and the inner end of the breast welt.
         lapel[:, :, 1] -= .0045 * np.exp(-((z - self.waist - .09) / .045) ** 2 - ((u - .45) / .36) ** 2)
+        # Slip the foot of the roll under the fastened front.
+        lapel[:, :, 1] += .006 * (1 - _ease((z - self.waist) / .032))
+        lapel[:, :, 1] -= .004 * (1 - _ease((z - self.waist) / .042)) * _ease(u / .4)
         yield _panel("lapel", self.roll(lapel, side), side)
+        normals = side * _unit(np.cross(np.gradient(lapel, axis=1), np.gradient(lapel, axis=0)))
         if getattr(self, "fine", True):
-            normals = side * _unit(np.cross(np.gradient(lapel, axis=1), np.gradient(lapel, axis=0)))
             rim = lapel[:, -1] + .0026 * _unit(lapel[:, -2] - lapel[:, -1])
             yield _pick(rim, normals[:, -1])
             top = lapel[-1] + .0026 * _unit(lapel[-2] - lapel[-1])
@@ -369,7 +398,7 @@ class Jacket:
             pockets.append((.138, .018, .075))
         for height, width, length in pockets:
             u = np.linspace(0, 1, 35)
-            x = self.centre(self.waist + height) + side * ((.073 if height > 0 else .034) + u * length)
+            x = self.centre(self.waist + height) + side * ((.073 if height > 0 else .039) + u * length)
             z = self.waist + height + (.004 + .012 * u if height > 0 else -.009) * u - np.linspace(0, width, 12)[:, None]
             flap = self.facing(x, z)
             if height > 0:

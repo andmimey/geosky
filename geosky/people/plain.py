@@ -236,6 +236,29 @@ class Pattern:
         crease = gather * np.sin(39 * s + 2 * np.sin(phase * .4))
         return amplitude * (.85 * long + (.75 + 6 * bend) * crease)
 
+    def _straight(self, v, pants):
+        """Bridge a straight knee from the lower thigh to the shin."""
+        for side in (-1, 1):
+            leg = ~self.arm & (side * self.rest[:, 0] > 0)
+            rings = [leg & (abs(self.leg - t) < .085) for t in (.51, 1., 1.61)]
+            if not all(r.any() for r in rings):
+                continue
+            a, b, c = [(v[r].min(0) + v[r].max(0)) / 2 for r in rings]
+            straight = step(unit(b - a) @ unit(c - b), .82, .98)
+            if not straight:
+                continue
+            axis = unit(c - a)
+
+            def radial(p):
+                return p - a - ((p - a) @ axis)[:, None] * axis
+            radii = [np.median(np.linalg.norm(radial(pants[r]), axis=1)) for r in rings[::2]]
+            at = leg & (self.leg > .48) & (self.leg < 1.66)
+            t = self.leg[at]
+            across = radial(pants[at])
+            radius = np.interp(t, [.51, 1.61], radii)
+            weight = straight * step(t, .48, .87) * step(t, 1.66, 1.25)
+            pants[at] += (.80 * weight)[:, None] * (radius[:, None] * unit(across) - across)
+
     def bridge(self, v, cloth, amount, seed):
         """Span the bust and let the front fall from it, even on a turned chest."""
         x, y, z = self.rest.T
@@ -292,7 +315,7 @@ class Pattern:
             # Round rib binding on the cut, turned in at the neck.
             down = unit(np.cross(tangent, out))
             direction = unit(.85 * out + down)
-            ridge = seam + .006 * out + .004 * up
+            ridge = seam + .0035 * out + .002 * up
             grid = np.array([ridge - .012 * out - .007 * up, ridge - .002 * direction,
                              ridge, ridge + .011 * direction, ridge + .013 * direction - .006 * out - .004 * up])
         i = np.arange(grid.shape[0] * len(t)).reshape(grid.shape[:2])[:-1, :-1].ravel()
@@ -338,6 +361,8 @@ class Pattern:
             color = np.where(self.upper[:, None], top, dyes["trousers"])
             points = v + n * self.lift[:, None]
             points[:, 2] -= self.drop
+            if self.outfit == "streetwear":
+                self._straight(v, points)
             return self.cover > 0, points, None, color
 
         top, bottom = self.ease(seed)
@@ -363,6 +388,8 @@ class Pattern:
         bottom *= step(self.high, .025, -.054)
         pants = _smooth(fall(bottom), self.lower, times)
         pants += n * (.001 * fold[:, None])
+        if wide:
+            self._straight(v, pants)
         pants = v + free * (pants - v)
         if self.outfit != "athletic":
             # Carry the opening past the ankle, never around the toes.

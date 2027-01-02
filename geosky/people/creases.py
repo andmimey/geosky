@@ -129,7 +129,8 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         # mouth, then turns nearly vertical as it passes the corner.
         span = max(top + 8 - end, 14)
         t = (top + 8 - z) / span
-        reach = corner + 12 + 2.5 * lift + shift - wing
+        pull = step(lift, .18, .97)
+        reach = corner + 12 + 2.5 * lift + shift - wing - .9 * pull
         bow = bend + 1.7 * lift + .6 * shift
         arc = np.pi * np.clip(t, 0, 1)
         curl = .55 + .4 * curl
@@ -137,17 +138,22 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         # Project the horizontal distance onto the normal of the path.
         slope = (reach + np.pi * (bow*np.cos(arc) + 2*curl*np.cos(2*arc))) / span
         d = (out - path) / np.hypot(1., slope)
+        d *= 1 + .16 * pull * (1 - old) * step(abs(d), 7., 2.)
         # Let the top of the mound rise farther up the cheek than its foot.
         spread = step(d, 0, 15)
         tail = .91 + .38*old + .07*lean + .06*length + .16*step(-lean, .45, 1.)
         along = step(t, -.05 - .40*spread, .22) * step(t, tail, .30)
         # Let the smile die away while the fold still runs down the cheek.
-        along *= 1 - step(lift, .06, .45) * step(t, .54, .96)
+        along *= 1 - step(lift, .06, .45) * step(t, .54 + .03 * pull, .96 + .13 * pull)
         along *= step(y - back, -6, 1)  # the front of the nose stays smooth
         strength = (base["nasolabial"] + .54 * lift + .14 * frown) * (1 + .09*depth)
         # Short stretches open out where the cheek carries less tension.
         slack = step(abs(t - .52 - .09*shift), .16, .02)
         turn = .55 + .67*sharp * step(t, -.06, .19) * step(t, tail, .43) * (1 - .52*slack)
+        # Smiling draws the cheek tight against the hollow. Keep the
+        # ends soft and leave an explicit choice of sharpness alone.
+        if p.sharpness is None:
+            turn += pull * (1.12 - turn) * step(t, .04, .26) * step(t, 1., .62)
         result["nasolabial"][rows[side]] = np.column_stack(
             (d, strength * along * p.depth * clear, turn))[side]
 
@@ -180,9 +186,10 @@ def fields(figure, upright, places, controls, params, *, mouth_only=False):
         for k, slope in enumerate((-.49, -.13, .26)):
             slope += fine.uniform(-.06, .06)
             reach = (24, 28, 21)[k] + fine.uniform(-3, 3)
+            reach -= 6 * pull * (1 - old)
             add("crow_" + str(k), temple, [(2, slope*3), (9, slope*6),
                 (15, slope*11 - 1), (reach, slope*reach)],
-                np.array([0, .85, 1, .46, 0]) * (base["crow"] + .20*lift + .14*squint),
+                np.array([0, .85, 1, .46, 0]) * (base["crow"] + (.20*lift + .14*squint) * (1 - .33*pull)),
                 .84, free * step(out, abs(eye[0])-2, abs(eye[0])+3))
 
         # Follow the lower lid when it rises. The lower edge of the bag

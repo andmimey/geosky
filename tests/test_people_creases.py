@@ -226,3 +226,31 @@ def test_walls_meet_at_an_edge_and_the_cheek_turns_over():
     assert -.5 < np.diff(moved).min() / .001 < 0
     assert not creases.overhang(x, 1., 1.22).any()
     assert not creases.overhang(x, 2.7, .885).any()
+
+
+def test_smile_draws_the_cheek_tight():
+    """Across a young cheek halfway down the fold and level with the corner."""
+    x = np.linspace(14, 50, 721)
+    strip = np.column_stack([x, x*0, x*0])
+    v = np.vstack(([[0, 0, 0], [22, 0, 30], [-22, 0, 30], [27, 0, 0], [-27, 0, 0]],
+                   strip + [0, 0, 18], strip)) * surface.MM
+    places = {key: [i] for i, key in enumerate(("lower_lip", "nostril_left", "nostril_right",
+                                               "corner_left", "corner_right"))}
+    f = dict(skin_exterior=np.ones(len(v), bool), upper_lip=np.zeros(len(v), bool),
+             lower_lip=np.zeros(len(v), bool))
+    p = creases.CreaseParams(age=25, seed=3, depth=1)
+
+    def fold(smile):
+        controls = {"smile_left": smile, "cheek_raise": smile}
+        a = creases.fields(f, v, places, controls, p, mouth_only=True)["nasolabial"]
+        return np.split(a[5:], 2)
+
+    still, _ = fold(0)
+    peak, end = fold(.95)
+    assert 8 < np.interp(0, end[:, 0], x) - 27 < 15
+    height = lambda a: creases.height({"nasolabial": a}, x*0) / surface.MM
+    h = height(peak)
+    assert h.min() < height(still).min() - .06
+    assert 1 < np.ptp(x[h < 0]) < 2
+    assert x[h.argmax()] > x[h.argmin()] + 5
+    assert h.max() > .6

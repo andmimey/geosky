@@ -369,7 +369,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     if clothes is not None:
         from .dressing import garments, hair as drape
         surfaces = []
-        someone.clothes = garments.add(worn, colors=clothes_colors, offset=moved, surfaces=surfaces)
+        someone.clothes = garments.add(worn, colors=clothes_colors, offset=moved, surfaces=surfaces, look=look)
         scalp = next(s for s in someone.strands if s.name == "scalp")
         someone.cloth = drape.settle(scalp.points, hair, figure.vertices[figure["ears"]].mean(0), surfaces)
         for ob in someone.clothes:
