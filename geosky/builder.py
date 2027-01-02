@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import render, scene, spec as specs
+from . import advice, render, scene, spec as specs
 
 
 #: how dry the grass is in each season, unless the spec says otherwise (summer keeps the preset's own value)
@@ -144,7 +144,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     spec = specs.normalize(spec, base_dir=base_dir)
     seed = spec["seed"]
     report: dict = {"name": spec["name"], "seed": seed, "season": spec["season"], "notes": list(spec["notes"]),
-                    "parts": {}, "images": {}, "seconds": {}}
+                    "advice": advice.advise(spec), "parts": {}, "images": {}, "seconds": {}}
     scene.reset()
     sky_spec = dict(spec["sky"])
     high_clouds, high_shift = sky_spec.pop("high_clouds", 0.0), sky_spec.pop("high_clouds_shift", 0.0)

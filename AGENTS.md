@@ -51,8 +51,11 @@ covering it with the look.
 - `draft` quality is enough for steps 1 to 3. Judge air, ground and look at `preview` or better.
 - A reference is for your eyes. Do not put other people's pictures into a repository or a page, and do not name a
   film or a photographer in a spec or a commit.
-- The report's `notes` speak up about some of this by themselves: a tree whose foot is hidden by grass on a rise, a
-  view that is too dark or too bright. Read them after every build.
+- `geosky advise scene.json` reads this list off a spec before anything is built: a stand of one age, the sun behind
+  the camera, an empty sky, a camera on stilts. Every build repeats it as `advice` in its report. It is advice: a
+  botanical plate wants what it warns about.
+- The report's `notes` speak up about more by themselves: a tree whose foot is hidden by grass on a rise, a
+  view that is too dark or too bright. Read both after every build.
 
 ## Commands
 
@@ -72,6 +75,7 @@ covering it with the look.
     geosky develop main.exr --look print       develop a kept render again with another look: a second, no new render
     geosky match main.png photo.jpg            what differs from a reference picture, in five plain lines
     geosky match --fit main.exr photo.jpg      fit a look to the reference (saved as look.json)
+    geosky advise scene.json                   what the picture is likely to give away, read off the spec
     geosky reference                           rewrite docs/reference.md
 
 ## A scene
@@ -684,6 +688,7 @@ no grain. So every build keeps the render as light, `main.exr` beside `main.png`
 diameter and triangle counts, what each part built and how long it took, image statistics
 (mean brightness, share of blown-out pixels) and `notes`. Read the notes first: a parameter
 out of range is clamped and reported there, not silently accepted.
+`advice` is what the spec is likely to give away as a picture (see "What makes it look real").
 
 ## Cost
 
