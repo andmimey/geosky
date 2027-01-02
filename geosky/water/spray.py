@@ -129,10 +129,15 @@ def off_breakers(surf, level: float, eye, amount: float = 1.0, density: float = 
     ahead = pace * (0.80 + 0.50 * dice[:, 3])
     aside = fast * 0.55 * (dice[:, 4] - 0.5)
     places = flight(start, np.stack([ex * ahead - ey * aside, ey * ahead + ex * aside, up], axis=1), age)
-    above = places[:, 2] > level + 0.05 * tall
-    # A drop smaller than the eye can part is drawn nearly as wide as a pixel.
-    radii = np.maximum(radii, 0.42 * np.radians(eye.pixel) * away)
+    drawn, radii = _as_seen(radii, away, eye, dice[:, 3])
+    above = (places[:, 2] > level + 0.05 * tall) & drawn
     return Drops(places[above], radii[above])
+
+
+def _as_seen(radii, away, eye, dice) -> tuple[np.ndarray, np.ndarray]:
+    """Which drops are drawn and how large. Drops too small for the eye to part from each other are drawn half a pixel wide or more, and fewer of them."""
+    least = 0.30 * np.radians(eye.pixel) * away
+    return np.modf(dice * 7919.0)[0] * least < radii, np.maximum(radii, least)
 
 
 def off_things(things, surf, level: float, eye, amount: float = 1.0, density: float = 1400.0) -> Drops:
@@ -178,6 +183,7 @@ def off_things(things, surf, level: float, eye, amount: float = 1.0, density: fl
             start = np.column_stack([ring[pick] + 0.04 * normal, level + tall * (0.1 + 0.5 * dice[:, 2])])
             live = age > 0.0
             places = flight(start[live], speed[live], age[live])
-            over = places[:, 2] > level
-            made.append((places[over], np.maximum(radii[live][over], 0.42 * np.radians(eye.pixel) * away)))
+            drawn, wide = _as_seen(radii[live], away, eye, dice[live, 3])
+            over = (places[:, 2] > level) & drawn
+            made.append((places[over], wide[over]))
     return Drops(*(np.concatenate(v) for v in zip(*made))) if made else NONE

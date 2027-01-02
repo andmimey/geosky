@@ -232,7 +232,7 @@ def _thrown_back(g, look: Look, x, y):
         k = 2.0 * np.pi / length
         phase = g.add(g.mul(gap, k), g.mul(uneven, 9.0), -k * pace * look.time)
         slope = g.add(g.mul(g.math("SINE", phase), g.math("EXPONENT", g.mul(gap, -0.36 / length)), share), slope)
-    amount = g.mul(slope, broken, float(0.16 * np.clip(sea.wind / 3.0, 0.15, 1.3)))
+    amount = g.mul(slope, broken, float(0.24 * np.clip(sea.wind / 3.0, 0.15, 1.3)))
     # Water climbs a little at the edge of a stone.
     foot = g.mul(g.math("EXPONENT", g.mul(gap, -1.0 / 0.012)), -0.45)
     amount = g.add(amount, foot)
@@ -398,12 +398,12 @@ def wet_stone(materials, plane, high: float, strength: float = 1.0) -> None:
         where = g.geometry("Position")
         x, y, z = g.split(where)
         above = g.sub(z, g.add(plane[0], g.mul(x, plane[1]), g.mul(y, plane[2])))
-        uneven = g.sub(g.noise(where, 1.6 / max(high, 0.05) ** 0.5, 4.0, 0.6), 0.5)
-        line = g.add(above, g.mul(uneven, 1.5 * high))
-        wet = g.mul(g.step(line, 0.55 * high, 1.0 * high, 1.0, 0.0), min(strength, 1.0))
+        uneven = g.sub(g.noise(where, 1.6 / max(high, 0.05) ** 0.5, 6.0, 0.68), 0.5)
+        line = g.add(above, g.mul(uneven, 1.1 * high))
+        wet = g.mul(g.step(line, 0.72 * high, 0.94 * high, 1.0, 0.0), min(strength, 1.0))
         green = g.mul(g.step(g.add(above, g.mul(uneven, 0.6 * high)), 0.12 * high, 0.45 * high, 0.55, 0.0), min(strength, 1.0))
         for face in faces:
-            for name, change in (("Base Color", lambda v: g.mix(wet, v, g.vector("MULTIPLY", v, g.mix(green, (0.42, 0.42, 0.43), (0.24, 0.27, 0.16))))),
+            for name, change in (("Base Color", lambda v: g.mix(wet, v, g.vector("MULTIPLY", v, g.mix(green, (0.34, 0.34, 0.35), (0.19, 0.22, 0.12))))),
                                  ("Roughness", lambda v: g.mix_value(wet, v, 0.24))):
                 socket = face.inputs[name]
                 old = socket.links[0].from_socket if socket.links else (tuple(socket.default_value)[:3] if name == "Base Color" else float(socket.default_value))

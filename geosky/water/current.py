@@ -152,39 +152,6 @@ def carried(flow: Flow, x, y, spacing, time: float, seed: int, liveliness: float
     return total
 
 
-def flecks(flow: Flow, x0: float, y0: float, reach: float, time: float, seed: int, density: float, sources=None, life: float = 14.0) -> tuple[np.ndarray, np.ndarray]:
-    """Small rafts of foam afloat on the current: their places (n, 2) and radii in meters. They gather in threads, since each batch comes off one place.
-
-    ``sources(x, y)`` is the share of white water at places, where more of them begin."""
-    step = 2.6
-    cx, cy, i, j = _lattice(flow, step, seed + 5990)
-    near = np.hypot(cx - x0, cy - y0) < reach + 12.0
-    cx, cy, i, j = (w[near] for w in (cx, cy, i, j))
-    if not cx.size:
-        return np.zeros((0, 2)), np.zeros(0)
-    white = np.zeros(cx.size) if sources is None else sources(cx, cy)
-    spots, sizes = [], []
-    many = int(np.ceil(14 * density))
-    for n in range(many):
-        clock = time / life + hash2(i, j, seed, 200) + 0.055 * n + 0.02 * hash2(i, j + 31 * n, seed, 201)
-        turn, age = np.floor(clock).astype(np.int64), clock - np.floor(clock)
-        own = hash2(i + 7919 * turn, j + 31 * n, seed, 202)
-        chance = 0.05 + 0.9 * white
-        begins = hash2(i + 7919 * turn, j - 6367 * turn, seed, 203) < chance
-        used = np.flatnonzero(begins)
-        if not used.size:
-            continue
-        sx = cx[used] + 0.16 * (hash2(i[used], j[used] + n, seed, 204) - 0.5)
-        sy = cy[used] + 0.16 * (hash2(i[used], j[used] + n, seed, 205) - 0.5)
-        x, y = flow.back(sx, sy, -age[used] * life, steps=14)
-        size = 0.006 * 4.0 ** own[used] * np.minimum(1.0, 6.0 * age[used]) * ease(1.0, 0.7, age[used])
-        spots.append(np.stack([x, y], axis=1))
-        sizes.append(size)
-    spots, sizes = np.concatenate(spots), np.concatenate(sizes)
-    good = (flow.depth.at(spots[:, 0], spots[:, 1], outside=0.0) > 0.03) & (sizes > 0.001) & (np.hypot(spots[:, 0] - x0, spots[:, 1] - y0) < reach)
-    return spots[good], sizes[good]
-
-
 def drift(flow: Flow, x, y, time: float, seed: int, turn_over: float = 1.7) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Two places for each point that the water there came from, and the share of the second. A pattern laid out by them goes along with the water; each fades out
     before the differences in speed have drawn it out of shape, and the other takes over."""

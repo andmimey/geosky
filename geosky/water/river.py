@@ -94,6 +94,9 @@ class Running:
             moving = current.carried(self.flow, px, py, sp, self.time, self.seed, self.liveliness, behind)
             shallow = ease(0.01, 0.14, deep[at]) * (1.0 - far[at]) * calm[at]
             rise[at] += (still + moving) * shallow
+            # A trough never reaches the bed.
+            least = 0.75 * deep[at] + 1e-4
+            rise[at] = np.where(rise[at] < 0.0, -least * np.tanh(-np.minimum(rise[at], 0.0) / least), rise[at])
             # The crests of the steepest standing waves tumble, where the water is fast against its depth.
             froude = speed[at] / np.sqrt(GRAVITY * np.maximum(deep[at], 0.06))
             tumbles = ease(0.75, 1.9, still / np.sqrt(np.maximum(power, 1e-10))) * ease(0.62, 1.05, froude) * ease(0.008, 0.035, np.sqrt(power))
