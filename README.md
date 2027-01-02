@@ -112,7 +112,7 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |
-| Ponds, lakes, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon; waves and surf that move with time | `geosky/water/` |
+| Ponds, lakes, rivers, the sea | pond, bog pool, mountain and glacier lake, waterhole, park lake, calm to rough sea, lagoon, surf on a beach or among rocks; rivers that run over riffles and pools; all of it moves with time | `geosky/water/` |
 | Drops of water | the way of a drop over wood, bark, rock and land, and the wet trail it leaves | `geosky/water/`, `geosky/wet.py` |
 
 `geosky environments` lists them by where they belong: forest, meadow, mountain, desert, tundra, wetland, coast, ocean, city.
@@ -360,6 +360,8 @@ than silently drawn.
 | `geosky/sky/daylight.py`, `geosky/leaf_optics.py` | How strong the sun is against its sky, read from a white card; how much light green leaves send back and let through |
 | `geosky/water/body.py`, `basin.py` | Ponds, lakes and the sea: parameters and presets; where they lie on the land |
 | `geosky/water/waves.py`, `surf.py`, `optics.py`, `sheet.py`, `look.py` | Wind waves; breakers on a beach; the color of water; the mesh; the material of all water |
+| `geosky/water/breakers.py`, `profile.py`, `spray.py` | Unequal waves that curl over, spill and run up the sand; the drops they throw up |
+| `geosky/water/river.py`, `stream.py`, `current.py`, `things.py` | A river that runs: its bed, its flow, its waves; what rocks and trunks do to water |
 | The rest of `geosky/water/`, `geosky/wet.py` | Where a drop of rain goes once it lands; wet bark in Blender |
 | `geosky/people/` | People: a body that is evaluated, posed and deformed with NumPy, and its skin, eyes, hair and hands (experimental) |
 | `tools/` | A sheet of tree skeletons without Blender; the film of trees growing |

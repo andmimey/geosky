@@ -176,7 +176,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   the whole body, `azimuth` and `elevation` go round them. `"people.1.4"` is the fifth of a group. Tall grass hides feet: use
   `park` or `lawn` where they should show. See `examples/oak_walk.json`, `people_meadow.json` (30 people) and `people_crowd.json` (200).
   One person outside a scene can wear sewn clothes: `geosky person woman --clothes` (1 to 6 minutes the first time, then kept; needs `geosky native`). With `--shoes` as well, the trousers are cut and draped over those shoes. People in scenes wear the suit, and shoes (`"shoes": "leather"`, or false for barefoot).
-- `water`: a pond, a lake or the sea, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
+- `water`: a pond, a lake, the sea or a river that runs, written like every other part: `{"preset": "pond", "at": [9, -4]}`, or just
   `"sea"`. A list holds several. See "Water".
 - `water` with a `drop` instead of a preset: where a drop of rain goes. `{"drop": {"on": "trees.0"}}` lands one on the highest twig of
   the first tree and follows it: along the wood while that leads down, off it as a drip where a
@@ -275,6 +275,8 @@ A body of water lies where the land is low. You say where, and the outline and t
     "water": {"preset": "lake", "at": [40, 250], "depth": 9}     fills the hollow that is there
     "water": {"preset": "lake", "level": -3}                     floods all ground below that height
     "water": "sea"                                               on the terrain preset coast, or without any land
+    "water": "surf_beach"                                        the same coast with waves that break; also steep_beach, rocky_shore
+    "water": "mountain_river"                                    the river of a land that has one; also glacier_river, lowland_river
 
 - Trees that a `count` would have put into the water are left out, grass stops at the edge, and the camera stands on the
   water where there is no land.
@@ -301,8 +303,27 @@ A body of water lies where the land is low. You say where, and the outline and t
 | Waves come from the wrong side | `swell_direction` for the surf, `wind_direction` for the rest: both are the bearing they run toward |
 | Steps along the waterline | lower `fine_cell` of the terrain, or raise its `resolution` |
 
-Waves near a shore rise, steepen and turn to foam, but do not curl over. Rocks and trunks in the water make no
-waves and no foam of their own. Rivers belong to `terrain`; they are drawn with the same water, and do not move yet.
+**Surf.** `"surf": "breaking"` (set in `surf_beach`, `steep_beach` and `rocky_shore`) makes every wave its own: they come in sets
+(`sets`), break first where they are high and the bed is shallow, spill on a gentle beach and plunge with a hollow front on a steep one
+(`beach_slope`, or `curl` by hand), leave foam that opens into lace, and run up the sand in tongues. `bars` of sand under the water decide where they
+break. Look along the beach or down from a headland; straight out to sea from a low camera each wave is a line. 9 to 12 seconds
+of `swell_period` give clean, separate waves. `"surf": "even"`, the default of the older presets, is a softer, regular surf.
+
+**Things in the water.** `"wakes": 1` lets rocks, trunks and stems act on it: rings and a calm lee on a lake, surge, splashes and skirts of foam in
+the sea, water piled up in front and a wake behind in a river, and stone that is wet and dark above the waterline. Sink rocks well
+(`"sink": 0.3`), so that they stand in the bed.
+
+**Rivers.** A river preset takes over the river of the terrain (`river_valley`, or `river_width` on hills or mountains) and makes it run: its bed rises to
+shallow riffles between deep pools (`riffles`), the current goes where it is deep and around rocks, and waves stand over the shallows while swirls and foam go
+along (`liveliness`). Without such a preset the river of a terrain is a still surface, as before. For a view from the bank put the stage by the
+water with `"shore_distance": 26`, a `river_width` of 10 to 20, a `fine_cell` of 0.1 and `resolution` 1025, and let the camera look along the river
+toward bright sky, where its waves show.
+
+**A natural edge.** `"margin": 1` (set in `natural_pond`) gives a pond or lake a wet shelf and a waterline that runs in and out around tussocks. Close to it
+the terrain needs `"fine_cell": 0.05` and its `stage_x`, `stage_y` near that shore.
+
+To stand something in the water yourself, `geosky.water.water_over(sampler, x, y)` gives the height of the surface and the depth at any place, with
+the `sampler` that `terrain.build` returns.
 
 ## Steering a tree
 
@@ -455,7 +476,7 @@ be filmed this way:
 | `terrain.age` | 0 to 1, for `river_valley`: the river cuts its valley (the erosion is worked out once for the whole sequence) |
 | `trees.0.bark.age` | 15 to 140: the bark of a trunk through its life, every ridge in its place |
 | `season` | 0 to 1: one year of every tree and of the grass, with `litter` for the leaves that fall |
-| `water.time` | seconds: waves run, break and run up the beach, and the lanes of wind drift (`wind_speed` and the others may change with it). 0.04 from picture to picture is real time |
+| `water.time` | seconds: waves run, break and run up the beach, a river runs, and the lanes of wind drift (`wind_speed` and the others may change with it). 0.04 from picture to picture is real time |
 | `water.drop.time` | seconds since a drop landed: the report lists where it is in every picture (the drop itself is not drawn) |
 | `sky.sun_azimuth`, `sky.sun_elevation` | the light through a day |
 | `cameras.0.azimuth`, `cameras.0.location` | a camera that moves |
@@ -520,13 +541,13 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 
 | `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
 | --- | --- | --- | --- | --- |
-| `forest` | `flat` | floor `leaf_litter` with `woodland` grass | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
-| `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
-| `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
+| `forest` | `flat` | floor `leaf_litter` with `woodland` grass | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond`, `natural_pond` |
+| `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond`, `natural_pond`, `lowland_river` |
+| `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake`, `stony_lake`, `mountain_river` |
 | `desert` | `stony_desert`; also `desert_range`, `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
 | `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
 | `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
-| `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
+| `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added), `surf_beach`, `rocky_shore` |
 | `ocean` | none | none | none | `sea` (added) |
 | `city` | `flat` | paving `square`, no grass | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
 

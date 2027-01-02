@@ -40,7 +40,7 @@ def _rays(eye: Eye, step: float) -> np.ndarray:
     return np.radians(eye.bearing + np.concatenate([-outside[:-1][::-1], inside, outside]))
 
 
-def _circles(eye: Eye, above: float, step: float, reach: float, fine_to: float) -> np.ndarray:
+def _circles(eye: Eye, above: float, step: float, reach: float, fine_to: float, closest=None) -> np.ndarray:
     radii, r, share = [0.0], 0.02, np.radians(step)
     while r < reach:
         radii.append(r)
@@ -49,19 +49,21 @@ def _circles(eye: Eye, above: float, step: float, reach: float, fine_to: float) 
         grow = share * away * (4.0 if r < 0.5 * above else 1.4 + 2.6 * min(max(r / above - 8.0, 0.0) / 30.0, 1.0))
         if r > fine_to:
             grow *= 1.0 + 12.0 * min(r / fine_to - 1.0, 1.0)      # far waves are lower than a pixel, so only the outline counts
+        if closest is not None:
+            grow = min(grow, closest(r))
         r += max(grow, 0.012)
     return np.array(radii + [reach])
 
 
-def lay_out(eye: Eye, level: float, reach: float, fineness: float = 1.0, fine_to: float = 2500.0) -> dict[str, np.ndarray]:
+def lay_out(eye: Eye, level: float, reach: float, fineness: float = 1.0, fine_to: float = 2500.0, closest=None) -> dict[str, np.ndarray]:
     """Points and cells of a sheet of water around ``eye``.
 
-    ``fineness`` 1 gives cells about three pixels wide. Returns ``x``, ``y``, ``spacing`` (meters between neighbors) of the points and
+    ``fineness`` 1 gives cells about three pixels wide. ``closest``, if given, tells how far apart two circles may be at most at a distance. Returns ``x``, ``y``, ``spacing`` (meters between neighbors) of the points and
     ``quads``, four corners each, counterclockwise from above.
     """
     step = max(3.0 * eye.pixel / fineness, 0.02)
     angle = _rays(eye, step)
-    radius = _circles(eye, max(eye.z - level, 0.3), step, reach, fine_to)[1:]
+    radius = _circles(eye, max(eye.z - level, 0.3), step, reach, fine_to, closest)[1:]
     rings, rays = radius.size, angle.size
     r = radius[:, None]
     x, y = eye.x + r * np.sin(angle), eye.y + r * np.cos(angle)

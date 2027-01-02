@@ -389,7 +389,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
 
     # ---- ponds, lakes and the sea, with a surface fitted to the first camera
     with timed("water"):
-        pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]
+        pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"), loose, exclusions)["report"] for b in bodies]
 
     # ---- paving and walls, drawn for the first camera
     weedy, standing_walls = [], []
