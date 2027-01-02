@@ -418,6 +418,7 @@ def build(floor, eye, views, time: float, seed: int, collection) -> tuple:
 
     from ..trees import bark
     from ..trees.species import SPECIES
+    from . import fallen
 
     start = clock.perf_counter()
     p = floor.params
@@ -447,6 +448,7 @@ def build(floor, eye, views, time: float, seed: int, collection) -> tuple:
         report[key] = round(float(np.average(np.clip(layer[near], 0.0, 1.0), weights=spacing[near] ** 2)), 2) if near.any() else 0.0
     report.update(_leaves(floor, views, top, share, seed, collection))
     report.update(_sticks(floor, views, top, seed + 3, collection))
+    report.update(fallen.add(floor, views, top, seed + 5, collection))
     report["moss_plants"] = _shoots(floor, views, top, collection)
     report["notes"] = list(getattr(p, "notes", []))
     report["seconds"] = round(clock.perf_counter() - start, 2)
