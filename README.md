@@ -99,10 +99,12 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Trees | 32 species, from English oak to umbrella thorn | `geosky/trees/` |
 | Bark | 21 kinds | `geosky/trees/bark*.py` |
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
+| Skies | the clear sky of any hour, an overcast, a dusk | `geosky/sky/states.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
 | Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
 | Climbers | ivy, Virginia creeper, wisteria, on a tree, a rock, a wall or the ground | `geosky/plants/climber/` |
-| Grass and wildflowers | lawn, park, meadow, dry field, wild, desert tufts, tundra | `geosky/ground/grass*.py` |
+| Grass and wildflowers | lawn, park, meadow, lush spring growth, dry field, wild, desert tufts, tundra; ten small flowers and five tall field plants, each sown in its own patches or set at a place in the picture | `geosky/ground/grass*.py`, `field*.py` |
+| Cereals | bearded wheat in drill rows, green to ripe, from the ear at the lens to the horizon | `geosky/ground/cereals.py` |
 | Terrain | flat, meadow, hills, mountains, river valley, dunes, stony desert, sand sea, tundra, lakeside, coast; any of them bent into a ball | `geosky/ground/terrain*.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |

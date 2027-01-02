@@ -388,8 +388,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("grass"):
             res = grass.build(g, seed=seed + 5, collection=scene.collection("grass"))
         report["parts"]["grass"] = res["report"]
-        tall = grass.resolve({k: v for k, v in g.items() if k in ("preset", "height", "stalks", "stalk_height")})[0]
-        grass_top = max(tall.height, tall.stalk_height if tall.stalks > 0 else 0.0)
+        grass_top = grass.canopy_height(grass.resolve({k: v for k, v in g.items() if k in ("preset", "height", "stalks", "stalk_height", "crop")})[0])
 
     # ---- clouds
     if spec["clouds"]:
@@ -418,10 +417,10 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("air"):
             report["parts"]["air"] = air.build(spec["air"], base=float(height_at(0.0, 0.0)) if height_at else 0.0,
                                                collection=scene.collection("air"))
+        report["notes"] += [f"air: {n}" for n in report["parts"]["air"].pop("notes")]
         left = air.let_through(air.resolve(spec["air"]), 4.0)
         if sky.get("state") == "dusk" and left < 0.5:
             report["notes"].append(f"air: only {100 * left:.0f} percent of the band of light low in the dusk sky comes through it. That sky already has its air: use terrain.visibility, or a layer that lies low, such as ground_mist")
-        report["notes"] += [f"air: {n}" for n in report["parts"]["air"].pop("notes")]
 
     # ---- haze: what stands on hazy land fades into the distance with it
     if spec["terrain"] is not None:
@@ -850,9 +849,9 @@ def _cameras(spec: dict, subjects: list, ground_obj, height_at, report: dict, ri
                               margin=float(cam.get("margin", 1.15)), eye_height=float(cam.get("eye_height", 1.6)),
                               name=name, ground_at=height_at)
         if "shift_y" in cam:
+            obj.data.shift_y = float(cam["shift_y"])
         if cam.get("roll"):
             scene.roll(obj, float(cam["roll"]))
-            obj.data.shift_y = float(cam["shift_y"])
         if cam.get("depth_of_field"):
             obj.data.dof.use_dof = True
             obj.data.dof.focus_distance = float(cam["depth_of_field"].get("distance", 10.0))
@@ -879,7 +878,7 @@ def _grass_season(g: dict, season: str, grass) -> None:
     """Adjust a grass spec for the season, leaving alone whatever the spec sets itself.
 
     Spring halves the preset's dead blades. Autumn and winter raise them to the season's level,
-    never below the preset's own (a dry field stays dry). Winter has no flowers.
+    never below the preset's own (a dry field stays dry). Winter has no flowers and no tall plants.
     """
     preset = grass.PRESETS.get(g.get("preset", "meadow"), {})
     own = float(preset.get("dryness", 0.3))
@@ -889,8 +888,10 @@ def _grass_season(g: dict, season: str, grass) -> None:
         elif season in SEASON_DRYNESS:
             long_grass, mown = SEASON_DRYNESS[season]
             g["dryness"] = max(own, mown if float(preset.get("mown", 0.0)) > 0.3 else long_grass)
-    if season == "winter" and "flower_density" not in g:
-        g["flower_density"] = 0.0
+    if season == "winter":
+        g.setdefault("flower_density", 0.0)
+        if preset.get("plants"):
+            g.setdefault("plants", [])
 
 
 def _advice(report: dict) -> list[str]:

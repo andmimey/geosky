@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 
 from .. import leaf_optics
-from .grass_colors import BLUISH, BROWN, FRESH, ROOT, STRAW, YELLOWISH, shift_green
+from .grass_colors import BLUISH, BROWN, FRESH, ROOT, STRAW, YELLOWISH, shift_green, withers
 from .grass_nodes import NOISE_MEAN, NOISE_SPREAD, Net, field_pattern
 
 def _surface(net: Net, color, translucent, roughness, specular, normal=None):
@@ -42,7 +42,7 @@ def _sheen(net: Net, color, amount: float):
 
 
 def blade_material(name: str, hue: float, dryness: float, lightness: float, variation: float, translucency: float, gloss: float, sheen: float = 0.0,
-                   natural_leaf_light: bool = False, field=None):
+                   natural_leaf_light: bool = False, field=None, grazing_sheen: float = 0.0):
     """Blade shader: pale root, green middle, yellower tip, withered parts in straw and brown.
 
     With ``natural_leaf_light`` the living part sends back and lets through as much light as real leaves do.
@@ -85,7 +85,7 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
     rough = net.lerp(0.42, 0.75, dead)
     surface = _surface(net, color, through, rough, net.mul(0.42 * gloss, net.sub(1.0, net.mul(dead, 0.6))))
     if natural_leaf_light:
-        living = leaf_optics.tissue(mat, leaf_optics.BLADE, color, tone(FRESH), rough)
+        living = leaf_optics.tissue(mat, leaf_optics.BLADE, color, tone(FRESH), rough, sheen=grazing_sheen)
         surface = net.node("ShaderNodeMixShader", {0: dead, 1: living, 2: surface}).outputs[0]
     net.plug(surface, out.inputs["Surface"])
     return mat
@@ -93,11 +93,12 @@ def blade_material(name: str, hue: float, dryness: float, lightness: float, vari
 
 def field_withers(dryness: float) -> float:
     """How much larger the share of withered blades is in the poorest stretch of a field, and smaller in the lushest,
-    with field_patches at 1. Green fields differ a little, half-dry ones a lot, and straw is straw everywhere."""
-    return 0.12 + 0.9 * dryness * (1.0 - dryness)
+    with field_patches at 1. Green fields differ a little, half-dry ones a lot, and straw is straw everywhere. A field without
+    a dead leaf has none in any stretch."""
+    return (0.12 + 0.9 * dryness * (1.0 - dryness)) * withers(dryness)
 
 
-def paint_material(name: str, sheen: float = 0.0, natural_leaf_light: bool = False):
+def paint_material(name: str, sheen: float = 0.0, natural_leaf_light: bool = False, grazing_sheen: float = 0.0):
     """Shader for parts that carry their own color; alpha is the share of light passing through.
 
     Green tissue passes on more light than petals do and shifts it toward yellow, as the blades around it
@@ -118,7 +119,7 @@ def paint_material(name: str, sheen: float = 0.0, natural_leaf_light: bool = Fal
     back = net.vec("MULTIPLY", back, net.join(net.lerp(1.0, 2.9, leafy), net.lerp(1.0, 2.8, leafy), net.lerp(1.0, 1.4, leafy)))
     surface = _surface(net, front, back, net.lerp(0.65, 0.25, gloss), net.lerp(0.20, 0.60, gloss))
     if natural_leaf_light:
-        living = leaf_optics.tissue(mat, leaf_optics.LEAF, color, FRESH, net.lerp(0.65, 0.25, gloss))
+        living = leaf_optics.tissue(mat, leaf_optics.LEAF, color, FRESH, net.lerp(0.65, 0.25, gloss), sheen=grazing_sheen)
         surface = net.node("ShaderNodeMixShader", {0: leafy, 1: surface, 2: living}).outputs[0]
     net.plug(surface, out.inputs["Surface"])
     return mat

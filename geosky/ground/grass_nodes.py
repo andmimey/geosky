@@ -202,10 +202,19 @@ WIND_SOCKETS = [
 ]
 
 
-def scatter_group(name: str, swings: dict | None = None):
-    """The scattering group. ``swings`` describes the response table (samples, rows, start) when there is wind."""
+ROW_SOCKETS = [
+    ("Row Spacing", "NodeSocketFloat", 0.0, "Meters between drill rows, 0 for plants that stand anywhere"),
+    ("Row Heading", "NodeSocketVector", (0, 1, 0), "Direction the rows run along"),
+    ("Row Scatter", "NodeSocketFloat", 0.0, "How far a plant may stand beside its row"),
+    ("Row Turn", "NodeSocketFloat", 0.0, "1 sets the plant's own Y along the rows, for patches that hold rows themselves"),
+]
+
+
+def scatter_group(name: str, swings: dict | None = None, rows: bool = False):
+    """The scattering group. ``swings`` describes the response table (samples, rows, start) when there is wind, and ``rows`` adds
+    the inputs for plants that are drilled in rows."""
     tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
-    for label, kind, default, text in SCATTER_SOCKETS + (WIND_SOCKETS if swings else []):
+    for label, kind, default, text in SCATTER_SOCKETS + (ROW_SOCKETS if rows else []) + (WIND_SOCKETS if swings else []):
         s = tree.interface.new_socket(label, in_out="INPUT", socket_type=kind, description=text)
         if default is not None:
             s.default_value = default
@@ -221,6 +230,8 @@ def scatter_group(name: str, swings: dict | None = None):
     sow = net.node("GeometryNodeDistributePointsOnFaces", {"Mesh": faces, "Seed": g["Seed"]}, distribute_method="RANDOM")
     net.plug(g["Density"], sow.inputs["Density"])
     points = sow.outputs["Points"]
+    if rows:
+        points = _drill(net, points, g)
 
     pos = net.node("GeometryNodeInputPosition").outputs[0]
     flat = net.vec("MULTIPLY", pos, (1, 1, 0))
@@ -278,7 +289,8 @@ def scatter_group(name: str, swings: dict | None = None):
     points = net.store(points, "plant_patch", net.lerp(clump, big, 0.6))
     dry_noise = net.noise(net.vec("ADD", flat, net.join(3.3, 44.1, g["Clump Shift"])), net.div(0.8, g["Clump Size"]), 2.0)
     dry = net.mul(net.math("MAXIMUM", net.sub(dry_noise, 0.52), 0.0), net.add(0.5, net.mul(2.5, g["Dryness"])))
-    points = net.store(points, "plant_dry", net.math("ADD", dry, net.mul(0.12, net.sub(1.0, zone)), clamp=True))
+    some = net.math("DIVIDE", g["Dryness"], 0.04, clamp=True)       # see grass_colors.withers
+    points = net.store(points, "plant_dry", net.mul(net.math("ADD", dry, net.mul(0.12, net.sub(1.0, zone)), clamp=True), some))
 
     variants = net.node("GeometryNodeCollectionInfo", {"Collection": g["Variants"], "Separate Children": True, "Reset Children": True}).outputs[0]
 
@@ -289,11 +301,23 @@ def scatter_group(name: str, swings: dict | None = None):
     if swings:
         placed = _windblown(net, g, points, flat, distance, zone, clump, swings, plant)
     else:
-        points = net.store(points, "tmp_matrix", _matrix(net, g, flat, zone, clump), "FLOAT4X4")
+        points = net.store(points, "tmp_matrix", _matrix(net, g, flat, zone, clump, rows=rows), "FLOAT4X4")
         placed = plant(points, net.random_index(14), net.named("tmp_matrix", "FLOAT4X4"))
     clean = net.node("GeometryNodeRemoveAttribute", {"Geometry": placed, "Pattern Mode": "Wildcard", "Name": "tmp_*"}).outputs[0]
     net.plug(clean, out.inputs[0])
     return tree
+
+
+def _drill(net: Net, points, g):
+    """Move every plant sideways onto the nearest drill row, give or take a little."""
+    here = net.node("GeometryNodeInputPosition").outputs[0]
+    along = net.split(g["Row Heading"])
+    beside = net.join(along[1], net.mul(along[0], -1.0), 0.0)
+    across = net.dot(here, beside)
+    row = net.mul(net.math("ROUND", net.div(across, net.math("MAXIMUM", g["Row Spacing"], 1e-3))), g["Row Spacing"])
+    shift = net.add(net.sub(row, across), net.mul(net.random(-1.0, 1.0, 31), g["Row Scatter"]))
+    shift = net.mul(shift, net.math("GREATER_THAN", g["Row Spacing"], 1e-3))
+    return net.node("GeometryNodeSetPosition", {"Geometry": points, "Offset": net.vec("SCALE", beside, shift)}).outputs[0]
 
 
 def _windblown(net: Net, g, points, flat, distance, zone, clump, swings: dict, plant):
@@ -420,7 +444,7 @@ def _zones(net: Net, points, g, flat):
     return stop.outputs["Geometry"]
 
 
-def _matrix(net: Net, g, flat, zone, clump, heading_to=None):
+def _matrix(net: Net, g, flat, zone, clump, heading_to=None, rows=False):
     """Placement of each plant as a shear, so roots follow the slope while blades still grow upward.
 
     In wind the models are posed bending along their own +X, so ``heading_to`` turns that toward the wind, give or
@@ -457,6 +481,9 @@ def _matrix(net: Net, g, flat, zone, clump, heading_to=None):
     tall = net.mul(net.mul(net.random(g["Height Min"], g["Height Max"], 19), net.add(1.0, patches)), net.lerp(0.35, 1.0, zone))
     if heading_to is None:
         angle, scale = net.random(0.0, 6.28318, 20), net.join(net.mul(wide, mirror), wide, tall)
+        if rows:
+            along = net.split(g["Row Heading"])
+            angle = net.lerp(angle, net.math("ARCTAN2", net.mul(along[0], -1.0), along[1]), g["Row Turn"])
     else:
         to = net.split(heading_to)
         angle = net.add(net.math("ARCTAN2", to[1], to[0]), net.random(-math.radians(20), math.radians(20), 20))

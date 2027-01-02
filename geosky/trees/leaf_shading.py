@@ -289,7 +289,7 @@ def leaf_material(name: str, p, base_color, autumn: float | None, glow_saturatio
             new = young if by_twig else 1.0
             shares = [g.mix(new, grown, opening) for grown, opening in zip(leaf_optics.LEAF, leaf_optics.YOUNG)]
             usual = g.mix(new, base_color, hex_rgb(p.spring_color))
-        living = leaf_optics.tissue(mat, shares, front, usual, rough, normal)
+        living = leaf_optics.tissue(mat, shares, front, usual, rough, normal, p.grazing_sheen)
         if amount is None:                          # no leaf turns
             g.set(out.inputs["Surface"], living)
             return mat
