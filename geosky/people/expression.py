@@ -314,6 +314,45 @@ EXPRESSIONS = {
 ARC = ((0, 0.45, 0.30, 0.75, 1.0, 1.2, 1.4, 1.5), (0, 0.0, 0.0, 0.3, 0.5, 0.6, 0.7, 0.8))
 
 
+def _contact(figure, p, seed):
+    """Bend both lips together along the line of contact. Work in millimeters on the upright head."""
+    rng = np.random.default_rng([seed, 618])
+    upper, lower = figure["upper_lip"], figure["lower_lip"]
+    lip = upper | lower
+    center = p[lip].mean(0)
+    row = np.flatnonzero(figure["skin"] & (np.linalg.norm(p - center, axis=1) < .04))
+    x, y, z = ((p[row] - center) / MM).T
+
+    # The free edges overlap. Follow the middle of that overlap, even on a tilted mouth.
+    def edge(mask, sign):
+        across, _, high = ((p[mask] - center) / MM).T
+        return sign * (sign * high - .24 * (x[:, None] - across)**2).max(1)
+
+    h = z - .5 * (edge(upper, -1) + edge(lower, 1))
+    u = x - rng.uniform(-.9, .9)
+    hollow = np.exp(-((abs(u) - rng.uniform(5., 7.)) / 3.1)**2)
+    bud = np.exp(-(u / rng.uniform(3.1, 4.4))**2)
+    ripple = np.sin(.77 * x + rng.uniform(0, 6.28)) + .55 * np.sin(1.35 * x + rng.uniform(0, 6.28))
+    bend = -rng.uniform(.41, .54) * bud + (.22 + rng.uniform(-.10, .10) * np.sign(u)) * hollow + .10 * ripple
+    near = step(abs(x), 20, 13) * np.exp(-(h / 3.7)**2) * lip[row]
+    move = np.zeros((len(row), 3))
+    move[:, 2] = near * bend
+    move[:, 1] = near * (.14 * ripple + .14 * hollow - .24 * bud * upper[row])
+    for sign in (-1, 1):
+        tip = lip[row] & (sign * x > (sign * x[lip[row]]).max() - 1.5)
+        dx, dy, dz = (a - a[tip].mean() for a in (sign * x, y, z))
+        # The outer lips barely overlap after subdivision. Let the lower edge sit behind the upper.
+        seal = step(dx, -15, -9) * step(dx, 0., -1.5) * np.exp(-(h / 2.8)**2)
+        move[:, 2] += .15 * seal * (lower[row].astype(float) - upper[row])
+        # Fill the broad pit beyond the corner, leaving a short crease under the upper lip.
+        line = dz + rng.uniform(.12, .42) * dx
+        fold = np.exp(-((dx - 2.8) / 3.6)**2 - (line / 2.8)**2 - (dy / 5)**2)
+        tuck = np.exp(-((dx - .5) / 1.8)**2 - (line / .86)**2 - (dy / 3)**2)
+        move[:, 1] += rng.uniform(.55, .82) * tuck - rng.uniform(.6, .85) * fold
+    keep = np.linalg.norm(move, axis=1) > .001
+    return row[keep], MM * move[keep]
+
+
 def settle_teeth(figure: Figure, seed: int = 0, *, look=None, age=25) -> Figure:
     """Teeth that touch their neighbors. The body has each tooth as a small box; made smooth, boxes shrink and stand apart, and
     the corner teeth end in points; here their edges follow one arc. ``seed`` varies length, turn and tone a very little. Do this once for the
@@ -424,7 +463,13 @@ def settle_teeth(figure: Figure, seed: int = 0, *, look=None, age=25) -> Figure:
     wall = np.interp(deep, at, np.maximum.accumulate(outer)) - 0.003
     p[lining, 0] -= np.sign(x) * np.maximum(np.abs(x) - wall, 0) * step(deep, 0.014, 0.028) * level
     p[lining, 1] -= np.maximum(deep - (back - 0.008), 0) * step(np.abs(x), 0.014, 0.024) * level
-    return replace(figure, vertices=tuck_in(figure, p) @ turn, marks=marks)
+    p = tuck_in(figure, p)
+    vertices = p @ turn
+    if "lip_roll" in marks:  # only mouths fitted automatically
+        row, shift = _contact(figure, p, seed)
+        marks["contact"] = row, shift @ turn
+        vertices[row] += shift @ turn
+    return replace(figure, vertices=vertices, marks=marks)
 
 
 def _bite(figure, p, seed, look=None, age=25):
@@ -695,6 +740,14 @@ class Face:
             p = figure.vertices @ self.turn.T
             marks["smile"] = _bite(figure, p, marks.pop("tooth_seed"))
             figure = replace(figure, vertices=tuck_in(figure, p) @ self.turn, marks=marks)
+        # Fit the blink and the bite without the resting folds. They flatten as the face opens.
+        settled = figure
+        for name in ("contact", "lower_rim"):
+            if name in figure.marks:
+                row, shift = figure.marks[name]
+                if figure is settled:
+                    figure = replace(figure, vertices=figure.vertices.copy())
+                figure.vertices[row] -= shift
         self.model, self.figure = model, figure
         self.names, numbers = directions(model)
         brow = figure["forehead_region"]                                 # a body that leans takes the head along: back over the middle with it
@@ -795,6 +848,9 @@ class Face:
         for side, lids in self.lids.items():
             lids.clear_rim(shut, shape[side])
         self._keep_in()
+        self.figure = settled
+        if "lower_rim" in settled.marks:
+            self.rest_side = model.template[settled.marks["lower_rim"][0], 0] > 0
 
     def upright(self, vertices):
         """``vertices`` of the posed body with the head as it is at rest: straight, and in the middle."""
@@ -961,6 +1017,9 @@ class Face:
         cheek = np.zeros_like(v)
         dx = abs(x) - width
         mound = np.exp(-.5 * (((dx - .013) / .014)**2 + ((z - .036) / .013)**2))
+        pad = mound * skin * step(z, .012, .025) * step(z, .060, .045)
+        row = np.flatnonzero(pad > .01)
+        self.pad = row, pad[row]
         # Keep the broad hollow for fitting the lining behind closed
         # lips. In a smile the roll follows the skin fold instead.
         fold = dx - .007 + .016 * step(z, -.004, .034)
@@ -1001,7 +1060,14 @@ class Face:
         weights = np.array(w, F)
         # The tongue can come forward only as the teeth part.
         weights[self.names.index("tongue_out")] *= step(opening, .12, .87)
+        cheek = w[self.names.index("cheek_raise")]
+        gentle = step(cheek, .65, .35) * step(cheek, 0., .35) if self.roll is not None else 0.
         v = self.rest + (weights @ self.change).reshape(-1, 3)
+        if gentle:
+            # Gather skin under the eye before the whole cheek rises.
+            row, pad = self.pad
+            v[row, 2] += MM * gentle * (.68 - 3.45 * cheek) * pad
+            v[row, 1] -= MM * gentle * .32 * pad
         for k, row, move in self.thin:
             if w[k] > 0.06:                                             # a twitch of one corner takes up slack only
                 v[row] += move * (w[k] * step(w[k], 0.06, 0.40))
@@ -1016,7 +1082,6 @@ class Face:
         if opening and raised < .35:
             row, slack = self.slack
             v[row, 2] -= slack * step(opening, 0., .22) * step(raised, .35, .10)
-        cheek = w[self.names.index("cheek_raise")]
         for k, row, lip, deep, hollow, mound in self.draw:
             pull = step(w[k], .22, .85)
             if pull:
@@ -1050,9 +1115,10 @@ class Face:
         for side, lids in self.lids.items():
             look = None if turn is None else ((lids.globe.forward @ turn) @ lids.axes).astype(F)
             blink = float(w[self.names.index("blink_" + side)])
-            if lift:
-                v[lids.near, 2] += .00125 * lift * (1 - blink) * lids.down
-                v[lids.near, 1] += lift * (1 - blink) * lids.fold
+            gather = lift + .40 * gentle
+            if gather:
+                v[lids.near, 2] += .00125 * gather * (1 - blink) * lids.down
+                v[lids.near, 1] += gather * (1 - blink) * lids.fold
             lids.move(v, blink, look)
         z = [np.interp(self.x, v[row, 0], v[row, 2]) for row in self.seam]
         lack = self.gap - 0.0004 - 0.0008 * w[self.names.index("lip_press")] - (z[0] - z[1])
@@ -1101,11 +1167,12 @@ class Face:
             w[self.names.index("smile_right")] *= self.figure.marks["ease"]
         out = np.array(self.figure.vertices)
         turn = None if gaze is None or not np.any(gaze) else _gaze(*gaze)
-        if np.any(w) or turn is not None:
-            out[self.rows] = (self._moved(w, turn) - self.off) @ self.turn
-            if self.roll is not None:
-                row, roll = self.roll
-                out[row] += roll
+        if not np.any(w) and turn is None:
+            return out
+        out[self.rows] = (self._moved(w, turn) - self.off) @ self.turn
+        if self.roll is not None:
+            row, roll = self.roll
+            out[row] += roll
         jaw = w[self.names.index("jaw_open")]
         if "crowns" in self.figure.marks:
             # Leave the fitted bite untouched behind closed lips.
@@ -1136,6 +1203,15 @@ class Face:
             for lids in self.lids.values():
                 eye = lids.globe.mask
                 out[eye] = ((self.upright(self.figure.vertices[eye]) - lids.globe.center) @ turn + lids.globe.center - self.off) @ self.turn
+        if "contact" in self.figure.marks:
+            row, shift = self.figure.marks["contact"]
+            part = max(w[self.names.index(k)] for k in OPEN_MOUTH + ("smile_left", "smile_right"))
+            out[row] += (.3 + .7 * step(part, .72, .42)) * shift
+        if "lower_rim" in self.figure.marks:
+            row, shift = self.figure.marks["lower_rim"]
+            blink = np.where(self.rest_side, w[self.names.index("blink_left")], w[self.names.index("blink_right")])
+            share = step(w[self.names.index("cheek_raise")], .65, .35) * step(blink, 1., .5)
+            out[row] += share[:, None] * shift
         return out
 
     def figure_with(self, values=None, strength: float = 1.0) -> Figure:

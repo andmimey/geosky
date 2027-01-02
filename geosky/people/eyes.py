@@ -365,6 +365,20 @@ def _hollow_iris(person: Figure, depth: float) -> Figure:
     return replace(person, vertices=v)
 
 
+def _lower_lids(person):
+    """Support the outer half of the lower lid and round the skin below its edge."""
+    v = person.vertices.copy()
+    for globe in globes(person).values():
+        near = np.flatnonzero(person["skin"] & (np.linalg.norm(v - globe.center, axis=1) < .024))
+        x, y, z = globe.local(v[near]).T / MM
+        lid = step(y, -.6, -3) * step(y, -13, -6) * step(z, 3, 9)
+        angle = .105 * lid * step(y, -1.4, -5.7) * np.exp(-((x - 8) / 6.4)**2)
+        roll = .36 * lid * np.exp(-((y + 7) / 2.1)**2 - (x / 11)**2)
+        v[near] += MM * (np.outer(angle * z, globe.up) + np.outer(roll - angle * y, globe.forward))
+    row = np.flatnonzero(np.any(v != person.vertices, axis=1))
+    return replace(person, vertices=v, marks=dict(person.marks, lower_rim=(row, v[row] - person.vertices[row])))
+
+
 def settle(person: Figure, look_at=None, params: EyeParams | None = None):
     """Lids, gaze and iris of a person at ease: returns a changed copy and what was measured on it.
 
@@ -392,6 +406,8 @@ def settle(person: Figure, look_at=None, params: EyeParams | None = None):
     if params.fold > 0:
         person = _press_fold(person, params)
     person = _clear(_ride(person, heights))
+    if "lip_roll" in person.marks:
+        person = _lower_lids(person)
     person = _hollow_iris(person, params.iris_depth)
     rounded = lambda c: {s: tuple(round(x, 2) for x in c[s]) for s in SIDES}
     return person, {"turned_degrees": turned, "cover_before_mm": rounded(before), "cover_mm": rounded(lid_cover(person))}
@@ -539,19 +555,21 @@ def _lash_line(o: _Opening, heights):
     return root, out * np.sign((out * (root - o.line.mean(0))).sum(1))[:, None], normal
 
 
-def _lid_edge(o: _Opening):
+def _lid_edge(o: _Opening, full=False):
     """A film over the edge of the lids, and the lines the lashes grow from.
 
-    The film ends 1.8 mm above the globe or 2.2 mm along the lid, whichever comes first: a lid that leaves
-    the globe slowly would otherwise be painted red halfway up."""
+    Measure the lower edge along the skin. Keep the full distance until the shader fades it,
+    or one long step on a thick lid stretches the color down the cheek."""
     heights = np.array([0.0, 0.15, 0.35, 0.6, 0.85, 1.1, 1.4, 1.8]) * MM
-    rows, normals = o.climb(heights, lower=0.7)
+    rows, normals = o.climb(heights, lower=1. if full else .7)
     walked = np.concatenate([np.zeros((1, o.n)), np.linalg.norm(np.diff(rows, axis=0), axis=2).cumsum(0)])
     done = np.maximum(heights[:, None] / heights[-1], walked / 0.0022)
-    done = np.stack([o.even(d[:, None])[:, 0] for d in done])
+    done = np.minimum(1., np.stack([o.even(d[:, None])[:, 0] for d in done]))
+    if full:
+        done[:, ~o.upper] = walked[:, ~o.upper] / .00185
     lifted = rows + normals * np.interp(np.arange(len(rows)), [0, 2, len(rows) - 1], [0.00002, 0.00007, 0.00008])[:, None, None]
     film = Sheet("lid_edge_" + o.globe.side, "lid_edge", lifted.reshape(-1, 3), _strip(lifted, True, normals.mean(0)),
-                 {"film_t": np.minimum(done, 1.0).ravel(), "film_s": np.tile(o.along * o.length, len(rows))})
+                 {"film_t": done.ravel(), "film_s": np.tile(o.along * o.length, len(rows))})
     root, out, normal = _lash_line(o, heights)
     lids = []
     for upper in (True, False):
@@ -560,13 +578,16 @@ def _lid_edge(o: _Opening):
     return film, lids
 
 
-def _corner(o: _Opening, size: float, rng):
+def _corner(o: _Opening, size: float, rng, full=False):
     """The caruncle, a low lumpy mound of pink flesh in the inner corner, and the soft fold beside it (plica)."""
     globe, middle = o.globe, o.line.mean(0)
     near = (o.from_inner < 0.004) & (o.flat[:, 0] < o.flat[0, 0] + 0.0012)                    # the corner is blunt: take its middle
     radial = unit(o.inner_corner - globe.center)
     into = unit((middle - o.inner_corner) - ((middle - o.inner_corner) @ radial) * radial)
     at = o.on_globe((o.line[near].mean(0) + into * 0.0011 * size)[None])[0]
+    if full:
+        # Bring the mound clear of the overhanging skin. Leave the fold beside it thin.
+        at = o.on_globe((at + .00046 * size * into)[None])[0]
     normal = unit(at - globe.center)
     e1 = unit(into - (into @ normal) * normal)
     e2 = np.cross(normal, e1)
@@ -577,6 +598,8 @@ def _corner(o: _Opening, size: float, rng):
     r = np.sqrt((aw / np.where(aw < 0, 1.75, 1.35)) ** 2 + (bw / 1.55) ** 2) / size
     lumps = np.sin(3.1 * aw + 1.7 * bw + turn()) + np.sin(-2.3 * aw + 3.6 * bw + turn()) + 0.6 * np.sin(5.9 * aw + turn()) * np.sin(5.3 * bw)
     mound = 0.66 * size * np.clip(1 - (r / 1.3) ** 2, 0, 1) ** 1.7 * (1 + 0.09 * lumps)
+    if full:
+        mound *= 1.35
     fill = 0.36 * step(a, 0.6, -1.9)                                                          # flesh that fills the corner between the lids
     high = np.maximum(mound, fill) + 0.25 * np.minimum(mound, fill) - 0.05
     base = at + (a[..., None] * e1 + b[..., None] * e2) * MM
@@ -686,15 +709,18 @@ def parts(person: Figure, params: EyeParams | None = None) -> Parts:
             sheet, sizes = _tears(o, params, rng)
             sheets.append(sheet)
             report[side].update(sizes)
-        film, two = _lid_edge(o)
+        full = "lower_rim" in person.marks
+        film, two = _lid_edge(o, full)
         sheets.append(film)
         if params.seed:
             for lid in two:
                 lid.drawn = True
-            film.values["film_t"] = np.minimum(1., 1.7 * film.values["film_t"])
+            t = film.values["film_t"].reshape(-1, o.n)
+            fade = o.upper if full else slice(None)
+            t[:, fade] = np.minimum(1., 1.7 * t[:, fade])
         lids += two
         if params.corner > 0:
-            sheets += _corner(o, params.corner, rng)
+            sheets += _corner(o, params.corner, rng, full)
         shade = _fold_shade(o) if params.fold > 0 and "lid_fold_" + side in person.marks else None
         if shade:
             sheets.append(shade)

@@ -173,6 +173,20 @@ def test_the_lid_edge_is_a_narrow_band(parts):
 
 
 @needs_body
+def test_lower_margin_fades_with_distance_along_the_skin(settled):
+    person = eyes._lower_lids(settled[0])
+    for globe in eyes.globes(person).values():
+        opening = eyes._Opening(person, globe)
+        film, _ = eyes._lid_edge(opening, full=True)
+        middle = ~opening.upper & (abs(opening.flat[:, 0]) < .007)
+        rows = film.vertices.reshape(8, -1, 3)[:, middle]
+        fade = film.values["film_t"].reshape(8, -1)[:, middle]
+        length = np.linalg.norm(np.diff(rows, axis=0), axis=2)
+        share = np.clip((1 - fade[:-1]) / np.maximum(np.diff(fade, axis=0), 1e-9), 0, 1)
+        assert 1.5 < np.median((length * share).sum(0)) / surface.MM < 2
+
+
+@needs_body
 def test_lashes_grow_out_of_the_lids(settled, parts):
     strands = {s.name: s for s in hair.grow(settled[0], parts.lids, hair.HairParams(density=0.2))}
     lashes = strands["lashes"]

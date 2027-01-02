@@ -43,6 +43,11 @@ def test_lips_share_the_height_and_keep_the_upper_edge():
         assert 0 < lead < 3 and .5 < upper / lower < 1, (look, seed, upper, lower, lead)
         if seed == 24:
             face = expression.Face(m, expression.settle_teeth(f, seed, look=look))
+            places = expression.places(m)
+            rise = (face("slight_smile") - face("rest"))[:, 2] / surface.MM
+            for side in ("left", "right"):
+                assert .5 < rise[places["cheek_" + side]].mean() < 1.6
+                assert .4 < rise[places["lower_lid_" + side]].mean() < 1.2
             for pose in ("relaxed", "slight_smile"):
                 assert profile(f, face(pose))[0] >= .85 * upper
             plain = surface.Figure.from_model(m, identity)
@@ -52,3 +57,22 @@ def test_lips_share_the_height_and_keep_the_upper_edge():
             for pose in ("laugh", "open_smile"):
                 pull = (face(pose) - face("rest")) - (before(pose) - before("rest"))
                 assert np.linalg.norm(pull[lips], axis=1).max() < .5 * surface.MM
+
+
+@pytest.mark.skipif(not os.path.exists(model.model_path()), reason="no body model")
+def test_both_lips_follow_the_dip_and_the_hollows():
+    m = model.Model()
+    f = surface.Figure.from_model(m, traits.design(m, "woman", 24))
+    depths = []
+    for seed in (24, 25):
+        row, shift = expression._contact(f, f.vertices, seed)
+        x, dz = f.vertices[row, 0] / surface.MM, shift[:, 2] / surface.MM
+        dips = []
+        for name in ("upper_lip", "lower_lip"):
+            lip = f[name][row]
+            dips.append(dz[lip & (abs(x) < 2)].min())
+            for side in (-1, 1):
+                assert dz[lip & (side * x > 4) & (side * x < 9)].max() > 0
+        assert abs(dips[0] - dips[1]) < .15 and max(dips) < -.25
+        depths.append(dips[0])
+    assert abs(depths[0] - depths[1]) > .1
