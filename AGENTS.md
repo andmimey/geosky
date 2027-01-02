@@ -112,6 +112,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
 - `season`: `spring`, `summer`, `autumn` or `winter`, or a time of year from 0 to 1 (0.3 is late
   April, 0.85 early November). With a time, every tree is shown at that day by its own calendar:
   an oak half turned, a larch already bare, a spruce unchanged. A tree may give its own `season`.
+  For the full green of summer write 0.55 or the word: at 0.45 many broadleaf trees still carry the yellow green of
+  young leaves.
 
 - `trees`: a list. Each tree has `species`, `age`, `position`, `seed`, `season`, and optional
   `params` (growth), `mesh`, `bark`, `foliage` overrides, and `events` (pruning). `species` is a
@@ -149,6 +151,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   on one side. `near_trees` takes the height, pitch and lens of the camera and stands single conifers in the groves that it
   sees up close; without it they are painted on. `world_radius` bends the land into a ball to stand
   on, with the origin on top: see "A world to stand on".
+  Pale rock is the quickest giveaway of a mountain: real rock sends back about a tenth of the light. If yours reads
+  as chalk, give `rock_color` values near 0.1.
 - `island`: in place of terrain, a floating island: turf on soil on a keel of rock, with roots
   hanging from the cut edge. Give it grass. Use it with a transparent background for a subject
   that should stand on a page.
@@ -255,6 +259,10 @@ the painted haze off, on the land and in the clouds, so that distance is not cou
 - `report.parts.air.sun_from_overhead` is the share of sunlight that would reach the ground from straight above; at
   a low sun far less arrives, and fog under a low sun is dim and gray. That is what fog is.
 - Mist and fog want more samples than clear air: 128 and up before the air is smooth.
+- Clear mountain air is far clearer than one writes from habit: 150 to 250 km on a fine autumn day, not 60 to 80.
+  With too much haze the shaded side of a mountain lifts to gray; in a photograph it is nearly black.
+- Inside a wood the painted haze turns shaded trunks blue: `"air"` there, or `terrain.visibility` 200.
+- `air` is level: it cannot hang in shreds on one slope. Mist banks with a shape are not in the tool yet.
 
 ### A sheet of cloud
 
@@ -300,7 +308,7 @@ A body of water lies where the land is low. You say where, and the outline and t
 | --- | --- |
 | "is no hollow, so water runs off it" | give `radius` to dig a basin, or move `at` to the hollow that the message names |
 | The hollow runs over before it is as deep as asked | the report says so; `radius` digs it deeper |
-| The mirror image is torn to streaks | lower `wind_speed` to 1 or less; `patchiness` 0 for one even surface |
+| The mirror image is torn to streaks | lower `wind_speed` to 1 or less; `patchiness` 0 for one even surface. A large lake is a perfect mirror at 0.3 to 0.5 and smears the far shore downward, as calm water does in photographs, at about 0.7 |
 | Flat and dull, like paint | turn the camera toward the sun or a dark far shore; raise `wind_speed` to 3 |
 | The bed does not show | lower `silt`, `algae` and `peat`; raise the camera |
 | Outline too round, or too ragged | `irregularity` |
