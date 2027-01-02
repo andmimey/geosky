@@ -100,10 +100,11 @@ class Running:
             # The crests of the steepest standing waves tumble, where the water is fast against its depth.
             froude = speed[at] / np.sqrt(GRAVITY * np.maximum(deep[at], 0.06))
             tumbles = ease(0.75, 1.9, still / np.sqrt(np.maximum(power, 1e-10))) * ease(0.62, 1.05, froude) * ease(0.008, 0.035, np.sqrt(power))
-            foam[at] = np.maximum(foam[at], 0.85 * tumbles * min(self.liveliness, 1.0))
+            torn = np.clip(0.54 + 0.55 * noise2(px / 0.55, py / 0.55, self.seed + 5882) + 0.35 * noise2(px / 0.19, py / 0.19, self.seed + 5883), 0.20, 0.68)
+            foam[at] = np.maximum(foam[at], torn * tumbles * ease(0.06, 0.24, deep[at]) * min(self.liveliness, 1.0))
         # White water drawn out below where it was made.
         shreds = ease(0.60, 1.0, rough) * np.clip(0.25 + 0.9 * noise2(x / 2.4, y / 2.4, self.seed + 5881), 0.0, 0.6)
-        foam = np.maximum(foam, 0.45 * shreds * min(self.liveliness, 1.0))
+        foam = np.maximum(foam, 0.45 * shreds * ease(0.06, 0.24, deep) * min(self.liveliness, 1.0))
         first, second, share = current.drift(self.flow, x, y, self.time, self.seed) if at.size else (np.stack([x, y], axis=1),) * 2 + (np.zeros(x.size),)
         ruffle = (0.10 + 0.25 * ease(0.1, 0.9, speed) + 1.35 * rough + 1.1 * more) * (0.25 + 0.75 * calm)
         return {"rise": rise, "foam": np.clip(foam, 0.0, 1.0), "milk": np.clip(0.8 * foam * ease(0.1, 0.5, deep), 0.0, 1.0), "ruffle": ruffle,

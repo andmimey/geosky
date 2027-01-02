@@ -325,7 +325,9 @@ def _lace(g, look: Look, x, y, caps, broken, up):
     if look.runs:
         # Foam changes over where it is thin, so the two patterns are not seen to melt into each other.
         ax, ay, _ = g.split(_vector(g, DRIFT))
-        turned = g.step(g.add(g.attribute(SHARE), g.mul(g.sub(g.noise(g.combine(x, y, 0.0), 2.3, 2.0, 0.5), 0.5), 0.8)), 0.46, 0.54)
+        turned = g.add(g.attribute(SHARE), g.mul(g.sub(g.noise(g.combine(x, y, 0.0), 2.3, 3.0, 0.6), 0.5), 0.8))
+        amount = g.mul(amount, g.step(g.math("ABSOLUTE", g.sub(turned, 0.5)), 0.0, 0.07, 0.72, 1.0))
+        turned = g.step(turned, 0.4999, 0.5001)
         along, across = g.mix_value(turned, along, ax), g.mix_value(turned, across, ay)
     flat = g.combine(along, g.mul(across, 0.72), 0.05 * look.time)
     half = (0.5, 0.5, 0.5)

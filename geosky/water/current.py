@@ -111,7 +111,7 @@ def standing(flow: Flow, x, y, spacing, time: float, seed: int, liveliness: floa
         # They stand, but not still: each swells and sinks and sways back and forth.
         alive = 0.62 + 0.38 * np.sin(rate * time + 6.28 * hash2(i, j, seed, 41 + number))
         phase = 6.28 * hash2(i, j, seed, 51 + number) + 0.55 * np.sin(0.7 * rate * time + 6.28 * hash2(i, j, seed, 61 + number))
-        high = liveliness * 0.048 * length * rough * alive * (0.5 + hash2(i, j, seed, 71 + number))
+        high = liveliness * 0.040 * length * rough * alive * (0.5 + hash2(i, j, seed, 71 + number))
         wide = np.minimum(1.25 * length + 0.10, 1.3 * long)
         h, p = _groups_at(x, y, spacing, cx, cy, k * np.cos(bearing), k * np.sin(bearing), high, phase, wide)
         total, power = total + h, power + p
