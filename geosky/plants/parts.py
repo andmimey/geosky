@@ -110,7 +110,7 @@ class Surface:
         points, corners = np.r_[0, np.cumsum([len(s.points) for s in pieces])], np.r_[0, np.cumsum([len(s.corners) for s in pieces])]
         return cls(name or first.name, first.material, np.concatenate([s.points for s in pieces]),
                    np.concatenate([s.corners + a for s, a in zip(pieces, points)]), np.concatenate([s.starts + a for s, a in zip(pieces, corners)]),
-                   {k: np.concatenate([s.attributes[k] for s in pieces]) for k in first.attributes})
+                   _together(pieces))
 
     @property
     def triangles(self) -> int:
@@ -129,6 +129,12 @@ class Model:
     @property
     def triangles(self) -> int:
         return int(len(self.arrays["tris"]))
+
+
+def _together(pieces: list) -> dict:
+    """The values of all pieces. A piece that has none of a name gets zeros, as the shaders read where there is none."""
+    sizes = {k: v.shape[1:] for piece in pieces for k, v in piece.attributes.items()}
+    return {k: np.concatenate([piece.attributes[k] if k in piece.attributes else np.zeros((len(piece.points),) + tail) for piece in pieces]) for k, tail in sizes.items()}
 
 
 @dataclass

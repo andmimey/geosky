@@ -1,0 +1,16 @@
+{
+  "name": "reed_pond", "seed": 3, "season": "summer",
+  "sky": {"sun_elevation": 32, "sun_azimuth": 250, "high_clouds": 0.25, "match_sun": true},
+  "terrain": {"preset": "meadow", "dryness": 0.3},
+  "water": {"preset": "pond", "at": [0, 2], "radius": 13, "depth": 1.9, "irregularity": 0.6, "beach": 0.02, "wind_speed": 2.2},
+  "trees": [{"species": "english_oak", "age": 42, "position": [9, 24], "seed": 5, "foliage": {"natural_leaf_light": true}}],
+  "grass": {"preset": "meadow", "natural_leaf_light": true},
+  "plants": [
+    {"species": "bulrush", "in": "water.0",
+     "exclude": [{"x": 0, "y": -14, "radius": 7.5}, {"x": -2.5, "y": -7.5, "radius": 4}]},
+    {"species": "common_reed", "in": "water.0", "age": 9,
+     "exclude": [{"x": 0, "y": -14, "radius": 7.5}, {"x": -2.5, "y": -7.5, "radius": 4.5}]},
+    {"species": "white_water_lily", "in": "water.0", "age": 8}],
+  "cameras": {"location": [0.5, -13.2], "lens": 26, "eye_height": 1.75, "look_at": [0.6, 6, 0.2]},
+  "render": {"resolution": [1500, 1000], "exposure": 0.5, "look": "AgX - Medium High Contrast"}
+}

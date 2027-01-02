@@ -135,7 +135,8 @@ def cmd_tree(a) -> int:
 
 
 def cmd_plant(a) -> int:
-    from .plants.species import find, title
+    from .plants.scatter import lives_in_water
+    from .plants.species import find, resolve, title
     kind = find(a.species)
     season = float(a.season) if a.season.replace(".", "", 1).isdigit() else a.season
     on, trees, azimuths, above = a.on, [], (200, 290, 20, 110), {}
@@ -155,6 +156,10 @@ def cmd_plant(a) -> int:
             "render": {"quality": a.quality or "preview", "resolution": [960, 960]}}
     if "desert" in kind["environments"]:
         spec["ground"] = {"color": [0.33, 0.24, 0.16]}
+    if lives_in_water(resolve({"species": a.species})):                   # it needs a pond, and is looked at from its bank
+        spec.update(terrain={"preset": "meadow"}, water={"preset": "pond", "at": [0, 0], "radius": 5.0, "depth": 1.5}, grass={"preset": "park", "flower_density": 4.0, "natural_leaf_light": True})
+        spec["plants"][0]["in"] = "water.0"
+        spec["cameras"] = [{**camera, "elevation": 12 if kind["form"] == "reeds" else 28} for camera in spec["cameras"]]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(spec, f)
     a.spec, a.no_render, a.full, a.verbose = f.name, False, False, False
