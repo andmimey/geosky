@@ -288,3 +288,20 @@ def test_sheen_changes_no_twig_and_is_off_by_itself():
     assert foliage._model_key(plain, 1, "summer") == foliage._model_key(sheen, 1, "summer")
     assert foliage._light_name(plain) == "_natural" and foliage._light_name(sheen) == "_natural_sheen0.5"
     assert foliage._light_name(make(grazing_sheen=0.5)) == ""
+
+
+def test_rusty_heads_redden_the_stalks_and_zero_changes_nothing():
+    from geosky.ground import grass
+    plain = grass_geometry.stalk_clump(np.random.default_rng(3), "panicle", 0.7, 3, 0.05, 0.5, 0.003).arrays()
+    same = grass_geometry.stalk_clump(np.random.default_rng(3), "panicle", 0.7, 3, 0.05, 0.5, 0.003, rust=0.0).arrays()
+    assert all(np.array_equal(plain[key], same[key]) for key in plain)
+    red = grass_geometry.stalk_clump(np.random.default_rng(3), "panicle", 0.7, 3, 0.05, 0.5, 0.003, rust=1.0).arrays()
+    ratio = lambda mesh: mesh["color"][:, 0].sum() / mesh["color"][:, 1].sum()
+    assert ratio(red) > 1.3 * ratio(plain)
+    far = grass_geometry.far_patch(np.random.default_rng(3), grass_geometry.BladeStyle(0.3, 0.004, dryness=0.5), 0.5, 40, 12, 0.7, 2.0, rust=1.0).arrays()
+    even = grass_geometry.far_patch(np.random.default_rng(3), grass_geometry.BladeStyle(0.3, 0.004, dryness=0.5), 0.5, 40, 12, 0.7, 2.0).arrays()
+    changed = np.any(far["color"] != even["color"], axis=1)          # the blades of the patch stay as they were
+    assert changed.any() and far["color"][changed, 0].sum() > 1.5 * far["color"][changed, 1].sum()
+    straw = grass.field_color(grass.GrassParams(stalks=120, dryness=0.45))
+    rusty = grass.field_color(grass.GrassParams(stalks=120, dryness=0.45, rusty_heads=0.8))
+    assert rusty[0] / rusty[1] > 1.15 * straw[0] / straw[1]

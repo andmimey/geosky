@@ -70,6 +70,7 @@ class GrassParams(ParamSet):
     stalks: float = P(0.0, 0.0, 300.0, "Flowering stems with seed heads per square meter. 30 to 60 gives a June meadow its haze of heads; 100 and more a hay field.", "growth")
     stalk_height: float = P(0.65, 0.05, 2.0, "Height of the seed heads in meters. Keep it 1.4 to 2 times the leaf height.", "growth")
     seed_heads: list = P(["panicle", "spike", "rye", "oat"], doc="Kinds of seed head to mix: panicle (open and airy), spike (dense cylinder), rye (flat ear), oat (nodding, large). One kind looks sown; three or four look wild.", group="growth")
+    rusty_heads: float = P(0.0, 0.0, 1.0, "Share of seed heads that ripen red-brown, with the stem under them, as bents, red fescue and sorrel do. 0 leaves them all straw. 0.6 with stalks over 100 gives a late hayfield its red-brown cast, from the blades at the lens to the horizon.", "color")
     tussocks: float = P(0.0, 0.0, 8.0, "Large old clumps per square meter, 30 to 50 cm across, arching like fountains. 1 to 2 makes rough, ungrazed ground.", "growth")
     herbs: float = P(0.0, 0.0, 40.0, "Broad-leaved plants per square meter (plantain rosettes, clover mats). A few break up the texture of pure grass and make it believable.", "growth")
     thatch: float = P(0.5, 0.0, 1.0, "Dead blades lying at the base. Hides soil and gives depth; lower it for a groomed lawn.", "growth")
@@ -323,7 +324,7 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
     # Seed stalks, tussocks and herbs keep their full models through the middle distance.
     for i, kind in enumerate(p.seed_heads if p.stalks > 0 else []):
         culms = 3
-        models = _models(lambda r: geo.stalk_clump(r, kind, p.stalk_height, culms, 0.05, p.dryness, width * 1.2, tone), count, seed, 10 + i)
+        models = _models(lambda r: geo.stalk_clump(r, kind, p.stalk_height, culms, 0.05, p.dryness, width * 1.2, tone, p.rusty_heads), count, seed, 10 + i)
         layer(f"stalks {kind}", models, NEAR_TO_MIDDLE, p.stalks / culms / len(p.seed_heads), 0.05, (0.8, 1.2), 0.45, 2.6, end=middle,
               rate=slow * STALK_RATE[kind], give=STALK_GIVE[kind])
     if p.tussocks > 0:
@@ -374,7 +375,7 @@ def plan_layers(params: GrassParams, seed: int, viewpoint: Viewpoint | None) -> 
                 widen, n = widen * n / 5000, 5000
             stalks = 0 if level == MIDDLE else round(p.stalks / sown / max(widen * 0.5, 1.0))
             style = replace(blend, height=blend.height * (1.0 + 0.25 * min(p.tussocks, 2.0)) if level == HORIZON else blend.height)
-            models = _models(lambda r: geo.far_patch(r, style, radius, int(max(n, 8)), stalks, p.stalk_height, widen, segments, tone), max(4, count // 2), seed, 80 + level)
+            models = _models(lambda r: geo.far_patch(r, style, radius, int(max(n, 8)), stalks, p.stalk_height, widen, segments, tone, p.rusty_heads), max(4, count // 2), seed, 80 + level)
             layer(name, models, level, sown, radius * 0.75, (0.85, 1.15), start=start, end=end)
 
     crop = field.crop_of(p.crop)
@@ -1034,7 +1035,9 @@ def field_color(params: GrassParams, limit: float = 600.0) -> np.ndarray:
     dead = 0.92 * p.dryness ** 1.3
     green = green * (1.0 - dead) + grass_colors.STRAW * 0.60 * dead
     stalks = 0.6 * (1.0 - math.exp(-p.stalks / 40.0))
-    color = green * (1.0 - stalks) + grass_colors.STRAW * (0.22 + 0.32 * p.dryness) * stalks
+    heads = grass_colors.STRAW * (0.22 + 0.32 * p.dryness)
+    heads = heads * (1.0 - p.rusty_heads) + geo.RUST * 0.62 * p.rusty_heads
+    color = green * (1.0 - stalks) + heads * stalks
     mix = p.flower_mix or DEFAULT_FLOWERS
     total = sum(max(w, 0.0) for w in mix.values())
     for name, weight in mix.items() if total > 0 else ():

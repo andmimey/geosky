@@ -31,6 +31,7 @@ BLADE, PAINT = 0, 1
 STRAW = np.array([0.50, 0.385, 0.205])
 DEAD = np.array([0.17, 0.115, 0.06])
 STEM_GREEN = np.array([0.105, 0.150, 0.045])
+RUST = np.array([0.300, 0.105, 0.062])                  # ripe heads of bents, red fescue and sorrel
 
 
 @dataclass
@@ -545,10 +546,11 @@ STALK_FLEX = {"panicle": 0.85, "spike": 0.72, "rye": 0.78, "oat": 0.98}
 
 
 def stalk_clump(rng, kind: str, height: float, culms: int, radius: float, dryness: float, blade_width: float,
-                tone=lambda c: c) -> MeshData:
+                tone=lambda c: c, rust: float = 0.0) -> MeshData:
     """Flowering stems with leaves on the lower half and a seed head on top.
 
-    ``kind`` is a key of :data:`SEED_HEADS`. ``dryness`` moves stems and heads from green to straw.
+    ``kind`` is a key of :data:`SEED_HEADS`. ``dryness`` moves stems and heads from green to straw. ``rust`` is the share of
+    stems whose head, and the stem under it, is red-brown instead.
     """
     mesh = MeshData()
     build_head, share, lo, hi, fresh, ripe = SEED_HEADS[kind]
@@ -559,11 +561,19 @@ def stalk_clump(rng, kind: str, height: float, culms: int, radius: float, drynes
         stem = tone(STEM_GREEN * rng.uniform(0.85, 1.2)) * (1 - ripeness) + STRAW * rng.uniform(0.75, 1.05) * ripeness
         head = np.array(fresh) * (1 - ripeness) + np.array(ripe) * ripeness
         head = head * rng.uniform(0.8, 1.15)
+        red = None
+        if rust > 0.0 and rng.random() < rust:
+            red = RUST * rng.uniform(0.75, 1.2)
+            head = 0.15 * head + 0.85 * red
         nod = {"oat": 1.1, "panicle": 0.6, "rye": 0.55, "spike": 0.35}[kind]
         path = stem_path(root, rng.uniform(0, 2 * np.pi), abs(rng.normal(0, 0.10)), nod * rng.uniform(0.2, 1.2), h, 11, 2.6)
         width = np.linspace(1.0, 0.42, 11) * 0.00115 * (h / 0.6) ** 0.4
         low = np.linspace(0, 1, 11)[:, None]
-        color = np.concatenate([stem * (0.85 + 0.25 * low), np.full((11, 1), 0.15)], axis=1)
+        shade = stem * (0.85 + 0.25 * low)
+        if red is not None:                                # the stem reddens toward its head
+            up = np.clip((low - 0.3) / 0.7, 0.0, 1.0) * 0.75
+            shade = shade * (1.0 - up) + red * 0.9 * up
+        color = np.concatenate([shade, np.full((11, 1), 0.15)], axis=1)
         axis = mesh.add_axes(path[None], STALK_FLEX[kind] * (h / height) ** 0.8, 1.6)
         add_tubes(mesh, path[None], width[None], color[None], axis=axis)
         # Each culm leaf wraps the stem at a node and stands away from it, alternating sides.
@@ -582,7 +592,7 @@ def stalk_clump(rng, kind: str, height: float, culms: int, radius: float, drynes
 
 
 def far_patch(rng, style: BladeStyle, radius: float, blades: int, stalks: int, stalk_height: float, widen: float,
-              segments: int = 2, tone=lambda c: c) -> MeshData:
+              segments: int = 2, tone=lambda c: c, rust: float = 0.0) -> MeshData:
     """A coarse disc of grass for the distance: few blades, each ``widen`` times too wide.
 
     The caller divides the number of blades by ``widen``, so leaf area and cover stay the same.
@@ -596,11 +606,16 @@ def far_patch(rng, style: BladeStyle, radius: float, blades: int, stalks: int, s
         a, lean = rng.uniform(0, 2 * np.pi, stalks), np.abs(rng.normal(0, 0.12, stalks))
         d = np.stack([np.sin(lean) * np.cos(a), np.sin(lean) * np.sin(a), np.cos(lean)], axis=1)
         ripe = np.clip(0.35 + 0.8 * style.dryness + rng.normal(0, 0.15, stalks), 0, 1)[:, None]
-        color = np.concatenate([tone(STEM_GREEN) * (1 - ripe) + STRAW * ripe, np.full((stalks, 1), 0.3)], axis=1)
+        stem = tone(STEM_GREEN) * (1 - ripe) + STRAW * ripe
+        head = np.array([0.31, 0.27, 0.155]) * (1 - ripe) + np.array([0.63, 0.50, 0.30]) * ripe
+        if rust > 0.0:                                     # one plain stem each: it takes the color of its upper half
+            red = (rng.random(stalks) < rust)[:, None]
+            tint = RUST * rng.uniform(0.75, 1.2, (stalks, 1))
+            stem, head = np.where(red, 0.55 * stem + 0.45 * tint, stem), np.where(red, 0.15 * head + 0.85 * tint, head)
+        color = np.concatenate([stem, np.full((stalks, 1), 0.3)], axis=1)
         thick = 0.0010 * max(widen * 0.5, 1.0)
         neck = root + d * (h * 0.84)[:, None]
         axis = mesh.add_axes(np.stack([root, root + d * h[:, None]], axis=1), 0.8, 1.6)
         add_tubes(mesh, np.stack([root, neck], axis=1), thick, color[:, None, :], axis=axis)
-        head = np.array([0.31, 0.27, 0.155]) * (1 - ripe) + np.array([0.63, 0.50, 0.30]) * ripe
         add_spindles(mesh, neck, d, h * 0.17, thick * 6, np.concatenate([head, np.full((stalks, 1), 0.8)], axis=1), axis=axis)
     return mesh

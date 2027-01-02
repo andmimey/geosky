@@ -168,6 +168,7 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   leaves that have turned glow; `turn_together: true` colors whole boughs at a time, and `fall_limit` 0.4 keeps the leaves on.
   A field is not one carpet: `field_patches` (0.35 by itself) lays stretches some `field_patch_size` meters across
   that are greener, taller and thicker, or yellower, shorter and thinner. 0.6 to 0.8 for rough pasture or a dry year.
+  A field's color in late summer is that of its seed heads: `stalks` over 100 with `rusty_heads` 0.6 is red-brown, with 0 straw.
   `plants` sows several kinds, each in its own way; `stand` sets single plants at a place in the picture; `crop` grows a
   cereal in rows. `lush` is the preset for fresh spring growth (`meadow` is a hay meadow in seed, half of it straw). See "Fields".
 - `snow`, `frost`: snow with a depth, and hoar frost on a clear morning. See "Snow and frost".
