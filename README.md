@@ -97,7 +97,7 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Part | Presets | Where |
 | --- | --- | --- |
 | Trees | 32 species, from English oak to umbrella thorn | `geosky/trees/` |
-| Bark | 21 kinds | `geosky/trees/bark*.py` |
+| Bark | 22 kinds | `geosky/trees/bark*.py` |
 | Leaves, needles, flowers | 25 kinds, in four seasons | `geosky/trees/foliage.py`, `leaf_*.py` |
 | Clouds | fair weather to thunderhead, fields, layers, cirrus, silky sheets to fly through, the weather around a small world | `geosky/sky/` |
 | Cacti and succulents | saguaro, organ pipe, prickly pear, golden barrel, century plant, aloe | `geosky/plants/` |
@@ -108,7 +108,8 @@ These are the times to work the shapes out. Rendering takes as long as before.
 | Snow and frost | fresh, dusting, deep, windblown, thaw, by the season and a snow line; hoar frost that the morning sun melts | `geosky/ground/snow*.py`, `frost*.py` |
 | Paving | setts in rows and arcs, flagstones, slabs, asphalt, a street with curbs and gutters, a square; moss, weeds and puddles where they belong | `geosky/ground/paving*.py` |
 | Walls | brick in real bonds, ashlar, coursed stone, rubble, dry stone, board-marked concrete; climbers grow on them | `geosky/ground/walls*.py` |
-| Forest floor | leaf litter of the trees that stand there, by the season; needles, moss, roots, twigs and bare earth | `geosky/ground/forest_floor.py` |
+| Woods | redwood, spruce, pine, beech, mixed: tall and suppressed trees, glades and lanes for the sun, small trees below | `geosky/trees/wood*.py` |
+| Forest floor | leaf litter of the trees that stand there, by the season; needles, moss, roots, twigs and bare earth; fallen trunks, shed branchlets, drifts of ferns | `geosky/ground/forest_floor.py`, `fallen.py` |
 | Floating island | turf on soil on a keel of rock, for a subject that stands on a page | `geosky/ground/island*.py` |
 | Rocks | boulder, granite, sandstone, slate, pebble, outcrop | `geosky/ground/rock*.py` |
 | Moss | cushions, leafy tufts and branching shoots that stand on a rock | `geosky/ground/greenery.py` |

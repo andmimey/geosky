@@ -18,6 +18,8 @@ Every key is optional. A minimal spec is ``{"trees": [{"species": "english_oak"}
          "area": {"center": [14, 6], "radius": 8}, "spacing": 3.5, "age_range": [12, 25]},
         {"species": "beech", "lineup": {"ages": [5, 15, 30, 60], "spacing": 12}, "position": [40, 0]}
       ],
+      "wood": {"preset": "redwood", "sun_lanes": 5},     # a whole wood instead of single trees: tall and suppressed ones, glades, lanes
+                                           # toward the sun, small trees below and a floor (geosky/trees/wood.py)
       "plants": [{"species": "saguaro", "age": 130, "position": [-9, 4]},    # neither trees nor grass; written like trees
                  {"species": "ivy", "on": "trees.0", "age": 20}],            # a climber, and what it grows on
       "grass": {"preset": "meadow"},
@@ -73,7 +75,7 @@ SEASON_TIMES = {"spring": 0.34, "summer": 0.54, "autumn": 0.82, "winter": 0.04}
 # The look every picture is developed with unless the spec says another, or false for the renderer's own picture.
 DEFAULT_LOOK = "natural"
 
-PARTS = ("sky", "terrain", "island", "trees", "plants", "grass", "floor", "snow", "frost", "paving", "walls", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
+PARTS = ("sky", "terrain", "island", "trees", "wood", "plants", "grass", "floor", "snow", "frost", "paving", "walls", "litter", "rocks", "people", "clouds", "obstacles", "neighbors", "wind", "water", "cameras",
          "render", "look", "air", "scale_rod", "name", "seed", "season", "ground", "export", "sequence", "environment", "keep_trees")
 
 
@@ -259,6 +261,12 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
         from .sky import air as air_part
         air_part.resolve(out["air"])                  # a wrong name stops here
     out["floor"] = part(spec.get("floor"))
+    out["wood"] = part(spec.get("wood"))
+    if out["wood"] is not None:
+        from .trees import wood
+        under = wood.resolve(out["wood"])             # a wrong name stops here
+        if "floor" not in spec and under.floor:
+            out["floor"] = {"preset": under.floor}
     out["snow"] = part(spec.get("snow"))
     out["frost"] = part(spec.get("frost"))
     out["paving"] = [part(e) for e in as_list(spec.get("paving"))]
@@ -282,6 +290,11 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     cameras = [dict(c) for c in as_list(spec.get("cameras"))] or [{"name": "main"}]
     for i, cam in enumerate(cameras):
         cam.setdefault("name", "main" if i == 0 else f"view{i + 1}")
+        if out["wood"] is not None and not out["trees"] and not {"location", "look_at", "along"} & set(cam):
+            # nothing in a wood asks to be framed: stand in it and look between the trunks, a little off the light
+            a = math.radians(float(cam["azimuth"]) + 180.0 if "azimuth" in cam else float(out["sky"].get("sun_azimuth", 135.0)) - 12.0)
+            cam.update(location=[0.0, 0.0], look_at=[round(30.0 * math.sin(a), 2), round(30.0 * math.cos(a), 2), 7.0])
+            cam.setdefault("lens", 28.0)
     out["cameras"] = cameras
     render = dict(spec.get("render") or {})
     render.setdefault("quality", "preview")

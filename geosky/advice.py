@@ -55,6 +55,32 @@ def _trees(spec: dict) -> list[str]:
     return out
 
 
+def _wood(spec: dict) -> list[str]:
+    """A wood with the sky under its crowns, and one in mist that no sun gets into."""
+    wood, out = spec.get("wood"), []
+    if not isinstance(wood, dict):
+        return out
+    from .trees.wood import resolve
+    here = resolve(wood)
+    sky, land = spec.get("sky") or {}, spec.get("terrain") or {}
+    height, bearing = float(sky.get("sun_elevation", 38.0)), float(sky.get("sun_azimuth", 135.0))
+    flat = not land or land.get("preset") == "flat" and not any(float(land.get(k) or 0.0) > 0.0 for k in ("rim", "horizon_relief"))
+    for camera in spec.get("cameras") or []:
+        at, look = _stands_at(camera), camera.get("look_at")
+        if at is None or not isinstance(look, (list, tuple)) or "location" not in camera:
+            continue
+        away = math.hypot(look[0] - camera["location"][0], look[1] - camera["location"][1])
+        if len(look) > 2 and look[2] > away:
+            continue                                     # it looks up
+        if flat and here.reach < 60.0 * here.spacing:
+            out.append(f"wood: camera {camera.get('name', '?')!r} looks along level ground: the sky shows as a bright slit under the far crowns; let the land rise behind "
+                       "(terrain.rim 50) or the wood go on for 60 times its spacing (wood.reach)")
+        if spec.get("air") is not None and 0.0 < height < 50.0 and _apart(at, bearing) > AHEAD and not here.sun_lanes and not here.glades:
+            out.append(f"wood: camera {camera.get('name', '?')!r} looks toward the sun through mist, but nothing lets the sun in under a closed roof: sun_lanes 5 opens lanes "
+                       "toward it; see with `geosky light` what gets through")
+    return out
+
+
 def _light(spec: dict) -> list[str]:
     out = []
     sky = spec.get("sky") or {}
@@ -78,6 +104,8 @@ def _light(spec: dict) -> list[str]:
 
 def _sky(spec: dict) -> list[str]:
     sky = spec.get("sky") or {}
+    if spec.get("wood") is not None:
+        return []                                        # a roof of crowns hides it
     if not spec.get("clouds") and not float(sky.get("high_clouds", 0.0) or 0.0) and not sky.get("overcast") and not sky.get("dusk"):
         return ["sky: empty: a bare sky is rare in a good photograph; put clouds in the distance, low in the frame "
                 "({\"preset\": \"cumulus_field\"} some kilometers off), or high_clouds 0.2"]
@@ -110,4 +138,4 @@ def _picture(spec: dict) -> list[str]:
 
 def advise(spec: dict) -> list[str]:
     """Plain lines about what this spec is likely to give away, most telling first. Takes a normalized spec."""
-    return _trees(spec) + _light(spec) + _sky(spec) + _cameras(spec) + _picture(spec)
+    return _trees(spec) + _wood(spec) + _light(spec) + _sky(spec) + _cameras(spec) + _picture(spec)

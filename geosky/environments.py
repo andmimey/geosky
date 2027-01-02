@@ -67,12 +67,14 @@ def fill(spec: dict) -> dict:
     choices = CHOICES[name]
     if name in OWN_LAND and any(part in spec for part in ("terrain", "island", "ground", "grass", *COVERS)):
         choices = {**{k: v for k, v in choices.items() if k not in COVERS}, **OWN_LAND[name]}
-        if spec.get("floor"):
+        if spec.get("floor") or spec.get("wood"):
             choices["grass"] = CHOICES[name].get("grass", choices["grass"])
     for part, choice in choices.items():
         said = spec.get(part)
         if part == "terrain" and part not in spec and any(spec.get(other) not in (None, False) for other in ("island", "ground")):
             continue                                                   # the scene stands on something else
+        if part == "floor" and part not in spec and spec.get("wood"):
+            continue                                                   # a wood brings its own
         if part == "water" and out.get("terrain") != CHOICES[name].get("terrain"):
             continue
         if part not in spec:

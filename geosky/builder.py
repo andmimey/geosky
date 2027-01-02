@@ -18,6 +18,8 @@ from . import advice, render, scene, spec as specs
 # Share of dead blades a season adds: (long grass, mown grass). Mown grass is watered and cut,
 # so it never browns as far as a meadow does.
 SEASON_DRYNESS = {"autumn": (0.45, 0.2), "winter": (0.75, 0.3)}
+#: a trunk of a wood this near to a camera has roots, moss and litter of its own at its foot, in meters
+WOOD_FEET = 45.0
 
 
 def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend: bool = True, quality: str | None = None,
@@ -303,6 +305,29 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             if ob.get("visible", True):
                 _show_obstacle(ob["shape"])
 
+    # ---- a whole wood
+    names = [t.get("species", "generic") for t in spec["trees"]]
+    if spec["wood"] is not None:
+        from .trees import wood as woods, wood_build
+        eyes = [c["location"][:2] for c in spec["cameras"] if "location" in c]
+        if not eyes:
+            report["notes"].append("wood: no camera says where it stands (\"location\"), so none has free ground around it or trees drawn in full")
+        with timed("wood"):
+            planned = woods.plan(spec["wood"], seed + 41, eyes, float(spec["sky"].get("sun_azimuth", 135.0)), _dry(sampler, on_ground))
+            res = wood_build.build(planned, spec["season"], height_at, spec["keep_trees"], seed, scene.collection("wood"))
+        report["parts"]["wood"] = res["report"]
+        report["notes"] += [f"wood: {n}" for n in res["report"].pop("notes")]
+        subjects.extend(res["objects"] if not subjects else [])
+        for foot, name in zip(res["feet"], res["species"]):
+            # what lies and grows at the foot of a trunk is seen where a camera is near
+            if min((math.hypot(foot[0] - x, foot[1] - y) for x, y in eyes), default=0.0) < WOOD_FEET:
+                exclusions.append(foot)
+                names.append(name)
+        if spec["floor"] is not None:
+            middle = planned.params.center or (eyes[0] if eyes else (0.0, 0.0))
+            spec = {**spec, "floor": {"center": [float(v) for v in middle[:2]], "radius": planned.params.reach, **spec["floor"]}}
+    standing_trees = len(exclusions)
+
     # ---- rocks
     if spec["rocks"]:
         from .ground import rocks
@@ -327,7 +352,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         from .ground import floor_build, paving, paving_build
         from .ground.snow_build import _points
         bearing = (float(spec["wind"].get("azimuth", 270.0)) + 180.0) % 360.0 if spec["wind"] is not None else 90.0
-        wooded = floor_build.plan(spec["floor"], exclusions, [t.get("species", "generic") for t in spec["trees"]], [_points(o) for o in loose], sampler, seed + 29, bearing, laid)
+        wooded = floor_build.plan(spec["floor"], exclusions, names, [_points(o) for o in loose], sampler, seed + 29, bearing, laid)
         sampler = paving.Laid(sampler or paving.Plane(), [wooded])
         height_at = sampler.height_at
         if ground_obj is not None:
@@ -419,7 +444,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     # ---- snow, before the grass that it buries
     if spec["snow"] is not None:
         with timed("snow"):
-            report["parts"]["snow"] = _snow(spec, seed, sampler, floor_obj or ground_obj, loose, exclusions[:len(grown)], cameras, bool(bodies), quality, standing_walls,
+            report["parts"]["snow"] = _snow(spec, seed, sampler, floor_obj or ground_obj, loose, exclusions[:standing_trees], cameras, bool(bodies), quality, standing_walls,
                                             land.wind_direction if spec["terrain"] is not None else 90.0)
 
     # ---- frost: where the sun has not been, worked out before the grass is in the way of its rays
@@ -430,7 +455,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("frost"):
             sun = report["parts"]["sky"]
             frosted = frost_build.look_up(spec["frost"], eye_of(cameras[0][0], _picture_size(spec, quality)), height_at or (lambda x, y: np.zeros(np.shape(x))),
-                                          float(sun["sun_elevation"]), float(sun["sun_azimuth"]), exclusions[:len(grown)])
+                                          float(sun["sun_elevation"]), float(sun["sun_azimuth"]), exclusions[:standing_trees])
 
     # ---- grass
     grass_top = 0.0
@@ -718,6 +743,14 @@ def _drops(spec: dict, wood: list, stones: list, sampler, river, cameras: list, 
         except ValueError as exc:
             notes.append(f"water.drop: {exc}")
     return out
+
+
+def _dry(sampler, on_ground):
+    """Says where a tree can stand: on the land and not in water. None if that is everywhere."""
+    wet = getattr(sampler, "under_water", None)
+    if on_ground is None and wet is None:
+        return None
+    return lambda x, y: ((np.ones(np.shape(x), bool) if on_ground is None else np.asarray(on_ground(x, y), bool)) & (True if wet is None else ~np.asarray(wet(x, y), bool)))
 
 
 def _out_of_water(trees: list, sampler, notes: list) -> list:

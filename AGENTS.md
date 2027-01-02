@@ -24,7 +24,7 @@ nearly always in this order. Go down it before you touch anything else; the firs
 | # | What gives it away | What to do |
 | --- | --- | --- |
 | 1 | Plants with no history: every tree of one age, whole, healthy and evenly rounded | Mix ages (`age_range` from saplings to old), mix two or three species, give the main tree a real age (an oak of 170 is an individual, one of 45 is a lollipop) and its own `seed`. See "Old trees". |
-| 2 | Plants spread evenly | Stand them in groups with gaps: several small scatters, not one large one; a hedge or a wood's edge as a line; the single tree apart from it. |
+| 2 | Plants spread evenly | Stand them in groups with gaps: several small scatters, not one large one; a hedge or a wood's edge as a line; the single tree apart from it. Inside a wood use `wood`, which sorts its trees into tall and suppressed ones. See "A wood". |
 | 3 | Ground that is one thing to the horizon | `field_patches` on the grass, flowers in drifts (`flower_patchiness`), `bare` spots, `litter` under trees, `rocks`, a path or a bank. Where two things meet (field and wood, water and shore) the edge is ragged and has its own plants. |
 | 4 | No air | `"air": "haze"` as soon as the view is deeper than a kilometer or looks toward the light. See "Air". |
 | 5 | An empty or even sky | Clouds in the distance, low in the frame (a `cumulus_field` 5 to 10 km off), `high_clouds` 0.2 behind them. A bare blue sky is rare in a good photograph. |
@@ -66,6 +66,7 @@ covering it with the look.
     geosky plant ivy --age 20 [--on wall]      a climber on a tree, on a wall or on the ground
     geosky build scene.json [--quality draft]  a whole scene
     geosky film english_oak norway_spruce      trees growing through their seasons, as numbered pictures
+    geosky light scene.json light.png          where the sun gets in between the trees, without Blender
     geosky environments                        forest, desert, tundra, city ...: what each has, by part
     geosky presets [part]                      species, bark, foliage, clouds, terrain, grass, rocks, water, plants
     geosky presets grass --environment desert  only the presets that belong to an environment
@@ -116,6 +117,11 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   of shaded relief: use it when the camera stands within a few meters of the bark, and expect
   the render to take several times longer. For a camera that moves, add `trunk_relief_edge`
   (meters, for example 0.002) so the trunk is divided the same way in every picture.
+  A species is a tree with room around it. `"grown_in": "forest"` makes it one that came up among others: a straight slender
+  trunk without branches on its lower half, a narrow crown on top. `rank` says how it fared there (1 dominant, 0.1 suppressed),
+  `room` how far off its neighbors stood.
+- `wood`: a whole wood as one entry, `"wood": "redwood"` or `{"preset": "beech", "sun_lanes": 5}`: thousands of trees, tall and
+  suppressed ones, glades, small trees below, and a floor. See "A wood".
 - `plants`: a list, written like `trees`, of plants that are neither trees nor grass: cacti, succulents and climbers such as
   ivy, which grow `on` a tree, a rock, a wall or the ground. See "Plants that are neither trees nor grass".
 - `litter`: `true` shows what the trees have shed: leaves in the air and on the ground, and the
@@ -343,6 +349,11 @@ tuning: it draws the wood in seconds.
 | Twigs in pairs or in flat sprays | `phyllotaxis` (opposite, distichous), `lateral_planar` |
 | Regular tiers (pine, fir) | `phyllotaxis: whorled`, `acrotony: 1`, `twig_vigor` |
 | Should change character with age (a spire when young, a flat top when old) | `stages`: a list of `{"from_age": 40, "over": 15, "params": {...}}` |
+| Should have grown up in a wood, whatever its species: bare straight trunk, small high crown | `"grown_in": "forest"` in the tree's entry, with `rank` 0 to 1; `params` still override it |
+| Trunk of a conifer has a kink where the leader changed | `tip_abortion` 0, `leader_upward` 4 |
+| Conifer shows bare rods from below or from within | in `foliage` `sprays` (24 per meter on spruce, fir and redwood), `spray_years` higher carries them in toward the trunk, `spray_length` |
+| Conifer is one flat green | in `foliage` `spray_variation` 0.5 to 0.8 and `dying` 0.03 to 0.08, a few sprays turning brown |
+| Too heavy to repeat by the hundred | `"foliage": {"detail": "far"}`: plain blades in one mesh, for trees 20 m off and more |
 | Drawn up thin among other trees | `shade_avoidance` |
 | Lower branches should lie flat in the shade (beech, fir) | `shade_plagiotropy` |
 | Crowns of neighbors grow into each other, should keep apart with sky between them | `crown_shyness` 0.8, on every tree of the stand (see below) |
@@ -515,12 +526,12 @@ are placed by `x` and `y` on the upper half, and trees stand upright, so keep th
 
 ## Environments
 
-Every preset of the species, plants, grass, terrain, rocks, water, clouds, snow, frost, paving, walls and floor names the environments it belongs to. `geosky environments`
+Every preset of the species, woods, plants, grass, terrain, rocks, water, clouds, snow, frost, paving, walls and floor names the environments it belongs to. `geosky environments`
 lists them all; this is the short form. The terrain and the ground cover are what a spec gets that names the environment.
 
 | `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
 | --- | --- | --- | --- | --- |
-| `forest` | `flat` | floor `leaf_litter` with `woodland` grass | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
+| `forest` | `flat` | floor `leaf_litter` with `woodland` grass; a `wood` brings its own floor | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
 | `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
 | `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
 | `desert` | `stony_desert`; also `desert_range`, `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
@@ -582,12 +593,47 @@ than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
     {"season": 0.82, "trees": [{"species": "beech", "age": 60, "count": 14, "area": {"center": [0, 10], "radius": 16}, "spacing": 5}],
      "terrain": "flat", "floor": {"preset": "beech_wood"}, "grass": "woodland"}
 
-- `leaf_litter`, `beech_wood`, `mossy`, `needles`. The leaves are those of the trees that stand there, each kind round its own trees; `species` names them where
+- `leaf_litter`, `beech_wood`, `mossy`, `needles`, `redwood`. The leaves are those of the trees that stand there, each kind round its own trees; `species` names them where
   there are none. In autumn bright new ones lie on the brown mat of the year before; `fresh` sets their share by hand.
 - `leaves`, `moss`, `bare`, `roots`, `twigs` and `branches` say how much of each; `path` treads a track. `wet` darkens it all.
+- `branchlets` are the brown sprays that conifers shed (60 under redwoods), `ferns` stand in drifts (`fern_drifts` is the share of ground they
+  take), and `logs` are fallen trunks per hectare. Lay one yourself with `"fallen": [{"at": [3, 9], "bearing": 70, "length": 14, "radius": 0.4}]`.
 - Trees in a wood shape each other: one tree more or less moves every limb, so look again at a camera among them after such a change.
 - Leaves are real within `reach` meters of a camera (16), fewer beyond, painted after. Look from 0.3 to 2 m up. Leave `litter` away: it is the same
   leaves on a lawn.
+
+### A wood
+
+    {"wood": {"preset": "redwood", "sun_lanes": 5}, "terrain": {"preset": "flat", "rim": 50}, "air": "mist", "keep_trees": "grown",
+     "sky": {"sun_elevation": 27, "sun_azimuth": 15, "match_sun": true, "sun_disc": true},
+     "cameras": [{"location": [0, 0], "eye_height": 1.5, "look_at": [0, 30, 7], "lens": 28}]}
+
+- `redwood`, `spruce`, `pine`, `beech`, `mixed`. `species` takes shares of your own, `{"beech": 3, "english_oak": 1}`; any species will do. `age`, `spacing`,
+  `crown` (how far crowns reach into each other) and `understory` shape it. The floor of the preset lies under it unless the spec names a `floor`; `"floor": false` leaves it away.
+- The trees have sorted themselves: a few dominate, most hold their place, some hang on thin. `unequal` 0 makes them alike, which reads as a plantation.
+- A few dozen trees are grown (`sources`) and repeated everywhere, turned and sized differently. Growing them takes minutes, so name a folder in `keep_trees`; it is
+  found again for any other layout of the same wood. Trees within `near` meters of a camera are drawn in full, with bark in real relief.
+- Give the camera a `location`. Compose with `trunks`: put the three or four that make the picture where you want them, `[x, y, rank]`, and the wood fills in around them.
+- Glades and cameras take trees out and move none of the others, so a picture changes only where you change it.
+- In a `sequence` that moves the camera, name the `center`, open the wood with `glades` (`sun_lanes` would travel with the camera) and keep the way free with one of them.
+  A tree that comes within `near` changes from its light model to the full one, so choose `near` such that this happens far off or out of the picture.
+
+**Closing the view.** A level view into a wood on flat ground ends in a bright slit of sky under the far crowns. Close it with land that rises behind (`rim` of the terrain: 50 m,
+from 170 to 420 m off, worked behind trees 50 to 65 m tall), or with a wood that goes on for 60 times its spacing, or with the far edge of a wood across a field. Mist alone does not do it: the slit
+is the brightest thing in it.
+
+**Letting the sun in.** Shafts of light need four things: mist (`"air": "mist"`), the sun 20 to 40 degrees high and ahead of the camera, a closed roof, and openings that run
+*toward the sun*. A round hole does nothing under a low sun, since the next crowns shade it. `sun_lanes` opens such lanes by itself, and a glade with `"bearing": "sun"` is one where you want it.
+As a guide, from one wood 45 to 65 m tall with the sun at 27 degrees: lanes 60 to 90 m long that begin 50 m ahead; 10 m wide they gave separate shafts, 13 m and more a plain glow, and
+under 8 m next to nothing came through. A single tree can close a lane, so look before you render:
+
+    geosky light scene.json light.png
+
+It reckons in a minute or so, without Blender, once the trees are grown (and grows them into `keep_trees` if they are not). The upper picture is the camera's view of the air that the sun reaches,
+with the trunks before it. The lower one is the ground from above, white where the sun gets down, with the openings in green and the camera in red. `lit_air` is the share of sun in the air of the
+view. Between 0.03 and 0.2 there were shafts; near 0 it is dark, and above 0.3 it is haze in the sun. `sun_reaches_camera`
+near 1 means that it shines into the lens, and the mist before it washes the picture out: leave a trunk or a crown in front of the sun. It looks 170 m far on level ground:
+blue low between the trunks is what it has not looked at.
 
 ### Desert and tundra ground
 

@@ -3,6 +3,7 @@
     geosky build scene.json                 build, render every camera, save the .blend, write report.json
     geosky build scene.json --quality draft quick look at half size
     geosky develop render.exr --look print  make a PNG from a finished render
+    geosky light scene.json light.png       where the sun gets in between the trees of a spec, in a minute and without Blender
     geosky looks                            list lenses and films
     geosky match picture.png reference.jpg  compare two pictures, or --fit a look from an EXR
     geosky tree english_oak --age 45        one tree by itself, from four sides
@@ -200,6 +201,25 @@ def cmd_advise(a) -> int:
     with open(a.spec) as f:
         lines = advice.advise(specs.normalize(json.load(f), os.path.dirname(os.path.abspath(a.spec))))
     print("\n".join(lines) if lines else "nothing to say: see \"What makes it look real\" in AGENTS.md for what a spec cannot show")
+    return 0
+
+
+def cmd_light(a) -> int:
+    """Where the sun gets in between the trees of a spec."""
+    from . import spec as specs
+    from .develop.finish import save_png
+    from .trees import sunlight
+    with open(a.spec) as f:
+        spec = specs.normalize(json.load(f), os.path.dirname(os.path.abspath(a.spec)))
+    if a.keep_trees:
+        spec["keep_trees"] = os.path.abspath(a.keep_trees)
+    try:
+        picture, facts = sunlight.look(spec)
+    except ValueError as err:
+        print(f"geosky: {err}", file=sys.stderr)
+        return 2
+    save_png(a.out, picture)
+    print(json.dumps({"picture": os.path.abspath(a.out), **facts}, indent=1))
     return 0
 
 
@@ -403,6 +423,11 @@ def main(argv=None) -> int:
     adv = sub.add_parser("advise", help="what a spec is likely to give away as a picture, before anything is built")
     adv.add_argument("spec")
     adv.set_defaults(fn=cmd_advise)
+    light = sub.add_parser("light", help="where the sun gets in between the trees of a spec, without Blender")
+    light.add_argument("spec")
+    light.add_argument("out", nargs="?", default="light.png", help="the picture: the first camera's view of lit air above, the ground from above below it")
+    light.add_argument("--keep-trees", metavar="FOLDER", help="keep the grown trees in this folder: a build that names it then finds them there")
+    light.set_defaults(fn=cmd_light)
     sub.add_parser("looks", help="list the looks for developing a render").set_defaults(fn=cmd_develop)
     dev = sub.add_parser("develop", help="develop a scene-linear EXR into a PNG")
     dev.add_argument("exr")
