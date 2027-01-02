@@ -172,3 +172,14 @@ def test_a_coast_redwood_keeps_one_straight_leader(seed):
     way = np.diff(np.column_stack([np.interp(z, bole[:, 2], bole[:, n]) for n in (0, 1)] + [z]), axis=0)
     way /= np.linalg.norm(way, axis=1, keepdims=True)
     assert np.degrees(np.arccos(np.clip((way[1:] * way[:-1]).sum(1), -1.0, 1.0))).max() < 8.0
+
+
+def test_gaps_are_open_ground_and_move_no_tree():
+    closed, gappy = (wood.plan({"preset": "beech", "gaps": g, "reach": 200.0, "sources": 2}, 3) for g in (0.0, 0.2))
+    (x, y), (u, v) = ((w.places.x[~w.places.under], w.places.y[~w.places.under]) for w in (closed, gappy))
+    assert set(zip(u, v)) < set(zip(x, y))
+    assert 0.72 < len(u) / len(x) < 0.9
+    q = np.random.default_rng(1).uniform(-300.0, 300.0, (2, 100000))
+    assert wood.fallen(*q, gappy.params, 3).mean() == pytest.approx(0.2, abs=0.04)
+    small = np.array([w.places.under.sum() for w in (closed, gappy)])
+    assert small[1] > 1.2 * small[0], "small trees come up where there is light"

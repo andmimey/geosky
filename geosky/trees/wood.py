@@ -50,6 +50,7 @@ class WoodParams(ParamSet):
     relief: float = P(7.0, 0.0, 30.0, "Height in meters up to which the bark of those near trees stands out in real relief. 0 for painted bark.", "place")
     # ------------------------------------------------------------------ light
     glades: list = P([], doc="Openings where trees came down: round ones, {\"at\": [x, y], \"radius\": 9}, or lanes, {\"at\": [x, y], \"length\": 70, \"width\": 11, \"bearing\": 20}, which begin at ``at``. A bearing of \"sun\" runs toward the sun. A round hole lets no sun to the ground when the sun is low, as the next crowns shade it; a lane does.", group="light")
+    gaps: float = P(0.1, 0.0, 0.3, "Share of the ground that lies open because a tree or two came down there. They let daylight in from above, so that the floor and the trunks show, and small trees come up in them. 0.1 is an ordinary wood, 0.25 an old one full of light. 0 is a closed roof, and under dark conifers that is night.", "light")
     sun_lanes: int = P(0, 0, 9, "Lanes toward the sun that open by themselves ahead of the first camera, some 50 m off and 60 to 90 m long, one beside the other. They are what makes shafts of light in mist, with the sun 20 to 40 degrees high and the camera looking toward it. 5 fill a wide view. Look with ``geosky light`` where the sun gets in.", "light")
     sun_lane_width: float = P(10.5, 1.0, 60.0, "Width of those lanes in meters. In a wood 45 m tall 10 gives separate shafts and 13 a broad glow; the taller and denser the wood, the wider.", "light")
     # ------------------------------------------------------------------ under it
@@ -63,7 +64,7 @@ PRESETS: dict[str, dict] = {
     "redwood": {
         "description": "Tall coast redwoods with straight furrowed trunks, no branches on the lower half, young redwoods and slender maples below.",
         "environments": ["forest", "coast"],
-        "species": {"coast_redwood": 1}, "age": 125, "age_spread": 0.3, "spacing": 6.3, "understory": 0.6, "understory_species": {"coast_redwood": 2, "japanese_maple": 1}, "floor": "redwood",
+        "species": {"coast_redwood": 1}, "age": 125, "age_spread": 0.3, "spacing": 6.6, "crown": 0.85, "gaps": 0.15, "understory": 0.6, "understory_species": {"coast_redwood": 2, "japanese_maple": 1}, "floor": "redwood",
     },
     "spruce": {
         "description": "A dense, dark wood of Norway spruce with some fir: thin trunks close together, moss below.",
@@ -84,7 +85,7 @@ PRESETS: dict[str, dict] = {
     "mixed": {
         "description": "An old broad-leaved wood of oak, beech and hornbeam of all ages, with a good deal growing below.",
         "environments": ["forest"],
-        "species": {"english_oak": 3, "beech": 3, "hornbeam": 2, "silver_birch": 1}, "age": 110, "age_spread": 0.5, "spacing": 7.0, "crown": 1.1, "understory": 1.5,
+        "species": {"english_oak": 3, "beech": 3, "hornbeam": 2, "silver_birch": 1}, "age": 110, "age_spread": 0.5, "spacing": 7.0, "crown": 1.1, "gaps": 0.13, "understory": 1.5,
         "understory_species": {"beech": 2, "hornbeam": 2, "rowan": 1}, "floor": "leaf_litter",
     },
 }
@@ -185,6 +186,21 @@ def openings(p: WoodParams, eye=(0.0, 0.0), sun_azimuth: float = 180.0) -> list[
     return out
 
 
+def fallen(x, y, p: WoodParams, seed: int) -> np.ndarray:
+    """True in the gaps of the wood: round ones with the room of one to four trees, each in its own place on a lattice."""
+    if p.gaps <= 0.0:
+        return np.zeros(len(x), bool)
+    cell = 4.2 * p.spacing
+    i, j, out = np.floor(x / cell).astype(np.int64), np.floor(y / cell).astype(np.int64), np.zeros(len(x), bool)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            a, b = i + di, j + dj
+            wide = p.spacing * (0.95 + 1.0 * hash2(a, b, seed, 90) ** 2)
+            there = hash2(a, b, seed, 91) < p.gaps * cell ** 2 / (math.pi * 1.33 ** 2 * p.spacing ** 2)
+            out |= there & (np.hypot(x - (a + hash2(a, b, seed, 92)) * cell, y - (b + hash2(a, b, seed, 93)) * cell) < wide)
+    return out
+
+
 def _cells(center, reach: float, cell: float, seed: int, salt: int):
     """One place in every cell of a lattice within ``reach``, in an order that belongs to the cells: their numbers i, j and x, y."""
     lo, hi = (np.floor((np.asarray(center, float) + sign * reach) / cell).astype(np.int64) for sign in (-1, 1))
@@ -277,7 +293,7 @@ def plan(spec, seed: int = 1, eyes=((0.0, 0.0),), sun_azimuth: float = 180.0, in
         at = np.searchsorted(ranks[own], rank[mine]) + np.round(2.6 * (draw(71)[mine] - 0.5)).astype(np.int64)
         model[mine] = own[np.clip(at, 0, len(own) - 1)]
     tall = _places(x, y, model, rank, draw, 0.0, (0.88, 1.12))
-    keep = _free(x, y, eyes, p.clear, holes)
+    keep = _free(x, y, eyes, p.clear, holes) & ~fallen(x, y, p, seed)
     if inside is not None and len(x):
         keep &= np.asarray(inside(x, y), bool)
     tall = _part(tall, keep | given)
@@ -314,7 +330,7 @@ def _understory(p: WoodParams, center, seed: int, whose, ranks, tall: Places, ey
     i, j, x, y = _cells(center, min(p.reach, 30.0 * p.spacing), 2.4, seed, 80)
     draw = lambda n: hash2(i, j, seed, 20 + n)  # noqa: E731
     lumps = fbm2(x / 9.0, y / 9.0, seed + 83, 3)
-    wanted = 0.01 * p.understory * 2.4 ** 2 * np.clip(1.0 + 3.0 * lumps, 0.15, 3.0)
+    wanted = 0.01 * p.understory * 2.4 ** 2 * np.clip(1.0 + 3.0 * lumps, 0.15, 3.0) * np.where(fallen(x, y, p, seed), 4.0, 1.0)      # they come up where there is light
     own = np.nonzero(ranks < 0.0)[0]
     names, share = _shares(p.understory_species or p.species)
     kind = np.minimum(np.searchsorted(np.cumsum(share), draw(70)), len(names) - 1)

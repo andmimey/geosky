@@ -654,6 +654,8 @@ than a meter set `"smooth": 3` on `grass`, so that blades bend without corners.
 - `redwood`, `spruce`, `pine`, `beech`, `mixed`. `species` takes shares of your own, `{"beech": 3, "english_oak": 1}`; any species will do. `age`, `spacing`,
   `crown` (how far crowns reach into each other) and `understory` shape it. The floor of the preset lies under it unless the spec names a `floor`; `"floor": false` leaves it away.
 - The trees have sorted themselves: a few dominate, most hold their place, some hang on thin. `unequal` 0 makes them alike, which reads as a plantation.
+- `gaps` is the share of ground where a tree or two came down. Daylight comes in there from above. Under dark conifers a closed roof is night, in the picture as in life: give them 0.15 or more,
+  `crown` 0.85, or a glade beside the camera.
 - A few dozen trees are grown (`sources`) and repeated everywhere, turned and sized differently. Growing them takes minutes, so name a folder in `keep_trees`; it is
   found again for any other layout of the same wood. Trees within `near` meters of a camera are drawn in full, with bark in real relief.
 - Give the camera a `location`. Compose with `trunks`: put the three or four that make the picture where you want them, `[x, y, rank]`, and the wood fills in around them.
@@ -677,6 +679,9 @@ with the trunks before it. The lower one is the ground from above, white where t
 view. Between 0.03 and 0.2 there were shafts; near 0 it is dark, and above 0.3 it is haze in the sun. `sun_reaches_camera`
 near 1 means that it shines into the lens, and the mist before it washes the picture out: leave a trunk or a crown in front of the sun. It looks 170 m far on level ground:
 blue low between the trunks is what it has not looked at.
+
+`leaf_layers` counts the leaves over each square meter of ground: 3 to 6 in a broad-leaved wood, 2 to 3 under pines, 7 to 12 under redwood or spruce. Above 14 a view up is black but for the gap. `open_roof` is the
+share of ground with open sky straight above.
 
 ### Desert and tundra ground
 
