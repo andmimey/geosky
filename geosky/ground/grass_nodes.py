@@ -453,7 +453,7 @@ def _matrix(net: Net, g, flat, zone, clump, heading_to=None):
     wide = net.random(g["Width Min"], g["Width Max"], 17)
     mirror = net.sub(net.mul(net.math("GREATER_THAN", net.random(0.0, 1.0, 18), 0.5), 2.0), 1.0)
     patches = net.mul(g["Height Patches"], net.smooth(clump, NOISE_MEAN - 1.8 * NOISE_SPREAD, NOISE_MEAN + 1.8 * NOISE_SPREAD, -1.0, 1.0))
-    patches = net.add(patches, net.mul(FIELD_GROWS, stretch))
+    patches = net.add(patches, net.mul(FIELD_GROWS, net.mul(g["Field"], net.named("tmp_field"))))
     tall = net.mul(net.mul(net.random(g["Height Min"], g["Height Max"], 19), net.add(1.0, patches)), net.lerp(0.35, 1.0, zone))
     if heading_to is None:
         angle, scale = net.random(0.0, 6.28318, 20), net.join(net.mul(wide, mirror), wide, tall)
