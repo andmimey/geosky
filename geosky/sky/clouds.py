@@ -524,13 +524,16 @@ def horizon_radiance(sun_elevation: float) -> np.ndarray:
 
 def _sky_glow(mat, color_socket) -> None:
     """Feed ``color_socket`` with the scene's own sky four degrees above the horizon in the viewing direction."""
-    from ..ground.terrain_material import sky_settings
+    from ..ground.terrain_material import sky_light, sky_settings
     from ..ground.terrain_nodes import Graph
 
     settings = sky_settings()
     if settings is None:                            # no sky has been set
         return _horizon_glow(mat, color_socket)
     g = Graph(mat, keep=True)
+    if settings["state"] is not None:
+        g.plug(color_socket, g.vector("SCALE", sky_light(g, settings, 0.0), scale=settings["strength"]))
+        return
     sky = g.node("ShaderNodeTexSky", **settings["sky"])
     sky.sun_disc = False
     level = g.vector("NORMALIZE", g.vector("MULTIPLY", g.geometry("Incoming"), (-1.0, -1.0, 0.0)))
@@ -548,13 +551,18 @@ def _horizon_glow(mat, color_socket) -> None:
     import bpy
 
     from .. import scene as scenery
+    from . import states
 
     info = scenery.sky_info()
     world = bpy.context.scene.world
     nodes = world.node_tree.nodes if world and world.node_tree else []
     strength = next((n.inputs["Strength"].default_value for n in nodes if n.type == "BACKGROUND"), scenery.SKY_GAIN)
     nt = mat.node_tree
-    colors = horizon_radiance(float(info["sun_elevation"])) * strength
+    state = states.current()
+    if state is None:
+        colors = horizon_radiance(float(info["sun_elevation"])) * strength
+    else:
+        colors = states.color_toward(state, float(info["sun_azimuth"]) + np.array(HORIZON_AZIMUTHS, float), 4.0) * strength
     peak = float(colors.max())
     new, link = nt.nodes.new, nt.links.new
     geometry = new("ShaderNodeNewGeometry")

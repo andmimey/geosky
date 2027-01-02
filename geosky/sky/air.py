@@ -92,13 +92,18 @@ def tint(visibility: float, fineness: float | None) -> tuple[tuple, float]:
     return tuple(value / max(strength) for value in strength), max(strength)
 
 
+def height(p: AirParams) -> float:
+    """How far over its base this air reaches, in meters."""
+    return p.top if p.top is not None else 3.0 * p.scale_height
+
+
 def slabs(p: AirParams, base: float) -> list[dict]:
     """The haze as slabs by height, each of one density: ``{"low", "high", "density"}`` in meters and per meter.
 
     The slabs hold equal shares of the haze, so they are thin near the ground, where it changes fastest. The density is
     that of green light at the ground: 3 / visibility. The lowest slab starts 30 m under the base so that a hollow is full."""
     ground = 3.0 / (p.visibility * 1000.0)
-    top = p.top if p.top is not None else 3.0 * p.scale_height
+    top = height(p)
     whole = 1.0 - math.exp(-top / p.scale_height)
     edges = [0.0] + [-p.scale_height * math.log(1.0 - (i / p.layers) * whole) for i in range(1, p.layers)] + [top]
     out = []
@@ -107,6 +112,12 @@ def slabs(p: AirParams, base: float) -> list[dict]:
         out.append({"low": base + low, "high": base + high, "density": mean})
     out[0]["low"] = base - 30.0
     return out
+
+
+def let_through(p: AirParams, elevation: float) -> float:
+    """Share of the light of the sky at ``elevation`` degrees that comes through this air to an eye at its base."""
+    depth = sum(slab["density"] * (slab["high"] - max(slab["low"], 0.0)) for slab in slabs(p, 0.0))
+    return math.exp(-depth / math.sin(math.radians(max(elevation, 0.5))))
 
 
 def build(spec, base: float = 0.0, collection=None) -> dict:

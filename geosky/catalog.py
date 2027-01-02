@@ -13,6 +13,8 @@ PARTS = {
     "species": ("geosky.trees.species", None, "SPECIES"),
     "bark": ("geosky.trees.bark", "BarkParams", "PRESETS"),
     "foliage": ("geosky.trees.foliage", "FoliageParams", "PRESETS"),
+    "sky.overcast": ("geosky.sky.states", "OvercastParams", "OVERCAST"),
+    "sky.dusk": ("geosky.sky.states", "DuskParams", "DUSK"),
     "clouds": ("geosky.sky.clouds", "CloudParams", "PRESETS"),
     "terrain": ("geosky.ground.terrain", "TerrainParams", "PRESETS"),
     "grass": ("geosky.ground.grass", "GrassParams", "PRESETS"),

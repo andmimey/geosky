@@ -150,6 +150,12 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     high_clouds, high_shift = sky_spec.pop("high_clouds", 0.0), sky_spec.pop("high_clouds_shift", 0.0)
     sun_disc = bool(sky_spec.pop("sun_disc", False))
     sky = scene.set_sky(**sky_spec)
+    if sky.get("state"):
+        idle = [key for key, asked in (("high_clouds", high_clouds), ("sun_disc", sun_disc)) if asked]
+        if idle:
+            report["notes"].append(f"sky.{' and sky.'.join(idle)}: nothing of that is seen through an {sky['state']} sky" if sky["state"] == "overcast"
+                                   else f"sky.{' and sky.'.join(idle)}: these belong to a clear sky; sky.dusk has cloud of its own")
+        high_clouds, sun_disc = 0.0, False
     if high_clouds:
         from .ground import terrain_air
         terrain_air.high_clouds(float(high_clouds), float(high_shift), seed=seed)
@@ -159,9 +165,12 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             report["notes"].append("sky.sun_disc: this sky has no disc to show")
     if spec["air"] is not None:
         # Real air hazes everything by itself: the haze painted into the land and the clouds would count the distance twice.
+        # A layer that ends a few meters up does not reach the distance, which then keeps the haze that the spec asks for.
         if isinstance(spec["terrain"], dict):
+            from .sky import air
             if spec["terrain"].get("visibility") is not None:
-                report["notes"].append("air and terrain.visibility are both set: the distance is hazed twice; leave terrain.visibility out")
+                if air.height(air.resolve(spec["air"])) > 50.0:
+                    report["notes"].append("air and terrain.visibility are both set: the distance is hazed twice; leave terrain.visibility out")
             else:
                 spec = {**spec, "terrain": {**spec["terrain"], "visibility": None}}
         spec = {**spec, "clouds": [{"visibility": 0.0, **c} if isinstance(c, dict) else c for c in spec["clouds"]]}
@@ -409,6 +418,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("air"):
             report["parts"]["air"] = air.build(spec["air"], base=float(height_at(0.0, 0.0)) if height_at else 0.0,
                                                collection=scene.collection("air"))
+        left = air.let_through(air.resolve(spec["air"]), 4.0)
+        if sky.get("state") == "dusk" and left < 0.5:
+            report["notes"].append(f"air: only {100 * left:.0f} percent of the band of light low in the dusk sky comes through it. That sky already has its air: use terrain.visibility, or a layer that lies low, such as ground_mist")
         report["notes"] += [f"air: {n}" for n in report["parts"]["air"].pop("notes")]
 
     # ---- haze: what stands on hazy land fades into the distance with it

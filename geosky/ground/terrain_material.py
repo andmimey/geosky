@@ -521,8 +521,11 @@ def _bedrock(g: Graph, pos, broad, patch, hollow, flow, stone=None):
 
 
 def sky_settings() -> dict | None:
-    """Settings of the sky texture in the current world, for the haze color."""
+    """Settings of the sky in the current world, for the haze color: those of the model of clear air and, where the sky is in
+    a state of its own, that state (see :mod:`geosky.sky.states`)."""
     import bpy
+
+    from ..sky import states
 
     world = bpy.context.scene.world
     if world is None or world.node_tree is None:
@@ -533,7 +536,25 @@ def sky_settings() -> dict | None:
         return None
     names = ("sky_type", "sun_elevation", "sun_rotation", "altitude", "air_density", "aerosol_density",
              "ozone_density")
-    return {"sky": {k: getattr(sky, k) for k in names}, "strength": background.inputs["Strength"].default_value}
+    return {"sky": {k: getattr(sky, k) for k in names}, "strength": background.inputs["Strength"].default_value, "state": states.current()}
+
+
+def sky_light(g: Graph, sky_info: dict, rise: float, name: str = ""):
+    """Color of the sky behind what is being shaded, just above the horizon: ``rise`` is the height over the length of that line
+    of sight. ``sky_info`` comes from :func:`sky_settings`. Times its ``strength`` it is the light of the sky there."""
+    from ..sky import states
+
+    x, y, _ = g.split(g.vector("SCALE", g.geometry("Incoming"), scale=-1.0))
+    state = sky_info.get("state")
+    if state is not None:
+        level = g.vector("NORMALIZE", g.combine(x, y, 0.0))
+        return states.light(g, g.vector("NORMALIZE", g.vector("ADD", level, (0.0, 0.0, 0.012))), states.plain(state))
+    sky = g.node("ShaderNodeTexSky", **sky_info["sky"])
+    sky.sun_disc = False
+    if name:
+        sky.name = name
+    g.plug(sky.inputs["Vector"], g.vector("NORMALIZE", g.combine(x, y, rise)))
+    return sky.outputs[0]
 
 
 def haze_for(p, river: bool) -> dict | None:
@@ -556,16 +577,10 @@ def add_haze(g: Graph, surface, haze: dict, above=None):
     sees, directly or mirrored in water, so it adds no light to the scene and no noise.
     ``above`` is the height above the river for things that do not have it as an attribute, as the land does.
     """
+    from ..sky import states
+
     sky_info = haze["sky"]
-    back = g.vector("SCALE", g.geometry("Incoming"), scale=-1.0)
-    x, y, _ = g.split(back)
-    sky = g.node("ShaderNodeTexSky")
-    sky.sky_type = sky_info["sky"]["sky_type"]
-    sky.sun_disc = False
-    for key, value in sky_info["sky"].items():
-        setattr(sky, key, value)
-    sky.name = "geosky_haze_sky"
-    g.plug(sky.inputs["Vector"], g.vector("NORMALIZE", g.combine(x, y, 0.045)))
+    sky = sky_light(g, sky_info, 0.045, "geosky_haze_sky")
     distance = g.node("ShaderNodeLightPath").outputs["Ray Length"]
     clear = haze.get("clear_slopes")
     if clear is not None and clear < 1.0:
@@ -573,7 +588,7 @@ def add_haze(g: Graph, surface, haze: dict, above=None):
         distance = g.mul(distance, g.step(distance, 420.0, 2450.0, clear, 1.0))
     per_meter = 3.9 / (haze["visibility"] * 1000.0)
     # Blue light scatters most, so dark hills turn blue before they turn pale.
-    kept = [g.math("EXPONENT", g.mul(distance, -per_meter * k)) for k in (0.72, 0.95, 1.45)]
+    kept = [g.math("EXPONENT", g.mul(distance, -per_meter * k)) for k in states.fades(sky_info.get("state"))]
     if haze.get("mist", 0.0) > 0.0:
         above = g.attribute(ABOVE) if above is None else above
         left = _mist(g, haze["mist"], haze.get("mist_wind"), above)
@@ -587,7 +602,7 @@ def add_haze(g: Graph, surface, haze: dict, above=None):
     mean_lost = g.math("MAXIMUM", g.mul(g.add(*lost), 1.0 / 3.0), 1e-5)
     tint = g.vector("SCALE", g.combine(*lost), scale=g.math("DIVIDE", 1.0, mean_lost))
     glow = g.node("ShaderNodeEmission")
-    g.plug(glow.inputs["Color"], g.vector("MULTIPLY", sky.outputs[0], tint))
+    g.plug(glow.inputs["Color"], g.vector("MULTIPLY", sky, tint))
     glow.inputs["Strength"].default_value = sky_info["strength"]
     glow.name = "geosky_haze_glow"
     path = g.node("ShaderNodeLightPath")
