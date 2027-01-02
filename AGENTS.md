@@ -802,9 +802,15 @@ no grain. So every build keeps the render as light, `main.exr` beside `main.png`
     "look": {"preset": "print", "compensation": -0.3, "film": {"saturation": 0.85, "grain": 0.01}}
 
 - The EXR stays, so trying another look costs a second: `geosky develop out/main.exr --look seventies`.
+- For a visible sun try `"lens": {"glare": 0.015, "spread": 0.15}` for a faint veil, or `glare` 0.025
+  for more. The sun must be bright in the EXR. This spreads its light in a circle and makes no star rays.
+- To turn a cyan sky toward violet try `"film": {"blue_hue": 22.8}`. Start with less if the picture also
+  has blue water. Negative values turn blue toward cyan. The shift acts on light before the film curve.
 - When you work toward a reference picture, do not tune by eye alone. `geosky match out/main.png reference.jpg` says
-  what differs most (tone, color, sharpness, grain, corners), and `geosky match --fit out/main.exr reference.jpg`
-  fits a look to it. What still differs after that is in the scene, not in the look: mend it there.
+  what differs most and estimates which settings may reach a limit, assuming the first picture used `natural`.
+  `geosky match --fit out/main.exr reference.jpg` fits a look and reports the limits it actually reached.
+  It needs smooth areas in both pictures to judge grain. A JPEG can hide fine grain even in a clear sky.
+  Check the mix of colors in the scene if one color covers much more of the picture than in the reference.
 - A look cannot add what the scene lacks. Air, the shape of a tree and the mix of plants come first.
 - A transparent picture is not developed.
 

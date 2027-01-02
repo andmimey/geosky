@@ -100,6 +100,18 @@ def test_color_and_film():
     assert film.monochrome(primaries, "red")[0, 0, 0] > film.monochrome(primaries, "yellow")[0, 0, 0]
 
 
+def test_blue_hue():
+    light = np.array([[[0.1, 0.3, 0.8], [0.2, 0.4, 0.3], [0.6, 0.6, 0.6]]], np.float32)
+    assert film.blue_hue(light, 0) is light
+    shifted = film.blue_hue(light, 22.8)
+    np.testing.assert_allclose(shifted[0, 0], [0.29, 0.26, 0.8])
+    np.testing.assert_array_equal(shifted[:, 1:], light[:, 1:])
+    assert film.blue_hue(light, -10)[0, 0, 0] < light[0, 0, 0]
+    balanced = film.white_balance(light, 15)
+    graded = film.apply(light, {"temperature": 15, "blue_hue": 22.8})
+    np.testing.assert_allclose(graded, film.apply(film.blue_hue(balanced, 22.8), {}))
+
+
 def test_grain():
     a = gray(np.full((128, 2048), finish.encode(0.18)))
     b = film.grain(a, 0.018, size=2.1, seed=29)
