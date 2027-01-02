@@ -211,6 +211,13 @@ def ground_material(p, name: str, water_level: float | None = None, haze: dict |
         rubble = g.mul(g.step(g.add(flow, g.mul(hollow, 0.35)), 0.16, 0.62), calm)
         rock = g.mix(g.mul(rubble, 0.65), rock, covers.scaled(stone or ROCK_LIGHT, 1.55))
         rock_relief = g.mul(rock_relief, 1.0 - 0.45 * calm)
+        # Hard beds crop out as broken ledges, dark with desert varnish, on the faces that are rock and not rubble.
+        beds = g.noise(g.combine(g.mul(east, 0.13), g.mul(north_, 0.13), g.add(height, g.mul(east, 0.11), g.mul(north_, -0.07))), 1.0 / 26.0, 5.0, 0.66)
+        craggy = g.noise(pos, 1.0 / 33.0, 6.0, 0.70)
+        bare = g.mul(g.step(slope, 22.0, 34.0), g.step(g.noise(pos, 1.0 / 260.0, 3.0, 0.55), 0.38, 0.56), g.sub(1.0, g.mul(rubble, 0.8)))
+        ledge = g.mul(g.step(g.add(g.mul(beds, 0.65), g.mul(craggy, 0.35)), 0.49, 0.545), bare)
+        rock = g.mix(g.mul(ledge, 0.75 * calm), rock, g.scale_color(mean, 0.50))
+        rock_relief = g.add(rock_relief, g.mul(ledge, 4.5 * calm), g.mul(craggy, bare, 9.0 * calm))
     if cliffs:
         # By the true height, since the ledges are part of the mesh.
         bedded, steps = _strata(g, g.geometry("Position"), broad, patch, rock, rock_relief)

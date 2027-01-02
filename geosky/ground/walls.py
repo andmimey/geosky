@@ -161,11 +161,12 @@ class Wall:
                 arris, dome, tilt, step, deep = 0.010, 0.007 * p.rough, 0.07 * p.rough, 0.016 * p.rough, 0.10 if loose else 0.008 + 0.014 * p.worn + 0.022 * p.rough
             out, share = masonry.relief(units, joint, deep * (0.6 + 0.8 * np.clip(0.5 + broad, 0.0, 1.0)), arris, spacing, dome, tilt, step, sd)
             edge = units.edge
-            # Stone that has stood in the rain is grayer and darker than where it was broken.
-            old = 0.34 * p.worn if p.stone in ("limestone", "sandstone") else 0.0
-            color[:, :3], color[:, 3] = (1.0 - old) * masonry.colors(p.stone, units, sd) + 0.42 * old * np.array([0.235, 0.225, 0.205]), share
-            if old:
-                color[:, :3] *= (0.74 + 0.30 * units.number(sd, 57))[:, None]
+            color[:, :3], color[:, 3] = masonry.colors(p.stone, units, sd), share
+            if p.stone in ("limestone", "sandstone") and p.worn > 0.0:
+                # Stone that has stood in the rain is grayer and darker than where it was broken, and no two of a rough wall alike.
+                own = 0.5 + (units.number(sd, 57) - 0.5) * (0.35 + 0.65 * min(p.rough, 1.0))
+                old = (min(1.7 * p.worn, 1.0) * (0.04 + 0.86 * own ** 1.7))[:, None]
+                color[:, :3] = ((1.0 - old) * color[:, :3] + old * np.array([0.118, 0.116, 0.108])) * (1.0 - 0.10 * p.worn)
             if p.face != "brick" and p.face != "ashlar":
                 # Broken faces: flat scars that meet in ridges, different on every stone.
                 a, b = s + 7.0 * units.number(sd, 51), h + 7.0 * units.number(sd, 52)

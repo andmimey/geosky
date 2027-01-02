@@ -134,7 +134,7 @@ def masonry_material(name: str, kind: str, mortar: tuple = (0.20, 0.165, 0.115),
         color = g.mix(g.mul(bloom, 0.55), color, (0.66, 0.64, 0.60))
         # Lichen grows outward in crusts from where a spore fell: gray and white over much of an old stone, yellow and black in small colonies.
         amount = g.attribute(LICHEN)
-        for scale, chance, tint, rim, most, shift in ((7.0, 1.0, (0.245, 0.250, 0.205), (0.330, 0.335, 0.290), 0.80, 0.0), (16.0, 0.80, (0.400, 0.400, 0.360), (0.300, 0.305, 0.270), 0.62, 5.1),
+        for scale, chance, tint, rim, most, shift in ((7.0, 1.0, (0.215, 0.225, 0.180), (0.330, 0.335, 0.290), 0.80, 0.0), (16.0, 0.90, (0.440, 0.440, 0.400), (0.300, 0.305, 0.270), 0.66, 5.1),
                                                       (30.0, 0.42, (0.070, 0.066, 0.056), (0.105, 0.100, 0.085), 0.50, 13.7), (21.0, 0.46, (0.330, 0.200, 0.045), (0.400, 0.275, 0.080), 0.55, 9.3)):
             at = g.vector("ADD", pos, (shift, 0.37 * shift, 0.71 * shift))
             bent = g.vector("ADD", at, g.vector("SCALE", g.vector("SUBTRACT", g.noise(at, 2.6 * scale, 4.0, 0.7, color=True), (0.5, 0.5, 0.5)), scale=0.95 / scale))
