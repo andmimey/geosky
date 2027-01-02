@@ -85,8 +85,8 @@ class HairParams(ParamSet):
     brow_dense: float = P(1.0, 0.2, 1.5, "How closely the hairs of the brows stand. 0.5 lets the skin show, as in pale or plucked brows.", "brows")
     brow_inner: float = P(0.65, 0.2, 1.5, "How closely the hairs stand at the inner end of the brows, against the middle. Lower fades out toward the nose and looks calmer.", "brows")
     brow_tail: float = P(0.7, 0.3, 1.5, "Width of the outer end of the brows, against the middle.", "brows")
-    brow_arch: float = P(0.45, 0.0, 1.0, "1 follows the arch of the body model, 0 is straight.", "brows")
-    brow_balance: float = P(0., 0., 1., "Let the inner end settle where a high brow falls toward the temple.", "brows")
+    brow_arch: float = P(0.45, 0.0, 1.0, "Bend of the arch. Higher values lift the middle above the inner end.", "brows")
+    brow_balance: float = P(0., 0., 1., "Settle a high inner end where the brow falls toward the temple. Zero keeps the original fashion grooming.", "brows")
     brow_lower: float = P(-1.0, -5.0, 6.0, "Millimeters the brows sit below the brow line of the body model, below 0 above it. 2 and more is a low, stern brow close to the eye.", "brows")
     brow_length: float = P(8.2, 3.0, 14.0, "Length of the brow hairs in millimeters.", "brows")
     beard: float = P(0.0, 0.0, 25.0, "Length of a beard in millimeters, 0 for none. 2 is a stubble, 8 a short full beard.", "beard")
@@ -958,6 +958,64 @@ def _apart(points, least):
     return keep
 
 
+def _brow_shape(params):
+    """A pair shares its shape. Fuller settings (more common in men) favor flatter arches."""
+    rng = np.random.default_rng([params.seed, 873])
+    full = step(params.brow_dense, .72, 1.32)
+    weights = np.array([.18, .30, .22, .10, .20]) + full * np.array([.14, -.04, -.13, .12, -.09])
+    # Rise to the arch, where it turns, drop to the tail, height at the pupil (mm).
+    straight, soft, high = (1.8, .69, 2., 0.), (5.6, .59, 5.2, 0.), (8., .64, 7., .6)
+    low, rounded = (.8, .68, 1.6, -1.1), (5.8, .48, 6., .1)
+    rise, peak, fall, height = (straight, soft, high, low, rounded)[rng.choice(5, p=weights)]
+    rise += rng.uniform(-.8, .8) + 6 * (params.brow_arch - .45)
+    peak += rng.uniform(-.055, .055)
+    fall += rng.uniform(-.85, .85)
+    gap, tail = rng.uniform(-2., 3.6), rng.uniform(-5., .3)
+    width = rng.uniform(.66, 1.19) + .09 * (full - .5)
+    density = rng.uniform(.60, 1.24)
+    return rise, peak, fall, height, gap, tail, width, density, rng.uniform(-.38, .38)
+
+
+def _natural_brows(rng, skin, params, fit, weight):
+    """Short upright hairs at the nose fan out into two rows meeting along the ridge."""
+    rise, peak, fall, height, gap, tail, width, density, tilt = _brow_shape(params)
+    # The tighter edges leave more bare skin. Keep the lower edge over the pupil at its old height.
+    height -= (3.8 - 2.5 * width) * params.brow_full
+    root, normal, p = skin.scatter(rng, np.minimum(weight, 1), 660)
+    sign = np.where(p[:, 0] > 0, 1, -1)
+    u, off, slope = np.zeros((3, len(p)))
+    for sg, (low, high, ridge) in fit.items():
+        m = sign == sg
+        start, end = low + gap * MM, high + tail * MM
+        t = u[m] = (p[m, 0] * sg - start) / (end - start)
+        # Pivot about the old height over the eye. Keep some of the face's own tilt.
+        lean = np.clip(np.polyval(np.polyder(ridge), .5) / MM, -4, 4) * .5
+        curve = np.where(t < peak, rise / peak**2, fall / (1 - peak)**2)
+        z = height + sg * tilt + lean * (t - .5) + rise * ((.5 - peak) / peak)**2 - curve * (t - peak)**2
+        off[m] = p[m, 2] - np.polyval(ridge, .5) - MM * z
+        slope[m] = MM * (lean - 2 * curve * (t - peak)) / (end - start)
+
+    half = MM * params.brow_full * width * np.interp(u, [0, .13, .46, .72, 1], [2.2, 4.1, 4.2, 3.1, 1.3])
+    k = off / (half * (1 + (params.brow_tail - 1) * step(u, .45, 1.)))
+    dense = step(abs(k), 1.32, .42) * step(u, 0., .14) * step(u, .985, .73)
+    dense *= params.brow_inner + (1 - params.brow_inner) * step(u, 0., .28)
+    count = density * params.brow_dense
+    keep = rng.random(len(p)) < dense * count
+    keep[keep] = _apart(root[keep], .00034 / np.sqrt(count))
+    root, normal, p, sign, u, k, slope = (a[keep] for a in (root, normal, p, sign, u, k, slope))
+    n = len(p)
+    middle = step(u, .01, .27) * step(u, .98, .6)
+    lift = 2.4 * step(u, .23, .02) + .07 - .55 * k
+    way = np.column_stack([sign, np.zeros(n), slope + lift])
+    length = params.brow_length * MM * (.34 + .49 * middle) * rng.uniform(.65, 1.05, n)
+    points = _comb(rng, skin, root, normal, way, length, .40, .68, 8, wobble=.035, spread=.10)
+    radius = .000041 * (.68 + .32 * middle) * rng.uniform(.74, 1.2, n)
+    gray = .65 * params.gray * step(params.gray, .1, .5)
+    pigment = _shades(rng, p, replace(params, gray=gray), .6)
+    pigment = np.where(pigment == .013, pigment, np.clip(1.18 * pigment, .36, .97))
+    return Strands("brows", points, radius, pigment, _width(8, .02, .55), params.red)
+
+
 def _brows(rng, skin, params):
     """Both brows: hairs that stand evenly and lie over each other, upright at the nose, flat toward the temple, with soft edges."""
     person, rest = skin.person, skin.rest
@@ -968,6 +1026,9 @@ def _brows(rng, skin, params):
         low, high, ridge = fit[sign]
         u = (x * sign - low) / (high - low)
         weight += (np.abs(z - np.polyval(ridge, u)) < .016) & (u > -.35) & (u < 1.35) & (rest[:, 1] < rest[region, 1].max() + .01) & ~person["eye_sockets"]
+    if params.brow_balance:
+        return _natural_brows(rng, skin, params, fit, weight)
+    # The fashion portraits keep their original hairs as well as their original heights.
     root, normal, p = skin.scatter(rng, np.minimum(weight, 1), 275 * 1.45)
     sign = np.where(p[:, 0] > 0, 1, -1)
     u, off, slope = np.zeros((3, len(p)))

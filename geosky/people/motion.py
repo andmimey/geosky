@@ -12,6 +12,7 @@ same seed. What someone does on purpose is a list of acts, each a name, a time i
 - ``laugh``: ``strength`` 0.8, ``bursts`` 6, ``again`` 2 (bursts of a second, weaker bout after a breath; 0 for none), ``linger``;
 - ``amused``: a breath through the nose with a closed smile, ``strength`` 0.5;
 - ``look``: ``to`` degrees to the person's left and up from where the eyes rest, ``hold`` seconds, None to stay there;
+- ``question``, ``emphasis``, ``thought``: lift the brows, give a word weight, or knit the brows briefly. Each takes ``strength`` 1;
 - ``blink``: ``depth`` 1.
 
 All else comes by itself from ``MotionParams``: blinks, breath, drift of the head, small jumps of the eyes.
@@ -71,10 +72,11 @@ class MotionParams(ParamSet):
     breath: float = P(1.0, 0.0, 3.0, "Depth of the breath. 2 is seen from across a room.", "body")
     breath_rate: float = P(14.0, 6.0, 40.0, "Breaths a minute.", "body")
     drift: float = P(1.0, 0.0, 3.0, "How far the head moves slowly without a reason. 1 is about a degree; 0 is a statue.", "body")
-    fidget: float = P(1.0, 0.0, 3.0, "Tiny uneven changes around the mouth and brows.", "face")
+    fidget: float = P(1.0, 0.0, 3.0, "Tiny uneven changes around the mouth and lids.", "face")
     uneven: float = P(1.0, 0.0, 3.0, "How much the left and the right half of the face differ in strength and timing. 0 is a mirror.", "face")
     fps: float = P(0.0, 0.0, 240.0, "Pictures a second of the film, so that every full blink has one picture with the eye shut; 0 leaves blinks where they fall.", "eyes")
     seed: int = P(0, 0, None, "Another run of the same settings.")
+    brows: float = P(1.0, 0.0, 3.0, "How lively the brows are. 0 leaves them to the resting face and the pull of the eyes.", "face")
 
 
 @dataclass
@@ -136,7 +138,8 @@ def _between(rng, low, middle, high):
 
 # ---------------------------------------------------------------- the play
 ACTS = {"smile": {"strength": 0.55, "hold": 1.2, "linger": 1.4}, "laugh": {"strength": 0.8, "bursts": 6, "again": 2, "linger": 1.5},
-        "amused": {"strength": 0.5, "linger": 1.2}, "look": {"to": (-10.0, 0.0), "hold": 1.0}, "blink": {"depth": 1.0}}
+        "amused": {"strength": 0.5, "linger": 1.2}, "look": {"to": (-10.0, 0.0), "hold": 1.0}, "blink": {"depth": 1.0},
+        "question": {"strength": 1.}, "emphasis": {"strength": 1.}, "thought": {"strength": 1.}}
 
 
 class Motion:
@@ -164,6 +167,7 @@ class Motion:
         self._looks(rng(2))
         self._blinks(rng(3))
         self.phase = float(rng(4).uniform())
+        self._brows(rng(5))
 
     # ---- what is drawn once
     def _mirth(self, rng):
@@ -195,6 +199,36 @@ class Motion:
                 one["hold"] = max(end - at - one["rise"] - 0.1, 0.1)
                 self.laughs.append(one)
             self.smiles.append(one)
+
+    def _brows(self, rng):
+        """A lift leads a smile. In a laugh the eyes pull in once for the bout, then let go."""
+        self.brows = []
+
+        def gesture(at, rise, hold, fall, lift, knit=0.):
+            side = self.params.uneven * rng.choice([-1, 1])
+            self.brows.append((at, rise, hold, fall, lift, knit, side * rng.uniform(.05, .11), side * rng.uniform(.012, .032)))
+
+        for one in self.smiles:
+            at, s = one["at"], one["strength"]
+            if one["kind"] == "laugh":
+                gesture(at, .16, 0., .29, .54 * s)
+                end = one["first"]
+                gesture(at + .21, .31, max(0., end - at - .95), .56, 0., .24 * s)
+                gesture(end - .21, .38, .03, .76, .37 * s)
+            else:
+                gesture(at, .19, .02, .62, (.74 if one["kind"] == "smile" else .32) * s)
+        for at, _, up in self.targets:
+            if up > 0:
+                gesture(at, .18, .06, .48, .24 * min(up / 12, 1))
+        for name, at, a in self.acts:
+            if name in ("question", "emphasis", "thought"):
+                s = np.clip(a["strength"], 0, 1)
+                if name == "thought":
+                    gesture(at, .34, .23, .51, 0., .26 * s)
+                elif name == "question":
+                    gesture(at, .23, .26, .48, .34 * s)
+                else:
+                    gesture(at, .16, .01, .33, .25 * s)
 
     def _looks(self, rng):
         """Where the eyes and the head are sent: rows of time, left, up, and degrees for the jump."""
@@ -297,9 +331,6 @@ class Motion:
             toward("squint", SMILE["squint"] * s, env(0.13, 1.25, 0.6))          # the eyes join last and leave first
             toward("wide_eyes", SMILE["wide_eyes"] * s, env(0.13, 1.25, 0.6))
             toward("dimple", SMILE["dimple"] * s, env(0.10, 1.2))
-            if not laugh:
-                toward("brow_outer_up_left", 0.10 * s, env(0.0, 0.8, 0.3))
-                toward("brow_outer_up_right", 0.07 * s, env(0.03, 0.8, 0.3))
             if one["kind"] == "smile":
                 pitch, roll = pitch + 1.2 * s * env(0.1, 1.6), roll + 3.0 * s * np.sign(one["tilt"] or 1) * env(0.15, 2.0)
                 continue
@@ -359,7 +390,14 @@ class Motion:
             out["smile_" + side] = out["smile_" + side] + f * calm * (0.030 * both + 0.025 * n["mouth_" + side](t))
         out["jaw_slack"] = out["jaw_slack"] + f * calm * 0.10 * np.maximum(n["mouth"](0.6 * t + 31), 0) * (1 - np.clip(out["jaw_open"] / 0.05, 0, 1))
         out["lip_press"] = out["lip_press"] + f * calm * 0.10 * step(n["mouth"](0.5 * t + 77), 0.45, 0.95)
-        out["brow_inner_up"] = out["brow_inner_up"] + f * 0.035 * n["brow"](t)
+        for at, rise, hold, fall, lift, knit, bias, delay in self.brows:
+            # The inner ends share a pull. The stronger outer end starts first.
+            for side, sign in (("left", 1), ("right", -1)):
+                elapsed = t - at - max(0., -sign * delay)
+                amount = p.brows * ease(elapsed / rise) * (1 - ease((elapsed - rise - hold) / fall))
+                out["brow_inner_up"] += .38 * lift * amount
+                out["brow_lower"] += .5 * knit * amount
+                out["brow_outer_up_" + side] += (lift * (1 + sign * bias) + knit * (.09 + sign * bias)) * amount
         out["squint"] = out["squint"] + f * 0.030 * n["lids"](t)
 
         d = p.drift

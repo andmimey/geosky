@@ -288,17 +288,18 @@ def settle_values(values: dict | str | None, strength: float = 1.0) -> np.ndarra
 #: Whole faces.
 EXPRESSIONS = {
     "rest": {},
-    "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": 0.05},
+    "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": .06, "brow_outer_up": .08},
     # What "rest" gets wrong: the bare body has the lids a millimeter higher than people who wait, the corners of the mouth level
     # and the teeth on each other, so it stares with a set mouth. Here the lids cover 2.4 mm of the iris above and 1 mm below,
     # against 1.7 and 0.4 at rest: more above and less below looks rolled up, more below is a squint. They let the jaw hang behind closed lips.
     # The brows do nothing, and the corners go down less than half as far as in "sad": it is the lids that are bored. Let the eyes look level past the camera (``look_at`` of ``person.build``), not into it.
     "blank": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.50, "frown": 0.09},
     "bored": {"blink": 0.02, "squint": 0.33, "jaw_slack": 0.80, "frown": 0.08},
-    "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08},
-    "open_smile": {"smile": .8, "upper_lip_up": .35, "jaw_open": .06, "cheek_raise": .65, "squint": .24},
+    "slight_smile": {"smile": 0.42, "cheek_raise": 0.35, "squint": 0.08, "dimple": 0.08, "brow_inner_up": .11, "brow_outer_up": .19},
+    "open_smile": {"smile": .8, "upper_lip_up": .35, "jaw_open": .06, "cheek_raise": .65, "squint": .24,
+                   "brow_inner_up": .21, "brow_outer_up": .33},
     "laugh": {"smile": .95, "cheek_raise": 1., "squint": .68, "wide_eyes": .29, "dimple": .09,
-              "jaw_open": .39, "upper_lip_up": .68, "nose_wrinkle": .05},
+              "jaw_open": .39, "upper_lip_up": .68, "nose_wrinkle": .05, "brow_lower": .15},
     "sad": {"brow_inner_up": 0.75, "frown": 0.38, "chin_raise": 0.30, "blink": 0.20},
     "angry": {"brow_lower": 0.95, "wide_eyes": 0.20, "nose_wrinkle": 0.30, "lip_press": 0.60, "frown": 0.15},
     "surprised": {"brow_inner_up": 0.65, "brow_outer_up": 0.65, "wide_eyes": 0.65, "jaw_open": 0.38},

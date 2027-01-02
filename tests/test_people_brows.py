@@ -81,3 +81,32 @@ def test_high_inner_brows_settle_without_flattening_every_face(body):
     assert max(abs(ends(13))) < .5
     assert age.defaults(25, "man", {})["hair"]["brow_balance"] == 1.
     assert "brow_balance" not in age.defaults(25, "man", {"aging": 0})["hair"]
+
+
+def test_young_brows_have_short_dark_ends(body):
+    from geosky.people import age, sculpt
+
+    skin = hair._Skin(Figure.from_model(body, traits.design(body, "man", seed=21)))
+    for seed in (21, 23):
+        params = hair.HairParams.from_dict({**age.defaults(25, "man", {}, seed)["hair"], **sculpt.brow_hair("man"), "seed": seed})
+        b = hair._brows(np.random.default_rng(3), skin, params)
+        assert b.pigment.min() >= .36
+        x = abs(b.points[:, 0, 0])
+        length = np.linalg.norm(np.diff(b.points, axis=1), axis=2).sum(1)
+        ends = (x < np.percentile(x, 5)) | (x > np.percentile(x, 95))
+        middle = abs(x - np.median(x)) < .005
+        assert length[ends].mean() < .75 * length[middle].mean()
+        assert b.radius[ends].mean() < b.radius[middle].mean()
+        assert abs(b.points[..., 0]).max() < .061
+
+
+def test_a_change_of_seed_changes_the_arch_and_gap(body):
+    skin = hair._Skin(Figure.from_model(body, traits.design(body, "woman", seed=12)))
+    arches, gaps = [], []
+    for seed in (12, 22, 24, 30):
+        b = hair._brows(np.random.default_rng(3), skin, hair.HairParams(seed=seed, brow_balance=1))
+        x, _, z = b.points[:, 0].T
+        x = abs(x)
+        gaps.append(np.percentile(x, 2))
+        arches.append(z[abs(x - .035) < .004].mean() - z[x < np.percentile(x, 10)].mean())
+    assert np.ptp(gaps) > .003 and np.ptp(arches) > .003
