@@ -646,6 +646,22 @@ def test_jacket_closes_at_waist_and_curves_away_over_the_fly():
     assert coat.width(0.92) < below / 4
 
 
+@pytest.mark.parametrize("upper", [-1, 1])
+def test_jacket_fronts_overlap_and_clear_each_other(upper):
+    from geosky.people.dressing.jacket import Jacket
+    coat = Jacket.__new__(Jacket)
+    coat.hem, coat.waist, coat.neck = .76, 1.08, np.array([0., 0., 1.40])
+    coat.middle, coat.upper = 0., upper
+    coat.face = lambda x, z, lift: np.stack(np.broadcast_arrays(x, -lift, z), -1)
+    top, under = [coat._front(side, coat.waist, np.array([0., .019])) for side in (upper, -upper)]
+    assert upper * top[0, 0] == pytest.approx(-.019)
+    assert upper * under[0, 0] == pytest.approx(.019)
+    assert top[1, 0] == under[1, 0] == 0.
+    assert top[1, 1] + .00256 < under[1, 1]
+    assert upper * coat._front(upper, coat.waist + .025, 0.)[0] < 0
+    assert upper * coat._front(upper, coat.waist - .096, 0.)[0] > 0
+
+
 def test_suit_flaps_welt_buttons_and_notches():
     from geosky.people.dressing.jacket import Jacket, _face
     coat = Jacket.__new__(Jacket)
@@ -981,6 +997,40 @@ def test_track_binding_and_split(people):
         assert _sizes(list(f.details()), "chest band", 1)[0, 1] == pytest.approx(.044)
         f.chest_band = False
         assert not any(n == "chest band" for n, *_ in f.details())
+
+
+def test_chest_band_reaches_both_armholes(people):
+    def section(points, y):
+        a, b = points, np.roll(points, 1, axis=1)
+        cross = (a[:, :, 1] > y) != (b[:, :, 1] > y)
+        x, h = a[cross].T[:2]
+        dx, dh = (b[cross] - a[cross]).T[:2]
+        edges, count = np.unique(np.round(x + dx * (y - h) / dh, 8), return_counts=True)
+        return edges[count == 1]
+
+    for person in people.values():
+        _, f = _finish(person, "athletic")
+        f.chest_band = True
+        _, v, tri = next(item for item in f.details() if item[0] == "chest band")
+        front = f.flat_tri[f.piece[f.flat_tri[:, 0]] == f.names.index("tee front")]
+        for y in v[:, 1].min() + np.linspace(.0001, .0439, 25):
+            np.testing.assert_allclose(section(v[tri], y), section(f.flat[front], y), atol=1e-7)
+
+
+def test_boxy_hem_stops_at_high_hip(people):
+    from geosky.people.dressing.dress import cut
+    from geosky.people.dressing.finish import Finished
+    for person in people.values():
+        _, (tee,) = cut(person, ("oversized",), .02)
+        a = tee.arrays()
+        body, joints = person.pose("stand")
+        d = {"tee_" + k: v for k, v in a.items()}
+        d.update(tee_style="oversized", tee_v=a["start"],
+                 body_v=body, identity=person.identity, rotations=person.rotations(person.named("stand")))
+        f = Finished(d, "tee")
+        rim = f.new[(f.piece < 2) & (f.hem_flat == 0)]
+        below = joints[person.J["spine_1"], 2] - f.v[rim, 2]
+        assert .04 < np.percentile(below, 5) <= np.percentile(below, 95) < .07
 
 
 def test_small_folds_run_across_the_shortened_edges():

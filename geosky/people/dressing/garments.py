@@ -188,7 +188,7 @@ def _round(ob, thickness):
     bevel.use_clamp_overlap = True
 
 
-def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
+def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None, look=None):
     """Draw the finished clothes, keeping upper meshes and their thickness in ``surfaces`` if given.
     Move by ``offset`` meters. ``fine`` 1 shows single threads (close-ups only)."""
     if offset is not None:
@@ -208,7 +208,7 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
             from .jacket import Jacket
             tie = (colors or {}).get("shirt", {}).get("tie")
             # Block the coat on the full shirt tails before tucking them away.
-            coat = Jacket(shirt, legs, list(shirt.shirt(False)), tie, detail)
+            coat = Jacket(shirt, legs, list(shirt.shirt(False)), tie, detail, look)
         shirt.tuck(legs)
     for g in ("trousers", "tee"):
         if g + "_v" not in d:
@@ -337,7 +337,7 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
         for name, v, tri in coat.pieces():
             ob = mesh(name, v, tri)
             made.append(ob)
-            if name in ("horn", "coat button", "pick", "buttonhole", "thread"):
+            if name in ("horn", "coat button", "pick", "buttonhole", "lower hole", "thread"):
                 if surfaces is not None:
                     surfaces.append((v, tri, 0.0))
                 ob.data.materials.append(pick if name in ("pick", "thread") else horn)
