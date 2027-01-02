@@ -134,6 +134,18 @@ def stone(points: np.ndarray, ground, bearing: float) -> Post | None:
     return Post(float(x), float(y), tall, outline, wide, back, rise)
 
 
+@dataclass
+class Screen:
+    """A wall in the wind: the middle of the foot of its front, the compass bearing the front looks in, length, height and thickness."""
+
+    x: float
+    y: float
+    bearing: float
+    long: float
+    tall: float
+    thick: float = 0.3
+
+
 def line_of(p: SnowParams, time: float | None) -> float:
     """Height of the snow line on a day of the year; minus infinity where snow lies everywhere."""
     if p.snow_line is None and p.amount != "season":
@@ -147,7 +159,8 @@ def line_of(p: SnowParams, time: float | None) -> float:
 class Cover:
     """Snow on a piece of land. ``ground`` has ``height_at`` and ``slope_at``, or is None for a flat plane."""
 
-    def __init__(self, params: SnowParams, ground=None, seed: int = 0, posts=(), sun: float = 180.0, time: float | None = None, bearing: float = 90.0):
+    def __init__(self, params: SnowParams, ground=None, seed: int = 0, posts=(), sun: float = 180.0, time: float | None = None, bearing: float = 90.0, walls=()):
+        self.walls = list(walls)
         self.params, self.ground, self.seed, self.posts = params, ground, int(seed), list(posts)
         self.sun, self.bearing = sun, params.wind_direction if params.wind_direction is not None else bearing
         self.line = line_of(params, time)
@@ -263,6 +276,30 @@ class Cover:
             keep = keep * (1.0 - post.leafy * inside * min(1.0, 2.0 * p.under_trees))
         return keep, more
 
+    def _along(self, wall: Screen, x, y, depth: float) -> tuple[np.ndarray, np.ndarray]:
+        """The same along a wall: a trough at its foot and a low bank before it on the windward side, a long drift in its lee."""
+        p = self.params
+        (nx, ny), (wx, wy) = _toward(wall.bearing), _toward(self.bearing)
+        dx, dy = x - wall.x, y - wall.y
+        front, along = dx * nx + dy * ny, dx * ny - dy * nx
+        out = np.where(front > -0.5 * wall.thick, front, -wall.thick - front)          # meters before the nearer face
+        beyond = np.maximum(np.abs(along) - 0.5 * wall.long, 0.0)
+        edge = np.hypot(np.maximum(out, 0.0), beyond)
+        face = np.clip((front + 0.5 * wall.thick) / (0.3 * wall.thick + beyond), -1.0, 1.0)     # 1 before its front, -1 behind it
+        blown = (wx * nx + wy * ny) * face                                            # above 0 on the lee side
+        tall = wall.tall * min(p.drifts, 1.5)
+        power = p.wind * min(1.0, wall.tall / 0.8) * smoothstep(0.9 * tall + 0.1, 0.0, beyond)
+        wave = 1.0 + 0.45 * noise2(along / (1.1 * tall + 0.3), np.full(x.shape, 0.37 * wall.x), self.seed + 43)
+        windward, lee = power * np.clip(-1.4 * blown, 0.0, 1.0), power * np.clip(1.4 * blown, 0.0, 1.0)
+        keep = 1.0 - 0.85 * windward * np.exp(-(edge / (0.22 * tall + 0.05)) ** 2)
+        more = 0.55 * depth * windward * wave * np.exp(-((edge - 0.75 * tall) / (0.36 * tall + 0.05)) ** 2)
+        high = min(0.38 * tall, 0.05 + 1.7 * depth)
+        more = more + high * lee * wave * (0.5 + 0.5 * smoothstep(0.0, 0.3 * tall, edge)) * np.exp(-(edge / (1.9 * tall + 0.1)) ** 1.5)
+        warm = np.clip(np.cos(np.radians(self.sun - wall.bearing)) * face, 0.0, 1.0)
+        gap = 0.02 + p.melt * (0.06 + 0.5 * warm) * (1.0 + 0.5 * noise2(along / 0.3, out / 0.3, self.seed + 44))
+        least = max(0.0, 0.7 - 1.2 * p.melt)
+        return keep * (least + (1.0 - least) * smoothstep(0.0, 1.0, edge / gap)), more
+
     def _dropped(self, x, y, spacing) -> np.ndarray:
         """Holes and crumbs under crowns, where lumps of snow fell from the branches."""
         p, out = self.params, np.zeros(x.shape)
@@ -304,6 +341,12 @@ class Cover:
             if pick.size:
                 keep, more = self._around(post, x[pick], y[pick], self.params.depth)
                 out[pick] = np.where(out[pick] > 0.0, out[pick] * np.maximum(keep, 0.0), out[pick]) + np.minimum(keep, 0.0) * 0.1 + more * share[pick]
+        for wall in self.walls:
+            far = 0.5 * wall.long + 5.0 * wall.tall + 1.0
+            pick = np.flatnonzero((np.abs(x - wall.x) < far) & (np.abs(y - wall.y) < far))
+            if pick.size:
+                keep, more = self._along(wall, x[pick], y[pick], self.params.depth)
+                out[pick] = np.where(out[pick] > 0.0, out[pick] * keep, out[pick]) + more * share[pick]
         fine = self._ripples(x, y, spacing, down, side) + self._dropped(x, y, spacing) + self._grains(x, y, spacing)
         return out + np.where(out > 0.0, np.maximum(fine, -0.6 * np.maximum(out, 0.0)), 0.0) * smoothstep(0.0, 0.05, out)
 

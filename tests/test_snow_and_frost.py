@@ -134,3 +134,16 @@ def test_a_spec_takes_a_word():
     out = specs.normalize({"snow": "dusting", "frost": True})
     assert out["snow"] == {"preset": "dusting"} and out["frost"] is not None
     assert specs.normalize({})["snow"] is None and specs.normalize({})["frost"] is None
+
+
+def test_snow_drifts_behind_a_wall_and_is_scoured_before_it():
+    p = snow.resolve({"preset": "fresh", "wind": 1.0, "melt": 0.0})
+    wall = snow.Screen(0.0, 0.0, 0.0, 12.0, 1.8, 0.3)                    # its front looks north
+    open_land = snow.Cover(p, None, 3, (), bearing=0.0)
+    cover = snow.Cover(p, None, 3, (), bearing=0.0, walls=[wall])        # the wind blows north: the front is the lee
+    s = np.linspace(-4.0, 4.0, 60)
+    lee, before = cover.depth_at(s, np.full(60, 0.9)), cover.depth_at(s, np.full(60, -0.42))
+    assert lee.mean() > 1.5 * open_land.depth_at(s, np.full(60, 0.9)).mean()
+    assert before.mean() < 0.5 * open_land.depth_at(s, np.full(60, -0.42)).mean()
+    far = np.full(60, 30.0)
+    assert np.allclose(cover.depth_at(s, far), open_land.depth_at(s, far))

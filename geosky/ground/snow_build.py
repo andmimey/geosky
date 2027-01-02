@@ -184,14 +184,15 @@ def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, 
           walls: list = ()) -> dict:
     """Snow for a finished scene. ``eye`` is the first camera (:class:`geosky.water.sheet.Eye`), ``sun`` its bearing, ``trunks`` the feet of
     the trees (x, y, radius, crown radius, share of snow the crown keeps). ``grass`` has the ``tall``ness of leaves and ``stalks``, and
-    the name of the density ``map`` they are sown by; ``walls`` are pairs of an object and the compass bearing its front looks in. Returns the report; ``report["map"]`` names the density map to sow by now."""
+    the name of the density ``map`` they are sown by; ``walls`` are pairs of an object and its :class:`geosky.ground.walls.WallParams`. Returns the report; ``report["map"]`` names the density map to sow by now."""
     import bpy
 
     start = clock.perf_counter()
     p = snow.resolve(spec)
     bare = snow.Cover(p, sampler, seed, (), sun, time, bearing)
     posts = posts_of(rocks, trunks, bare.height, bare.bearing, eye)
-    cover = snow.Cover(p, sampler, seed, posts, sun, time, bearing)
+    screens = [snow.Screen(float(w.position[0]), float(w.position[1]), w.bearing, float(w.size[0]), float(w.size[1]), w.thickness) for _, w in walls]
+    cover = snow.Cover(p, sampler, seed, posts, sun, time, bearing, screens)
     pixel = float(np.radians(eye.pixel))
     material = snow_material(p, pixel)
     report = {"amount": p.amount, "depth_m": p.depth, "wind_toward_deg": round(cover.bearing), "posts": len(posts), "notes": list(getattr(p, "notes", []))}
@@ -252,11 +253,11 @@ def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, 
                 continue
             cell = max(size / 170.0, 1.8 * pixel * away, 0.004)
             caps += _cap(obj, cover, seed + 7 * n, cell, material, collection) is not None
-        for n, (obj, bearing_of) in enumerate(walls):
+        for n, (obj, wall) in enumerate(walls):
             long = max(obj.dimensions.x, obj.dimensions.y)
             near = float(np.hypot(*(_points(obj)[:, :2] - np.array([eye.x, eye.y])).T).min())
             cell = max(long / 1400.0, 1.8 * pixel * near, 0.008)
-            caps += _cap(obj, cover, seed + 500 + n, cell, material, collection, float(np.radians(-bearing_of)) or 1e-9) is not None
+            caps += _cap(obj, cover, seed + 500 + n, cell, material, collection, float(np.radians(-wall.bearing)) or 1e-9) is not None
         for mat in {m.name: m for o in [*rocks, *(w[0] for w in walls)] for m in o.data.materials if m is not None}.values():
             whiten(mat, p, pixel, _lodged(p, 0.9 * (1.0 - p.melt), 0.80))
     report["caps"], report["pixel"] = caps, pixel

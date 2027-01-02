@@ -341,7 +341,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                 for i, (w, h) in enumerate(zip(walled, held)):
                     obj, made = walls_build.build(w, h, i, eye, scene.collection("walls"))
                     report["parts"].setdefault("walls", []).append(made)
-                    standing_walls.append((obj, w.params.bearing))
+                    standing_walls.append((obj, w.params))
 
     floor_obj = None
     if wooded is not None:
