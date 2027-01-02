@@ -350,7 +350,7 @@ def _lace(g, look: Look, x, y, caps, broken, up):
     clots = [g.voronoi(own, scale, feature="SMOOTH_F1") for scale in (3.4, 9.0, 24.0)]
     grain = g.noise(own, 60.0, 3.0, 0.65)
     shade = g.mul(g.step(clots[0], 0.15, 0.75, 1.04, 0.80), g.step(clots[1], 0.15, 0.75, 1.03, 0.80), g.step(clots[2], 0.15, 0.75, 1.02, 0.86))
-    heads = g.add(g.mul(clots[0], -0.085), g.mul(clots[1], -0.042), g.mul(clots[2], -0.017))
+    heads = g.add(g.mul(clots[0], -0.085), g.mul(clots[1], -0.042), g.mul(clots[2], -0.017), 0.065)
     relief = g.add(g.mul(heads, g.step(thick, 0.0, 1.0, 0.12, 1.0)), g.mul(shreds, 0.02), g.mul(grain, 0.004))
     froth = g.node("ShaderNodeBsdfDiffuse")
     g.plug(froth.inputs["Color"], g.scale_color(FOAM, g.mix_value(thick, 1.0, shade)))

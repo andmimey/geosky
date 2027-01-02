@@ -288,6 +288,7 @@ class Breakers:
         count = (self.time - _smooth_at(beach.when, x, y)) / self.period
         newest = np.floor(count + 0.5)
         n = x.size
+        sand = ease(0.25, -0.05, depth)                            # where only tongues of water come
         wave, ahead, clear, milk, climb = np.zeros(n), np.zeros(n), np.ones(n), np.zeros(n), np.full(n, -np.inf)
         thin, drift, fresh = np.full(n, np.inf), np.zeros(n), np.zeros(n)
         for k in range(2, -CRESTS, -1):
@@ -301,13 +302,15 @@ class Breakers:
             holds = ease(0.0, 0.5, np.abs(2.0 * counts - 1.0))     # between a wave that heals and one that breaks again nothing is white
             u = age / self.period
             # ------------------------------------------------------------------------- the crest itself
-            steep = ease(-1.0, -0.05, stage) * holds
-            long = 0.19 - 0.05 * ease(-1.0, -0.4, stage)
+            steep = ease(-1.0, -0.05, stage) * holds * ease(0.05, 0.10, tall)
+            long = 0.19 - 0.05 * ease(-1.0, -0.4, stage) * holds
             torn = ease(0.9, 2.0, stage) * holds
             behind = np.clip(0.19 - 0.06 * steep + 0.07 * torn, 0.02, None) * pace * self.period
             q = -age * pace                                         # meters ahead of the crest
-            wide = np.maximum(long * pace * self.period * (1.0 - steep) + tall * steep, 0.9 * tall)
-            shape = np.where(q > 0.0, profile.round_crest(q / wide), profile.round_crest(q / behind))
+            # A wave that begins to break is part round hill and part steep front.
+            hill = np.maximum(long * pace * self.period, 0.9 * tall)
+            wide = hill * (1.0 - steep) + tall * steep
+            shape = np.where(q > 0.0, profile.round_crest(q / hill) * (1.0 - steep), profile.round_crest(q / behind))
             forward = np.zeros(n)
             near = np.flatnonzero((q > 0.0) & (q < profile.AHEAD * tall) & (tall > 0.05) & (steep > 0.0))
             white, creases = np.zeros(n), np.zeros(n)
@@ -317,7 +320,7 @@ class Breakers:
                 at = stage[near] + ragged * ease(0.0, 0.5, stage[near]) * ease(3.0, 1.5, stage[near])
                 dx, z, w = profile.front(q[near] / tall[near], at, thrown[near] * holds[near])
                 forward[near] = dx * tall[near] * steep[near]
-                shape[near] += (z - shape[near]) * steep[near]
+                shape[near] += z * steep[near]
                 white[near] = w * ease(-0.1, 0.1, stage[near])
             mean = (wide + behind) / (pace * self.period)
             wave += tall * (shape - mean * np.clip(1.0 - np.abs(u), 0.0, 1.0))
@@ -344,11 +347,11 @@ class Breakers:
             climb = np.maximum(climb, self.run * lobes * risen)
             need = np.maximum(0.18 * self.run - depth, 0.0) / (self.run * lobes)
             since = age - 0.42 * self.swash * (1.0 - (1.0 - np.minimum(need, 1.0)) ** (1.0 / 1.8))
-            passed = ease(-1.0, 0.35, since * pace / np.maximum(tall, 0.1)) * ease(1.0, 0.8, need)
+            passed = ease(-1.0, 0.35, since * pace / np.maximum(tall, 0.1 + 0.3 * sand)) * ease(1.0, 0.8, need)
             old = np.maximum(since, 0.0) / self.lasts
             patch = np.clip(0.72 + 0.80 * noise2(s / 13.0, across / 9.0 + number * 3.3, self.seed + 48) + 0.45 * noise2(s / 3.4, across / 4.2 + number * 5.1, self.seed + 55), 0.12, 1.35)
             strong = rough * ease(5.5, 2.5, stage) * 0.35 + 0.65 * rough
-            left = self.white * (0.58 * np.exp(-old / (1.3 * patch)) + 0.36 * np.minimum(patch, 1.0) * np.exp(-old / 8.0))
+            left = self.white * (0.58 * np.exp(-old / (1.3 * patch * (1.0 - 0.6 * sand))) + 0.36 * (1.0 - 0.25 * sand) * np.minimum(patch, 1.0) * np.exp(-old / 8.0))
             clear *= 1.0 - np.clip(strong * passed * left * (1.0 - 0.45 * creases), 0.0, 1.0)
             clear *= 1.0 - np.clip(white * self.white, 0.0, 1.0)
             fresh = np.maximum(fresh, strong * passed * np.exp(-old / 0.9))
