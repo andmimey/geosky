@@ -160,15 +160,14 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if high_clouds:
         from .ground import terrain_air
         terrain_air.high_clouds(float(high_clouds), float(high_shift), seed=seed)
+    from .sky import air
     if sun_disc:
         if not air.sun_disc():
             report["notes"].append("sky.sun_disc: this sky has no disc to show")
-    from .sky import air
     if air.even(spec["air"]):
         # Real air hazes everything by itself: the haze painted into the land and the clouds would count the distance twice.
         # A layer that ends a few meters up does not reach the distance, which then keeps the haze that the spec asks for.
         if isinstance(spec["terrain"], dict):
-            from .sky import air
             if spec["terrain"].get("visibility") is not None:
                 if air.height(air.resolve(spec["air"])) > 50.0:
                     report["notes"].append("air and terrain.visibility are both set: the distance is hazed twice; leave terrain.visibility out")
