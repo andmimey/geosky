@@ -257,3 +257,13 @@ def test_shoes_far_off_are_the_shoes_near_by():
             posed = m(who, None, turns, shift)[0]
             near = np.concatenate([one.v for one in shoes.make(shoes.Foot(rest, posed, joints, segment, m.J, "left"), params).values()])
             assert np.median(Points(near).query(p[:len(p) // 2])[0]) < 0.004
+
+
+def test_people_in_a_scene_are_divided_evenly_and_within_the_limit():
+    from geosky.people.lod import even_level
+    long, seen = np.full(35000, 5.0), np.ones(35000, bool)
+    assert even_level(long, seen, 1e9) == 2                                  # 5 pixels, 2.5, 1.25
+    assert even_level(2 * long, seen, 1e9) == 3
+    assert even_level(8 * long, seen, 3e6) == 3                              # finer would be 9 million quads
+    assert even_level(0.1 * long, seen, 1e9) == 1                            # the cage itself is never shown
+    assert even_level(8 * long, ~seen, 1e9) == 1                             # behind the camera

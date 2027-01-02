@@ -57,7 +57,7 @@ class Finished:
         self.hem_d = np.full(len(keep), 9.0); np.minimum.at(self.hem_d, new, hem_d)
         self.buttoned = str(d.get(g + "_style", "")) == "shirt"
         self.corners = self.uv.copy()                                 # of the triangles before they are cut
-        if g == "trousers" and str(d.get("shoes", "")) and str(d.get("trousers_style")) in ("tailored", "trousers") and "seat_v" not in d:
+        if g == "trousers" and str(d.get("shoes", "")) and str(d.get("trousers_style")) in ("tailored", "trousers") and "seat_v" not in d and "walking" not in d:
             self._hems(d["body_v"][:, 2].min() - 0.001 * float(str(d["shoes"]).split()[1]))
         if self.buttoned:
             self.neck = _neckline(d)
@@ -269,7 +269,9 @@ class Finished:
             if np.linalg.norm(p[ring[0][-1]] - p[ring[1][0]]) > np.linalg.norm(p[ring[0][-1]] - p[ring[1][-1]]):
                 ring[1] = ring[1][::-1]
             curves.append((np.concatenate(ring), True, 30))
-        curves += [(new[ties[seam == k, 0]], False, 8) for k, name in enumerate(names) if not name.startswith("neck")]
+        # A swinging arm draws the dart tight. Straightening it can pull the point into the bust.
+        leave = ("neck", "dart") if "walking" in self.d else ("neck",)
+        curves += [(new[ties[seam == k, 0]], False, 8) for k, name in enumerate(names) if not name.startswith(leave)]
         edges = _edges(tri)
         before, self.curves = self.v, []
         for at, closed, passes in curves:

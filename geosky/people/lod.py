@@ -367,3 +367,15 @@ def build_levels(model_file=None, out_path=None, targets=(37105, 12000, 4000, 12
                 output[f'l{level}_{key}'] = np.asarray(value, np.int32)
         np.savez_compressed(out_path, **output)
     return out_path
+
+
+def even_level(long, seen, most: float, edge: float = 1.3) -> int:
+    """How often to divide every quad in four until nearly all edges in the picture are at most ``edge`` pixels long, at least once.
+    ``long`` is how many pixels long an edge of each quad is, ``seen`` which of them are in the picture, ``most`` the quads to stay under."""
+    long, seen = np.asarray(long, float), np.asarray(seen, bool)
+    if not seen.any():
+        return 1
+    level = max(1, int(np.ceil(np.log2(max(np.quantile(long[seen], 0.95), 1e-9) / edge))))
+    while level > 1 and len(long) * 4 ** level > most:
+        level -= 1
+    return level

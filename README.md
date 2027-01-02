@@ -196,6 +196,7 @@ geosky person man --views figure     # from head to foot, the weight on one leg
 geosky person woman --clothes --views figure   # sewn and draped: 1 to 6 minutes the first time, then kept; needs `geosky native`
 geosky person man --views figure,foot --shoes leather          # or sneaker, or JSON with a color and a sole height
 geosky person man --clothes --shoes sneaker --views figure      # trousers cut to the ground under the soles, and falling over the shoe
+geosky person woman --clothes streetwear --shoes sneaker --pose walk      # in the middle of a step; all classes but the suit
 ```
 
 ```python
@@ -261,6 +262,8 @@ People stand in scenes like trees and rocks, near by or far off, alone or as a c
 "cameras": [{"name": "main", "location": [0, -9], "look_at": [0, 0, 1.5]},
             {"name": "face", "look_at": "people.0", "distance": 0.8}]
 ```
+
+One person who stands or walks can wear sewn clothes in a scene too: `"clothes": "everyday"` (or another class), with `"shoes"`. They are sewn while the scene is built, which needs the compiled core in the Python of Blender; without it only clothes that were sewn before are found.
 
 They walk, stand, sit on the ground or on a rock, look up or lean on a trunk, with their feet on the slope they stand on
 (`geosky/people/poses.py`), and each is drawn as finely as the nearest camera needs. Everybody wears shoes

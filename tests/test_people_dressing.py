@@ -673,3 +673,75 @@ def test_dyes_follow_the_seed_and_stay_out_of_the_wardrobe(monkeypatch, people):
     assert drawn[0][0]["tailored"]["color"] == DYES["navy"]
     cloth, upper = drawn[1]
     assert cloth["shirt"]["stripe"] and cloth["jacket"]["color"] == DYES["gray"] and upper == DYES["tan"]
+
+
+def test_walking_keeps_a_separate_garment_even_for_the_same_turns(tmp_path, monkeypatch):
+    from geosky.people.dressing import dress, walk
+    identity, turns = np.zeros(5), np.zeros((4, 3))
+    # The standing name before walks were added, independent of the installed solver.
+    assert wardrobe.key(identity, turns, code="x") == "8f348526eeaa08a2d732"
+    monkeypatch.setattr(solver, "core", lambda: object())
+    monkeypatch.setattr(walk, "Walker", lambda identity, rotations: type("Walker", (), {"poses": {}})())
+    calls = []
+
+    def sew(person, poses, work, *args, **kwargs):
+        import os
+        calls.append(poses)
+        os.makedirs(os.path.dirname(work))
+        np.savez(work + "_walk.npz", identity=identity, rotations=turns, body_v=turns, push=turns)
+        return ({"tries": [{"worn": True}]},)
+
+    monkeypatch.setattr(dress, "dress", sew)
+    path = wardrobe.wear(identity, turns, walking=True, cache=tmp_path)
+    assert path == wardrobe.wear(identity, turns, walking=True, cache=tmp_path)
+    assert calls == [("given", "walk")]
+    with np.load(path) as made:
+        assert made["walking"]
+    assert wardrobe.find(identity, turns, cache=tmp_path) is None
+    assert wardrobe.find(identity, turns + .01, walking=True, cache=tmp_path) is None
+
+
+def test_person_walk_uses_the_seed_and_standing_keeps_its_turns(people, monkeypatch):
+    from geosky import cli
+    from geosky.people import hand_pose, poses
+    asked = []
+    monkeypatch.setattr(cli, "run_blender", lambda *a, **kw: {})
+    monkeypatch.setattr(dressing, "find", lambda *a, **kw: "kept")
+    monkeypatch.setattr(dressing, "wear", lambda who, turns, **kw: asked.append((who, turns, kw)) or "kept")
+    command = ["person", "woman", "--seed", "3", "--clothes", "everyday"]
+    for option in ([], ["--pose", "walk"], ["--pose", "walk", "--moment", "0"]):
+        assert cli.main(command + option) == 0
+    model = people["woman"].m
+    who, stand, args = asked[0]
+    assert "walking" not in args
+    np.testing.assert_array_equal(stand, hand_pose.standing(model, who, weight="right"))
+    body = poses.Body(model, who)
+    assert asked[1][2]["walking"]
+    np.testing.assert_array_equal(asked[1][1], poses.solve(body, "walk", seed=3, fingers=body.hands())[0])
+    assert not np.allclose(asked[1][1], asked[2][1])
+    assert cli.main(["person", "man", "--pose", "walk", "--clothes", "suit"]) == 2
+    assert len(asked) == 3
+
+
+def test_scene_keeps_the_outfit_and_needs_the_whole_body():
+    from geosky import spec
+    walker = dict(look="woman", pose="walk", clothes="everyday", moment=4)
+    out = spec.normalize({"people": [walker, "man"]})
+    assert out["people"] == [dict(walker, detail="full"), {"look": "man"}]
+    with pytest.raises(ValueError, match="jacket"):
+        spec.normalize({"people": dict(walker, clothes="suit")})
+
+
+def test_a_swinging_thumb_clears_the_thigh(people):
+    from geosky.people import hand_pose, traits
+    from geosky.people.dressing.walk import Walker, turns
+    model = people["man"].m
+    identity = traits.design(model, traits.LOOKS["man"], seed=5)
+    step = turns(model, identity, 5, moment=1)
+    walker = Walker(identity, step)
+    frames = walker.path(["given", "walk"], steps=30)
+    assert len(frames) == 12
+    assert min(hand_pose._room(model, v) for v in frames[::2]) > .008
+    np.testing.assert_allclose(frames[-1], walker.pose("walk")[0], atol=1e-6)
+    legs = [model.J[name] for name in ("left_leg", "left_knee", "right_leg", "right_knee")]
+    np.testing.assert_array_equal(walker.named("walk")[legs], step[legs])

@@ -268,13 +268,19 @@ def _dress(who: dict, outfit="everyday") -> str | None:
         identity, age = drawn.identity, drawn.age
     else:
         identity = traits.design(model, {**traits.LOOKS[who["look"]], **who["traits"]}, seed=who["seed"], variety=who["variety"])
-    turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
+    step = {}
+    if who.get("pose") == "walk":
+        from .people.dressing import walk
+        turns = walk.turns(model, identity, who["seed"], who.get("shoes"), who.get("moment"))
+        step["walking"] = True
+    else:
+        turns = hand_pose.standing(model, identity, forward=(90.0 if "palm" in who["views"] else 0.0, 0.0), weight=who["weight"])
     if age is not None:
         identity = years.older(model, identity, age)                # as person.build does it, after the stance is worked out
     try:
-        if dressing.find(identity, turns, what=what, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
+        if dressing.find(identity, turns, what=what, **step, **dressing.in_shoes(who.get("shoes"))) is None and dressing.available():
             print("geosky: sewing and draping clothes for this person, once; some minutes", file=sys.stderr)
-        return os.path.abspath(dressing.wear(identity, turns, what=what, shoes=who.get("shoes")))
+        return os.path.abspath(dressing.wear(identity, turns, what=what, shoes=who.get("shoes"), **step))
     except dressing.MissingSolver as err:
         print(f"geosky: {err}", file=sys.stderr)
         return None
@@ -285,15 +291,22 @@ def _dress(who: dict, outfit="everyday") -> str | None:
 
 def cmd_person(a) -> int:
     given = lambda text: json.loads(text) if text else {}
+    views = a.views or ("figure" if a.pose == "walk" else "front")
     args = {"out": os.path.abspath(a.out or os.path.join("out", "person")), "look": a.look, "seed": a.seed, "traits": given(a.traits),
             "variety": a.variety, "skin_params": {**({"melanin": a.skin} if a.skin is not None else {}), **given(a.skin_params)},
             "eyes": given(a.eyes), "hair": {**({"style": a.hair} if a.hair else {}), **given(a.hair_params)}, "hands": given(a.hands),
             "sculpt": given(a.sculpt) if a.sculpt else None,
             "shoes": (json.loads(a.shoes) if a.shoes.startswith("{") else a.shoes) if a.shoes else None,
             "suit": not a.bare, "weight": None if a.weight == "both" else a.weight,
-            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": a.views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
+            "expression": given(a.expression) if a.expression.startswith("{") else a.expression, "views": views.split(","), "scale": a.scale, "samples": a.samples, "age": a.age}
     if a.who:
         args["who"] = json.loads(a.who) if a.who.startswith("{") else a.who
+    if a.pose == "walk":
+        if a.clothes == "suit":
+            from .people.dressing.wardrobe import NO_JACKET
+            print(f"geosky: {NO_JACKET}", file=sys.stderr)
+            return 2
+        args.update(pose=a.pose, moment=a.moment)
     if a.clothes and not a.bare:
         if a.clothes == "suit" and args["shoes"] is None:
             args["shoes"] = "leather"
@@ -412,7 +425,9 @@ def main(argv=None) -> int:
                     'or controls from 0 to 1: \'{"smile": 0.6, "blink_left": 1}\' (geosky/people/expression.py lists them)')
     po.add_argument("--sculpt", help='JSON, bones, lids, lips and nose beyond the traits: \'{"lean": 0.5}\'; `geosky params sculpt` lists them')
     po.add_argument("--hands", help="JSON; `geosky params hands` lists them")
-    po.add_argument("--views", default="front", help="any of front,side,back,eye,hand,palm,foot,figure,figure_side,figure_back")
+    po.add_argument("--pose", choices=["stand", "walk"], default="stand")
+    po.add_argument("--moment", type=int, choices=range(6), help="moment in the walk, otherwise drawn by seed")
+    po.add_argument("--views", help="any of front,side,back,eye,hand,palm,foot,figure,figure_side,figure_back")
     po.add_argument("--weight", choices=["left", "right", "both"], default="right", help="the leg the person stands on")
     from .people.dressing.wardrobe import OUTFITS
     po.add_argument("--clothes", nargs="?", const="everyday", choices=OUTFITS, help="sew and drape an outfit (default everyday, first time takes minutes)")

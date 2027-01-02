@@ -538,6 +538,6 @@ class Stage:
         """Make those near by as fine as this camera needs, before its picture."""
         out = {}
         for someone in self.near:
-            facts = someone.view(camera, resolution, most=min(person.MOST_QUADS, MOST_QUADS / max(len(self.near), 1) * 1.5))
+            facts = someone.view(camera, resolution, most=min(person.MOST_QUADS, MOST_QUADS / max(len(self.near), 1) * 1.5), evenly=True)
             out[someone.body.name] = {k: facts[k] for k in ("distance", "quads", "edge_pixels")}
         return out
