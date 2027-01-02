@@ -326,7 +326,7 @@ def _lace(g, look: Look, x, y, caps, broken, up):
         # Foam changes over where it is thin, so the two patterns are not seen to melt into each other.
         ax, ay, _ = g.split(_vector(g, DRIFT))
         turned = g.add(g.attribute(SHARE), g.mul(g.sub(g.noise(g.combine(x, y, 0.0), 2.3, 3.0, 0.6), 0.5), 0.8))
-        amount = g.mul(amount, g.step(g.math("ABSOLUTE", g.sub(turned, 0.5)), 0.0, 0.07, 0.72, 1.0))
+        amount = g.mul(amount, g.step(g.math("ABSOLUTE", g.sub(turned, 0.5)), 0.0, 0.11, 0.22, 1.0))
         turned = g.step(turned, 0.4999, 0.5001)
         along, across = g.mix_value(turned, along, ax), g.mix_value(turned, across, ay)
     flat = g.combine(along, g.mul(across, 0.72), 0.05 * look.time)
@@ -357,7 +357,8 @@ def _lace(g, look: Look, x, y, caps, broken, up):
     froth = g.node("ShaderNodeBsdfDiffuse")
     g.plug(froth.inputs["Color"], g.scale_color(FOAM, g.mix_value(thick, 1.0, shade)))
     g.plug(froth.inputs["Normal"], g.bump(relief, 1.0, 0.9, up))
-    return g.mul(white, g.step(thick, 0.0, 1.0, 0.86, 0.97)), froth.outputs[0]
+    # On a river foam is thin and wet, and some of the water shows through it.
+    return g.mul(white, g.step(thick, 0.0, 1.0, *((0.66, 0.90) if look.runs else (0.86, 0.97)))), froth.outputs[0]
 
 
 def spray_material(name: str):
