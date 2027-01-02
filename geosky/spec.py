@@ -247,20 +247,20 @@ def normalize(spec: dict, base_dir: str | None = None) -> dict:
     out["rocks"] = [part(r) for r in as_list(spec.get("rocks"))]
     if spec.get("people"):
         from .people import cast                     # needs no body file; the body is read when the scene is built
-        entries = [dict(e) if isinstance(e, dict) else e for e in as_list(spec["people"])]
-        outfits = [e.pop("clothes", None) if isinstance(e, dict) else None for e in entries]
-        out["people"] = cast.entries(entries, notes)
-        for i, (entry, outfit) in enumerate(zip(out["people"], outfits)):
-            if not outfit:
+        out["people"] = cast.entries(as_list(spec["people"]), notes)
+        for entry in out["people"]:
+            outfit = entry.get("clothes")
+            if not outfit or outfit == "none" or "count" in entry:
                 continue
-            from .people.dressing.wardrobe import NO_JACKET, OUTFITS
-            if not isinstance(outfit, str) or outfit not in OUTFITS:
-                raise ValueError(f"people[{i}].clothes: choose from {', '.join(OUTFITS)}")
-            if "count" in entry or entry.get("pose", "stand") not in ("stand", "walk"):
-                raise ValueError(f"people[{i}].clothes needs one person standing or walking")
             if entry.get("pose") == "walk" and outfit == "suit":
+                from .people.dressing.wardrobe import NO_JACKET
                 raise ValueError(NO_JACKET)
-            entry.update(clothes=outfit, detail="full")
+            if entry.get("pose", "stand") in ("stand", "walk"):
+                entry.setdefault("detail", "full")
+        from .people.dressing.sew import Sewing
+        sewing = Sewing.from_dict(spec.get("sewing") or {})
+        out["sewing"] = sewing.to_dict()
+        notes.extend(sewing.notes)
     else:
         out["people"] = []
     out["obstacles"] = [dict(o) if "shape" in o else {"shape": dict(o)} for o in as_list(spec.get("obstacles"))]

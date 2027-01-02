@@ -202,7 +202,7 @@ def arched(a, b, up):
     return np.vstack([bezier(a, a + d, a + 1.1 * d + (0, up), a + 2 * d + (0, up)), bezier(a + 2 * d + (0, up), b - 1.1 * d + (0, up), b - d, b)[1:]])
 
 
-def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0, tailored=False, style="trousers"):
+def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225, drop=0.035, band=0.036, clear=0.016, way=None, longer=0.0, under=None, ground=0.0, tailored=False, style="trousers", high_waist=False):
     """Two fronts, two backs with a dart each, a waistband in two halves.
     With ``tailored``, a higher, narrower band and straight legs marked for pressing.
     Styles "wide" and "shorts" keep the width of the thigh down to the hem.
@@ -222,7 +222,9 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
     given = drop
     fork = L["crotch"] - 0.022
     full = max(girth(z) for z in np.linspace(L["hips"] - 0.04, L["hips"] + 0.06, 6))
-    if under is not None:
+    if high_waist:                                                 # a low band slid past the widest part of the belly
+        drop = 0.010
+    elif under is not None:
         drop = L["waist"] - under[0] - 0.5 * band
     else:
         drop += 0.045 * float(np.clip((girth(L["waist"] - drop) / full - 0.84) / 0.10, 0, 1))    # a waist nearly as wide as the hips holds lower down
@@ -314,7 +316,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
     if way is not None and longer == 0.0:
         short = way(top_z - band) + 0.010 - sum(length(p["rise"]) for p in pieces.values())
         if short > 0.0:
-            return trousers(m, girth, form, leg_mid, h, ease, knee, hem, given, band, clear, way, short, under, ground, tailored, style)
+            return trousers(m, girth, form, leg_mid, h, ease, knee, hem, given, band, clear, way, short, under, ground, tailored, style, high_waist)
     n_side = cells(max(seam_len["front"][0], seam_len["back"][0]), h)
     n_in = cells(max(seam_len["front"][1], seam_len["back"][1]), h)
     n_quarter = cells(waist / 4, h)
@@ -404,7 +406,7 @@ def trousers(m, girth, form, leg_mid, h=0.012, ease=0.052, knee=0.240, hem=0.225
 
 
 # ---------------------------------------------------------------- T-shirt
-def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease=0.105, below_hips=-0.020, sleeve=0.105, clear=0.030, rib=0.020, style="tee"):
+def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease=0.105, below_hips=-0.020, sleeve=0.105, clear=0.030, rib=0.020, style="tee", refit=False):
     """Jersey top with a neck rib. The tank binds the armholes in place of sleeves.
     ``arm`` is (shoulder joint, elbow joint, skin vertices of the left arm) in the sewing pose.
     ``way`` is how much longer a tape over chest and belly, and one over the back, is than the straight drop to the hips.
@@ -440,7 +442,7 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     z_tip = hps - (x_tip - x_neck) * np.tan(np.radians(min(max(m["shoulder_incl"], 14), 24)))
     z_under = min(L["armpit"] - 0.050, z_tip - 0.19)     # 20 mm higher and two of the men stretch it past what the jersey gives
     if tank:
-        z_under = L["armpit"] - 0.022
+        z_under = L["armpit"] - (0.060 if refit else 0.022)     # give a strained binding a longer curve
     elif oversized:
         z_under -= 0.024
     shape = float(np.clip((m["hips"] - m["bust"]) / 6, 0, 1))
@@ -499,6 +501,8 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     short = {"front": 0.013 + 0.021 * curvy, "back": 0.0}
     if tank:
         short["back"] = 0.020 * shape
+    elif refit and style == "tee":                              # take out a fold beside the back of the collar
+        short["back"] = 0.020
     hole = {k: bezier((quarter + (more if k == "front" else -more), z_under), (x_tip - a, z_under + 0.004), (x_tip - b, z_under + 0.45 * (z_tip - short[k] - z_under)), (x_tip, z_tip - short[k]))
             for k, a, b in (("front", 0.012, 0.030), ("back", 0.004, 0.016))}
     if tank:
@@ -515,7 +519,8 @@ def tee(m, form, arm, over=None, girth=None, way=None, share=0.57, h=0.012, ease
     g = Garment("tee", style)
     y0, y1 = form.reach(z_hem - 0.02, hps, 0.40)
     if over is not None:
-        y0, y1 = min(y0, over[0] + clear - 0.015), max(y1, over[1] - clear + 0.015)
+        gap = 0.040 if shirt and refit else 0.015                 # keep the closing shirt clear of the waistband
+        y0, y1 = min(y0, over[0] + clear - gap), max(y1, over[1] - clear + gap)
     lift = 0.022
     body = {}
     if take:

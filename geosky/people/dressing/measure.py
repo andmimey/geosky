@@ -124,7 +124,10 @@ def measure(person):
     bust = girth(bust_cut)
     left = bust_cut[(bust_cut[:, 0] > 0.07) & (bust_cut[:, 0] < 0.13)]
     bust_point = np.array([*left[left[:, 1].argmin()], z_bust])
-    zs = np.arange(z_bust - 0.12, z_bust - 0.03, 0.004)
+    # Stay on the ribs. On a short torso the old 12 cm search reached the waist
+    # and found the same hollow twice, sometimes a sample lower the second time.
+    span = z_bust - z_waist
+    zs = np.arange(z_bust - min(0.12, 2 * span / 3), z_bust - min(0.03, span / 3), 0.004)
     gu = [girth(level(z, torso)) for z in zs]
     z_under = zs[int(np.argmin(gu))]
     underbust = float(min(gu))
@@ -167,6 +170,10 @@ def measure(person):
     front_waist = waist_cut[np.abs(waist_cut[:, 0] - bust_point[0]) < 0.01]
     front_waist = np.array([bust_point[0], front_waist[:, 1].min() if len(front_waist) else waist_cut[:, 1].min(), z_waist])
     half_w = lambda c: 0.5 * (c[:, 0].max() - c[:, 0].min())
+    # Finish one tape step below the bust. Otherwise the last sample comes
+    # and goes as the waist moves by a millimetre on a steep chest.
+    zs = np.arange(z_waist - 0.04, z_bust - 0.01, 0.01)
+    belly = max(girth(level(z, torso)) for z in [*zs, z_bust - 0.01])
     cm = 100.0
     out = {
         "height": height * cm,
@@ -197,7 +204,7 @@ def measure(person):
         "leg_circ": leg_circ * cm,
         # not in GarmentCode's 26, needed to cut sleeves and legs
         "_bicep": bicep * cm, "_knee": knee * cm, "_ankle": ankle * cm,
-        "_belly": max(girth(level(z, torso)) for z in np.arange(z_waist - 0.04, z_bust, 0.01)) * cm, "_inseam": (z_crotch - ankle_z) * cm, "_crotch_height": z_crotch * cm,
+        "_belly": belly * cm, "_inseam": (z_crotch - ankle_z) * cm, "_crotch_height": z_crotch * cm,
     }
     out = {k: round(float(x), 2) for k, x in out.items()}
     out["_levels"] = {k: round(float(x), 4) for k, x in dict(

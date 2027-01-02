@@ -19,7 +19,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import age as ages, cast, hair as hair_shapes, hair_shell, hand_pose, lod, poses, sculpt, shoes, shoes_far, suit, traits
+from . import age as ages, cast, hair as hair_shapes, hair_shell, hand_pose, lod, poses, sculpt, shoes, shoes_far, style, suit, traits
 from .features import Features
 from .eyes import EyeParams
 from .hair import HairParams
@@ -160,7 +160,8 @@ def crowd_material():
     g = skin.G(mat)
     cloth = g.math("GREATER_THAN", g.attr("inside"), 0.0)
     hairy = g.attr("hairy")
-    color = g.mix(cloth, g.attr("tint", "Vector"), g.attr("cloth", "Vector"))
+    fabric = g.mix(g.math("GREATER_THAN", g.attr("above_waist"), 0.), g.attr("cloth", "Vector"), g.attr("top", "Vector"))
+    color = g.mix(cloth, g.attr("tint", "Vector"), fabric)
     rough = g.add(g.mul(cloth, 0.88), g.mul(g.sub(1.0, cloth), g.add(0.52, g.mul(hairy, 0.02))))
     level = g.add(g.mul(cloth, 0.25), g.mul(g.sub(1.0, cloth), g.sub(0.42, g.mul(hairy, 0.12))))
     g.out(g.node("ShaderNodeBsdfPrincipled", ins={"Base Color": color, "Roughness": rough, "Specular IOR Level": level,
@@ -346,7 +347,8 @@ class Stage:
             counts[str(level)] = counts.get(str(level), 0) + 1
             feet += facts.pop("ground")
             self.report.append({"name": p.name, "look": p.look, "seed": p.seed, "pose": p.pose, "position": [round(float(v), 2) for v in p.position[:2]],
-                                "facing": round(p.facing), "level": level, "pixels_tall": round(tall), **facts, "seconds": round(time.time() - began, 2)})
+                                "facing": round(p.facing), "level": level, "pixels_tall": round(tall), "hair": p.hair["style"], "hair_color": p.hair_color,
+                                "clothes": p.clothes, "palette": p.palette, "shoes": p.shoes, "sewn": bool(p.sewn), **facts, "seconds": round(time.time() - began, 2)})
         return {"count": len(self.people), "levels": dict(sorted(counts.items())), "seconds": round(time.time() - self.began, 1),
                 "people": self.report[:60]}
 
@@ -393,8 +395,10 @@ class Stage:
             head = body.part("head")
             front = np.asarray(v)[head][body.rest[head, 1].argmin()] - np.asarray(joints)[body.J["head"]]
             look = np.asarray(joints)[body.J["head"]] + 40.0 * np.array([front[0], front[1], max(front[2] - 0.045, -0.03) if p.pose != "look_up" else front[2]])
+        if p.sewn:
+            turns = np.load(p.sewn)["rotations"]
         someone = person.build(self.model, body.identity, turns, look, skin_params, eyes, hair, name=p.name, expression=p.expression,
-                               hand_params=hands, suit=p.suit if p.suit is not False else None, age=p.age, look=p.look,
+                               hand_params=hands, suit=p.plain(), clothes=p.sewn, clothes_colors=p.colors, age=p.age, look=p.look,
                                shift=np.asarray(shift, float) - [0.0, 0.0, self.soles(p)], sculpt=sculpted, details=Features.from_dict(p.details),
                                shoes=p.shoes, shaved=ordinary)
         self._stand(someone.body, p)
@@ -426,25 +430,27 @@ class Stage:
         if film is None:
             film = ages.defaults(p.age, p.look, p.skin, p.seed)["eyes"].get("lip_color", .42)
         tint = self.baked.colors(skin_params.melanin, skin_params, iris, hair.pigment, hair.red, hair.gray, rows, film)
-        locks = hair_color(hair.pigment, hair.red, hair.gray)
+        natural = hair_color(hair.pigment, hair.red, hair.gray)
+        locks = np.asarray(style.DYES[hair.dye]) if hair.dye else natural
         inside = np.full(len(v), -1.0)
         if p.suit is not False:
-            cut = suit.Cut({"rest": body.rest, "rest_joints": body.joints, "joint_names": self.names, "segment": body.segment}) if level < 3 else \
-                self._plain_cut(level)
-            inside = cut(body.rest if level < 3 else self.baked.figure.rest[rows], cut.arm_share)
+            cut = suit.Cut({"rest": body.rest, "rest_joints": body.joints, "joint_names": self.names, "segment": body.segment}, p.clothes) if level < 3 else \
+                self._plain_cut(level, p.clothes)
+            rest = body.rest if level < 3 else self.baked.figure.rest[rows]
+            inside = cut(rest, cut.arm_share)
         locks_shape = self.heads.of(hair, shell=level >= 2)
         head = self.heads.head
         identity_head = self._head_moves(body, small, rows)
         on_head = body.part("head")
         turn, center, to = _rigid(body.rest[on_head], v[on_head].astype(float))
         if getattr(hair, "beard", 0.0) > 0:
-            tint = tint + (locks - tint) * (min(hair.beard / 3.0, 1.0) * 0.8 * self._beard()[rows])[:, None]
+            tint = tint + (natural - tint) * (min(hair.beard / 3.0, 1.0) * 0.8 * self._beard()[rows])[:, None]
         faces, hairy = small.triangles, np.zeros(len(v))
         if level >= 2:
             sv, sf, bound, shade, edge = locks_shape
             shell = self.heads.carry(sv, bound, identity_head, turn, center, to)
             if level == 2:
-                tint = tint + (locks - tint) * (0.75 * self._brows(rows))[:, None]
+                tint = tint + (natural - tint) * (0.75 * self._brows(rows))[:, None]
             faces = np.concatenate([faces, sf + len(v)])
             v = np.concatenate([v, shell])
             bare = skin.lab_to_linear(skin.picture_lab(np.array([skin_params.melanin])))[0]
@@ -476,7 +482,19 @@ class Stage:
         me.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
         me.update(calc_edges=True)
         face._put(me, "tint", tint)
+        above = np.zeros(len(v), F)
+        top = cloth
+        if p.suit is not False and p.clothes != "none":
+            dyes = p.plain()
+            above[:len(rows)] = rest[:, 2] - cut.waist
+            cloth[:len(rows)] = dyes["trousers"]
+            top = np.broadcast_to(dyes["top"], cloth.shape)
+            if "jacket" in dyes:
+                top = top.copy()
+                top[:len(rows)] = np.where(cut.shirt(rest)[:, None] > 0, dyes["top"], dyes["jacket"])
         face._put(me, "cloth", cloth)
+        face._put(me, "top", top)
+        face._put(me, "above_waist", above)
         face._put(me, "inside", inside)
         face._put(me, "hairy", hairy)
         me.materials.append(crowd_material())
@@ -492,7 +510,7 @@ class Stage:
                 points = self.heads.carry(s.points[:n], (s.root[0][:n], s.root[1][:n]), identity_head, turn, center, to)
                 gray = np.random.default_rng([p.seed, 5]).random(n) < hair.gray
                 pigment = np.where(gray, 0.013, np.clip(s.pigment[:n] + hair.pigment - s.middle, 0.02, 0.98))
-                drawn.append(replace(s, points=points, radius=s.radius[:n] / share, pigment=pigment, red=hair.red, bleach=hair.bleach if hair.style != "crop" else 0.0))
+                drawn.append(replace(s, points=points, radius=s.radius[:n] / share, pigment=pigment, red=hair.red, dye=hair.dye if s.name == "scalp" else None, bleach=hair.bleach if hair.style != "crop" else 0.0))
             for one in face.add_hair(ob, drawn):
                 person._own(one, p.name)
                 for c in list(one.users_collection):
@@ -500,13 +518,13 @@ class Stage:
                 collection.objects.link(one)
         return {"ground": self._feet(p, body, v, joints) if level < 3 else [], "height_m": round(float(np.ptp(body.rest[:, 2])), 2)}
 
-    def _plain_cut(self, level):
+    def _plain_cut(self, level, outfit):
         """Far off, where the suit ends is worked out once, on the ordinary body."""
-        key = f"cut_{level}"
+        key = f"cut_{level}_{outfit}"
         if key not in self.made:
             rows = self._lod(level).vertex_indices
             full = self.baked.figure.rest
-            cut = suit.Cut({"rest": full, "rest_joints": self.model.template_joints, "joint_names": self.names, "segment": self.baked.segment})
+            cut = suit.Cut({"rest": full, "rest_joints": self.model.template_joints, "joint_names": self.names, "segment": self.baked.segment}, outfit)
             cut.arm_share = cut.arm_share[rows]
             self.made[key] = cut
         return self.made[key]

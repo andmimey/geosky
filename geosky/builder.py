@@ -274,15 +274,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
             views = _views(cameras, spec)
             people.place(views)
             people.face_to({name: v.place for name, v in views.items()})
-            for p in people.people:
-                outfit = spec["people"][p.entry].get("clothes")
-                if outfit:
-                    from .people.dressing.wardrobe import Sewn
-                    p.suit = Sewn(outfit, p.seed, p.pose == "walk")
-            if any(e.get("clothes") for e in spec["people"]):
-                from .people.dressing import sew
-                sew.missing(people, out_dir)
+            from .people.dressing import sew
             people.grade(views.values())
+            sew.prepare(people, out_dir, **spec["sewing"])
             report["parts"]["people"] = people.build(scene.collection("people"))
             _aim_again(cameras, people, report)
 

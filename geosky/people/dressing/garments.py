@@ -36,11 +36,20 @@ class Nodes:
                 n.inputs[k].default_value = x
         return n
 
+    def mix(self, factor, a, b, blend="MIX"):
+        node = self("Mix", {"Factor": factor}, data_type="RGBA", blend_type=blend)
+        for socket, value in zip((i for i in node.inputs if i.type == "RGBA"), (a, b)):
+            if isinstance(value, bpy.types.NodeSocket):
+                self.t.links.new(value, socket)
+            else:
+                socket.default_value = value
+        return next(o for o in node.outputs if o.type == "RGBA")
+
     def m(self, op, a, b=0.0, c=0.0):
         return self("Math", {0: a, 1: b, 2: c}, operation=op).outputs[0]
 
 
-def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, stripe=False):
+def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, stripe=False, weave=""):
     """Woven cloth from the flat pattern: warp and weft as rounded threads, ``pitch`` meters apart. ``twill`` 0 gives a
     plain weave, 1 a two-up-one-down twill; ``rib`` draws the vertical columns of a jersey instead."""
     n = Nodes(name)
@@ -55,7 +64,19 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
         over = height
     else:
         fx, fy = n.m("FLOOR", x), n.m("FLOOR", y)
-        step = 3.0 if twill else 2.0
+        if weave == "oxford":
+            fx = n.m("FLOOR", n.m("MULTIPLY", x, .5))
+            fy = n.m("FLOOR", n.m("MULTIPLY", y, .5))
+        if weave == "herringbone":
+            fx = n.m("PINGPONG", fx, 9.)
+        if weave == "plain":
+            twill = 0
+        if weave == "nailhead":
+            fx = n.m("FLOOR", n.m("MULTIPLY", x, .5))
+            twill = 0
+        if weave == "sateen":
+            fy = n.m("MULTIPLY", fy, 2.)
+        step = 5. if weave == "sateen" else 3.0 if twill else 2.0
         phase = n.m("FLOORED_MODULO", n.m("ADD" if not twill else "SUBTRACT", fx, fy), step)
         warp = n.m("GREATER_THAN", phase, 0.5)                      # 1 where the warp lies on top
         px = n.m("SINE", n.m("MULTIPLY", n.m("FRACT", x), np.pi))
@@ -72,9 +93,11 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
     smooth = lambda v, a, b: n("MapRange", {0: v, 1: a, 2: b, 3: 1.0, 4: 0.0}, interpolation_type="SMOOTHSTEP").outputs[0]
     groove = smooth(seam, 0.0001, 0.0013)
     double = smooth(seam, 0.0060, 0.0110)
-    turned = smooth(hem, 0.0195, 0.0215)
+    depth = .012 if weave == "denim" else .021
+    turned = smooth(hem, depth - .001, depth + .001)
     big = n.m("ADD", n.m("MULTIPLY", double, 0.00012), n.m("SUBTRACT", n.m("MULTIPLY", turned, 0.0004), n.m("MULTIPLY", groove, 0.0004)))
-    far = fine
+    distance = n("CameraData").outputs["View Distance"]
+    far = n.m("MAXIMUM", fine, smooth(distance, .45, 1.6))
     small = n.m("MULTIPLY", n.m("MULTIPLY", height, relief * pitch), far)
     bump = n("Bump", {"Height": n.m("ADD", big, small), "Strength": 1.0, "Distance": 1.0})
     tone = n.m("ADD", 0.80, n.m("ADD", n.m("MULTIPLY", n.m("SUBTRACT", over, 0.6), n.m("MULTIPLY", far, 0.5)),
@@ -83,24 +106,29 @@ def cloth(name, color, pitch, twill, rough, sheen, relief, rib=False, fine=1.0, 
     if stripe:
         line = n.m("LESS_THAN", n.m("FLOORED_MODULO", s[0], 0.004), 0.0007)
         tone = n.m("MULTIPLY", tone, n.m("SUBTRACT", 1.0, n.m("MULTIPLY", line, 0.46)))
-    c = n("Mix", {"Factor": 1.0, "A": (*color, 1), "B": n("CombineColor", {0: tone, 1: tone, 2: tone}).outputs[0]}, data_type="RGBA", blend_type="MULTIPLY")
-    for i in c.inputs:                                              # the Mix node has one set of sockets per type
-        if i.name == "A" and i.type == "RGBA":
-            i.default_value = (*color, 1)
-        if i.name == "B" and i.type == "RGBA":
-            n.t.links.new(n("CombineColor", {0: tone, 1: tone, 2: tone}).outputs[0], i)
-        if i.name == "Factor" and i.type == "VALUE":
-            i.default_value = 1.0
-    base = next(o for o in c.outputs if o.type == "RGBA")
+    value = n("CombineColor", {0: tone, 1: tone, 2: tone}).outputs[0]
+    base = n.mix(1., (*color, 1.), value, "MULTIPLY")
+    if weave == "denim":
+        fade = n("Attribute", attribute_name="fade").outputs["Fac"]
+        gain = n.m("ADD", 1., n.m("MULTIPLY", fade, .85))
+        value = n("CombineColor", {0: gain, 1: gain, 2: gain}).outputs[0]
+        base = n.mix(1., base, value, "MULTIPLY")
+        weft = n.m("MULTIPLY", far, n.m("SUBTRACT", 1., warp))
+        base = n.mix(n.m("MULTIPLY", .11, weft), base, (.72, .68, .59, 1.))
+    if weave == "oxford":
+        # Pair the coloured warp ends over a white filling.
+        white = n.m("MULTIPLY", far, n.m("SUBTRACT", 1., warp))
+        base = n.mix(white, base, (.88, .86, .82, 1.))
     b = n("BsdfPrincipled", {"Base Color": base, "Roughness": rough, "Sheen Weight": sheen, "Sheen Roughness": 0.4,
                              "Specular IOR Level": 0.25, "Normal": bump.outputs[0]})
     n("OutputMaterial", {"Surface": b.outputs[0]})
     return n.mat
 
 
-def thread(name, color):
+def thread(name, color, metal=False):
     n = Nodes(name)
-    b = n("BsdfPrincipled", {"Base Color": (*color, 1), "Roughness": 0.7, "Sheen Weight": 0.3})
+    b = n("BsdfPrincipled", {"Base Color": (*color, 1), "Roughness": .38 if metal else .7,
+                             "Metallic": float(metal), "Sheen Weight": 0. if metal else .3})
     n("OutputMaterial", {"Surface": b.outputs[0]})
     return n.mat
 
@@ -123,22 +151,41 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
     Move by ``offset`` meters. ``fine`` 1 shows single threads (close-ups only)."""
     if offset is not None:
         d = {k: d[k] + offset if k.endswith("_v") else d[k] for k in d.keys()}
+    camera = bpy.context.scene.camera
+    detail = close or fine or camera is None or np.linalg.norm(np.array(camera.matrix_world.translation) - d["body_v"].mean(0)) < 4
     quads = d["body_quads"][d["body_skin"][d["body_quads"]].all(axis=1)]
     made, finished, coat = [], {}, None
     if d.get("jacket", False):
         from .jacket import Jacket
         finished = {g: Finished(d, g, rounds=2) for g in ("tee", "trousers")}
-        trim = list(finished["tee"].shirt())
-        coat = Jacket(finished["tee"], finished["trousers"], trim)
+        trim = list(finished["tee"].shirt(detail))
+        tie = (colors or {}).get("shirt", {}).get("tie")
+        coat = Jacket(finished["tee"], finished["trousers"], trim, tie, detail)
     for g in ("trousers", "tee"):
         if g + "_v" not in d:
             continue
         style = str(d.get(g + "_style", g))
         k = dict(LOOK.get(style, LOOK[g]))
         k.update((colors or {}).get(style, (colors or {}).get(g, {})))
+        k.pop("tie", None)
+        contrast = k.pop("binding", (.04, .05, .09) if style == "tank" else (.82, .81, .79))
+        if style in ("tank", "shorts"):
+            k.update(rough=.49, sheen=.32, rib=True, pitch=.00043, thick=.00055)
+        if style == "tee":
+            k.update(pitch=.00078, thick=.0011)
+        if style == "shirt" and coat:
+            k.update(pitch=.00025, rough=.68, sheen=.16)
+        if style == "shirt" and not coat:
+            k.update(weave="oxford", pitch=.00042)
+        elif style == "wide":
+            k.update(weave="sateen", pitch=.00044, rough=.64, sheen=.34)
+        elif style == "trousers":
+            k.update(weave="denim", pitch=.00068, twill=1, thick=.0012, line=(.44, .188, .046))
+        elif style == "tailored" and not coat:
+            k.update(rough=.92, sheen=.42, pitch=.00051)
         thick, tone = k.pop("thick"), k.pop("line")
         f = finished.get(g) or Finished(d, g, body=(d["body_v"], quads), rounds=2)
-        show = (coat.show if g == "tee" else coat.legs) if coat else slice(None)
+        show = (coat.show if g == "tee" else coat.legs) if coat else getattr(f, "show", slice(None))
         ob = mesh(g, f.v, f.tri[show])
         if surfaces is not None and g == "tee":
             surfaces.append((f.v, f.tri[show], thick))
@@ -146,53 +193,92 @@ def add(d, fine=0.0, close=False, colors=None, offset=None, surfaces=None):
         lay.data.foreach_set("uv", f.uv[show].reshape(-1, 2).astype(np.float32).ravel())
         for key in ("seam_d", "hem_d"):
             ob.data.attributes.new(key, "FLOAT", "POINT").data.foreach_set("value", getattr(f, key).astype(np.float32))
+        if hasattr(f, "fade"):
+            ob.data.attributes.new("fade", "FLOAT", "POINT").data.foreach_set("value", f.fade.astype(np.float32))
         material = cloth(g, fine=fine, **k)
         if coat and g == "trousers":
             wool = material
+            k_wool = k
             if colors and "jacket" in colors:
                 coat_style = dict(k, **colors["jacket"])
                 coat_style.pop("line", None)
+                k_wool = coat_style
                 wool = cloth("jacket", fine=fine, **coat_style)
         ob.data.materials.append(material)
         if close:
             sub = ob.modifiers.new("round", "SUBSURF"); sub.levels = sub.render_levels = 1
             sub.uv_smooth = "NONE"
         sol = ob.modifiers.new("thickness", "SOLIDIFY"); sol.thickness = thick; sol.offset = 0.0; sol.use_rim = True
+        if style == "trousers":
+            # Solidify turns the inside faces over, so Backfacing cannot identify them.
+            weft = dict(k, weave="", color=tuple(.32 + .5 * c for c in k["color"]))
+            ob.data.materials.append(cloth("weft", fine=fine, **weft))
+            sol.material_offset = 1
         edge = ob.modifiers.new("edge", "EDGE_SPLIT"); edge.split_angle = np.radians(70); edge.use_edge_sharp = False       # or the rim's own normals darken the last row of cloth in dots
         curves = bpy.data.curves.new(g + "_thread", "CURVE")
         curves.dimensions = "3D"; curves.bevel_depth = 0.00022; curves.bevel_resolution = 2
-        for p in (() if coat else f.stitches()):
+        for p in (() if coat or not detail else f.stitches()):
             sp = curves.splines.new("POLY"); sp.points.add(len(p) - 1)
             sp.points.foreach_set("co", np.c_[p, np.ones(len(p))].ravel().astype(np.float32))
         curves.materials.append(thread(g + "_thread", tone))
         t = bpy.data.objects.new(g + "_thread", curves); bpy.context.scene.collection.objects.link(t)
         made += [ob, t]
+        parts = list(f.details(detail))
         if style == "shirt":
-            poplin = thread("poplin", k["color"])
-            pearl = thread("button", (0.82, 0.84, 0.85))
-            for name, v, tri in (coat.visible(trim) if coat else f.shirt()):
-                part = mesh(name, v, tri)
-                part.data.materials.append({"edge": curves.materials[0], "stitch": curves.materials[0], "button": pearl}.get(name, poplin))
-                rim = None
-                if name in ("stand", "fall", "placket"):
-                    rim = part.modifiers.new("turned edge", "SOLIDIFY")
-                    rim.thickness = 0.001 if name == "placket" else 2 * thick
-                    rim.offset = 0.0
-                made.append(part)
-                if surfaces is not None:
-                    surfaces.append((v, tri, rim.thickness if rim else 0.0))
+            parts.extend(coat.visible(trim) if coat else f.shirt(detail))
+        pearl = thread("button", (.82, .84, .85)) if style == "shirt" else None
+        copper = thread("copper", (.46, .16, .06), metal=True) if style == "trousers" else None
+        tape = thread("binding", contrast) if style in ("tank", "shorts") else None
+        rib = None
+        for name, v, tri in parts:
+            if not len(tri):
+                continue
+            part = mesh(name, v, tri)
+            made.append(part)
+            mat = material
+            if name in ("edge", "stitch", "thread"):
+                mat = curves.materials[0]
+            elif name == "rib":
+                if rib is None:
+                    rib = cloth("rib", fine=fine, **dict(k, pitch=.00145, relief=.37))
+                mat = rib
+            elif name in ("binding", "cord", "chest band"):
+                mat = tape
+            elif name == "waist button" and style == "trousers":
+                mat = thread("tack", (.36, .33, .29), metal=True)
+            elif name == "rivet":
+                mat = copper
+            elif name.endswith("button"):
+                mat = pearl or thread("horn", (.042, .032, .026))
+            part.data.materials.append(mat)
+            thickness = 0.
+            if mat == material or name in ("binding", "rib"):
+                _, uv = f.patterns.get(id(v), (None, None))
+                uv = f.grain.get(id(v), uv)
+                uv = uv[tri] if uv is not None else v[tri][:, :, ::2]
+                part.data.uv_layers.new(name="pattern").data.foreach_set("uv", uv.astype(np.float32).ravel())
+                for attr in ("seam_d", "hem_d"):
+                    part.data.attributes.new(attr, "FLOAT", "POINT").data.foreach_set("value", np.ones(len(v), np.float32))
+                rim = part.modifiers.new("turned edge", "SOLIDIFY")
+                thickness = 2 * thick if name in ("stand", "fall") else .001
+                rim.thickness = thickness
+                rim.offset = 0.
+            if surfaces is not None and g == "tee":
+                surfaces.append((v, tri, thickness))
     if coat:
         thick = 0.0016
         horn = thread("horn", (0.016, 0.014, 0.013))
+        pick = thread("pick", tuple(.72 * x for x in k_wool["color"]))
+        knit = cloth("knit", (.035, .024, .032), .0011, 0, .72, .22, .30, rib=True) if coat.tie else None
         for name, v, tri in coat.pieces():
             ob = mesh(name, v, tri)
             made.append(ob)
-            if name == "horn":
+            if name in ("horn", "coat button", "pick", "buttonhole", "thread"):
                 if surfaces is not None:
                     surfaces.append((v, tri, 0.0))
-                ob.data.materials.append(horn)
+                ob.data.materials.append(pick if name in ("pick", "thread") else horn)
                 continue
-            ob.data.materials.append(wool)
+            ob.data.materials.append(knit if name == "tie" else wool)
             uv = coat.pattern() if name == "jacket" else v[tri][:, :, ::2]
             ob.data.uv_layers.new(name="pattern").data.foreach_set("uv", uv.astype(np.float32).ravel())
             for attr in ("seam_d", "hem_d"):

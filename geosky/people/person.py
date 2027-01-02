@@ -261,7 +261,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
           hair: HairParams | dict | None = None, name: str | None = None, expression="relaxed", hand_params: HandParams | None = None,
           suit: bool | tuple | Sewn | None = True, age: float | None = None, look: str = "woman", shift=None,
           sculpt: SculptParams | dict | None = None, clothes=None, clothes_colors: dict | None = None, shoes: ShoeParams | dict | str | bool | None = None, shaved: bool = False,
-          details: features.Features | None = None) -> Person:
+          details: features.Features | None = None, *, seed=None, hair_color=None, beard=None, colors=None, occasion=None) -> Person:
     """Make a person in the open scene, feet on the ground at the origin, facing -y. ``rotations`` pose the joints as in
     ``Model`` (``hand_pose.standing`` lets the arms hang); ``look_at`` is the point the eyes turn to. Growing the hair takes most of the time: a few seconds for short
     hair, up to half a minute for a bob. ``expression`` is the face to start with, as for ``Person.show``; None leaves the
@@ -273,9 +273,13 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     ``shaved`` uses the low edge of a shaved beard for the skin shadow.
     ``details`` takes features.draw(seed) for a plain look. Leave it out for a designed face.
     ``sculpt`` is what the body's own numbers cannot do: ``sculpt.SculptParams`` or a dict of some of them, as {"lean": 0.7}.
-    ``clothes`` is a garment file of ``dressing.wear`` for this very identity (with ``age``, what ``age.older`` makes of it) and these rotations: the body is shown as the cloth pressed it, and
+    Give ``seed`` to draw a style, or ask for a cut, hair_color, beard, clothes class, colors, occasion or shoes as in a mix.
+    Named outfits here use the plain shapes. For sewn clothes, ``clothes`` is a garment file of ``dressing.wear`` for this very identity (with ``age``, what ``age.older`` makes of it) and these rotations: the body is shown as the cloth pressed it, and
     the suit is left off; ``clothes_colors`` as ``dressing.garments.add`` takes them.
     ``shoes`` is "sneaker", "leather", ``shoes.ShoeParams`` or a dict of some of them; the body then stands higher by their soles. None is barefoot."""
+    from . import style
+    hair, shoes, clothes, suit = style.for_build(seed, look, age, skin_params, hair, shoes, clothes, suit,
+                                                hair_color=hair_color, beard=beard, colors=colors, occasion=occasion)
     shoes = footwear.chosen(shoes)
     with_age = years.defaults(age, look, skin_params, getattr(skin_params, "seed", 0))
     if not isinstance(skin_params, SkinParams):
@@ -319,7 +323,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
         moved = np.median((figure.vertices - worn["body_v"])[legs], axis=0)
     figure = ears.fold(figure, details)
     figure, _ = eye_shapes.settle(figure, look_at, eyes)
-    figure = faces.settle_teeth(figure, skin_params.seed)
+    figure = faces.settle_teeth(figure, skin_params.seed, look=look, age=age)
     parts = eye_shapes.parts(figure, eyes)
     data = arrays(model, figure, identity)
     data["shaved"] = shaved
@@ -355,7 +359,7 @@ def build(model, identity=None, rotations=None, look_at=None, skin_params: SkinP
     face._put(body.data, "roots", hair_shapes.under_skin(figure, someone.strands, hair))
     someone.posed = identity, rotations
     if suit:
-        cut = suits.Cut(data)
+        cut = suits.Cut(data, suit.get("outfit") if isinstance(suit, dict) else None)
         someone.covered = cut(data["rest"], cut.arm_share) > 0
     if clothes is not None:
         from .dressing import garments, hair as drape
