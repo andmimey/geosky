@@ -66,8 +66,13 @@ def surface_material(p, fresh, old, share: float, leaf_size: float, bark_color, 
     thatch = g.scale_color(thatch, g.step(g.noise(pos, 3.3, 4.0, 0.62), 0.3, 0.7, 0.72, 1.28))
     leaf = g.mix(needles, leaf, thatch)
     covered = g.step(g.sub(litter, g.mul(g.noise(pos, 24.0, 3.0, 0.6), 0.9)), -0.16, 0.16)
+    # Real leaves stand on edge and shade each other. Where paint takes their place it has to be darker for that, and lie in drifts and heaps.
+    off = g.step(g.node("ShaderNodeCameraData").outputs["View Distance"], 0.7 * p.reach, 2.0 * p.reach)
+    heaps = g.add(g.mul(g.noise(pos, 1.7, 4.0, 0.65), 0.6), g.mul(g.noise(pos, 0.28, 3.0, 0.6), 0.4))
+    shaded = g.vector("MULTIPLY", g.scale_color(leaf, g.step(heaps, 0.34, 0.66, 0.36, 0.86)), (1.0, 0.90, 0.76))
+    leaf = g.mix(g.mul(off, g.sub(1.0, g.mul(needles, 0.5))), leaf, shaded)
     color = g.mix(covered, humus, leaf)
-    relief = g.mix_value(covered, relief, g.add(g.mul(three, 6.0), g.mul(crumbs, 4.0), g.mul(needles, straw, 3.0)))
+    relief = g.mix_value(covered, relief, g.add(g.mul(three, 6.0), g.mul(crumbs, 4.0), g.mul(needles, straw, 3.0), g.mul(off, heaps, 70.0)))
 
     # Bare earth, trodden or washed.
     grit = g.noise(pos, 240.0, 3.0, 0.7)
