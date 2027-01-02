@@ -155,6 +155,22 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if bodies and sampler is not None:
         spec["trees"] = _out_of_water(spec["trees"], sampler, report["notes"])
 
+    # ---- hard ground and walls: laid out first, since everything stands on or beside them, and drawn when there is a camera
+    laid, walled = [], []
+    if spec["walls"]:
+        from .ground import walls
+        for i, w in enumerate(spec["walls"]):
+            walled.append(walls.Wall(walls.resolve(w), seed + 61 * i))
+    if spec["paving"]:
+        from .ground import paving_build, paving
+        trunks = [(float(t["position"][0]), float(t["position"][1]), 0.2) for t in spec["trees"]]
+        laid = paving_build.plan(spec["paving"], sampler, seed + 11, trunks, [(*w.params.position[:2], w.params.bearing, 0.5 * w.width, w.params.thickness) for w in walled])
+        sampler = paving.Laid(sampler or paving.Plane(), laid)
+        height_at = sampler.height_at
+        if ground_obj is not None:
+            paving_build.lower(ground_obj, laid)
+    held = [walls.support(w.params, height_at) for w in walled]
+
     # ---- trees
     exclusions, grown = [], []
     if spec["trees"]:
@@ -163,6 +179,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         for ob in spec["obstacles"]:
             env.add_obstacle(ob["shape"], solid=ob.get("solid", True), shade=ob.get("shade", True),
                              avoid=ob.get("avoid", 0.0), cling=ob.get("cling", 0.0), reach=ob.get("reach", 3.0))
+        for w, h in zip(walled, held):
+            env.add_obstacle({"type": "box", "center": list(h.origin - 0.5 * h.thickness * h.out + [0.0, 0.0, 0.5 * h.height]), "size": [h.width, h.thickness, h.height],
+                              "rotation": (180.0 - h.bearing) % 360.0})
         if spec["neighbors"] is not None:
             s = dict(spec["neighbors"])
             center = s.pop("center", spec["trees"][0]["position"])
@@ -213,6 +232,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                     made = _copies(built, tspec, t.origin, height_at, seed)
                     built["report"]["copies"] = len(made)
         report["parts"]["trees"] = tree_reports
+        for one in laid:
+            one.trunks = [(x, y, r / 1.6) for x, y, r, _ in exclusions if one.within(np.array([x]), np.array([y]))[0] > 0.0]
         for ob in spec["obstacles"]:
             if ob.get("visible", True):
                 _show_obstacle(ob["shape"])
@@ -235,13 +256,25 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
                     subjects.extend(res["objects"])
         report["parts"]["rocks"] = rock_reports
 
+    # ---- the floor of a wood, laid out round the trees and stones that stand there and drawn when there is a camera
+    wooded = None
+    if spec["floor"] is not None:
+        from .ground import floor_build, paving, paving_build
+        from .ground.snow_build import _points
+        bearing = (float(spec["wind"].get("azimuth", 270.0)) + 180.0) % 360.0 if spec["wind"] is not None else 90.0
+        wooded = floor_build.plan(spec["floor"], exclusions, [t.get("species", "generic") for t in spec["trees"]], [_points(o) for o in loose], sampler, seed + 29, bearing, laid)
+        sampler = paving.Laid(sampler or paving.Plane(), [wooded])
+        height_at = sampler.height_at
+        if ground_obj is not None:
+            paving_build.lower(ground_obj, [wooded])
+
     # ---- plants that are neither trees nor grass
     standing = None
     if spec["plants"]:
         from .plants import build as plants
         with timed("plants"):
             standing = plants.stand(spec["plants"], scene.collection("plants"), height_at, wood, stones, spec["obstacles"],
-                                    [(t, res, tspec) for tspec, (t, res) in zip(spec["trees"], grown)])
+                                    [(t, res, tspec) for tspec, (t, res) in zip(spec["trees"], grown)], held)
             for entry, plant in zip(spec["plants"], standing.plants):
                 if entry.get("copies"):
                     plant.copies = _copies({"root": plant.root, "objects": plant.objects}, entry, plant.place.origin, height_at, seed)
@@ -254,7 +287,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     people = None
     if spec["people"]:
         with timed("people_place"):
-            people = _people(spec, seed, sampler, on_ground, wood, stones, loose, report["notes"], standing.feet if standing else ())
+            feet = list(standing.feet) if standing else []
+            feet += [(*(h.origin + a * h.right)[:2], 0.5 * h.thickness + 0.25, 0.0) for h in held for a in np.arange(-0.5 * h.width, 0.5 * h.width + 0.2, 0.4)]
+            people = _people(spec, seed, sampler, on_ground, wood, stones, loose, report["notes"], feet)
             people.place()
         if not subjects or any(e.get("subject") for e in spec["people"]):
             framed = [p for p in people.people if not subjects or spec["people"][p.entry].get("subject")]
@@ -289,11 +324,55 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     with timed("water"):
         pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]
 
+    # ---- paving and walls, drawn for the first camera
+    weedy = []
+    if laid or walled:
+        from .water.body import eye_of
+        eye = eye_of(cameras[0][0], _picture_size(spec, quality))
+        with timed("paving"):
+            for i, one in enumerate(laid):
+                obj, made = paving_build.build(one, i, eye, scene.collection("paving"))
+                made["moss_plants"] = paving_build.moss(one, i, list(_views(cameras, spec).values()), scene.collection("paving"))
+                report["parts"].setdefault("paving", []).append(made)
+                weedy.append((obj, one.params))
+        if walled:
+            from .ground import walls_build
+            with timed("walls"):
+                for i, (w, h) in enumerate(zip(walled, held)):
+                    report["parts"].setdefault("walls", []).append(walls_build.build(w, h, i, eye, scene.collection("walls"))[1])
+
+    floor_obj = None
+    if wooded is not None:
+        from .water.body import eye_of
+        day = spec["season"] if specs.is_time(spec["season"]) else specs.SEASON_TIMES[spec["season"]]
+        with timed("floor"):
+            floor_obj, report["parts"]["floor"] = floor_build.build(wooded, eye_of(cameras[0][0], _picture_size(spec, quality)), list(_views(cameras, spec).values()),
+                                                                    day, seed + 31, scene.collection("floor"))
+
+    # ---- snow, before the grass that it buries
+    if spec["snow"] is not None:
+        with timed("snow"):
+            report["parts"]["snow"] = _snow(spec, seed, sampler, floor_obj or ground_obj, loose, exclusions[:len(grown)], cameras, bool(bodies), quality,
+                                            land.wind_direction if spec["terrain"] is not None else 90.0)
+
+    # ---- frost: where the sun has not been, worked out before the grass is in the way of its rays
+    frosted = None
+    if spec["frost"] is not None:
+        from .ground import frost_build
+        from .water.body import eye_of
+        with timed("frost"):
+            sun = report["parts"]["sky"]
+            frosted = frost_build.look_up(spec["frost"], eye_of(cameras[0][0], _picture_size(spec, quality)), height_at or (lambda x, y: np.zeros(np.shape(x))),
+                                          float(sun["sun_elevation"]), float(sun["sun_azimuth"]), exclusions[:len(grown)])
+
     # ---- grass
     if spec["grass"] is not None:
         from .ground import grass
         g = dict(spec["grass"])
-        if ground_obj is not None and "on" not in g and "area" not in g:
+        if floor_obj is not None and "on" not in g and "area" not in g:
+            g.update(on=floor_obj.name, ground_material="keep")
+            g.setdefault("density_map", "geosky_glade")
+        elif ground_obj is not None and "on" not in g and "area" not in g:
             g["on"] = ground_obj.name
         if specs.is_time(spec["season"]):
             from .ground.grass_year import through_year
@@ -303,6 +382,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         # no grass under a trunk, and thinner grass in the shade of a crown
         if bodies and ground_obj is not None:
             g.setdefault("density_map", "geosky_dry")
+        if laid and ground_obj is not None:
+            g.setdefault("density_map", "geosky_unpaved")
         keep_out = list(g.get("exclude", []))
         for x, y, r, crown in exclusions:
             keep_out.append({"x": x, "y": y, "radius": r, "falloff": 0.3})
@@ -313,6 +394,27 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("grass"):
             res = grass.build(g, seed=seed + 5, collection=scene.collection("grass"))
         report["parts"]["grass"] = res["report"]
+        if spec["snow"] is not None:
+            from .ground import snow_build
+            snow_build.on_grass({m for o in bpy.data.objects if o.name.startswith("grass") and o.type == "MESH" for m in o.data.materials if m is not None},
+                                spec["snow"], report["parts"]["snow"]["pixel"])
+
+    # ---- what grows in the joints of the paving
+    for i, (obj, p) in enumerate(weedy):
+        if p.weeds > 0.0 and cameras:
+            from .ground import grass
+            g = {"preset": "joints", "on": obj.name, "name": f"grass_joints_{i}", "view": cameras[0][0].name, "density_map": "geosky_weeds", "ground_material": "keep",
+                 "natural_leaf_light": True, "radius": 22.0}
+            if specs.is_time(spec["season"]):
+                from .ground.grass_year import through_year
+                g = through_year(g, spec["season"])
+            else:
+                _grass_season(g, spec["season"], grass)
+            with timed("weeds"):
+                report["parts"]["paving"][i]["weeds"] = grass.build(g, seed=seed + 7 + i, collection=scene.collection("grass"))["report"]["instances"]
+
+    if frosted is not None:
+        report["parts"]["frost"] = frost_build.build(frosted, "grass" if spec["grass"] is not None else None, seed + 23)
 
     # ---- clouds
     if spec["clouds"]:
@@ -548,6 +650,26 @@ def _out_of_water(trees: list, sampler, notes: list) -> list:
     if len(kept) < len(trees):
         notes.append(f"{len(trees) - len(kept)} of the scattered trees would have stood in water and were left out")
     return kept
+
+
+def _snow(spec: dict, seed: int, sampler, ground_obj, rocks: list, trunks: list, cameras: list, wet: bool, quality, bearing: float) -> dict:
+    """Lay the snow of a scene. Sets the map by which the grass is sown to what still stands through it."""
+    from .ground import grass, snow_build
+    from .water.body import eye_of
+
+    sown = None
+    if spec["grass"] is not None:
+        p, place, _ = grass.resolve(spec["grass"])
+        sown = {"tall": p.height, "stalks": p.stalk_height if p.stalks else p.height, "map": place.get("density_map") or ("geosky_glade" if spec["floor"] is not None else "geosky_unpaved" if spec["paving"] else "geosky_dry" if wet else None)}
+    if spec["wind"] is not None:
+        bearing = (float(spec["wind"].get("azimuth", 270.0)) + 180.0) % 360.0
+    time = spec["season"] if specs.is_time(spec["season"]) else specs.SEASON_TIMES[spec["season"]]
+    feet = [(x, y, r / 1.6, crown) for x, y, r, crown in trunks]
+    made = snow_build.build(spec["snow"], seed + 17, sampler, ground_obj, rocks, feet, eye_of(cameras[0][0], _picture_size(spec, quality)),
+                            float(scene.sky_info()["sun_azimuth"]), time, bearing, scene.collection("snow"), sown)
+    if "map" in made:
+        spec["grass"]["density_map"] = made.pop("map")
+    return made
 
 
 def _picture_size(spec: dict, quality: str | None) -> tuple[int, int]:

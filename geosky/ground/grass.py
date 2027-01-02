@@ -172,6 +172,18 @@ PRESETS = {
         "dryness": 0.32, "thatch": 0.9, "herbs": 3.5, "bare": 0.03, "flower_density": 1.2, "flower_mix": {"yarrow": 1.2, "buttercup": 1.0, "red_clover": 0.6}, "hue_shift": -0.25,
         "height_variation": 0.4, "color_variation": 0.8,
     },
+    "woodland": {
+        "description": "Thin grass of a wood: single soft tufts a hand high where light falls through, bare between them.",
+        "environments": ["forest"],
+        "height": 0.13, "density": 150.0, "sparse": True, "blade_width": 2.6, "broad": 0.35, "bend": 1.4, "stalks": 3.0, "stalk_height": 0.34, "seed_heads": ["panicle"],
+        "clumpiness": 0.95, "clump_size": 0.8, "dryness": 0.14, "thatch": 0.05, "herbs": 7.0, "height_variation": 0.6, "color_variation": 0.7, "hue_shift": 0.1,
+    },
+    "joints": {
+        "description": "Weeds of paving: small tufts of meadow grass and rosettes of plantain in the joints, a hand high where nobody walks.",
+        "environments": ["city"],
+        "height": 0.050, "density": 260.0, "sparse": True, "blade_width": 1.7, "broad": 0.10, "bend": 1.15, "stalks": 14.0, "stalk_height": 0.13, "seed_heads": ["panicle"],
+        "clumpiness": 0.85, "clump_size": 0.5, "dryness": 0.18, "thatch": 0.10, "herbs": 9.0, "height_variation": 0.6, "color_variation": 0.9, "hue_shift": -0.1,
+    },
 }
 
 DEFAULT_FLOWERS = {"daisy": 2.0, "clover": 1.0, "buttercup": 1.0}

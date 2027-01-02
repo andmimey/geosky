@@ -104,6 +104,9 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   longer glow; use it together with the sky's `match_sun`. Trees shown in spring also want
   `pale_young_leaves: true`, or their new leaves are as dark as those of summer. In autumn add `dry_leaf_light: true`, or the
   leaves that have turned glow; `turn_together: true` colors whole boughs at a time, and `fall_limit` 0.4 keeps the leaves on.
+- `snow`, `frost`: snow with a depth, and hoar frost on a clear morning. See "Snow and frost".
+- `paving`, `walls`: hard ground and built walls, one or a list of each. See "Paving and walls".
+- `floor`: the floor of a wood in place of a lawn: fallen leaves, moss, roots, twigs and bare earth. See "The floor of a wood".
 - `rocks`: a list of single rocks or scatters. In a scene without trees the cameras frame the
   rocks; with trees, mark a rock `"subject": true` to have it framed too. A single rock can go on past
   `age` 1: `wear` rounds it until it is a ball, `greenery` grows moss on it as real plants (`moss` only
@@ -392,20 +395,20 @@ are placed by `x` and `y` on the upper half, and trees stand upright, so keep th
 
 ## Environments
 
-Every preset of the species, plants, grass, terrain, rocks, water and clouds names the environments it belongs to. `geosky environments`
+Every preset of the species, plants, grass, terrain, rocks, water, clouds, snow, frost, paving, walls and floor names the environments it belongs to. `geosky environments`
 lists them all; this is the short form. The terrain and the ground cover are what a spec gets that names the environment.
 
 | `environment` | Terrain | Ground cover | Trees and plants, for example | Water |
 | --- | --- | --- | --- | --- |
-| `forest` | `flat` | `wild` | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
+| `forest` | `flat` | floor `leaf_litter` with `woodland` grass | `english_oak`, `beech`, `norway_spruce`, `scots_pine`, `ivy` | `lake`, `pond` |
 | `meadow` | `meadow` | `meadow` | `english_oak`, `silver_birch`, `ash` | `pond` |
 | `mountain` | `mountains` | `wild` | `larch`, `silver_fir`, `rowan` | `mountain_lake`, `glacier_lake` |
-| `desert` | `stony_desert`; also `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
+| `desert` | `stony_desert`; also `desert_range`, `sand_sea` | `desert_tufts` | `saguaro`, `organ_pipe`, `prickly_pear`, `umbrella_thorn` | `waterhole` |
 | `tundra` | `tundra` | `tundra` | none: no tree grows there | `bog_pool` |
 | `wetland` | `flat` with more hollows, flooded | `wild` | `black_alder` | `bog_pool` (added), `pond` |
 | `coast` | `coast` | `wild` | `stone_pine`, `live_oak`, `century_plant` | `sea` (added) |
 | `ocean` | none | none | none | `sea` (added) |
-| `city` | `flat` | `park` | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
+| `city` | `flat` | paving `square`, no grass | `plane`, `linden`, `golden_barrel`, `virginia_creeper`, `wisteria` | `park_lake` |
 
     {"environment": "desert",
      "plants": [{"species": "saguaro", "age": 130}, {"species": "prickly_pear", "position": [3, 2]}]}
@@ -416,7 +419,53 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 - Trees, plants, rocks and ponds need a place, so they are never added. A sea, or the flooded ground of a wetland, comes only with the
   land that goes with it.
 - On the `coast` the sea lies to the north. A camera with `"azimuth": 200` looks over it; the default camera looks inland.
-- There is no paving and there are no walls for a city, and no snow cover for a winter tundra.
+- A `city` with `grass`, `terrain` or `paving` of its own in the spec is a park: lawn round whatever you pave. A `forest` with its own
+  `terrain` or `grass` gets no floor unless you ask for one. There are no buildings yet.
+- Snow, frost and walls are never added: `"snow": "windblown"` makes a winter tundra.
+
+### Snow and frost
+
+    {"season": "winter", "sky": {"sun_elevation": 12, "sun_azimuth": 225, "match_sun": true}, "terrain": "meadow",
+     "rocks": [{"preset": "boulder", "size": 2.6, "position": [-3, 1]}], "grass": {"preset": "meadow", "natural_leaf_light": true},
+     "snow": {"preset": "fresh", "depth": 0.25}}
+
+| You want | Set |
+| --- | --- |
+| Grass standing through | `"dusting"`, or `depth` 0.02 to 0.06; from 0.3 only the stalks show |
+| Snow by the time of year | `"by_season"`, with `snow_line` the height in the scene where it ends in midwinter |
+| Long drifts and bare crests; still, even snow | `wind` 1 with `drifts` 1.5; `wind` 0. It blows toward `wind_direction` |
+| Wide bare rings round trunks and rocks | `melt` 0.8, or `"thaw"` |
+| Glitter | `sparkle`, a sun lower than 20 degrees in front of the camera, and no denoiser set too strong |
+| White grass on a clear morning | `"frost": "hoar"`; `minutes` is how long the sun needs to melt it, so shade stays white |
+
+Snow lies deepest near the first camera: give that camera the picture. It has a real depth within `reach` and is paint beyond. Exposure: a
+snow field in the sun should stay just below white. Snow does not lie on the branches of trees.
+
+### Paving and walls
+
+    {"paving": {"preset": "flagstones", "size": [30, 24], "position": [0, 6], "wet": 0.3},
+     "walls": [{"preset": "brick", "size": [22, 2.8], "position": [0, 15], "bearing": 180}],
+     "trees": [{"species": "plane", "age": 35, "position": [3, 8]}],
+     "plants": [{"species": "ivy", "age": 14, "on": "walls.0", "position": [-5, 15]}]}
+
+- Paving: `setts`, `setts_arcs`, `flagstones`, `slabs`, `asphalt`, `street` (a `road` with gutters, curbs and footways) and `square`. `size` is
+  length and width, `bearing` the way the length runs. A tree inside it stands in a pit of `pit` meters by itself.
+- People wear it: `use` is how busy it is, `path` a list of points most of them follow. Where nobody treads `green` grows moss and `weeds`
+  grass in the joints. `wet` 0.3 leaves puddles where the ground is low, 0.8 a street after rain.
+- Walls: `brick`, `yellow_brick`, `ashlar`, `coursed_stone`, `rubble`, `dry_stone`, `concrete`. `position` is the middle of the foot, `bearing` the way the
+  front faces, `window` a hole with a reveal. `streaks`, `damp` and `green` weather it, `coping` tops it.
+- Put the camera within a few meters to see joints: both are drawn for the first camera.
+
+### The floor of a wood
+
+    {"season": 0.82, "trees": [{"species": "beech", "age": 60, "count": 14, "area": {"center": [0, 10], "radius": 16}, "spacing": 5}],
+     "terrain": "flat", "floor": {"preset": "beech_wood"}, "grass": "woodland"}
+
+- `leaf_litter`, `beech_wood`, `mossy`, `needles`. The leaves are those of the trees that stand there, each kind round its own trees; `species` names them where
+  there are none. In autumn bright new ones lie on the brown mat of the year before; `fresh` sets their share by hand.
+- `leaves`, `moss`, `bare`, `roots`, `twigs` and `branches` say how much of each; `path` treads a track. `wet` darkens it all.
+- Leaves are real within `reach` meters of a camera (16), fewer beyond, painted after. Look from 0.3 to 2 m up. Leave `litter` away: it is the same
+  leaves on a lawn.
 
 ### Desert and tundra ground
 
@@ -426,6 +475,7 @@ lists them all; this is the short form. The terrain and the ground cover are wha
 | A pavement of stones; bare earth | `stones` 0.8; 0.1 |
 | A black, old plain; a red one | `varnish` 0.8; `soil_color` [0.36, 0.15, 0.07] |
 | Wider dry stream beds, or none | `washes` 0.9, or 0; `relief` is how deep they are cut |
+| A real range with gullies, spurs and fans | `"preset": "desert_range"`, or `range_cell` 9 on `stony_desert` (16 for drafts); best with the sun to the side |
 | Lower mountains, or an open horizon | `horizon_relief`; 0 for none. `peaks_distance` is how far off they stand |
 | Dunes in long ridges; star-shaped ones | `dune_crossing` 0; 1. The wind blows toward `wind_direction`, and ripples and crests lie across it |
 | Ripples that show | a sun 10 to 20 degrees high and off to the side; the camera at eye height |
