@@ -288,7 +288,7 @@ def settle_values(values: dict | str | None, strength: float = 1.0) -> np.ndarra
 #: Whole faces.
 EXPRESSIONS = {
     "rest": {},
-    "relaxed": {"smile": 0.18, "cheek_raise": 0.12, "squint": 0.06, "brow_inner_up": .02, "brow_outer_up": .06},
+    "relaxed": {"smile": .14, "cheek_raise": .19, "squint": .19, "brow_inner_up": .02, "brow_outer_up": .06},
     # What "rest" gets wrong: the bare body has the lids a millimeter higher than people who wait, the corners of the mouth level
     # and the teeth on each other, so it stares with a set mouth. Here the lids cover 2.4 mm of the iris above and 1 mm below,
     # against 1.7 and 0.4 at rest: more above and less below looks rolled up, more below is a squint. They let the jaw hang behind closed lips.

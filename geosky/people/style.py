@@ -122,7 +122,10 @@ def wardrobe(seed, age, asked, sex=.5, designed=False):
             variants = VARIANTS[outfit]
             outfit = variants[int((1 - u) * len(variants) / share)]
     chance = {"everyday": .23, "streetwear": .08, "athletic": .015, "formal": .83, "suit": .96}
-    model = "leather" if draw("shoes") < chance[usual] else "sneaker"
+    # The shoes go with what is worn: nobody runs in leather shoes, whatever they wear on other days.
+    kind = next((k for k, cuts in VARIANTS.items() if outfit in cuts), outfit)
+    kind = kind if kind in chance else usual
+    model = "leather" if draw("shoes") < chance[kind] else "sneaker"
     shoes = footwear(asked.get("shoes", extra.get("shoes")), draw("model"), model)
     model = chosen(shoes).model if shoes else model
     value = asked.get("colors", extra.get("colors", extra.get("palette")))

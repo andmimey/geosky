@@ -16,13 +16,22 @@ def test_separate_garment_draw():
         base = style.draw(seed, "woman")
         for name in ("tee", "sweater", "shirt_dress", "skirt", "hoodie", "tracksuit"):
             other = style.draw(seed, "woman", clothes=name)
-            for key in ("hair", "hair_color", "shoes", "palette"):
+            for key in ("hair", "hair_color", "palette"):
                 assert other[key] == base[key]
+            if other["shoes"]["model"] == base["shoes"]["model"]:         # the same pair, unless the garment asks for another kind
+                assert other["shoes"] == base["shoes"]
     for name in fashion.MODELS:
         look = fashion.person(name)
         person = cast.draw_who(look, [look["seed"]], False)[0]
         assert person["clothes"] in wardrobe.CLASSES
         assert person["hair"] == look["hair"]
+
+
+def test_shoes_go_with_the_garment():
+    def leather(name):
+        return np.mean([style.draw(seed, "woman", clothes=name)["shoes"]["model"] == "leather" for seed in range(60)])
+    assert leather("tracksuit") < .1 and leather("hoodie") < .25
+    assert leather("skirt") > .6 and leather("suit") > .8
 
 
 def test_classes_and_garments():
