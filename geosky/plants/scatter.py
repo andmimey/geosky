@@ -34,6 +34,8 @@ def check(entry: dict, name: str) -> None:
         raise ValueError(f"{name}.in: {water!r} is no water of this scene; use water.0 for the first")
     if water is not None and not lives_in_water(species.resolve(entry)):
         raise ValueError(f"{name}.in: {species.title(entry.get('species'))} is no water plant")
+    if water is not None and int(entry.get("count", 1)) > 1:
+        raise ValueError(f"{name}.count: one entry with \"in\" fills the whole shore by itself; leave count out, or leave \"in\" out and give an area")
     if entry.get("copies") and lives_in_water(species.resolve(entry)):
         raise ValueError(f"{name}.copies: a stand in water follows the bed under it and cannot be copied; use \"count\" or \"in\"")
     area = entry.get("area")

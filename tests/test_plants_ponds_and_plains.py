@@ -276,6 +276,7 @@ def test_old_scatters_stand_where_they_stood():
 
 def test_a_spec_that_cannot_be_read_says_why(pond):
     for entry, word in (({"species": "common_reed", "in": "pond"}, "water.0"), ({"species": "saguaro", "in": "water.0"}, "no water plant"), ({"species": "creosote_bush", "count": 3, "pattern": "rows"}, "pattern"),
+                        ({"species": "bulrush", "in": "water.0", "count": 3}, "fills the whole shore"),
                         ({"species": "common_reed", "in": "water.0", "exclude": [{"x": 1}]}, "radius"), ({"species": "creosote_bush", "count": 3, "area": {"center": [0, 0], "far": 3}}, "area")):
         with pytest.raises(ValueError, match=word):
             specs.normalize({"plants": [entry]})
