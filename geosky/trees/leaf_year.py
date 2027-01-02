@@ -23,6 +23,7 @@ import numpy as np
 from .leaf_parts import FLOWER, FOLIAGE, FRUIT, SIDE_BUD
 from .mesh import UP, TwigPoints, bare_twigs, carries_short_shoot
 from .phenology import _ramp, branch_fall_time, leaf_fall_time, leaf_out_time, settle, withered
+from .sprays import MOST, SPRAY, hang, standing
 from .topology import Topology, draw_in, unit_hash
 
 END, SIDE, SLEEVE = 0, 1, 2
@@ -149,6 +150,9 @@ class Crown:
         else:
             rows.append(self._wood_rows(SIDE, float(placement.get("side_density", 0.5)), float(placement.get("short_shoots", 0.0)),
                                         float(placement.get("short_shoot_wood", 0.012))))
+        self.sprays = placement.get("sprays")
+        if self.sprays is not None:
+            rows.append(self._spray_rows())
         join = {k: np.concatenate([r[k] for r in rows]) for k in rows[0]}
         #: kind of each twig, the number it is known by, the node it sits on (-1: at the tip of its shoot),
         #: when it appears and disappears, and whether it opens leaves this year
@@ -219,7 +223,7 @@ class Crown:
     def _wood_rows(self, kind: int, density: float, short_shoots: float = 0.0, thin: float = 0.012) -> dict:
         """Side twigs on the young wood behind the tips and, as ``short_shoots``, on older ``thin`` wood, or needle sleeves
         around every piece of the young wood. A side twig can live on as a short shoot: both go by the same number."""
-        y, b, a = self.year, self.year.before, self.year.after
+        b, a = self.year.before, self.year.after
 
         def carrying(sk):
             young = ((sk.year - sk.birth) <= sk.leaf_years) & (sk.parent >= 0) & (sk.tip != 2)
@@ -229,29 +233,37 @@ class Crown:
             return sk.uid[young & (chance < density) | carries_short_shoot(sk, chance, short_shoots, thin)]
 
         now, then = carrying(a), carrying(b)
-        kept = np.isin(now, then)
-        new = y.new[self.in_after[now]]
-        first = np.where(new, (y.grows_from if kind == SLEEVE else y.grows_to)[self.in_after[now]],
-                         self.cal.shoots[0] + 0.02 * _hash(now, 23))
-        born = np.where(kept, -1.0, first)
-        gone = then[~np.isin(then, now)]
-        ia, ib = self.in_after[now], self.in_before[gone]
-        before = np.where(y.was[ia] >= 0, b.light[np.maximum(y.was[ia], 0)], a.light[ia])
-        m, e = len(now), len(gone)
-
-        def rows(offset):
-            return {"kind": np.full(m + e, kind, np.int8), "key": np.concatenate([now, gone]) + offset,
-                    "anchor": np.concatenate([now, gone]), "born": np.concatenate([born, np.full(e, -1.0)]),
-                    "drop": np.concatenate([np.full(m, NEVER), self._drop_time(gone + offset)]),
-                    "leafy": np.concatenate([np.ones(m, bool), np.full(e, self.evergreen)]),
-                    "light": np.concatenate([np.stack([before, a.light[ia]], 1), np.repeat(b.light[ib, None], 2, 1)]),
-                    "place": np.concatenate([a.pos[ia], b.pos[ib]])}
-
-        one = rows(0)
+        one = self._rows(kind, now, then)
         if kind != SIDE or self.phyllotaxis != "opposite":
             return one
-        other = rows(TWIN)
+        other = self._rows(kind, now, then, offset=TWIN)
         return {k: np.concatenate([one[k], other[k]]) for k in one}
+
+    def _spray_rows(self) -> dict:
+        """The sprays along the thin wood of a conifer. One comes up where a piece of wood loses the needles of its own."""
+        def carrying(sk):
+            node, slot = standing(sk, self.sprays, self.seed)
+            return sk.uid[node] * MOST + slot
+
+        return self._rows(SPRAY, carrying(self.year.after), carrying(self.year.before), each=MOST)
+
+    def _rows(self, kind: int, now: np.ndarray, then: np.ndarray, offset: int = 0, each: int = 1) -> dict:
+        """Rows for twigs on the wood, which are known by the number of their node times ``each``. ``now`` are those at the end
+        of the year and ``then`` those at its beginning."""
+        y, b, a = self.year, self.year.before, self.year.after
+        kept = np.isin(now, then)
+        gone = then[~np.isin(then, now)]
+        ia, ib = self.in_after[now // each], self.in_before[gone // each]
+        first = np.where(y.new[ia], (y.grows_from if kind == SLEEVE else y.grows_to)[ia], self.cal.shoots[0] + 0.02 * _hash(now, 23))
+        born = np.where(kept, -1.0, first)
+        before = np.where(y.was[ia] >= 0, b.light[np.maximum(y.was[ia], 0)], a.light[ia])
+        m, e = len(now), len(gone)
+        return {"kind": np.full(m + e, kind, np.int8), "key": np.concatenate([now, gone]) + offset,
+                "anchor": np.concatenate([now, gone]) // each, "born": np.concatenate([born, np.full(e, -1.0)]),
+                "drop": np.concatenate([np.full(m, NEVER), self._drop_time(gone + offset)]),
+                "leafy": np.concatenate([np.ones(m, bool), np.full(e, self.evergreen)]),
+                "light": np.concatenate([np.stack([before, a.light[ia]], 1), np.repeat(b.light[ib, None], 2, 1)]),
+                "place": np.concatenate([a.pos[ia], b.pos[ib]])}
 
     def _drop_time(self, keys: np.ndarray) -> np.ndarray:
         """When a twig that carries no more leaves comes off: with the old needles of an evergreen, else over winter
@@ -396,8 +408,17 @@ class Crown:
         up = _unit(up - (up * forward).sum(1, keepdims=True) * forward)
         scale = np.clip(0.8 + 0.25 * _normal(key, 73), 0.55, 1.35) * self.scale * size
         light = self._light[rows, 0] + (self._light[rows, 1] - self._light[rows, 0]) * w
+        rand = self.rand[rows]
+        spray = np.nonzero(kind == SPRAY)[0]
+        if len(spray):
+            # as ``sprays.add`` hangs them on a finished tree
+            own = hang(sk, node[spray], key[spray] % MOST, self.sprays, self.seed)
+            position[spray], forward[spray], up[spray], rand[spray] = own["position"], own["forward"], own["up"], own["rand"]
+            scale[spray] = own["scale"] * self.scale * size[spray]
+        if self.sprays is not None and self.sprays.detail == "far":
+            scale = np.where(kind == END, scale / 0.8, scale)
         return TwigPoints(position=position, forward=forward, up=up, scale=scale, kind=kind, light=light,
-                          rand=self.rand[rows], length=length, node=node)
+                          rand=rand, length=length, node=node)
 
     def _in_rows(self, sk, node: np.ndarray, h: np.ndarray, twin: np.ndarray) -> np.ndarray:
         """Direction square to the shoot ``h`` in which each side twig stands: left and right in turn in a level plane

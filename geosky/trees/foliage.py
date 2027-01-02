@@ -23,10 +23,14 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..paramset import P, ParamSet
+from . import far
 from .leaf_parts import LEAF, PART, PETAL, STEM, TwigMesh
 from .leaf_twigs import Stage, TwigBuilder, hex_rgb
 from .leaf_year import END, SIDE, SLEEVE, dress, unit_hash
+from .sprays import SPRAY
 
+#: which method of TwigBuilder models each kind of twig
+MAKERS = {"end": "end_twig", "side": "side_twig", "sleeve": "sleeve", "spray": "spray"}
 SEASONS = ("spring", "summer", "autumn", "winter")
 NEEDLE_TYPES = ("needle", "bundle", "tuft", "scale")
 
@@ -37,7 +41,7 @@ class FoliageParams(ParamSet):
 
     # ---------------------------------------------------------------- general
     leaf_type: str = P("simple", doc="Kind of foliage. simple: one blade with a midrib (oak, beech, birch). palmate: veins and lobes fan out from the stalk (maple, plane). pinnate: leaflets in pairs along a stalk (ash, rowan). fan: leaflets spread like a hand (horse chestnut). needle: single short needles (spruce, fir). bundle: long needles in bundles (pine). tuft: rosettes of soft needles on spurs (larch). scale: flat forked sprays of scale-covered shoots (cypress, thuja).", group="general", choices=("simple", "palmate", "pinnate", "fan", "needle", "bundle", "tuft", "scale"))
-    detail: str = P("medium", doc="Triangle budget. low: distant trees and forests. medium: a tree that fills the frame. high: close-ups of a branch, with full leaf teeth and vein relief; about five times the triangles of medium.", group="general", choices=("low", "medium", "high"))
+    detail: str = P("medium", doc="Triangle budget. low: distant trees and forests. medium: a tree that fills the frame. high: close-ups of a branch, with full leaf teeth and vein relief; about five times the triangles of medium. far: for a tree 20 m or more from the camera: each leaf is one plain blade and each spray of a conifer seven, and all of a tree's are one mesh, so copies of it cost next to nothing. It has no flowers or fruit, and at a time of year given as a number it is for evergreen conifers only.", group="general", choices=("far", "low", "medium", "high"))
     evergreen: bool = P(False, doc="True keeps the leaves on in autumn and winter.", group="general")
     variants: int = P(5, 1, 12, "Different twig models of each kind. More hides repetition and takes longer to build.", "general")
     scale: float = P(1.0, 0.3, 3.0, "Size of all twigs. Change leaf_length first; use this only to make the whole spray larger or smaller.", "general")
@@ -118,6 +122,18 @@ class FoliageParams(ParamSet):
     side_forks: int = P(0, 0, 10, "Small shoots on every side shoot of a conifer twig. 2 to 4 gives broad flat sprays (spruce, fir).", "needles")
     sleeve_density: float = P(0.85, 0.0, 2.0, "Needles along the sleeve itself compared with the shoot tips.", "needles")
     tip_rise: float = P(0.1, -1.0, 1.5, "How far conifer shoot tips turn up, in radians.", "needles")
+
+    # ----------------------------------------------------------------- sprays
+    sprays: float = P(0.0, 0.0, 60.0, "For conifers: flat side shoots with needles on each meter of the thin wood behind the young shoots, as many as it carries at its best. They are the fine branchlets that the growth model leaves out. Without them (0) a crown is a shell of needles around bare poles, which shows from below and from within. 15 to 25 closes a crown; raise it if sky still comes through in the middle of boughs, lower it for a thin, old or sick tree.", "sprays")
+    spray_length: float = P(0.18, 0.03, 0.8, "Length of a spray in meters. Longer ones hang further from the wood and make boughs look fuller and coarser.", "sprays")
+    spray_shoots: int = P(6, 0, 16, "Side shoots on a spray, left and right in turn.", "sprays")
+    spray_years: float = P(16.0, 1.0, 120.0, "Age of the wood at which the last sprays on it are gone. They thin out over the last three quarters of that time. Low keeps the foliage at the ends of the boughs; high carries it in toward the trunk, as on trees in moist shade.", "sprays")
+    spray_wood: float = P(0.012, 0.002, 0.06, "Radius in meters from which wood carries no sprays any more.", "sprays")
+    spray_uneven: float = P(0.5, 0.0, 1.0, "How much one bough differs from the next in the foliage it carries. 0 fills all of them alike, which makes the crown a regular cone; 1 leaves some nearly bare, as in an old or crowded tree.", "sprays")
+    spray_clumps: float = P(0.8, 0.0, 4.0, "Size in meters of the clumps that sprays gather in, with air between them. This is what makes boughs read as boughs. Larger clumps suit larger trees: 0.6 on a young spruce, 1.1 on a tall redwood. 0 spreads the sprays evenly, like fog.", "sprays")
+    spray_variation: float = P(0.5, 0.0, 1.5, "Difference in color between one spray, one bough and one tree and the next: some are paler and yellower, some darker and bluer. 0 gives a crown of one flat green.", "sprays")
+    dying: float = P(0.03, 0.0, 1.0, "Share of the sprays that are turning brown before they drop. They hang in deep shade first, along the inner boughs. 0.02 to 0.05 is a healthy tree, 0.3 one in trouble. Without any, a conifer looks painted.", "sprays")
+    dying_color: str = P("#85542c", doc="Color of a spray that has died. Sprays on their way there pass through a dull yellow.", group="sprays")
 
     # ------------------------------------------------------------------- color
     leaf_color: str = P("#52683a", doc="Summer color of the upper side, as a hex color. Real leaves are dark and dull: keep saturation below 50 percent and brightness below 45 percent.", group="color")
@@ -382,7 +398,7 @@ PRESETS: dict[str, dict] = {
         "underside": 0.35, "stem_color": "#96683c", "fruit": "cones",
         "fruit_seasons": ["summer", "autumn", "winter"], "ornament": 0.03, "fruit_color": "#7d5a38",
         "bud_length": 0.006, "bud_color": "#8a5a34", "tip_rise": 0.15, "droop": 1.1, "sleeve_shoot_length": 1.9,
-        "side_forks": 3, "twig_length": 0.16,
+        "side_forks": 3, "twig_length": 0.16, "sprays": 24.0, "spray_length": 0.18, "spray_years": 22.0, "spray_clumps": 0.7,
     },
     "fir": {
         **_CONIFER,
@@ -392,7 +408,18 @@ PRESETS: dict[str, dict] = {
         "side_shoot_length": 0.7, "level": 0.95, "leaf_color": "#445b38", "spring_color": "#6c8c40",
         "underside_color": "#a9b8ad", "underside": 0.95, "gloss": 0.6, "stem_color": "#7f7058", "bud_length": 0.005,
         "bud_color": "#7d4e34", "tip_rise": 0.05, "droop": 0.08, "sleeve_shoot_length": 1.4, "side_forks": 3,
-        "twig_length": 0.16,
+        "twig_length": 0.16, "sprays": 24.0, "spray_length": 0.18, "spray_years": 24.0, "spray_clumps": 0.7,
+    },
+    "redwood": {
+        **_CONIFER,
+        "description": "Coast redwood: flat dark green sprays all along the boughs, hanging a little, some of them rust brown; evergreen.",
+        "leaf_type": "needle", "needle_length": 0.018, "needle_width": 0.0021, "needles_per_cm": 15.0,
+        "needle_angle": 62.0, "comb": 0.85, "needle_lift": 0.06, "sleeve_shoots": 4, "side_shoots": 5,
+        "side_shoot_length": 0.7, "level": 0.9, "leaf_color": "#384d2e", "spring_color": "#6c8c40",
+        "underside_color": "#63745a", "underside": 0.6, "gloss": 0.25, "translucency": 0.12, "stem_color": "#6f5c3c",
+        "bud_length": 0.003, "bud_color": "#7d5a34", "tip_rise": 0.0, "droop": 0.6, "sleeve_shoot_length": 1.5,
+        "side_forks": 3, "twig_length": 0.20, "sprays": 24.0, "spray_length": 0.30, "spray_years": 55.0,
+        "spray_uneven": 0.6, "spray_clumps": 1.1, "spray_shoots": 7, "dying": 0.05,
     },
     "larch": {
         **_CONIFER,
@@ -412,7 +439,8 @@ PRESETS: dict[str, dict] = {
         "twig_length": 0.14, "side_shoots": 2, "sleeve_shoots": 7, "side_shoot_length": 0.75, "level": 0.3,
         "gloss": 0.3, "leaf_color": "#41573a", "spring_color": "#587040", "underside_color": "#4c6244",
         "underside": 0.2, "stem_color": "#6b5238", "bud_length": 0.0, "twig_radius": 0.002,
-        "sleeve_shoot_length": 0.9,
+        "sleeve_shoot_length": 0.9, "sprays": 20.0, "spray_length": 0.14, "spray_years": 20.0, "spray_clumps": 0.4,
+        "spray_uneven": 0.3, "dying": 0.02,
     },
 }
 
@@ -457,7 +485,7 @@ def _mix(p: FoliageParams, stage: Stage, kind: str) -> tuple[int, int]:
     Instances are drawn evenly from the objects of a collection, so a small share of decorated
     twigs (cones on one twig in thirty) is made by listing the plain variants several times.
     """
-    if stage.flowers == stage.fruit == "none" or kind == "sleeve" or p.ornament <= 0:
+    if stage.flowers == stage.fruit == "none" or kind in ("sleeve", "spray") or p.ornament <= 0:
         return 0, 1
     if stage.flowers == "cherry" or stage.fruit == "olives":
         return p.variants, 1   # here ornament sets the number per twig
@@ -510,6 +538,8 @@ def _to_mesh(name: str, data: dict, materials: dict[int, object]):
     return mesh
 
 
+#: the parameters of sprays, which are models of their own and leave the other twigs as they are
+SPRAYS = tuple(n for n, f in FoliageParams.__dataclass_fields__.items() if f.metadata.get("group") == "sprays")
 # The options that only change how leaves take the light, and the words for them in the names of twigs.
 LIGHT = {"natural_leaf_light": "natural", "pale_young_leaves": "pale", "dry_leaf_light": "dry", "turn_together": "together"}
 
@@ -518,24 +548,36 @@ def _model_key(p, seed: int, stage: str) -> str:
     """A short name for the twig models that these parameters make; the models' random numbers come from it too. What only says
     where twigs stand, how their leaves take the light or how many of them fall is left out, so it changes nothing else about
     the twigs."""
-    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "fall_limit", *LIGHT)}
+    shape = {k: v for k, v in p.to_dict().items() if k not in ("short_shoots", "short_shoot_wood", "fall_limit", *LIGHT, *SPRAYS)}
     return hashlib.sha1(json.dumps([shape, seed, stage], sort_keys=True).encode()).hexdigest()[:8]
 
 
 def _light_name(p, season: str = "") -> str:
-    """What sets twigs apart that differ only in how their leaves take the light and turn, or in how many are left in autumn."""
+    """What sets twigs apart that differ only in how their leaves take the light and turn, in how many are left in autumn, or in their sprays."""
     words = [word for option, word in LIGHT.items() if getattr(p, option) and (p.natural_leaf_light or option == "turn_together")]
     if season == "autumn" and p.fall_limit < p.autumn_progress:
         words.append(f"kept{p.fall_limit:g}")
+    if p.sprays > 0.0:
+        own = {k: getattr(p, k) for k in ("spray_length", "spray_shoots", "spray_variation", "dying", "dying_color")}
+        words.append("s" + hashlib.sha1(json.dumps(own, sort_keys=True).encode()).hexdigest()[:6])
     return "".join("_" + word for word in words)
+
+
+def _kinds(p) -> tuple:
+    """The kinds of twig that a foliage is made of."""
+    if p.leaf_type not in NEEDLE_TYPES:
+        return "end", "side"
+    return ("end", "sleeve", "spray") if p.sprays > 0.0 else ("end", "sleeve")
 
 
 def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     """Build the twig models for one kind of foliage.
 
     ``spec`` is a preset name, or ``{"preset": name, ...FoliageParams overrides}``. Returns the
-    collections of variants (``end``, ``side`` or ``sleeve``), how the tree should place them
-    (``side_density``, ``short_shoots``, ``short_shoot_wood``, ``side_angle``, ``level``, ``scale``, ``sleeve_unit``) and a ``report``.
+    collections of variants (``end``, ``side`` or ``sleeve`` and ``spray``), how the tree should place them
+    (``side_density``, ``short_shoots``, ``short_shoot_wood``, ``side_angle``, ``level``, ``scale``, ``sleeve_unit``, and all
+    parameters as ``params`` for sprays) and a ``report``. With ``detail`` "far" there are no models in the file: ``far`` has
+    what far.py makes the one mesh of a tree from.
     A second call with the same arguments returns the collections already in the file.
     """
     import bpy
@@ -549,12 +591,11 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     key = _model_key(p, seed, season)
     label = f"geosky_{name}_{season}_{key}{_light_name(p, season)}"
     conifer = p.leaf_type in NEEDLE_TYPES
-    kinds = ("end", "sleeve") if conifer else ("end", "side")
-    result = {"end": None, "side": None, "sleeve": None, "side_density": p.side_density, "side_angle": p.side_angle,
+    kinds = _kinds(p)
+    result = {"end": None, "side": None, "sleeve": None, "spray": None, "params": p, "side_density": p.side_density, "side_angle": p.side_angle,
               "level": p.level, "scale": p.scale, "short_shoots": p.short_shoots, "short_shoot_wood": p.short_shoot_wood}
     if conifer:
         result["sleeve_unit"] = p.sleeve_unit
-
     ready = [bpy.data.collections.get(f"{label}_{k}") for k in kinds]
     if all(c is not None and len(c.objects) for c in ready):
         result.update(dict(zip(kinds, ready)))
@@ -564,6 +605,11 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
     autumn = p.autumn_progress if season == "autumn" and not p.evergreen else 0.0
     fresh = season == "spring" and not p.evergreen
     base = hex_rgb(p.spring_color if fresh else p.leaf_color)
+    if p.detail == "far":
+        made = bpy.data.materials.get(label + "_leaf") or shading.leaf_material(label + "_leaf", p, base, autumn, fresh=fresh)
+        result.update(far={"material": made, "share": stage.leaf_share, "models": None if conifer else far.leaf_models(p, stage, seed)},
+                      report={"preset": name, "season": season, "detail": p.detail, "notes": list(p.notes)})
+        return result
     materials = {LEAF: shading.leaf_material(label + "_leaf", p, base, autumn, fresh=fresh),
                  STEM: shading.stem_material(label + "_stem", p),
                  PETAL: shading.petal_material(label + "_petal", p),
@@ -576,7 +622,7 @@ def make_twigs(spec: dict | str, seed: int = 0, season: str = "summer") -> dict:
         for i in range(p.variants):
             rng = np.random.default_rng([seed, number, i, int(key[:6], 16)])
             builder = TwigBuilder(p, stage, rng, decorate=i < decorated)
-            twig = {"end": builder.end_twig, "side": builder.side_twig, "sleeve": builder.sleeve}[kind](i)
+            twig = getattr(builder, MAKERS[kind])(i)
             if twig.triangle_count == 0:
                 twig.add(np.zeros((3, 3)), [(0, 1, 2)], np.zeros((3, 2)), STEM)   # an empty instance
             _to_object(f"{label}_{kind}_{i}", twig, materials, coll, copies=1 if i < decorated else copies)
@@ -608,14 +654,18 @@ class YearTwigs:
         from . import leaf_shading as shading
 
         self.name, self.p = _resolve(spec)
+        self.seed = seed
         p = self.p
+        if p.detail == "far" and not (p.evergreen and p.leaf_type in NEEDLE_TYPES):
+            p.detail = "low"                    # leaves that open and fall on days of their own need models
         key = _model_key(p, seed, "year")
         self.label = f"geosky_{self.name}_year_{key}{_light_name(p)}"
         conifer = p.leaf_type in NEEDLE_TYPES
-        self.kinds = {END: "end", SLEEVE: "sleeve"} if conifer else {END: "end", SIDE: "side"}
+        self.kinds = {{"end": END, "side": SIDE, "sleeve": SLEEVE, "spray": SPRAY}[word]: word for word in _kinds(p)}
         self.placement = {"side_density": p.side_density, "side_angle": p.side_angle, "level": p.level, "scale": p.scale,
                           "short_shoots": p.short_shoots, "short_shoot_wood": p.short_shoot_wood,
-                          "sleeve": True if conifer else None, "sleeve_unit": p.sleeve_unit if conifer else None}
+                          "sleeve": True if conifer else None, "sleeve_unit": p.sleeve_unit if conifer else None,
+                          "sprays": p if conifer and (p.sprays > 0.0 or p.detail == "far") else None}
         self.materials = {LEAF: shading.leaf_material(self.label + "_leaf", p, hex_rgb(p.leaf_color), None),
                           STEM: shading.stem_material(self.label + "_stem", p),
                           PETAL: shading.petal_material(self.label + "_petal", p),
@@ -623,14 +673,16 @@ class YearTwigs:
         stage = Stage(whole_year=True, buds=conifer, flowers=p.flowers, fruit=p.fruit)
         #: per kind and variant: the arrays of the full model and the list of its leaves
         self.models: dict[int, list[tuple]] = {}
+        self._made: dict[str, object] = {}
+        if p.detail == "far":
+            return
         for number, (kind, word) in enumerate(self.kinds.items()):
             self.models[kind] = []
             for i in range(p.variants):
                 rng = np.random.default_rng([seed, number, i, int(key[:6], 16)])
                 builder = TwigBuilder(p, stage, rng, decorate=True, bud_rng=np.random.default_rng([seed, number, i, 77]))
-                twig = {"end": builder.end_twig, "side": builder.side_twig, "sleeve": builder.sleeve}[word](i)
+                twig = getattr(builder, MAKERS[word])(i)
                 self.models[kind].append((twig.arrays(), twig.leaves))
-        self._made: dict[str, object] = {}
 
     def _model(self, name: str, kind: int, variant: int, step: int, fallen: int, flowers: int, fruit: bool):
         """The Blender object for one stage of one variant, made on first use."""
@@ -647,17 +699,23 @@ class YearTwigs:
             obj.use_fake_user = True    # it is kept between moments at which no twig shows it
         return obj
 
-    def place(self, name: str, points, keys: np.ndarray, state: dict, season: str = "summer", collection=None) -> list:
+    def place(self, name: str, points, keys: np.ndarray, state: dict, season: str = "summer", collection=None, shade: dict | None = None) -> list:
         """Instancers for the twigs ``points`` (TwigPoints) at the stage given by ``state`` (see ``Crown.leaves``).
 
         ``keys`` are the lasting numbers of the twigs, which decide the variant each one shows.
         ``season`` is the word for the time of year; it says whether fruit is on the tree.
+        ``shade`` has the tone of every twig and how far it has died, for conifers with sprays.
         """
         import bpy
 
         from . import build as tbuild
 
         p, objects = self.p, []
+        if p.detail == "far":
+            obj = tbuild.mesh_object(name + "_foliage", far.sprays(points, p, self.seed, {**(shade or {}), "gs_young": state["young"]}),
+                                     collection=collection, smooth=False, uv_name="leaf_uv")
+            obj.data.materials.append(self.materials[LEAF])
+            return [obj]
         # flowers open with the first leaves and are over when the leaves are full grown
         bloom = np.sin(np.pi * np.clip(state["opened"] * 1.15, 0.0, 1.0)) ** 0.6 if p.flowers != "none" else np.zeros(len(points))
         # for cherry blossom and olives ``ornament`` sets the number per twig, and every twig carries them
@@ -687,7 +745,7 @@ class YearTwigs:
             place[np.argsort(names)] = np.arange(len(names))
             obj = tbuild.twig_instancer(f"{name}_{self.kinds[kind]}_twigs", points, points.kind == kind, library, collection=collection,
                                         sleeve_unit=self.placement["sleeve_unit"] if kind == SLEEVE else None)
-            values = {"gs_turned": state["turned"][chosen], "gs_young": state["young"][chosen]}
+            values = {"gs_turned": state["turned"][chosen], "gs_young": state["young"][chosen], **{k: v[chosen] for k, v in (shade or {}).items()}}
             obj.data.attributes["gs_variant"].data.foreach_set("value", place[which.ravel()].astype(np.int32))
             for key, v in values.items():
                 obj.data.attributes.new(key, "FLOAT", "POINT").data.foreach_set("value", v.astype(np.float32))

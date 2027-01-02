@@ -312,7 +312,7 @@ SPECIES: dict[str, dict] = {
                    "reaction_wood": 0.4, "lateral_planar": 0.8, "node_spacing": 0.16, "irregularity": 0.4, "ground_clearance": 1.5,
                    "pipe_exponent": 2.0, "girth_gain": 0.08, "epicormic": 0.8, "crook": 0.06},
         "mesh": {"flare": 1.8, "flare_height": 1.4, "flare_lobes": 7, "flare_lobe_depth": 0.25},
-        "bark": "cypress", "foliage": "fir",
+        "bark": "cypress", "foliage": "redwood",
     },
     "italian_cypress": {
         "description": "Italian cypress (Cupressus sempervirens). A dark, dense, pencil-thin column.",
