@@ -133,3 +133,51 @@ def off_breakers(surf, level: float, eye, amount: float = 1.0, density: float = 
     # A drop smaller than the eye can part is drawn nearly as wide as a pixel.
     radii = np.maximum(radii, 0.42 * np.radians(eye.pixel) * away)
     return Drops(places[above], radii[above])
+
+
+def off_things(things, surf, level: float, eye, amount: float = 1.0, density: float = 1400.0) -> Drops:
+    """Drops that waves throw up where they run into rocks and trunks (:mod:`geosky.water.things`). ``density`` is how many leave each meter of a rock's front when
+    a wave a meter high hits it."""
+    if amount <= 0.0:
+        return NONE
+    made, beach = [], surf.beach
+    for one in things:
+        here = np.array([one.x]), np.array([one.y])
+        away = float(np.hypot(one.x - eye.x, one.y - eye.y))
+        if one.size < 0.2 or float(surf.edge(*here)[0]) < 0.5 or float(surf.open_sea(*here)[0]) > 0.6:
+            continue
+        ex, ey, pace = (float(w.at(*here)[0]) for w in (beach.east, beach.north, beach.pace))
+        size = max(np.hypot(ex, ey), 1e-6)
+        ex, ey = ex / size, ey / size
+        ring = one.ring()
+        out = ring - [one.x, one.y]
+        front = np.flatnonzero((out @ [ex, ey]) < -0.35 * np.linalg.norm(out, axis=1))
+        if not front.size:
+            continue
+        s = np.array([one.x * surf.along[0] + one.y * surf.along[1]])
+        count = (surf.time - float(beach.when.at(*here)[0])) / surf.period
+        for number in np.floor(count + 0.5) + np.arange(-1.0, 2.0):
+            late, big = surf.crest(np.array([number]), s)
+            tall, first, counts, second, _ = (float(v[0]) for v in surf._look_up(big, *here))
+            since = float((count - number - late)[0]) * surf.period + one.size / max(pace, 0.5)
+            if tall < 0.12 or not 0.0 < since < LONGEST + 0.5:
+                continue
+            # Water that has broken comes as a wall; a round wave only washes up the stone.
+            hard = (0.45 + 0.55 * ease(0.2, 1.2, first if counts > 0.5 else second)) * min(one.tall / (0.5 * tall), 1.0)
+            rng = np.random.default_rng([surf.seed & 0x7FFFFFFF, 7400, int(number) + 100000, one.number])
+            n = int(min(density * amount * tall * hard * 2.0 * one.size, 9000))
+            pick, dice, radii = front[rng.integers(0, front.size, n)], rng.random((n, 5)), sizes(rng, n)
+            age = since - 0.45 * dice[:, 0] ** 1.5
+            # It shoots up in a few jets, not as an even curtain.
+            jets = 0.35 + 0.65 * rng.random(72)[pick]
+            up = np.sqrt(2.0 * GRAVITY * 1.5 * tall * hard * jets) * (0.25 + 0.75 * dice[:, 1] ** 0.7)
+            far = np.linalg.norm(out[pick], axis=1)
+            normal = out[pick] / far[:, None]
+            push = (0.15 + 0.75 * dice[:, 2]) * np.sqrt(GRAVITY * tall) * 0.6
+            speed = np.stack([normal[:, 0] * push + 0.35 * pace * ex + 0.7 * (dice[:, 3] - 0.5), normal[:, 1] * push + 0.35 * pace * ey + 0.7 * (dice[:, 4] - 0.5), up], axis=1)
+            start = np.column_stack([ring[pick] + 0.04 * normal, level + tall * (0.1 + 0.5 * dice[:, 2])])
+            live = age > 0.0
+            places = flight(start[live], speed[live], age[live])
+            over = places[:, 2] > level
+            made.append((places[over], np.maximum(radii[live][over], 0.42 * np.radians(eye.pixel) * away)))
+    return Drops(*(np.concatenate(v) for v in zip(*made))) if made else NONE

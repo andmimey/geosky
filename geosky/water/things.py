@@ -209,7 +209,7 @@ def surge(things: list[Thing], surf, x, y) -> Wash:
             wide = (0.25 + 0.55 * np.sqrt(old) * (0.6 + 0.5 * strong)) * np.clip(lobes, 0.25, 1.9) * (0.5 + 0.35 * r) * (1.0 + 0.9 * ease(0.0, 1.5 * r, ahead))
             skirt = ease(1.25, 0.45, gap / np.maximum(wide, 1e-3)) * ease(-0.35, 0.15, age)
             tail = ease(1.1 * r + 0.25, 0.3 * r, np.abs(side) - 0.10 * np.maximum(ahead, 0.0)) * ease(0.0, r, ahead) * np.exp(-np.maximum(ahead - r, 0.0) / (2.0 * r + 2.0)) * ease(0.0, 0.8, age)
-            left = min(strong, 1.0) * (0.75 * np.exp(-old / 2.2) + 0.33 * np.exp(-old / 9.0))
+            left = min(strong, 1.0) * (0.62 * np.exp(-old / 2.5) + 0.48 * np.exp(-old / 12.0))
             white *= 1.0 - np.clip(np.maximum(skirt, 0.75 * tail) * left, 0.0, 1.0)
             milk = np.maximum(milk, np.maximum(skirt, tail) * strong * np.exp(-old / 3.0))
             drift += 0.6 * np.sqrt(old) * np.exp(-old / 5.0) * strong
@@ -246,7 +246,7 @@ def wake(things: list[Thing], flow, x, y, time: float, seed: int = 0) -> dict[st
         if speed < 0.08:
             continue
         ex, ey = u / speed, v / speed
-        head = min(1.5 * speed ** 2 / (2.0 * GRAVITY), 0.45)           # a stone in the stream meets the quickest water
+        head = min(1.5 * speed ** 2 / (2.0 * GRAVITY), 0.45, 0.30 * r + 0.02, 0.45 * one.tall + 0.01)           # a stone in the stream meets the quickest water
         long = 16.0 * r + 2.0
         at = np.flatnonzero((np.abs(x - one.x) < long) & (np.abs(y - one.y) < long))
         if not at.size:
@@ -258,8 +258,8 @@ def wake(things: list[Thing], flow, x, y, time: float, seed: int = 0) -> dict[st
         facing = -down / far                                             # 1 straight upstream of it, -1 straight behind
         wobble = 0.10 * np.sin(2.1 * time + 1.7 * one.number) + 0.06 * np.sin(5.3 * time + 0.9 * one.number)
         # Held up in front, drawn down past the shoulders, and a hollow behind.
-        pillow = head * 1.15 * np.exp(-gap / (0.30 * r + 0.03)) * ease(0.1, 0.9, facing) * (1.0 + wobble)
-        shoulder = -0.75 * head * np.exp(-gap / (0.40 * r + 0.04)) * ease(0.85, 0.25, np.abs(facing))
+        pillow = head * 1.15 / (1.0 + (gap / (0.38 * r + 0.04)) ** 2) * ease(6.0 * r + 0.3, r, gap) * ease(-0.1, 0.9, facing) * (1.0 + wobble)
+        shoulder = -0.60 * head / (1.0 + (gap / (0.40 * r + 0.05)) ** 2) * ease(4.0 * r + 0.3, r, gap) * ease(0.85, 0.15, np.abs(facing))
         hollow = -0.90 * head * np.exp(-gap / (0.75 * r + 0.04)) * ease(-0.1, -0.85, facing) * (1.0 + 1.5 * wobble)
         rise = pillow + shoulder + hollow
         # Two diagonal waves from the shoulders, each followed by smaller ones.
@@ -283,6 +283,6 @@ def wake(things: list[Thing], flow, x, y, time: float, seed: int = 0) -> dict[st
         # White where the water falls off the shoulders and where it meets again, when it is fast enough to take in air.
         hard = ease(0.75, 1.9, speed) * min(1.0, 0.35 + r / 0.35)
         flecks = 0.55 + 0.9 * noise2(down / (0.5 * r + 0.1) - 1.6 * speed / (0.5 * r + 0.1) * time * 0.5, side / (0.35 * r + 0.07) + one.number, seed + 5812)
-        white = np.maximum.reduce([1.10 * meet, 0.80 * trail * np.exp(-np.maximum(down, 0.0) / (2.6 * r + 0.2)), 0.55 * np.exp(-gap / (0.10 * r + 0.02)) * ease(0.7, 0.0, np.abs(facing))])
+        white = np.maximum.reduce([1.10 * meet, 0.80 * trail * np.exp(-np.maximum(down, 0.0) / (2.6 * r + 0.2)), 0.42 * np.exp(-gap / (0.20 * r + 0.04)) * ease(0.8, 0.0, np.abs(facing + 0.15))])
         out["foam"][at] = np.maximum(out["foam"][at], np.clip(white * hard * np.clip(flecks, 0.1, 1.4), 0.0, 1.0) * fades)
     return out

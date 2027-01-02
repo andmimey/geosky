@@ -137,6 +137,15 @@ def test_the_sea_surges_around_a_rock_and_leaves_foam(coast):
     assert np.ptp(rises) > 0.05 and max(foams) > 0.25
 
 
+def test_a_wave_throws_water_up_the_front_of_a_rock(coast):
+    rock, eye = things.Thing.round(0.0, 62.0, 1.5, tall=2.0), sheet.Eye(0.0, 30.0, 2.0, 0.0, 60.0, 0.06)
+    thrown = [spray.off_things([rock], breakers(coast, t), 0.0, eye) for t in np.arange(0.0, 18.0, 0.5)]
+    counts = np.array([len(d.radii) for d in thrown])
+    assert counts.max() > 100 and (counts == 0).mean() > 0.3                                 # when a wave comes, and not between two
+    fullest = thrown[int(counts.argmax())].points
+    assert fullest[:, 1].mean() > 62.0 and 0.0 < fullest[:, 2].max() < 8.0
+
+
 def test_wind_does_not_reach_behind_a_rock():
     rock = things.Thing.round(0.0, 0.0, 1.0, tall=1.0)
     left = things.lee([rock], np.array([3.0, -3.0, 0.0, 60.0]), np.array([0.0, 0.0, 5.0, 0.0]), 90.0)

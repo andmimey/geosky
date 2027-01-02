@@ -22,7 +22,7 @@ import numpy as np
 from ..ground.terrain_erosion import blur
 from ..ground.terrain_noise import hash2, noise2, noise3
 from . import profile
-from .basin import Strand, Window, survey
+from .basin import Window, survey
 from .surf import Beach, growth, wave_number
 from .waves import GRAVITY, ease
 
@@ -33,10 +33,31 @@ CRESTS = 5                              # crests whose foam is still followed
 
 
 @dataclass
+class Face:
+    """The face of a beach that waves have built: as steep as asked from a few meters under the water up to a berm, and beyond both the land as it was.
+
+    The land is lifted behind the berm and the sea made deeper beyond the face, by an amount that fades with the height above the water, so the shape
+    of the coast stays. Heights alone decide, which keeps the waterline where it is."""
+
+    level: float
+    steeper: float                      # slope of the face as a multiple of the land's
+    berm: float                         # meters by which the land behind the beach is lifted at most
+    foot: float                         # depth in meters down to which the face runs
+
+    def ground(self, x, y, z) -> np.ndarray:
+        above = np.asarray(z, np.float64) - self.level
+        more = self.steeper - 1.0
+        up = self.berm * (1.0 - np.exp(-np.maximum(above, 0.0) * more / self.berm)) * np.exp(-((np.maximum(above, 0.0) / (7.0 * self.berm)) ** 2))
+        most = self.foot * more / self.steeper
+        down = most * (1.0 - np.exp(-np.maximum(-above, 0.0) * more / most)) if most > 0.0 else 0.0
+        return self.level + above + np.where(above > 0.0, up, -down)
+
+
+@dataclass
 class Bars:
     """The bed under the surf: the face of the beach, and off it a bar of sand in crescents with a trough behind."""
 
-    strand: Strand | None
+    strand: Face | None
     level: float
     height: float                       # of the swell, which makes the bar where it breaks
     amount: float                       # 0 none, 1 a strong bar
@@ -292,7 +313,7 @@ class Breakers:
             white, creases = np.zeros(n), np.zeros(n)
             if near.size:
                 # The lip is not thrown evenly along the crest.
-                ragged = 0.34 * noise2(s[near] / (1.3 * tall[near] + 0.3), number[near] * 3.1 + 0.5, self.seed + 53) + 0.16 * noise2(s[near] / (0.35 * tall[near] + 0.08), number[near] * 3.7 + 0.5, self.seed + 54)
+                ragged = 0.24 * noise2(s[near] / (1.3 * tall[near] + 0.3), number[near] * 3.1 + 0.5, self.seed + 53) + 0.09 * noise2(s[near] / (0.35 * tall[near] + 0.08), number[near] * 3.7 + 0.5, self.seed + 54)
                 at = stage[near] + ragged * ease(0.0, 0.5, stage[near]) * ease(3.0, 1.5, stage[near])
                 dx, z, w = profile.front(q[near] / tall[near], at, thrown[near] * holds[near])
                 forward[near] = dx * tall[near] * steep[near]

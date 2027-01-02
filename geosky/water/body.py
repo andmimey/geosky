@@ -22,7 +22,7 @@ from ..environments import ENVIRONMENTS, values as values_of
 from ..paramset import P, ParamSet
 from . import basin, optics, sheet, spray, things as standing_things
 from .basin import Channel, Pool
-from .breakers import Bars, Breakers, Coast
+from .breakers import Bars, Breakers, Coast, Face
 from .river import Running
 from .stream import Riffles
 from .surf import Beach, Surf
@@ -79,7 +79,7 @@ class WaterParams(ParamSet):
     pale_sand: float = P(0.0, 0.0, 1.0, "Color of the sand: 0 yellow-brown, 1 white as on a coral shore. Pale sand is what makes clear shallow water turquoise.", "shore")
     beach: float = P(0.1, 0.0, 1.0, "Height of the bare strip above the water, about 1.6 meters at 1. 0 lets the turf come down to the water.", "shore")
     margin: float = P(0.0, 0.0, 1.0, "For a pond or lake: how soft and uneven its edge is. 0 is a clean cut. 1 has a low wet shelf, a waterline that runs in and out around tussocks, shallows over mud, and grass that grows into the water in one place and leaves dark earth bare in the next. Seen from close by it needs a fine mesh: put the stage of the terrain near the shore and give it a fine_cell of 0.05.", "shore")
-    beach_slope: float = P(0.05, 0.0, 0.2, "For the sea: slope of the sand where waves run up it. Flatter land is made steeper near the water, up to three times, because waves pile up sand. 0.02 is a wide flat strand with many lines of breakers, 0.05 an ordinary beach, 0.1 a steep one where waves break at your feet, 0 leaves the land alone.", "shore")
+    beach_slope: float = P(0.05, 0.0, 0.2, "For the sea: slope of the sand where waves run up it. Flatter land is made steeper near the water, up to three times, and with surf breaking up to twelve times, because waves pile up sand. 0.02 is a wide flat strand with many lines of breakers, 0.05 an ordinary beach, 0.1 a steep one where waves break at your feet, 0 leaves the land alone.", "shore")
     foam: float = P(1.0, 0.0, 2.0, "Amount of foam from breaking waves and whitecaps. 0 for none.", "shore")
     light_net: float = P(0.7, 0.0, 1.0, "Strength of the moving net of bright lines that the waves throw on a shallow bed in the sun. 1 is what a flat, clean bed shows.", "shore")
 
@@ -368,9 +368,10 @@ def _find_shore(body: Body, land) -> None:
     if body.pool.basin is None and p.beach_slope > 0.0:
         near = (np.hypot(xs - body.surf_at[0], ys - body.surf_at[1]) < 200.0) & (np.abs(depth) < 1.5)
         gy, gx = np.gradient(z.values, z.cell)
-        steeper = float(np.clip(p.beach_slope / max(float(np.median(np.hypot(gx, gy)[near])) if near.any() else 1.0, 1e-3), 1.0, 3.0))
+        most = 12.0 if p.surf == "breaking" else 3.0
+        steeper = float(np.clip(p.beach_slope / max(float(np.median(np.hypot(gx, gy)[near])) if near.any() else 1.0, 1e-3), 1.0, most))
         if steeper > 1.05:
-            strand = basin.Strand(body.pool.level, steeper, 1.6, 6.0)
+            strand = Face(body.pool.level, steeper, 1.2 + 0.25 * p.swell, 3.0 + 6.0 * p.swell) if p.surf == "breaking" else basin.Strand(body.pool.level, steeper, 1.6, 6.0)
             body.pool.basin, body.height_at = strand, lambda px, py: strand.ground(px, py, plain(px, py))
     if p.surf == "breaking" and p.bars > 0.0 and p.swell > 0.0 and body.pool.basin is strand:
         bars = Bars(strand, body.pool.level, p.swell, p.bars, body.seed)
@@ -601,7 +602,7 @@ def _wet_stone(body: Body, loose, things) -> None:
     else:
         plane = (float(level.mean()), *slope)
     p = body.params
-    high = {"still": 0.03 + 0.02 * p.wind_speed, "river": 0.17}.get(p.kind, 0.25 + 0.55 * p.swell)
+    high = {"still": 0.03 + 0.02 * p.wind_speed, "river": 0.17}.get(p.kind, 0.5 + 0.95 * p.swell)
     look.wet_stone([m for o in loose for m in o.data.materials if m is not None], plane, high, p.wakes)
 
 
@@ -647,6 +648,8 @@ def build(body: Body, camera=None, size=(1280, 960), collection=None, loose=(), 
     objects, target = [obj], collection or bpy.context.scene.collection
     if p.surf == "breaking" and body.beach is not None:
         drops = spray.off_breakers(surf_of(body), body.pool.level, eye, p.spray)
+        if things:
+            drops = drops.joined(spray.off_things(things, surf_of(body), body.pool.level, eye, p.spray * min(p.wakes, 1.0)))
         if len(drops.radii):
             objects.append(look.spray_object("water_spray", drops.points, drops.radii))
             report["drops"] = len(drops.radii)
