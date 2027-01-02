@@ -440,9 +440,9 @@ sea, beside a dry wash on the stony plain, and on a low rise in the tundra.
 
 ## Plants that are neither trees nor grass
 
-`plants` holds cacti, rosette succulents and climbers. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
+`plants` holds reeds and water lilies, ferns, desert shrubs, cacti, rosette succulents and climbers. An entry is written like one in `trees`: `species`, `age`, `position`, `seed`,
 `season`, `params`, `count` with `area`, `lineup`, `copies`, or a JSON file of your own with `based_on`. A climber also takes `on`,
-what it grows over: see "Plants that climb" below.
+what it grows over: see "Plants that climb" below. A water plant takes `in`, the water it lives in, and a scatter a `pattern`.
 
     {
       "season": 0.39,
@@ -460,6 +460,9 @@ list for each form:
 - `pads`: flat pads that grow on pads.
 - `rosette`: thick leaves in a spiral around a short stem.
 - `climber`: shoots that hold on to a trunk, a rock, a wall or the ground, or wind round a stem.
+- `reeds`, `lily`: stands in and beside still water.
+- `fern`: fronds around one crown, or one by one from a creeping root.
+- `shrub`, `wands`: bushes of dry land, and ocotillo.
 
 `age` is in years and may have a fraction. Cacti and succulents are slow, and most of what you see is age: a saguaro is 3 cm
 high at 10 years, a meter at 30, and has its first arms after 60. To get a larger plant, raise `age` before you touch a
@@ -489,7 +492,50 @@ pictures of the build, so give a close view of a large scene a build of its own.
 | Too many pads | lower `budding`; `height` and `reach` are where new ones stop |
 | Rosette like a star with an empty middle | more `spear` (rolled leaves in the middle) and `leaves`, lower `inner` |
 | Leaves too stiff and even | `unruly`, `recurve`, `folded` |
+| Saguaros that all look drawn by one hand | `wild_saguaro`, or `arm_variety` 1 on `saguaro`: number, height, length and way of the arms differ, and so do the stems |
+| An old prickly pear on thin green pads | `tree_prickly_pear`, or `trunk` 1 with `trunks` 1 or 2 on `prickly_pear` at 25 years or more |
 | An agave that is only a dry stump | it has flowered: lower `age`, raise `flower_age`, or set `flowering` to `none` |
+
+### Plants in and beside water
+
+`common_reed`, `bulrush` and `white_water_lily` live in still water of the depth that their kind stands: reed from 0.2 m above the water to
+1 m deep, bulrush to 0.75 m, lilies from 0.4 to 1.9 m. With `in` one entry fills all such ground along a water and leaves gaps.
+
+    "water": {"preset": "pond", "at": [0, 4], "radius": 12, "depth": 1.9},
+    "plants": [
+      {"species": "bulrush", "in": "water.0", "exclude": [{"x": 0, "y": -9, "radius": 6}]},
+      {"species": "common_reed", "in": "water.0", "exclude": [{"x": 0, "y": -9, "radius": 6}]},
+      {"species": "white_water_lily", "in": "water.0"}]
+
+- `water.0` is the first entry of `water`. `exclude` keeps places open: put one where the camera stands and looks out, or it looks into reeds.
+  `area` limits the plant to a part of the shore, and is needed for a water without an end, such as a flooded plain.
+- The first entry takes its places first, and the next ones stand between them. `cover` is the share of the shore a plant takes, `patch` the
+  size of its patches.
+- Without `in`, `position` is the middle of one stand of some meters. If its species cannot live there the notes say how deep the water is. `count` with
+  `area` sets several stands where the depth fits.
+- A pond 1 m deep or less grows over from bank to bank. Give it 1.8 m or more for open water in the middle.
+- Reeds and ferns bend in the wind of the scene's `grass`, gusts included. For a wind of their own set `wind_lean`, `gust_strength` and the rest in
+  `params`; film `plants.0.params.wind_time` along with `grass.wind_time`, or only the latter if the plants have no wind of their own.
+- Reeds come up in April, have plumes from August and are straw from November on; storms break some, and last year's stand among the green ones until
+  June. The brown spike of a bulrush bursts into down from January on. Lilies float from May to October and flower from June to September, at
+  midday: `open` 0 shuts them for the evening.
+
+### Ferns and desert shrubs
+
+`male_fern` and `bracken` belong under trees. Both unroll in spring, at 0.30 to 0.40; bracken is yellow at 0.75, rust brown at 0.82 and lies flat from 0.95 to
+May. One `bracken` is a colony: `spread` is its radius in meters. Scatter several for a slope.
+
+`creosote_bush`, `big_sagebrush`, `brittlebush` and `ocotillo` fill the plain between the cacti. Brittlebush flowers at 0.2, creosote and ocotillo at 0.3, sagebrush
+in September.
+
+A scatter of these follows its species' `pattern`: `even`, as roots that keep neighbors away give it; `clumped`, young ones around old ones; `random`.
+Old species have none unless the entry names one. With a pattern, `spacing` is the mean distance and may be left out: then the size of each plant decides, and
+small ones fit between large ones. `area` may also be what a camera sees: `{"from": [0, -10], "bearing": 0, "angle": 70, "near": 4, "far": 60}`.
+
+    {"species": "creosote_bush", "count": 120, "age_range": [5, 70], "area": {"from": [0, 0], "bearing": 0, "angle": 80, "near": 5, "far": 70}},
+    {"species": "prickly_pear", "pattern": "clumped", "count": 14, "age_range": [3, 18], "area": {"center": [0, 20], "radius": 18}}
+
+Scattered plants of the land never stand in water, and those that would have are left out, with a note.
 
 ### Plants that climb
 

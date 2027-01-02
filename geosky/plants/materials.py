@@ -8,6 +8,7 @@ import bpy
 
 from ..ground.terrain_nodes import Graph
 from ..trees.leaf_twigs import hex_rgb
+from . import tissue
 from .climber import look as climber
 
 CORK = (0.180, 0.150, 0.118)
@@ -21,6 +22,8 @@ def make(kind: str, p, label: str):
     """The material ``kind`` for a plant with parameters ``p``, made once for all plants that look the same."""
     shared = kind in climber.READY or kind in climber.MAKERS                       # materials of the trees read many numbers
     looks = repr((kind, [(k, v) for k, v in sorted(p.to_dict().items()) if isinstance(v, str) or k in USED or shared]))
+    if kind in tissue.MAKERS:                                                     # their colors are on the mesh
+        looks = repr((kind, [getattr(p, k, None) for k in tissue.USED if kind != "raft" and k != "color_dry" or kind == "raft"]))
     name = f"plant_{label}_{kind}_{hashlib.sha1(looks.encode()).hexdigest()[:6]}"
     mat = bpy.data.materials.get(name)
     if mat is None and kind in climber.READY:
@@ -211,4 +214,4 @@ def _horn(g: Graph, p) -> None:
     g.output(g.principled(Base_Color=color, Roughness=0.38, Specular_IOR_Level=0.5))
 
 
-MAKERS = {"pad": _pad, "leaf": _leaf, "horn": _horn, "skin": _skin, "spine": _spine, "petal": _petal, **climber.MAKERS}
+MAKERS = {"pad": _pad, "leaf": _leaf, "horn": _horn, "skin": _skin, "spine": _spine, "petal": _petal, **climber.MAKERS, **tissue.MAKERS}

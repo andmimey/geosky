@@ -38,8 +38,8 @@ def surfaces(plant, view):
 
 
 def body(plant, view):
-    """The points of the plant's own skin: its stems, pads or thick leaves."""
-    return next(s for s in surfaces(plant, view) if s.material in ("skin", "pad", "leaf", "bark")).points
+    """The points of the plant's own skin: its stems, pads, stalks or leaves."""
+    return next(s for s in surfaces(plant, view) if s.material in ("skin", "pad", "leaf", "bark", "tissue", "raft", "wood")).points
 
 
 def apart(a, b, count=250):
@@ -97,20 +97,24 @@ def test_nothing_jumps_as_a_plant_grows(name):
         size = np.linalg.norm(a.bounds()[1] - a.bounds()[0])
         if species.SPECIES[name]["form"] == "climber":
             size = max(size, 1.3)    # a young vine is small and grows two meters a year
+        reeds = species.SPECIES[name]["form"] == "reeds"
+        if reeds:
+            size = max(size, 1.7)    # so does a young clump of reeds, by shoots that come up beside it
         old = body(a, view)
         for step, most in ((0.1, 0.2), (0.01, 0.025), (0.001, 0.004)):
             new = body(grow(name, age=age + step), view)
-            assert apart(new, old).max() < most * size, (age, step)
+            up = new[new[:, 2] > 0.02] if reeds else new                   # a shoot may come up away from the others, but from the ground
+            assert apart(up, old).max() < most * size, (age, step)
             assert apart(old, new).max() < most * size, (age, step)
 
 
 @pytest.mark.parametrize("name", KINDS)
 def test_spines_and_teeth_and_leaves_come_and_go_slowly(name):
     """What stands on the skin grows in and falls off; none appears at its full size. Leaves and flowers that open in spring are
-    counted against those of early May and of summer."""
+    counted against those of early May, of June and of summer."""
     age = full_age(name)
     full: dict = {}
-    for season in (0.35, 0.6):
+    for season in (0.35, 0.45, 0.6):
         plant = grow(name, age=age, season=season)
         for p in plant.parts(eyes(plant, 4.0)):
             if isinstance(p, Scatter):

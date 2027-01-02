@@ -27,6 +27,8 @@ class PadsParams(ParamSet):
     budding: float = P(1.35, 0.1, 4.0, "New pads that a strong pad of last year carries in spring, on average. 1 gives chains of pads, 2 a thicket.", "growth")
     vigor_years: float = P(4.0, 0.5, 30.0, "Years for which a pad goes on budding. Its chance fades over that time.", "growth")
     trunks: int = P(5, 1, 20, "Pads that come straight from the foot, one after another in the first years. With one the whole shrub stands on a single pad.", "growth")
+    trunk: float = P(0.0, 0.0, 1.0, "How far the pads that carry an old plant turn into a trunk: round, thick and brown, and grown together at their joints. 0 leaves them flat pads, 1 is what an old plant of a tree-like species stands on.", "growth")
+    trunk_girth: float = P(0.20, 0.02, 1.0, "Diameter in meters that such a trunk comes to.", "growth")
     most_pads: int = P(300, 1, 1500, "No more pads than this.", "growth")
     bud_from: float = P(0.20, 0.0, 1.0, "Time of year at which the first new pads swell, 0 to 1.", "growth")
     bud_until: float = P(0.34, 0.0, 1.0, "Time of year at which the last ones do.", "growth")
@@ -204,6 +206,7 @@ class Pads:
         self.thick = np.minimum(p.pad_thickness * (self.full / p.pad_length) * (0.35 + 0.65 * ramp(age, 0.0, 0.4)) * (1.0 + 0.16 * np.maximum(age - 0.5, 0.0)) * plump, 0.42 * self.size)
         n = len(age)
         attach = np.array([self._rim(a) for a in self.rim])
+        self.wood = np.zeros(n)
         place, frame = np.zeros((n, 3)), np.zeros((n, 3, 3))
 
         def lay(bend) -> None:
@@ -213,7 +216,10 @@ class Pads:
                     place[i], base = self.root[i] - 0.10 * self.size[i] * self.turn[i][:, 2], self.turn[i]
                     place[i][2] += float(self.place.floor(place[i][0], place[i][1])[0])
                 else:
-                    place[i], base = place[j] + frame[j] @ (attach[i] * self.size[j]), frame[j] @ self.turn[i]
+                    at = attach[i] * self.size[j]
+                    if self.wood[j] > 0.0:                                 # what grows on the trunk sits on its skin, or goes on with it
+                        at = at * [1.0 - 0.62 * self.wood[j], 1.0, 1.0 - 0.10 * self.wood[j]]
+                    place[i], base = place[j] + frame[j] @ at, frame[j] @ self.turn[i]
                 axis = base[:, 2]
                 flat = np.hypot(axis[0], axis[1])
                 if bend is not None and j >= 0:
@@ -238,10 +244,14 @@ class Pads:
         out = np.linalg.norm((lever / load[:, None] - place)[:, :2], axis=1)
         joint = 0.35 * p.pad_width * self.size * (self.thick * 1.3) ** 2 + 1e-12
         bend = 0.55 * np.tanh(p.droop * 0.012 * load * out / joint)
+        if p.trunk > 0.0:                                                  # the pads that carry the most are wood by now, and wood does not give
+            self.wood = p.trunk * ramp(age, 0.6 * p.cork_age, 2.2 * p.cork_age) * ramp(load / np.maximum(weight, 1e-12) / (1.0 + 0.16 * np.maximum(age, 0.0)), 1.2, 5.0)
+            self.stout = 0.5 * p.trunk_girth * ramp(age, 0.0, 5.0 * p.cork_age) ** 0.6 * np.clip((load / max(load.max(), 1e-12)) ** 0.22, 0.45, 1.0)
+            bend = bend * (1.0 - 0.9 * self.wood)
         lay(bend)
         self.at, self.frame, self.load = place, frame, load
         # wood comes with years and load: the pads at the foot carry the plant
-        self.cork = ramp(age, p.cork_age, 2.4 * p.cork_age) * ramp(load / np.maximum(weight, 1e-12), 2.0, 9.0)
+        self.cork = np.maximum(ramp(age, p.cork_age, 2.4 * p.cork_age) * ramp(load / np.maximum(weight, 1e-12), 2.0, 9.0), ramp(self.wood, 0.1, 0.7))
 
     # ------------------------------------------------------------------ the skin of a pad
     def _skin(self, pad: np.ndarray, v: np.ndarray, u: np.ndarray, side: np.ndarray) -> np.ndarray:
@@ -260,7 +270,20 @@ class Pads:
         y = shut * 0.5 * thick * np.maximum(round_, 0.75 * np.clip(1.0 - v / 0.35, 0.0, 1.0)) * side * (1.0 + cork)
         bow = p.buckle * length * (0.10 * (c(1) - 0.5) * 4.0 * (v - 0.5) ** 2 * 2.0 + 0.10 * (c(2) - 0.5) * (u * half) ** 2 * 2.0
                                    + 0.028 * np.sin(7.0 * v + 3.0 * u * half + 6.28 * c(3)) + 0.05 * (c(4) - 0.5) * u * half * (v - 0.4) * 4.0)
-        local = np.stack([x, y + bow * np.clip(v / 0.3, 0.0, 1.0), (1.035 * v - 0.035) * length], -1)
+        y = y + bow * np.clip(v / 0.3, 0.0, 1.0)
+        z = (1.035 * v - 0.035) * length
+        if p.trunk > 0.0:
+            # a thick, round piece of trunk, a little drawn in at both joints, whose ends are hidden in its neighbors
+            w = self.wood[pad]
+            a = np.arctan2(side, u)
+            joints = 1.0 - 0.13 * np.abs(2.0 * np.clip(v, 0.0, 1.0) - 1.0) ** 5
+            knots = 1.0 + 0.055 * np.sin(2.0 * a + 6.28 * c(5)) + 0.040 * np.sin(3.0 * a + 9.0 * v + 6.28 * c(6)) + 0.025 * np.sin(5.0 * a - 7.0 * v + 6.28 * c(7))
+            foot = (self.parent[pad] < 0) * np.exp(-np.clip(v, 0.0, 1.0) / 0.22)   # roots spread at the ground
+            joints = joints + foot * (0.20 + 0.16 * np.sin(4.0 * a + 6.28 * c(8)) + 0.08 * np.sin(7.0 * a + 6.28 * c(9)))
+            r = self.stout[pad] * joints * knots * np.sqrt(np.clip(1.0 - np.maximum((v - 0.90) / 0.10, 0.0) ** 2, 0.0, 1.0)) * shut
+            x, y = x + w * (r * np.cos(a) - x), y + w * (r * np.sin(a) - y)
+            z = z + w * (-(0.10 + 0.22 * (self.parent[pad] < 0)) * length * (1.0 - v) ** 4 + 0.35 * r * np.clip((v - 0.8) / 0.2, 0.0, 1.0))
+        local = np.stack([x, y, z], -1)
         return self.at[pad] + np.einsum("...ij,...j->...i", self.frame[pad], local)
 
     def surface(self, eyes: Eyes) -> Surface:
