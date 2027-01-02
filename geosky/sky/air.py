@@ -12,6 +12,12 @@ where light comes through gaps (a crown, a cloud edge) it shows as shafts.
 
 It costs render time: a frame takes two to four times as long, more with clouds in it. Use it when the air is part of
 the picture, and the land's ``visibility`` when it is only distance.
+
+Mist that lies in a valley or hangs on a slope has a shape: ``banks``, from :mod:`geosky.sky.mist`. Alone they leave the
+haze of the land painted, and wear the same haze themselves; together with a preset or a visibility they stand in the even air.
+
+    "air": {"banks": ["slopes"]}                    low cloud hangs in shreds on the hillsides, the air is clear
+    "air": {"preset": "haze", "banks": ["valley"]}  a hazy morning with mist on the valley floor
 """
 
 from __future__ import annotations
@@ -19,7 +25,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
 from ..paramset import P, ParamSet
+from . import mist
 
 NAME = "geosky_air"
 WAVES = (0.61, 0.55, 0.465)          # micrometers: the middle of red, green and blue
@@ -34,6 +43,9 @@ class AirParams(ParamSet):
     forward: float = P(0.7, 0.0, 0.95, "How much the haze throws light onward rather than to all sides. This is what makes the air glow around the sun and stay dull away from it, and why haze shows most when you look toward the light. Dry haze 0.6, damp haze 0.7, mist and fog 0.8 to 0.85.", "light")
     fineness: float | None = P(None, 0.0, 2.0, "How much more the haze scatters blue light than red. 1.3 is the fine dust and smoke of a dry day: far things turn warmer and dimmer and the veil over them is bluish. 0 is the white of mist and fog, whose droplets are large. Left empty it follows the visibility.", "light")
     layers: int = P(6, 2, 12, "Slabs the haze is cut into by height. More follow the thinning with height more closely.", "quality")
+    banks: list | None = P(None, doc="Mist with a shape: a list of banks, each a preset name or a dict of the keys that `geosky params banks` lists: valley, slopes, gullies, veil, field. With banks and none of the keys above there is no even haze: the haze of the land stays painted.", group="banks")
+    reach: float = P(12000.0, 50.0, 15000.0, "How far from the cameras banks are worked out, in meters.", "banks")
+    detail: float = P(1.0, 0.2, 3.0, "Fineness of the banks. At 1 a voxel is 0.3 percent of its distance from the camera, two or three pixels of a wide picture. Twice as fine takes eight times as long and as much memory.", "banks")
 
 
 PRESETS: dict[str, dict] = {
@@ -78,7 +90,16 @@ def resolve(spec) -> AirParams:
         raise ValueError(f"Unknown air preset {name!r}. Known: {sorted(PRESETS)}")
     merged = {k: v for k, v in PRESETS[name].items() if k not in ("description", "environments")}
     merged.update(spec)
-    return AirParams.from_dict(merged)
+    banks = merged.pop("banks", None) or None
+    mist.banks_of(banks)                                  # a wrong name or key stops here
+    return AirParams.from_dict({**merged, "banks": [banks] if isinstance(banks, (str, dict)) else banks})
+
+
+def even(spec) -> bool:
+    """Whether a spec asks for the haze that lies evenly over everything, and not for banks of mist alone."""
+    if spec in (None, False):
+        return False
+    return not isinstance(spec, dict) or not spec.get("banks") or bool(set(spec) - {"banks", "reach", "detail"})
 
 
 def tint(visibility: float, fineness: float | None) -> tuple[tuple, float]:
@@ -120,13 +141,15 @@ def let_through(p: AirParams, elevation: float) -> float:
     return math.exp(-depth / math.sin(math.radians(max(elevation, 0.5))))
 
 
-def build(spec, base: float = 0.0, collection=None) -> dict:
+def build(spec, base: float = 0.0, collection=None, height_at=None, views=(), seed: int = 0, painted: float | None = None, land="") -> dict:
     """Stand the current scene in the air of ``spec``. ``base`` is the height of the ground at the middle of the scene.
-    Returns a report. Call it once; a second call replaces the air."""
+    Returns a report. Call it once; a second call replaces the air.
+
+    Banks of mist need ``height_at(x, y)``, the ground for arrays of places, and ``views``, what the cameras see (:class:`geosky.sky.mist.View`).
+    ``painted`` is the visibility in kilometers of the haze in the land's materials, if it has any, and ``land`` is what the land was made from."""
     import bpy
 
     p = resolve(spec)
-    color, densest = tint(p.visibility, p.fineness)
     scene = bpy.context.scene
     old = bpy.data.collections.get(NAME)
     if old is not None:
@@ -135,6 +158,16 @@ def build(spec, base: float = 0.0, collection=None) -> dict:
     where = collection or old or bpy.data.collections.new(NAME)
     if where.name not in scene.collection.children and where is not scene.collection:
         scene.collection.children.link(where)
+    report = _even(p, base, where) if even(spec) else {}
+    if p.banks:
+        report["mist"] = mist.build(mist.banks_of(p.banks), height_at or (lambda x, y: np.zeros(np.shape(x))), list(views), where, seed=seed, reach=p.reach,
+                                    detail=p.detail, haze_km=None if even(spec) else painted, mark=land)
+    report["notes"] = list(getattr(p, "notes", [])) + (report["mist"].pop("notes") if p.banks else [])
+    return report
+
+
+def _even(p: AirParams, base: float, where) -> dict:
+    color, densest = tint(p.visibility, p.fineness)
     reach = 1000.0 * min(max(3.0 * p.visibility, 6.0), 80.0)       # beyond three times the visibility nothing shows
     made = slabs(p, p.base if p.base is not None else base)
     for i, slab in enumerate(made):
@@ -142,7 +175,7 @@ def build(spec, base: float = 0.0, collection=None) -> dict:
     depth = sum(slab["density"] * (slab["high"] - slab["low"]) for slab in made)
     return {"visibility_km": p.visibility, "scale_height": p.scale_height, "top": round(made[-1]["high"], 1),
             "color": [round(c, 3) for c in color], "slabs": len(made), "reach_km": round(reach / 1000.0, 1),
-            "sun_from_overhead": round(math.exp(-depth), 3), "notes": list(getattr(p, "notes", []))}
+            "sun_from_overhead": round(math.exp(-depth), 3)}
 
 
 def _slab(name: str, low: float, high: float, reach: float, density: float, forward: float, color, collection):

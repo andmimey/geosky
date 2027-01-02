@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 
+from .sky import air as air_part
+
 #: trees of one kind, from this many on, are a stand
 STAND = 4
 #: a stand whose ages lie within this share of the oldest is of one age
@@ -70,7 +72,7 @@ def _light(spec: dict) -> list[str]:
         if apart < BEHIND:
             out.append(f"camera {camera.get('name', '?')!r}: the sun stands behind the camera (within {apart:.0f} degrees): flat light, no shadows "
                        "to model the forms; put it to the side or three quarters behind the subject")
-        elif apart > AHEAD and air is None and spec.get("terrain") is not None:
+        elif apart > AHEAD and not air_part.even(air) and spec.get("terrain") is not None:
             out.append(f"camera {camera.get('name', '?')!r} looks toward the light: painted haze does not glow there; \"air\": \"haze\" does "
                        "(see Air), and sky.sun_disc shows the sun itself if it is in the frame")
     return out

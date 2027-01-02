@@ -91,7 +91,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .. import environments
+from .. import cache, environments
 from ..paramset import P, ParamSet
 from . import density as fields
 from . import evolution, sheet, shell
@@ -365,6 +365,7 @@ def _cached_file(name: str, folder: str, make, settings: dict) -> tuple[str, boo
     path = os.path.join(folder, f"{name}_{hashlib.sha1(key.encode()).hexdigest()[:12]}.vdb")
     if os.path.exists(path):
         return path, True
+    cache.before_work(f"the cloud grid {os.path.basename(path)}")
     vdb = make()
     vdb.name = "density"
     vdb.gridClass = openvdb.GridClass.FOG_VOLUME
