@@ -229,6 +229,8 @@ def build(spec, seed: int, sampler, ground_obj, rocks: list, trunks: list, eye, 
         report["painted"] = sum(whiten(m, p, pixel, lambda g: _painted(g)) for m in ground_obj.data.materials)
         if grass is not None:
             share = snow.standing(lies, grass["tall"], grass["stalks"])
+            # From far off grass is sown in whole patches, and a few of them in deep snow would look like so many coins.
+            share = share * (1.0 - smoothstep(18.0, 40.0, out) * smoothstep(0.75, 0.40, share))
             other = ground_obj.data.attributes.get(grass.get("map") or "")
             if other is not None and other.data_type == "FLOAT" and len(other.data) == len(share):
                 values = np.empty(len(share), np.float32)
