@@ -744,7 +744,7 @@ That is `examples/sunlit_wood.json` in short. `{"wood": "beech"}` alone is a pic
   `crown` 0.85, or a glade beside the camera.
 - A few dozen trees are grown (`sources`) and repeated everywhere, turned and sized differently. Growing them takes minutes, so name a folder in `keep_trees`; it is
   found again for any other layout of the same wood. Trees within `near` meters of a camera are drawn in full, with bark in real relief.
-- A wood is three to seven stops darker than the field beside it: write `"render": {"exposure": "meter"}`.
+- It is dark in a wood. Against open ground in the same sun the presets came out about 2 stops darker (beech, pine, mixed) to 4 or 6 (spruce, redwood): write `"render": {"exposure": "meter"}`.
 - Give the camera a `location`. Compose with `trunks`: put the three or four that make the picture where you want them, `[x, y, rank]`, and the wood fills in around them.
 - Glades and cameras take trees out and move none of the others, so a picture changes only where you change it.
 - In a `sequence` that moves the camera, name the `center`, open the wood with `glades` (`sun_lanes` would travel with the camera) and keep the way free with one of them.
