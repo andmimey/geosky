@@ -555,3 +555,33 @@ def test_inside_of_mouth_stays_inside(smiling):
         v = face.upright(face(values))
         mouth = expression._Mouth(face.figure, v)
         assert mouth.out(v[mouth.parts])[0].max() <= 0, i
+
+
+@needs_body
+def test_thin_lips_keep_their_red(body):
+    """Count only the front of the smooth lips, well inside the color boundary."""
+    from geosky.people import motion
+
+    m = body[0]
+    f = surface.Figure.from_model(m, traits.design(m, "man", seed=3))
+    face = expression.Face(m, expression.settle_teeth(f, 3, look="man"))
+    upper, lower = f["upper_lip"], f["lower_lip"]
+    center = face.upright(f.vertices)[upper | lower].mean(0)
+    x, y, z = (face.upright(f.vertices) - center).T
+    patch = (abs(x) < .014) & (abs(z) < .045) & (y < .018)
+    used, q = np.unique(f.quads[patch[f.quads].all(1)], return_inverse=True)
+
+    def red(pose):
+        v = face.upright(face(pose))
+        values = np.column_stack([v, upper, lower])
+        p, fine, _ = surface.subdivide(values[used], q.reshape(-1, 4), 3)
+        front = surface.vertex_normals(p[:, :3], fine)[:, 1] < 0
+        middle = front & (abs(p[:, 0] - center[0]) < .0015)
+        return np.array([np.ptp(p[middle & (p[:, k] > .95), 2]) for k in (3, 4)]) / MM
+
+    play = motion.Motion(4, [("laugh", .5, {"strength": .9})], {"seed": 3})
+    t = np.arange(.5, 2., .005)
+    peak = play(t[play.curves(t)["jaw_open"].argmax()]).values
+    minimum = np.maximum(.45 * red("rest"), [3.5, 4.5])
+    for pose in ("open_smile", "laugh", peak):
+        assert (red(pose) >= minimum).all()

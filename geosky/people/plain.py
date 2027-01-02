@@ -292,7 +292,7 @@ class Pattern:
             # Round rib binding on the cut, turned in at the neck.
             down = unit(np.cross(tangent, out))
             direction = unit(.85 * out + down)
-            ridge = seam + .006 * out + .004 * up
+            ridge = seam + .0035 * out + .002 * up
             grid = np.array([ridge - .012 * out - .007 * up, ridge - .002 * direction,
                              ridge, ridge + .011 * direction, ridge + .013 * direction - .006 * out - .004 * up])
         i = np.arange(grid.shape[0] * len(t)).reshape(grid.shape[:2])[:-1, :-1].ravel()

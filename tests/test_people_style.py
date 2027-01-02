@@ -56,12 +56,15 @@ def test_occasion_changes_the_group():
 def test_same_seed_in_scene_command_and_mix(monkeypatch, who):
     sent = {}
     monkeypatch.setattr(cli, "run_blender", lambda cmd, args, **kw: sent.update(args) or {})
-    monkeypatch.setattr(cli, "_dress", lambda *a: pytest.fail("portrait asked for sewing"))
+    sewn = []
+    monkeypatch.setattr(cli, "_dress", lambda given, outfit: sewn.append(outfit))
     options = ["--who", who if isinstance(who, str) else json.dumps(who)] if who else ["woman"]
     assert cli.main(["person", *options, "--seed", "12"]) == 0
     entry = {"who": who} if who else {"look": "woman"}
     p = cast.draw(spec.normalize({"people": [dict(entry, seed=12)]})["people"], 8, cast.Site(), [])[0]
     assert sent["hair"] == p.hair and sent["shoes"] == p.shoes and sent["suit"] == p.plain()
+    assert sewn == ([] if p.clothes == "none" else [p.clothes])             # a portrait shows the collar
+    assert cli.main(["person", *options, "--seed", "12", "--views", "eye,hand,palm"]) == 0 and len(sewn) <= 1
     if who:
         drawn = population.draw(None, who, seed=12)
         assert population.draw_group(None, who, 1, 12)[0].to_dict() == drawn.to_dict()

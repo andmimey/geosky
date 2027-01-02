@@ -349,7 +349,7 @@ def cmd_person(a) -> int:
         args["skin_params"]["melanin"] = wear["skin"]["melanin"]               # the skin this number has in a scene, which the hair was drawn for
     args["suit"] = False if a.bare else style.plain(outfit, wear["colors"])
     args["shoes"] = None if a.bare and a.shoes is None else shoes
-    visible = any(v.startswith("figure") or v == "foot" for v in args["views"])
+    visible = any(v not in ("eye", "hand", "palm") for v in args["views"])        # a portrait shows the collar
     if not a.bare and outfit != "none" and (a.clothes or visible):
         if a.pose == "walk" and outfit == "suit":
             print(f"geosky: {style.fallback(outfit, 'a jacket needs a standing pose')}", file=sys.stderr)
