@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from geosky import cli
-from geosky.develop import develop, exr, finish, lens, looks, match
+from geosky.develop import develop, exr, finish, lens, looks, match, meter
 
 
 def chart(w):
@@ -259,6 +259,50 @@ def test_dark_room():
     assert fitted["compensation"] == pytest.approx(2.4, abs=0.15)
     assert fitted["film"]["saturation"] == pytest.approx(1.2, abs=0.1)
     assert not after["limits"]
+
+
+def test_shadow_distribution():
+    # Most of the room is in deep shadow. The opening still has to hold
+    # its brightness when the low end of the curve comes down.
+    ramp = 0.18 * np.exp2(-6.7 + 6*np.arange(400)/400)
+    light = np.broadcast_to(ramp[:, None], (240, 400, 3)).astype(np.float32)
+    light[70:170, 145:245] = 1.6
+    reference = develop(light, {"film": {"curve": {"contrast": 1.16, "toe": 0.08}}})
+    fitted, _, _ = match.fit(light, reference)
+
+    def levels(picture):
+        return np.percentile(picture @ meter.LUMA, [5, 25, 50, 75, 95])
+
+    expected = levels(reference)
+    assert expected[1] <= 3 and expected[2] < 25 and expected[4] > 200
+    np.testing.assert_allclose(levels(develop(light, fitted)), expected, atol=1.5)
+
+
+@pytest.mark.parametrize("band,level,tone", [
+    ("highlights", 2.5, [0.045, -0.045]),
+    ("highlights", 2.5, [-0.04, -0.01]),
+    ("shadows", 0.022, [-0.04, 0.012]),
+])
+def test_smooth_cast_without_gray_middles(band, level, tone):
+    # A smooth sky or shadow over green ground, with a small, bright colored object.
+    light = np.full((180, 320, 3), [0.035, 0.14, 0.018], np.float32)
+    light[:70] = level
+    light[10:40, 235:265] = [5, 4, 0.02]
+    reference = develop(light, {"film": {band: tone}})
+    fitted, _, _ = match.fit(light, reference)
+    result = develop(light, fitted)
+    np.testing.assert_allclose(fitted["film"][band], tone, atol=0.01)
+    patch = np.s_[:60, :220]
+    np.testing.assert_allclose(result[patch].mean((0, 1)), reference[patch].mean((0, 1)), atol=2)
+
+
+def test_small_bright_object_is_not_a_cast():
+    light = np.full((180, 320, 3), 0.18, np.float32)
+    light[10:40, 235:265] = 2.5
+    reference = develop(light)
+    reference[10:40, 235:265] = [225, 220, 200]
+    fitted, _, _ = match.fit(light, reference)
+    assert fitted["film"]["highlights"] == [0, 0]
 
 
 def test_glare_and_falloff():

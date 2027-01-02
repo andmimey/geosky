@@ -637,7 +637,7 @@ def _tone(light, picture, reference, look):
     left, right = _divide(a), _divide(b)
     # Keep ranks across the whole frame even when there are two groups.
     # A dark interior may have only a few percent of useful highlights.
-    p = q = np.r_[np.arange(2, 99, 4), 93, 95, 97, 99]
+    p = q = np.r_[np.arange(2, 99, 4), 5, 25, 75, 93, 95, 97, 99]
     if left and right:
         # Match within each group, so that the amount of sky can differ.
         def ranks(split):
@@ -651,9 +651,10 @@ def _tone(light, picture, reference, look):
 
     source, gaps = levels(a, p)
     target, other = levels(b, q)
-    # There is little exposure information in near black. Keep some
-    # weight on the widely spaced ranks where the curve is steep.
-    scale = (0.022 + 0.035 * (gaps + other)) / np.clip(target / 0.24, 0.25, 1)
+    # Start the exposure on the steeper part of the curve. Once it is
+    # in place a code in the shadows counts as much as one in the middle.
+    tolerance = 0.022 + 0.035 * (gaps + other)
+    scale = tolerance / np.clip(target / 0.24, 0.25, 1)
     # Anchor the response to what the full render actually gave. Only
     # changes to the curve and exposure need evaluating during the search.
     curve = look["film"]["curve"]
@@ -672,12 +673,71 @@ def _tone(light, picture, reference, look):
 
     controls = [(look, "compensation", "compensation", start)]
     _search(controls, loss)
+    scale = tolerance
     controls += [(curve, k, k, curve[k]) for k in ("contrast", "toe", "shoulder", "black", "white")]
     _search(controls, loss)
 
 
+def _shadows(light, luma, reference, curve, start):
+    """Check the foot of the curve on the developed picture, including color and resizing.
+
+    Black sets the floor, the toe the rise out of it. Leave contrast and
+    exposure where the whole distribution put them. Work in display codes
+    since a ratio of two nearly black values says little about the print.
+    """
+    ranks = np.r_[2, np.arange(5, 76, 5)]
+    target = np.percentile(reference @ LUMA, ranks)
+    measured = np.percentile(luma, ranks)
+    ramp = np.repeat(np.percentile(light @ LUMA, ranks)[:, None], 3, axis=1)
+
+    def response():
+        return finish.encode(film.respond(ramp, curve))[:, 0]
+
+    initial = response()
+
+    def loss():
+        error = (measured + response() - initial - target) * 255 / 2
+        return float((2 * (np.sqrt(1 + error**2) - 1)).sum())
+
+    _search([(curve, k, k, start[k]) for k in ("black", "toe")], loss)
+
+
+def _smooth_ends(rgb):
+    """Find broad, evenly colored areas in the darkest and brightest fifths.
+
+    Keep cream and cool colors. Reject clipped pixels, vivid objects and
+    isolated patches. Judge agreement by color differences so a gradient
+    in the brightness of a sky need not break it into separate regions.
+    """
+    h, w = rgb.shape[:2]
+    rows, cols = h // 4, w // 4
+    if min(rows, cols) < 2:
+        return {}
+    cells = rgb[:4*rows, :4*cols].reshape(rows, 4, cols, 4, 3)
+    means = cells.mean((1, 3))
+    y = means @ LUMA
+    low, high = np.percentile(y, (20, 80))
+    smooth = (cells.std((1, 3)).max(axis=2) < 0.025) & (np.ptp(means, axis=2) < 0.18)
+    smooth &= (means.min(axis=2) > 0.015) & (means.max(axis=2) < 0.985)
+    cast = means - y[..., None]
+    result = {}
+    for i, tail in ((0, y <= min(0.33, low + 0.01)), (2, y >= max(0.63, high - 0.01))):
+        keep = smooth & tail
+        if not keep.any():
+            continue
+        center = np.median(cast[keep], axis=0)
+        keep &= np.ptp(cast - center, axis=2) < 0.025
+        if keep.sum() < max(8, 0.03 * y.size):
+            continue
+        row, col = np.nonzero(keep)
+        if max(np.ptp(row)/rows, np.ptp(col)/cols) < 0.4:
+            continue
+        result[i] = np.median(means[keep], axis=0), row, col
+    return result
+
+
 def _balance(light, reference, look):
-    """Estimate the cast of each neutral band. A single band only gives white balance."""
+    """Use neutral colors for the illuminant and broad casts for split tones."""
     settings = look["film"]
 
     def sample(rgb):
@@ -685,21 +745,51 @@ def _balance(light, reference, look):
         flat = rgb.reshape(-1, 3)
         return flat[np.linspace(0, len(flat)-1, min(len(flat), 24000), dtype=int)]
 
+    stock = {**settings, "grain": 0, "halation": 0}
+    small = _resize(light, 256)
+    source_ends = _smooth_ends(film.apply(small, stock))
+    target_ends = _smooth_ends(_resize(reference, 256))
     light, target = sample(light), sample(reference)
-    image = film.apply(light, {**settings, "grain": 0, "halation": 0})
+    image = film.apply(light, stock)
     _, a, b = _lab(image)
     _, ref_a, ref_b = _lab(target)
     source_weights = _neutrals(image @ LUMA, a, b)
     target_weights = _neutrals(target @ LUMA, ref_a, ref_b)
     valid = source_weights.any(axis=1) & target_weights.any(axis=1)
+    # Even a pale object can pass for a neutral. Ignore an end band
+    # if its weight is concentrated on less than 2% of either picture.
+    for weights in (source_weights, target_weights):
+        for i in (0, 2):
+            if weights[i] @ weights[i] > 1 / (0.02 * weights.shape[1]):
+                valid[i] = False
+    desired = target_weights @ np.column_stack((ref_a, ref_b))
+    current = source_weights @ np.column_stack((a, b))
+    patches = source_weights @ light
+    split = np.zeros(3, dtype=bool)
+    for i in source_ends.keys() & target_ends.keys():
+        source, row, col = source_ends[i]
+        goal = target_ends[i][0]
+        # A small uniform difference can still be ordinary white balance.
+        # A stronger cast confined to one end should not tint the whole
+        # picture just because there was no gray card in the middle.
+        if np.ptp(source - goal) < 0.025 and valid[i]:
+            continue
+        _, aa, bb = _lab(np.stack((source, goal)))
+        here, there = np.column_stack((aa, bb))
+        # If the same shift runs through the middle, let white balance
+        # account for it before fitting any remaining split tone.
+        residual = (there - here) - (desired[1] - current[1])
+        if valid[i] and valid[1] and np.linalg.norm(residual) < _NOTICE["Lab"]:
+            continue
+        current[i], desired[i] = here, there
+        patches[i] = np.median(small[4*row + 2, 4*col + 2], axis=0)
+        valid[i] = True
+        split[i] = True
     if valid.any():
-        weights = source_weights[valid]
-        desired = target_weights[valid] @ np.column_stack((ref_a, ref_b))
-        current = weights @ np.column_stack((a, b))
+        smooth = split[valid]
+        current, desired, patches = current[valid], desired[valid], patches[valid]
         # Follow a representative swatch in each band. Reselecting the
         # grayest pixels at every step would conceal a change in the cast.
-        patches = weights @ light
-
         def response():
             rgb = film.apply(patches, {**settings, "grain": 0, "halation": 0})
             return np.column_stack(_lab(rgb)[1:])
@@ -708,16 +798,23 @@ def _balance(light, reference, look):
 
         def loss():
             error = (current + response() - initial - desired) / 0.75
-            return float(np.log1p(error**2).sum())
+            # The smooth patches have already passed a color agreement
+            # test. A large cast there is evidence, even several Lab units out.
+            return float(np.where(smooth[:, None], error**2, np.log1p(error**2)).sum())
 
-        controls = [(settings, k, k, settings[k]) for k in ("temperature", "tint")]
-        # With no middle gray there is no way to tell a split tone
-        # from a change of illuminant. Let the middle anchor the gains.
-        if valid[1]:
-            for key, present in (("shadows", valid[0]), ("highlights", valid[2])):
-                if present:
-                    settings[key] = list(settings[key])
-                    controls.extend((settings[key], i, key, settings[key][i]) for i in (0, 1))
+        tones = []
+        for band, key in ((0, "shadows"), (2, "highlights")):
+            if split[band] or (valid[1] and valid[band]):
+                settings[key] = list(settings[key])
+                tones.extend((settings[key], i, key, settings[key][i]) for i in (0, 1))
+        controls = []
+        if np.any(valid & ~split):
+            # Give an obvious cast a chance to move locally before the
+            # global gains can pull the middle gray away from its target.
+            if split.any():
+                _search(tones, loss)
+            controls = [(settings, k, k, settings[k]) for k in ("temperature", "tint")]
+        controls.extend(tones)
         _search(controls, loss)
         # Saturation changes the cast too. Keep the original patches
         # and the original cost of moving away from the starting look.
@@ -999,6 +1096,8 @@ def fit(light, reference, base="natural"):
         if refine and settings["saturation"] != start["film"]["saturation"]:
             refine()
     y = graded @ LUMA
+    if reference_stats["luma_p25"] < 0.08:
+        _shadows(scene * scale, y, target, settings["curve"], start["film"]["curve"])
     detail = dict(steep_px=_rise(y, None, steep=True), smooth_rms=_smooth_noise(graded, y),
                   upper_stops=_upper_fall(y))
     notes = []
