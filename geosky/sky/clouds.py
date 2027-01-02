@@ -183,7 +183,7 @@ class CloudParams(ParamSet):
 
     # ----------------------------------------------------------------- detail
     resolution: int = P(300, 40, 2000, "Voxels along the longest side. 160 for drafts, 300 for a cloud that fills the picture, 450 to 650 for a large final, 1200 for cirrus. Time and memory grow with the cube. For a field it counts across the largest cloud (100 to 200 is enough); for a shell, across the ball (300 for a draft, 640 for a ball that fills the picture); for a layer or a sheet, across the detailed middle. A sheet with the camera inside wants voxels of 5 to 8 m: twice detail_radius divided by this.", "detail")
-    cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file, or the system temp folder if the file is unsaved.", group="detail")
+    cache_dir: str | None = P(None, doc="Folder for the OpenVDB files. Empty uses a geosky_cache folder next to the .blend file; for an unsaved file the folder named by GEOSKY_CACHE, or the system temp folder.", group="detail")
 
 
 PRESETS: dict[str, dict] = {
@@ -301,6 +301,24 @@ def params_from_spec(spec: dict) -> CloudParams:
 # ------------------------------------------------------------------------------ density cache
 
 
+def shared_folder() -> str:
+    """The folder for the files of an unsaved scene: ``GEOSKY_CACHE`` if that is set, otherwise ``geosky_cache`` in the system's
+    temp folder. On a machine with several users that folder belongs to whoever built a cloud first, and nobody else can write
+    there: they get a folder of their own beside it."""
+    named = os.environ.get("GEOSKY_CACHE")
+    if named:
+        return os.path.join(named, "clouds")
+    folder = os.path.join(tempfile.gettempdir(), "geosky_cache")
+    if os.path.isdir(folder) and not os.access(folder, os.W_OK):
+        import getpass
+        try:
+            mine = getpass.getuser()
+        except (KeyError, OSError):
+            mine = str(os.getpid())
+        folder = f"{folder}_{mine}"
+    return folder
+
+
 def cache_folder(p: CloudParams) -> str:
     """The folder for OpenVDB files, created if needed."""
     import bpy
@@ -310,7 +328,7 @@ def cache_folder(p: CloudParams) -> str:
     elif bpy.data.filepath:
         folder = os.path.join(os.path.dirname(bpy.data.filepath), "geosky_cache")
     else:
-        folder = os.path.join(tempfile.gettempdir(), "geosky_cache")
+        folder = shared_folder()
     os.makedirs(folder, exist_ok=True)
     return folder
 
