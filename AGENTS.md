@@ -30,6 +30,10 @@ and 64 samples. `final` is 256 samples.
     geosky presets grass --environment desert  only the presets that belong to an environment
     geosky params [part]                       every parameter: default, range, meaning
     geosky skeletons out.png beech ash         growth previews in seconds, no Blender
+    geosky looks                               the looks a picture can be developed with
+    geosky develop main.exr --look print       develop a kept render again with another look: a second, no new render
+    geosky match main.png photo.jpg            what differs from a reference picture, in five plain lines
+    geosky match --fit main.exr photo.jpg      fit a look to the reference (saved as look.json)
     geosky reference                           rewrite docs/reference.md
 
 ## A scene
@@ -153,6 +157,8 @@ are not built: no `terrain` gives a flat plane, no `clouds` a clear sky.
   or an explicit `location` and `look_at`. On land with a river, `"along": "river"` stands over
   the water where it passes the stage, `height` meters up, and looks up the valley at the river
   `ahead` meters on (120 and 1500 unless you say otherwise).
+- `look`: how the picture is developed from the render: `"natural"` unless you say another (`geosky looks`), a dict
+  such as `{"preset": "print", "film": {"grain": 0.01}}`, or `false` for the renderer's own picture. See "From render to photograph".
 - `export`: `["usd"]`, `glb`, `fbx`, `obj` or `abc`, written next to the .blend file.
 
 ### A sheet of cloud
@@ -536,6 +542,31 @@ the land.
 | It runs out along every branch of the crown | raise `thinnest` |
 | Wisteria lies on the ground | its support is too thick: a younger tree, or a higher `grasp` |
 | No flowers | `flowers_from` (years), and a season near 0.345 |
+
+## From render to photograph
+
+A render is light. A photograph is what a lens and a film make of that light, and a picture that skips this step looks
+computed however good the scene is: every edge equally sharp, corners as bright as the middle, highlights that end hard,
+no grain. So every build keeps the render as light, `main.exr` beside `main.png`, and develops the picture from it:
+
+| Step | What it does |
+| --- | --- |
+| exposure | `render.exposure` in stops, or `"meter"` to expose for the middle of what is in the frame |
+| lens | softness that grows toward the corners, a little light scattered across the frame, darker corners, optional distortion and color fringes |
+| film | halation around bright things, white balance, a response curve with a toe and a shoulder, color, grain |
+
+`"look"` picks the settings by name: `plain` (the curve alone), `natural` (a good modern camera: the default),
+`print` (a film print: more contrast, fine grain), `seventies` (softer, warmer, coarser), `slide`, `soft_day`,
+`black_and_white`. `geosky looks` describes them. Change single settings on top of one:
+
+    "look": {"preset": "print", "compensation": -0.3, "film": {"saturation": 0.85, "grain": 0.01}}
+
+- The EXR stays, so trying another look costs a second: `geosky develop out/main.exr --look seventies`.
+- When you work toward a reference picture, do not tune by eye alone. `geosky match out/main.png reference.jpg` says
+  what differs most (tone, color, sharpness, grain, corners), and `geosky match --fit out/main.exr reference.jpg`
+  fits a look to it. What still differs after that is in the scene, not in the look: mend it there.
+- A look cannot add what the scene lacks. Air, the shape of a tree and the mix of plants come first.
+- A transparent picture is not developed.
 
 ## Reading the report
 

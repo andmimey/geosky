@@ -78,14 +78,14 @@ def build_sequence(spec: dict, out_dir: str, do_render: bool = True, save_blend:
     return report
 
 
-def _hidden_feet(cameras, trees, height_at, least: float = 1.5) -> list:
-    """Notes for trees whose foot the ground hides from a camera that has them in view.
+def _hidden_feet(cameras, trees, height_at, cover: float = 0.0, least: float = 1.5) -> list:
+    """Notes for trees whose foot the land, or the grass on it, hides from a camera that has them in view.
 
     A rise between a low camera and a tree cuts the trunk off without any error: the picture shows a crown sitting on the
-    grass. For each tree in view this walks the lines of sight from the eye to points up the trunk and says how much of
-    it the land hides, when that is more than ``least`` meters."""
+    grass. ``cover`` is the height of the grass."""
+    from . import sight
+
     notes = []
-    steps = np.linspace(0.02, 0.98, 120)
     for cam_obj, cam_spec in cameras:
         eye = np.array(cam_obj.matrix_world.translation, float)
         ahead = np.array(cam_obj.matrix_world.to_quaternion() @ Vector((0.0, 0.0, -1.0)), float)
@@ -96,16 +96,11 @@ def _hidden_feet(cameras, trees, height_at, least: float = 1.5) -> list:
             far = float(np.linalg.norm(to))
             if not 5.0 < far < 600.0 or math.acos(float(np.clip(to @ ahead / far, -1.0, 1.0))) > half:
                 continue
-            hidden = 0.0
-            for up in (0.3, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0):
-                line = eye + steps[:, None] * (foot + (0.0, 0.0, up) - eye)
-                over = np.asarray(height_at(line[:, 0], line[:, 1]), float) - line[:, 2]
-                if over.max() <= 0.05:
-                    break
-                hidden, where = up, float(steps[int(over.argmax())] * far)
+            hidden, where = sight.hidden_below(eye, foot, height_at, cover)
             if hidden >= least:
-                notes.append(f"camera {cam_spec['name']!r}: the ground hides the lowest {hidden:.0f} m of {tree.get('name', 'a tree')} "
-                             f"(a rise {where:.0f} m from the camera): raise eye_height, move the camera nearer or lower terrain.relief")
+                what = "the grass on a rise" if sight.hidden_below(eye, foot, height_at)[0] < least else "a rise in the ground"
+                notes.append(f"camera {cam_spec['name']!r}: {what} {where:.0f} m away hides the lowest {hidden:.0f} m of "
+                             f"{tree.get('name', 'a tree')}: raise eye_height, move the camera, or lower terrain.relief")
     return notes
 
 
@@ -314,8 +309,6 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     # ---- cameras first, so grass can be limited to what is seen
     eye_on = (lambda x, y: np.maximum(height_at(x, y), sampler.water_at(x, y))) if bodies and sampler is not None else height_at
     cameras = _cameras(spec, subjects, ground_obj, eye_on, report, river, stage, camera_pins, people)
-    if height_at is not None:
-        report["notes"] += _hidden_feet(cameras, report["parts"].get("trees") or [], height_at)
     for obj in [o for o in bpy.data.objects if o.name.startswith("geosky_people_box")]:
         bpy.data.objects.remove(obj)
     subjects = [o for o in subjects if _alive(o)]
@@ -343,6 +336,7 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         pools = [body.build(b, cameras[0][0], _picture_size(spec, quality), scene.collection("water"))["report"] for b in bodies]
 
     # ---- grass
+    grass_top = 0.0
     if spec["grass"] is not None:
         from .ground import grass
         g = dict(spec["grass"])
@@ -366,6 +360,8 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
         with timed("grass"):
             res = grass.build(g, seed=seed + 5, collection=scene.collection("grass"))
         report["parts"]["grass"] = res["report"]
+        tall = grass.resolve({k: v for k, v in g.items() if k in ("preset", "height", "stalks", "stalk_height")})[0]
+        grass_top = max(tall.height, tall.stalk_height if tall.stalks > 0 else 0.0)
 
     # ---- clouds
     if spec["clouds"]:
@@ -402,6 +398,9 @@ def build_scene(spec: dict, out_dir: str | None = None, do_render: bool = True, 
     if bodies:
         report["parts"]["water"] = report["parts"].get("water", []) + pools
         report["notes"] += [f"water.{i}: {n}" for i, one in enumerate(pools) for n in one["notes"]]
+
+    if height_at is not None:
+        report["notes"] += _hidden_feet(cameras, report["parts"].get("trees") or [], height_at, grass_top)
 
     # ---- output
     if out_dir:
