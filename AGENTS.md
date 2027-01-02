@@ -48,6 +48,13 @@ After each build name the three largest differences between the two pictures, me
 difference is in something the spec cannot say, that is a finding about geosky: write it into your report instead of
 covering it with the look.
 
+- A bare horizon reads as the edge of a model. Close it with a far wood: two or three grown trees of 45 to 70 years,
+  each with `"copies": {"count": 170, "area": {"center": [-100, 830], "size": [1500, 60]}, "spacing": 6, "scale": [0.6, 1.2]}`,
+  in a band 600 to 1000 m from the camera and wider than the view. Five hundred copies cost a few seconds to build and
+  little to render, and in haze they read as a wood line. Fewer than a hundred read as single trees. Land between
+  camera and band can hide it: look at a draft.
+- Young trees do not make a wood's edge: a real one is closed to the ground by shrubs, and there are no temperate
+  shrubs yet. Until then keep the foot of a wood out of the frame, behind a rise or tall grass.
 - `draft` quality is enough for steps 1 to 3. Judge air, ground and look at `preview` or better.
 - A reference is for your eyes. Do not put other people's pictures into a repository or a page, and do not name a
   film or a photographer in a spec or a commit.
